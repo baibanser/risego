@@ -9,6 +9,7 @@ import (
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/metrics"
 )
 
 // HandlerRegistry 任务名 → 构造还原函数（payload → Job）。
@@ -24,6 +25,7 @@ type Worker struct {
 	lease       time.Duration // 任务租约（超时视为 worker 死亡，重投）
 	pollEvery   time.Duration
 	logger      *slog.Logger
+	metrics     *metrics.Metrics
 }
 
 // WorkerOption Worker 选项。
@@ -40,6 +42,9 @@ func WithPollInterval(d time.Duration) WorkerOption { return func(w *Worker) { w
 
 // WithLogger 日志。
 func WithLogger(l *slog.Logger) WorkerOption { return func(w *Worker) { w.logger = l } }
+
+// WithMetrics 指标接线（risego_queue_jobs_total / risego_queue_lag_seconds）。
+func WithMetrics(m *metrics.Metrics) WorkerOption { return func(w *Worker) { w.metrics = m } }
 
 // NewWorker 构造消费进程。
 func NewWorker(db *database.DB, handlers HandlerRegistry, opts ...WorkerOption) *Worker {
@@ -138,8 +143,31 @@ func (w *Worker) claim(ctx context.Context) (*claimed, error) {
 }
 
 func (w *Worker) requeueExpired(ctx context.Context) error {
-	_, err := requeueExpired(ctx, w.db)
+	n, err := requeueExpired(ctx, w.db)
+	if err == nil && n > 0 {
+		w.logger.Warn("租约过期任务重投", "count", n)
+	}
+	// 队列积压秒数（risego_queue_lag_seconds）
+	w.updateLag(ctx)
 	return err
+}
+
+func (w *Worker) updateLag(ctx context.Context) {
+	if w.metrics == nil {
+		return
+	}
+	rows, err := w.db.Query(ctx, `SELECT EXTRACT(EPOCH FROM now() - MIN(created_at))
+FROM "rise_jobs" WHERE status = 'pending'`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var lag float64
+		if err := rows.Scan(&lag); err == nil {
+			w.metrics.SetQueueLag("default", lag)
+		}
+	}
 }
 
 // process 执行单任务：成功 → 删除行；失败 → 重试或入档（至少一次语义）。
@@ -161,8 +189,10 @@ func (w *Worker) process(ctx context.Context, c claimed) error {
 			w.logger.Warn("shutdown: 任务将由租约重投", "name", c.Name, "id", c.ID)
 			return nil
 		}
+		w.metrics.IncQueueJob(c.Name, "retry")
 		return w.fail(ctx, c, err.Error())
 	}
+	w.metrics.IncQueueJob(c.Name, "done")
 	return w.complete(ctx, c)
 }
 
@@ -178,6 +208,7 @@ func (w *Worker) complete(ctx context.Context, c claimed) error {
 func (w *Worker) fail(ctx context.Context, c claimed, msg string) error {
 	next := c.Attempts + 1
 	if next >= c.MaxAttempts {
+		w.metrics.IncQueueJob(c.Name, "failed")
 		// 超过最大次数 → rise_failed_jobs（总纲 §9.2）
 		_, err := w.db.Raw(ctx, `INSERT INTO "rise_failed_jobs" (name, payload, error)
 SELECT name, payload, $2 FROM "rise_jobs" WHERE id = $1`, c.ID, msg)

@@ -335,3 +335,11 @@ func WithTemplates(t *template.Template) Option { return func(a *App) { a.templa
 
 // WithMaxUpload 上传总大小上限（字节），默认 8MB。
 func WithMaxUpload(n int64) Option { return func(a *App) { a.maxUpload = n } }
+
+// WithHealthChecks 注册健康检查（总纲 §11.4）：
+// 框架自动注册 GET /healthz（Liveness，不查依赖）与 GET /readyz
+// （Readiness，逐项检查、单项超时 500ms）；独立于业务路由与鉴权；
+// 不调用此选项即不注册（可关闭）。
+func WithHealthChecks(checks map[string]HealthCheck) Option {
+	return func(a *App) { a.healthChecks = checks }
+}

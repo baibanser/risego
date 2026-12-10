@@ -4,17 +4,63 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"html/template"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/baibanser/risego/errs"
 )
+
+// ShutdownStage 停机阶段（总纲 §11.5 顺序固定）：
+// Server.Shutdown → 等待 in-flight → Scheduler → Queue → Flush（日志/trace）→ Close（DB/Redis）。
+type ShutdownStage int
+
+const (
+	StageAfterRequests ShutdownStage = iota
+	StageScheduler
+	StageQueue
+	StageFlush
+	StageClose
+)
+
+var stageOrder = []ShutdownStage{StageAfterRequests, StageScheduler, StageQueue, StageFlush, StageClose}
+
+func (s ShutdownStage) timeout() time.Duration {
+	if s == StageQueue {
+		return 30 * time.Second // queue 等待当前任务默认 30s（总纲 §11.5）
+	}
+	return 15 * time.Second
+}
+
+func (s ShutdownStage) String() string {
+	switch s {
+	case StageAfterRequests:
+		return "after-requests"
+	case StageScheduler:
+		return "scheduler"
+	case StageQueue:
+		return "queue"
+	case StageFlush:
+		return "flush"
+	default:
+		return "close"
+	}
+}
+
+// HealthCheck 就绪检查（/readyz 用；DB/Redis Ping 等）。
+type HealthCheck func(ctx context.Context) error
+
+type shutdownHook struct {
+	name string
+	fn   func(ctx context.Context) error
+}
 
 // App 应用实例（总纲 §4.3）：持有配置、路由表与生命周期。
 // App.db 仅供框架内部使用（migrate/healthz/WithTxGuard），业务依赖经 bootstrap 注入。
@@ -29,6 +75,9 @@ type App struct {
 	errorHandler ErrorHandler
 	templates    *template.Template // ctx.View 使用
 	maxUpload    int64              // 上传大小上限，默认 8MB
+	healthChecks map[string]HealthCheck
+	srv          *http.Server
+	hooks        map[ShutdownStage][]shutdownHook
 	mux          http.Handler
 	built        bool
 }
@@ -83,12 +132,90 @@ func (a *App) Routes(fn func(r *Router)) {
 		panic("app: Routes 只能调用一次")
 	}
 	a.router = newRouter(a)
+	// 健康检查先于业务路由注册（独立于业务路由与鉴权，总纲 §11.4）
+	if len(a.healthChecks) > 0 {
+		a.router.register(http.MethodGet, "/healthz", a.healthzHandler(), nil)
+		a.router.register(http.MethodGet, "/readyz", a.readyzHandler(), nil)
+	}
 	fn(a.router)
 	// 未匹配路由 → 404 包络（文档 03 §7.2 尾部斜杠严格匹配由 ServeMux 保证）
 	a.router.mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
-		a.runRoute(w, req, routeEntry{handler: a.notFoundHandler(), mws: nil})
+		a.runRoute(w, req, routeEntry{pattern: "/", handler: a.notFoundHandler(), mws: nil})
 	})
 	a.built = true
+}
+
+func (a *App) healthzHandler() Handler {
+	return func(c *Context) error {
+		return c.Success("ok", map[string]any{"status": "up"})
+	}
+}
+
+// readyzHandler 逐项就绪检查（单项超时 500ms，总纲 §11.4）。
+func (a *App) readyzHandler() Handler {
+	return func(c *Context) error {
+		var failed []string
+		for name, check := range a.healthChecks {
+			cctx, cancel := context.WithTimeout(c.Context, 500*time.Millisecond)
+			if err := check(cctx); err != nil {
+				failed = append(failed, name+": "+err.Error())
+			}
+			cancel()
+		}
+		if len(failed) > 0 {
+			return errs.NewError("internal_error", "readyz: "+strings.Join(failed, "; "),
+				errs.WithStatus(http.StatusServiceUnavailable))
+		}
+		return c.Success("ok", map[string]any{"status": "ready"})
+	}
+}
+
+// OnShutdown 注册停机钩子（总纲 §11.5 固定顺序）：
+// Server.Shutdown → StageAfterRequests → StageScheduler → StageQueue → StageFlush → StageClose。
+// 队列/调度进程内组件在对应阶段停止；DB/Redis 关闭在 StageClose。
+func (a *App) OnShutdown(stage ShutdownStage, name string, fn func(ctx context.Context) error) {
+	if a.hooks == nil {
+		a.hooks = map[ShutdownStage][]shutdownHook{}
+	}
+	a.hooks[stage] = append(a.hooks[stage], shutdownHook{name: name, fn: fn})
+}
+
+// Shutdown 执行优雅停机（Run 的信号路径与测试共用）。
+// 顺序固定；超时记录 shutdown_timeout 并继续下一阶段（总纲 §11.5）。
+func (a *App) Shutdown(ctx context.Context) error {
+	var errsList []error
+	if a.srv != nil {
+		if err := a.srv.Shutdown(ctx); err != nil {
+			errsList = append(errsList, err)
+			a.logger.Warn("shutdown_timeout", "stage", "server", "msg", err.Error())
+		}
+	}
+	for _, stage := range stageOrder {
+		hooks := a.hooks[stage]
+		for _, h := range hooks {
+			hctx, cancel := context.WithTimeout(context.Background(), stage.timeout())
+			if err := h.fn(hctx); err != nil {
+				errsList = append(errsList, err)
+				a.logger.Warn("shutdown_timeout", "stage", stage.String(), "hook", h.name, "msg", err.Error())
+			}
+			cancel()
+		}
+	}
+	return errorsJoin(errsList...)
+}
+
+func errorsJoin(errsList ...error) error {
+	var out error
+	for _, e := range errsList {
+		if e != nil {
+			if out == nil {
+				out = e
+				continue
+			}
+			out = fmt.Errorf("%v; %w", out, e)
+		}
+	}
+	return out
 }
 
 func (a *App) notFoundHandler() Handler {
@@ -113,6 +240,7 @@ func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry routeEntr
 	c := acquire()
 	rid := a.requestID()
 	c.reset(a, w, req, rid)
+	c.SetRoutePattern(entry.pattern)
 	defer release(c)
 	// 上传临时文件在请求结束时清理（S10）
 	defer func() {
@@ -156,15 +284,15 @@ func (a *App) RouteList() []RouteInfo {
 	return a.router.RouteList()
 }
 
-// Run 启动 HTTP 服务，阻塞直至 SIGTERM/SIGINT（优雅停机顺序 M8 完整实现）。
+// Run 启动 HTTP 服务，阻塞直至 SIGTERM/SIGINT（优雅停机顺序见 Shutdown）。
 func (a *App) Run() error {
-	srv := &http.Server{
+	a.srv = &http.Server{
 		Addr:              a.addr,
 		Handler:           a.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
+	go func() { errCh <- a.srv.ListenAndServe() }()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
@@ -175,7 +303,7 @@ func (a *App) Run() error {
 		a.logger.Info("shutting down")
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		return srv.Shutdown(ctx)
+		return a.Shutdown(ctx)
 	}
 }
 

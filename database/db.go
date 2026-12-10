@@ -36,12 +36,18 @@ type Executor interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
+// MetricsHook 数据库指标钩子（metrics.Metrics 实现；总纲 §11.2）。
+type MetricsHook interface {
+	ObserveDBQuery(table, op string, d time.Duration)
+}
+
 // DB 是连接池句柄。App 持有它仅供框架内部使用（文档 02 §4.2），
 // 业务依赖经 bootstrap 注入。
 type DB struct {
-	pool   *pgxpool.Pool
-	logger *slog.Logger
-	guard  bool // Debug TxGuard：事务内误用 db 检测（文档 04 §7.2）
+	pool    *pgxpool.Pool
+	logger  *slog.Logger
+	guard   bool // Debug TxGuard：事务内误用 db 检测（文档 04 §7.2）
+	metrics MetricsHook
 }
 
 // DBOption DB 构造选项。
@@ -51,8 +57,11 @@ type DBOption func(*DB)
 // 事务闭包内经 db 发起的查询（读/写）将 panic，提示改用 tx。
 func WithDebugTxGuard() DBOption { return func(d *DB) { d.guard = true } }
 
-// WithLogger DB 日志（嵌套事务过深告警等）。
+// WithLogger DB 日志（嵌套事务过深告警、慢 SQL 告警等）。
 func WithLogger(l *slog.Logger) DBOption { return func(d *DB) { d.logger = l } }
+
+// WithMetrics 挂接查询指标（risego_db_query_duration_seconds 等）。
+func WithMetrics(h MetricsHook) DBOption { return func(d *DB) { d.metrics = h } }
 
 // Open 建立连接池。启动期失败直接返回错误（运行期不静默重试）。
 func Open(ctx context.Context, opts Options) (*pgxpool.Pool, error) {
@@ -95,6 +104,7 @@ func New(pool *pgxpool.Pool, opts ...DBOption) *DB {
 func (db *DB) Table(name string) *QueryBuilder {
 	b := newQueriedBuilder(db.pool, name)
 	b.db = db
+	b.metrics = db.metrics
 	return b
 }
 

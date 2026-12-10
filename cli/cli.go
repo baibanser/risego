@@ -30,6 +30,7 @@ type Options struct {
 	Worker      *queue.Worker                   // queue:work
 	Scheduler   *schedule.Runner                // schedule:run
 	RequiredEnv []string                        // config:check 校验的环境变量
+	SecretEnv   map[string]int                  // config:check 校验密钥：变量名 → 最小长度（S20）
 	Seeder      func(ctx context.Context) error // db:seed
 	Logger      *slog.Logger
 }
@@ -86,19 +87,36 @@ func NewRootCommand(o Options) *cobra.Command {
 
 	root.AddCommand(&cobra.Command{
 		Use:   "config:check",
-		Short: "校验必需环境变量/密钥强度（S20）",
+		Short: "校验必需环境变量/密钥强度（S20 完整版）",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			missing := []string{}
+			var problems []string
 			for _, k := range o.RequiredEnv {
 				if os.Getenv(k) == "" {
-					missing = append(missing, k)
+					problems = append(problems, "缺少环境变量 "+k)
 				}
 			}
-			if len(missing) > 0 {
-				return errs.NewError("invalid_argument",
-					"config:check 缺少环境变量: "+strings.Join(missing, ", "))
+			// S20：密钥强度校验（长度；值不打印）
+			for k, minLen := range o.SecretEnv {
+				v := os.Getenv(k)
+				if v == "" {
+					problems = append(problems, "缺少密钥 "+k)
+					continue
+				}
+				if len(v) < minLen {
+					problems = append(problems,
+						fmt.Sprintf("密钥 %s 强度不足：长度 %d < %d", k, len(v), minLen))
+				}
 			}
-			fmt.Println("config:check 通过")
+			// .env 提示（存在 .env.example 但缺 .env → 警告不阻断）
+			if _, err := os.Stat(".env"); os.IsNotExist(err) {
+				if _, err2 := os.Stat(".env.example"); err2 == nil {
+					fmt.Fprintln(cmd.ErrOrStderr(), "警告: 未找到 .env（可从 .env.example 复制）")
+				}
+			}
+			if len(problems) > 0 {
+				return errs.NewError("invalid_argument", "config:check 未通过: "+strings.Join(problems, "; "))
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "config:check 通过")
 			return nil
 		},
 	})

@@ -41,7 +41,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "database: 开启事务失败")
 	}
-	t := &Tx{q: tx, pt: tx, depth: 1, logger: db.logger}
+	t := &Tx{q: tx, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics}
 	if err := t.run(ctx, fn); err != nil {
 		return err
 	}
@@ -91,12 +91,17 @@ type Tx struct {
 	pt        pgx.Tx
 	depth     int // SAVEPOINT 嵌套深度
 	logger    *slog.Logger
+	metrics   MetricsHook
 	onCommit  []func()
 	parent    *Tx // 嵌套时指向根事务（OnCommit 汇聚到根提交后执行，ADR-003）
 	committed bool
 }
 
-func (tx *Tx) Table(name string) *QueryBuilder { return newQueriedBuilder(tx.q, name) }
+func (tx *Tx) Table(name string) *QueryBuilder {
+	b := newQueriedBuilder(tx.q, name)
+	b.metrics = tx.metrics
+	return b
+}
 
 // Raw 事务内执行原生 SQL（Exec 语义；MUST 参数化，仅限 Repository 内部）。
 func (tx *Tx) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
@@ -145,7 +150,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if _, err := tx.q.Exec(ctx, "SAVEPOINT "+sp); err != nil {
 		return errs.Wrap(err, "internal_error", "database: SAVEPOINT 失败")
 	}
-	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, parent: tx}
+	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, parent: tx, metrics: tx.metrics}
 	err := inner.run(ctx, fn)
 	if err != nil {
 		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+sp)

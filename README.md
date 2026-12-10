@@ -7,7 +7,7 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.24（D15）
 - 许可证：MIT
-- 状态：**v0.9.0（M7 CLI 与生成器）**：`rise new/make:crud`（实测 2.4s 全流程）、应用内置子命令（serve/migrate/queue:work/route:list/...）、doctor；M8 生产化待并入 v0.9.0
+- 状态：**v0.9.0（M7+M8 收口）**：CLI/生成器 + 生产化（§11.2 指标冻结、OTel Trace、healthz/readyz、优雅停机顺序、config:check）——M9 质量与文档 → v1.0.0
 
 ## 文档
 

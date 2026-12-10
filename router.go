@@ -14,6 +14,7 @@ type Router struct {
 }
 
 type routeEntry struct {
+	pattern string
 	handler Handler
 	mws     []Middleware
 }
@@ -61,7 +62,7 @@ func (r *Router) register(method, pattern string, h Handler, mws []Middleware) {
 	}
 	p := normalizePattern(pattern)
 	key := method + " " + p
-	entry := routeEntry{handler: h, mws: mws}
+	entry := routeEntry{pattern: p, handler: h, mws: mws}
 	if r.named[p] == nil {
 		r.named[p] = map[string]routeEntry{}
 	}

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/jackc/pgx/v5"
@@ -34,6 +35,7 @@ type cond struct {
 type QueryBuilder struct {
 	q        querier // nil = 仅构建模式（Build/测试用）
 	db       *DB     // 来源 DB（Tx 构造的 builder 为 nil）；WithTxGuard 检测用
+	metrics  MetricsHook
 	table    string
 	alias    string
 	joins    []string
@@ -415,7 +417,10 @@ func (b *QueryBuilder) exec(ctx context.Context, sql string, args ...any) (pgcon
 	if b.q == nil {
 		return pgconn.CommandTag{}, errNoExecutor()
 	}
-	return b.q.Exec(ctx, toSQL(sql), args...)
+	start := time.Now()
+	tag, err := b.q.Exec(ctx, toSQL(sql), args...)
+	b.observe(sql, time.Since(start))
+	return tag, err
 }
 
 func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (pgx.Rows, error) {
@@ -423,7 +428,34 @@ func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (pgx.Ro
 	if b.q == nil {
 		return nil, errNoExecutor()
 	}
-	return b.q.Query(ctx, toSQL(sql), args...)
+	start := time.Now()
+	r, err := b.q.Query(ctx, toSQL(sql), args...)
+	b.observe(sql, time.Since(start))
+	return r, err
+}
+
+// observe 上报查询耗时（慢 SQL → 指标 + Warn 日志，总纲 §8.8/§11.2）。
+func (b *QueryBuilder) observe(sql string, d time.Duration) {
+	if b.metrics == nil {
+		return
+	}
+	b.metrics.ObserveDBQuery(b.table, sqlOp(sql), d)
+}
+
+func sqlOp(sql string) string {
+	s := strings.TrimSpace(sql)
+	switch {
+	case strings.HasPrefix(s, "SELECT"):
+		return "select"
+	case strings.HasPrefix(s, "INSERT"):
+		return "insert"
+	case strings.HasPrefix(s, "UPDATE"):
+		return "update"
+	case strings.HasPrefix(s, "DELETE"):
+		return "delete"
+	default:
+		return "other"
+	}
 }
 
 // Get 取多行（TP select() 心智的对应物，ADR-002）。

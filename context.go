@@ -23,6 +23,8 @@ type Context struct {
 	w          http.ResponseWriter
 	resp       *Response
 	requestID  string
+	pattern    string
+	traceID    string
 	logger     *slog.Logger
 	formParsed bool
 	jsonBody   map[string]any
@@ -57,6 +59,8 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 	c.jsonErr = nil
 	c.sess = nil
 	c.user = nil
+	c.pattern = ""
+	c.traceID = ""
 	if requestID != "" {
 		c.logger = app.logger.With("request_id", requestID)
 	} else {
@@ -81,6 +85,19 @@ func (c *Context) Session() *session.Session { return c.sess }
 
 // SetUser 由框架中间件装配认证用户（文档 03 §4.2）。
 func (c *Context) SetUser(u any) { c.user = u }
+
+// RoutePattern 命中的路由模板（如 /users/{id}）；未命中为 ""。
+// 指标标签使用模板防高基数（总纲 §11.2）。
+func (c *Context) RoutePattern() string { return c.pattern }
+
+// SetRoutePattern 由路由层装配。
+func (c *Context) SetRoutePattern(p string) { c.pattern = p }
+
+// TraceID 当前请求 trace（middleware.Trace 装配；未启用为空）。
+func (c *Context) TraceID() string { return c.traceID }
+
+// SetTraceID 由框架中间件装配。
+func (c *Context) SetTraceID(id string) { c.traceID = id }
 
 // SetSession 由框架中间件装配会话。
 func (c *Context) SetSession(s *session.Session) { c.sess = s }

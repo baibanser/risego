@@ -1,0 +1,24 @@
+package middleware
+
+import (
+	"time"
+
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/metrics"
+)
+
+// Metrics HTTP 指标中间件（总纲 §11.2）：
+// risego_http_requests_total / risego_http_request_duration_seconds /
+// risego_http_inflight_requests；route 标签为路由模板（防高基数）。
+func Metrics(m *metrics.Metrics) risego.Middleware {
+	return func(next risego.Handler) risego.Handler {
+		return func(c *risego.Context) error {
+			m.IncInflight()
+			start := time.Now()
+			err := next(c)
+			m.DecInflight()
+			m.ObserveHTTP(c.Request().Method, c.RoutePattern(), c.Response().Status(), time.Since(start))
+			return err
+		}
+	}
+}

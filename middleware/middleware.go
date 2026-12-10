@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/auth"
 	"github.com/baibanser/risego/errs"
 )
 
@@ -54,7 +55,9 @@ func RequestID() risego.Middleware {
 	}
 }
 
-// AccessLog 访问日志：一请求一条；4xx Warn、5xx Error（总纲 §11.1）。
+// AccessLog 访问日志（总纲 §11.1 字段规范冻结）：
+// 一请求一条；固定字段 time/level/msg/request_id/trace_id/method/path/
+// status/duration_ms/user_id（认证后）；4xx Warn、5xx Error。
 // 得益于 D09 缓冲模型，中间件可读取最终状态码。
 func AccessLog(logger *slog.Logger) risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
@@ -69,8 +72,14 @@ func AccessLog(logger *slog.Logger) risego.Middleware {
 				"status", status,
 				"duration_ms", time.Since(start).Milliseconds(),
 			)
+			if tid := c.TraceID(); tid != "" {
+				l = l.With("trace_id", tid)
+			}
+			if p, ok := c.User().(*auth.Principal); ok && p != nil {
+				l = l.With("user_id", p.ID)
+			}
 			switch {
-			case status >= 500 || err != nil && status == 0:
+			case status >= 500:
 				l.Error("access")
 			case status >= 400:
 				l.Warn("access")
