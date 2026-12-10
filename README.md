@@ -5,31 +5,437 @@
 面向商业应用的 Go 全栈开发框架：让 ThinkPHP 5.1 开发者沿用既有心智模型，同时获得 Go 的类型安全、并发模型与工程化能力。
 
 - 模块路径：`github.com/baibanser/risego`
-- 最低 Go 版本：1.24（D15）
+- 最低 Go 版本：1.24（D15）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 状态：**v1.0.0（正式版）**：M0–M10 全部完成；CLI/生成器、PG 数据层全套、认证会话、设施组件、生产化观测、质量门禁全绿（gorelease ✓）
+- 状态：**v1.0.0（正式版）**——M0–M10 全部完成，§13.5 门禁全绿（gorelease ✓）
 
-## 文档
+---
 
-| 编号 | 文档 | 状态 |
-| --- | --- | --- |
-| 00 | 《RiseGo Framework 建设方案》（总纲，仓库外工作区） | v1.0 已冻结 |
-| 01 | [产品需求与总体规划](docs/01-产品需求与总体规划.md) | M0 初稿 |
-| 02 | [总体架构设计规范](docs/02-总体架构设计规范.md) | M0 初稿 |
-| 03 | [API 设计规范](docs/03-API设计规范.md) | M0 初稿（47 个签名全部已定） |
-| 04 | [数据库与 ORM 设计规范](docs/04-数据库与ORM设计规范.md) | M0 初稿 |
-| 05 | [实施与质量验收规范](docs/05-实施与质量验收规范.md) | M0 初稿 |
-| 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | M0 初稿 |
-| — | [ADR 索引](docs/adr/README.md)（ADR-001…006） | 已采纳 |
+## 快速开始
+
+```bash
+# 1. 安装脚手架 CLI
+go install github.com/baibanser/risego/cmd/rise@v1.0.0
+
+# 2. 生成项目（API Starter）
+rise new myapp --module github.com/you/myapp
+cd myapp
+
+# 3. 本地开发可指向框架源码（发布后无需此步）
+go mod edit -replace github.com/baibanser/risego=/path/to/risego
+go mod tidy
+
+# 4. 启动（内置子命令，无需写任何命令行代码）
+go run . serve
+curl http://localhost:8080/api/v1/healthz   # {"code":"ok","data":{"status":"up"}}
+```
+
+生成 CRUD 七件套（controller/service/model/validate/migration/routes/测试）：
+
+```bash
+rise make:crud User        # 实测全流程 ≤3 分钟
+go run . migrate           # 建表（advisory lock 互斥）
+go run . route:list        # 查看路由表
+```
+
+应用二进制内置子命令（D14，由 `cli.Execute` 提供）：
+
+```text
+serve / route:list / migrate / migrate:status / migrate:rollback --step=1
+migrate:fresh --force / queue:work / schedule:run / config:check / db:seed
+```
+
+---
+
+## HTTP 核心
+
+### 路由与分组
+
+基于 Go 1.22+ `ServeMux`，参数语法 `{id}`（`:id` 自动归一化），冲突在**注册期** panic：
+
+```go
+app.Routes(func(r *risego.Router) {
+	r.Get("/healthz", healthz)
+	r.Static("/assets", "./public")
+
+	r.Group("/api/v1", func(g *risego.Group) {
+		g.Use(middleware.Auth())                    // 分组中间件
+		g.Get("/users", ctrl.Index)
+		g.Get("/users/{id}", ctrl.Show)             // ctx.ParamInt64("id")
+		g.Post("/users", ctrl.Create)
+		g.Delete("/users/{id}", ctrl.Destroy)
+	})
+})
+```
+
+### Handler 唯一形态与缓冲响应（D09）
+
+```go
+type Handler func(ctx *risego.Context) error
+```
+
+- 响应**先缓冲后写出**：中间件可改写最终状态码/Header，错误可覆盖成功响应。
+- handler 返回非 nil error → 缓冲响应丢弃，交由错误映射（见下文）。
+- 流式例外：`ctx.Stream` / `ctx.SSE` 立即 commit，此后 error 仅记日志。
+
+```go
+func (c *UserController) Show(ctx *risego.Context) error {
+	u, err := c.svc.Find(ctx, ctx.ParamInt64("id"))
+	if err != nil {
+		return err // errs.ErrNotFound → 404 包络
+	}
+	return ctx.Success("操作成功", toDTO(u))
+}
+```
+
+响应方法：`JSON`（裸 JSON）/ `Success` / `Created`（201）/ `NoContent`（204）/
+`Error` / `Redirect`（S13：拒绝绝对地址）/ `View` / `Download`（Range/ETag）/
+`Stream` / `SSE`。默认包络 `{"code":"ok","message":"…","data":…}`，
+可经 `WithEncoder` 自定义。
+
+### 中间件
+
+```go
+app.Use(
+	middleware.Recover(),                                // panic → 500 包络
+	middleware.RequestID(),                              // X-Request-Id
+	middleware.AccessLog(slog.Default()),                // 访问日志（4xx Warn/5xx Error）
+	middleware.SecurityHeaders(),                        // S16 安全头
+	middleware.CORS(middleware.CORSOptions{AllowOrigins: []string{"https://app.example.com"}}),
+	middleware.RateLimit(100, time.Minute),              // 令牌桶（S14）
+	middleware.RequestTimeout(10*time.Second),           // 单请求超时 → 504
+	middleware.BodyLimit(8<<20),                         // 请求体上限 → 413
+	middleware.Compress(),                               // gzip（仅 JSON/text，未 commit）
+	middleware.Trace(),                                  // OTel trace_id → X-Trace-Id
+)
+```
+
+与 `net/http` 互操作：`middleware.WrapHTTP(h http.Handler)`。
+
+### 请求绑定与验证（D08）
+
+```go
+type CreateUserRequest struct {
+	Username string `json:"username" validate:"required,min=3,max=32"`
+	Email    string `json:"email"    validate:"required,email"`
+}
+
+func (c *UserController) Create(ctx *risego.Context) error {
+	var req CreateUserRequest
+	if err := ctx.Bind(&req); err != nil {
+		return err // *validate.Errors → 422，字段明细在 data
+	}
+	return ctx.Created("创建成功", req)
+}
+```
+
+- 来源按 `Content-Type` 决定**单一来源**（JSON/表单/query），无多来源合并。
+- 强类型读取器：`Query/QueryInt/QueryInt64`、`Param/ParamInt64/ParamUUID`、
+  `Post/PostInt64`、`Header/Cookie`、`File`（上传）。
+- TP 兼容层（不推荐新代码）：`ctx.Input/All/Only/Except`；
+  字符串规则适配 `validate.FromRules(map[string]string{"username": "require|min:3"})`。
+
+---
+
+## 错误处理
+
+全框架唯一错误类型在独立包 `errs`（第 0 层），所有组件共用：
+
+```go
+return errs.ErrNotFound                                        // 哨兵，404
+return errs.Wrap(err, "order.already_paid", "订单已支付")       // 业务码 + cause 仅日志可见
+return errs.NewError("wallet.insufficient_balance", "余额不足", errs.WithStatus(409))
+```
+
+- 业务码 `<module>.<reason>`，小写点分隔，与 HTTP 状态码解耦。
+- `errors.Is(err, errs.ErrConflict)` 按 Code 判定；生产响应**永不**泄漏
+  SQL/堆栈/内部错误文本（S17）。
+- 映射：`*validate.Errors`→422（字段明细在 data）、`*errs.Error`→其
+  Code/Status、`context.Canceled`→仅日志、未知→500 通用文案。
+
+---
+
+## 数据层
+
+### 连接与 QueryBuilder
+
+```go
+pool, err := database.Open(ctx, database.Options{DSN: os.Getenv("RISEGO_DSN")})
+db := database.New(pool, database.WithMetrics(m), database.WithDebugTxGuard())
+defer db.Close()
+
+users, err := db.Table("user").
+	Field("id", "username").
+	Where("status", 1).
+	WhereIn("role", "admin", "staff").
+	WhereLike("username", "%tom%").
+	OrderBy("id", database.Desc).
+	Page(1, 15).
+	Get(ctx)                       // []map[string]any（TP select() 心智）
+```
+
+- 值全参数化；标识符白名单 + 引号包裹（保留字 `"user"` 可用）。
+- 边界：`Where(col, nil)`→`IS NULL`；`WhereIn` 空→恒假 `1=0`；
+  `Limit(0)` 报错（无限制用 `NoLimit()`）；写操作空条件 panic（逃生口
+  `AllowFullTable()`）。
+- 写：`Insert` / `InsertGetID`（`RETURNING id`）/ `InsertAll`（分块）/
+  `Upsert` / `Increment` / `Decrement` / `Update` / `Delete`。
+- 聚合：`database.Sum[int64](ctx, b, "amount")` 等（空集返回零值）。
+
+### 事务（D10：显式传参）
+
+```go
+err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+	if _, err := tx.Table("orders").Insert(ctx, order); err != nil {
+		return err // 回滚
+	}
+	return tx.Table("wallet").Where("user_id", uid).Decrement(ctx, "balance", 1)
+}, database.Isolation(database.Serializable))
+```
+
+- 嵌套事务用 `SAVEPOINT`（`tx.Transaction`）；序列化冲突 `db.WithRetry`。
+- Debug 构建 `database.WithDebugTxGuard()`：事务闭包内误用 `db`（含 ORM）
+  直接 panic——事务泄漏在开发期拦下。
+- 事务后事件：`tx.OnCommit(func(){ … })`；回滚不执行（ADR-003）。
+
+### 泛型 ORM
+
+```go
+type User struct {
+	orm.Model                     // ID/CreatedAt/UpdatedAt/DeletedAt
+	Username string `db:"username"`
+	Email    string `db:"email"`
+}
+
+func (User) TableName() string { return "user" } // 默认 snake_case 单数，可省略
+
+repo := orm.New[model.User](db)  // 传 tx 即走事务
+
+u, err := repo.Find(ctx, 100)    // 未命中 → errs.ErrNotFound
+_ = repo.Create(ctx, &model.User{Username: "tom"}) // 回填 ID + UTC 时间戳
+_ = repo.UpdateByID(ctx, 100, map[string]any{"status": 2})
+_ = repo.Delete(ctx, 100)        // 软删除（deleted_at），Unscoped() 关闭过滤
+page, _ := repo.Query(ctx).Where("status", 1).Paginate(ctx, 1, 15)
+```
+
+模型事件：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/
+AfterUpdate/BeforeDelete/AfterDelete`；金额字段 float 直接构造期报错（D18）。
+
+### Schema 与迁移
+
+```go
+func (m createUsers) Up(b *schema.Builder) error {
+	b.Create("user", func(t *schema.Table) {
+		t.BigIncrements("id")
+		t.String("username", 32).Unique()
+		t.TimestampsTZ()
+		t.SoftDeletesTZ()
+	})
+	return nil
+}
+```
+
+`rise make:migration` 生成骨架；破坏性迁移文件名加 `_destructive` 并需
+`AllowDestructive()`；不可逆迁移实现 `Irreversible() bool`。
+
+---
+
+## 认证与会话
+
+```go
+store := memory.New()                      // 生产：redis.New(rdb, time.Hour)
+app.Use(middleware.Session(store, session.Config{Secure: true}))
+app.Use(middleware.CSRF())                 // S03：仅 Cookie 写请求，Bearer 跳过
+
+// 登录（密码 Argon2id，S06/S08）
+hash, _ := hasher.Hash(password)
+ok := hasher.VerifyOrDummy(hashFromDB, password) // 恒定时间登录路径
+
+// 登录成功必须轮换会话 ID（S05 固定攻击防护）
+c.Session().Set("user_id", user.ID)
+c.Session().Regenerate()
+
+// API Token（JWT 仅 HS256/RS256 白名单，S07）
+issuer, _ := auth.NewHS256([]byte(secret), "myapi") // 密钥 ≥32 字节
+app.Use(middleware.TokenAuth(issuer))
+app.Use(middleware.RequirePermission("user.update")) // auth.Can(ctx, action)
+```
+
+---
+
+## 设施组件
+
+### Cache（Memory / Redis）
+
+```go
+store := memory.New()                      // 生产：redis.New(rdb)
+key := cache.MustKey("user", "100")        // 模块:实体:标识
+_ = cache.Set(ctx, store, key, user, time.Minute)  // TTL 必须显式
+
+v, err := cache.Remember[[]model.User](ctx, store, key, time.Minute, func(ctx context.Context) ([]model.User, error) {
+	return repo.Query(ctx).Get(ctx) // singleflight 防击穿
+})
+
+release, err := cache.Lock(ctx, store, key, 30*time.Second) // 分布式锁
+defer release()
+```
+
+Redis 故障**报错不静默**；`cache.Forever` 为显式永久常量。
+
+### Queue（PostgreSQL 驱动，至少一次）
+
+```go
+type SendEmail struct{ UserID int64 }
+
+func (j *SendEmail) Name() string { return "send_email" }
+func (j *SendEmail) Handle(ctx context.Context) error { /* 幂等业务 */ return nil }
+
+_ = queue.EnsureTables(ctx, db)
+_, _ = queue.Dispatch(ctx, db, &SendEmail{UserID: 100},
+	queue.Unique("email:100"), queue.Delay(30*time.Second), queue.MaxAttempts(5))
+
+handlers := queue.HandlerRegistry{
+	"send_email": func(payload []byte) (queue.Job, error) {
+		job, err := queue.Decoder[SendEmail](payload)
+		return &job, err
+	},
+}
+worker := queue.NewWorker(db, handlers, queue.WithConcurrency(4), queue.WithMetrics(m))
+```
+
+`SKIP LOCKED` 多 worker 认领；租约超时重投（**至少一次**，Job 必须幂等）；
+失败退避重试后入 `rise_failed_jobs`；Job panic 恢复；优雅停机。
+
+### Scheduler / Event / Storage / Mail
+
+```go
+sched := schedule.New().WithLocker(store)  // 多实例 cache.Lock 互斥
+_ = sched.EveryMinute("clean", cleanFn)
+_ = sched.DailyAt("reports", "02:00", genFn, schedule.WithTimezone(loc))
+
+bus := event.NewBus()
+event.Subscribe[UserRegistered](bus, func(ctx context.Context, e UserRegistered) error { ... })
+_ = bus.Dispatch(ctx, UserRegistered{UserID: 1})
+_ = event.DispatchAfterCommit(ctx, tx, bus, UserRegistered{UserID: 1}) // ADR-003 显式传 tx
+
+store, _ := local.New("./storage")          // S11：拒绝路径穿越/符号链接逃逸
+_ = store.Put(ctx, "uploads/a.png", r)
+
+mailer, _ := smtp.New(mail.SMTPConfig{Host: "smtp.x.com", Port: 465, From: "n@x.com", UseTLS: true})
+_ = mailer.Send(ctx, mail.Message{To: []string{"a@x.com"}, Subject: "hi", Text: "hello"})
+```
+
+---
+
+## 可观测性
+
+```go
+m := metrics.New()                                // §11.2 十项指标，命名冻结
+app.Use(middleware.Metrics(m))                    // HTTP 指标（route=模板，防高基数）
+db := database.New(pool, database.WithMetrics(m)) // 查询耗时/慢 SQL（>200ms）
+worker := queue.NewWorker(db, handlers, queue.WithMetrics(m))
+r.Get("/metrics", ...)                            // 挂 metrics.Handler()
+
+app.Use(middleware.Trace())                       // OTel：X-Trace-Id + 日志 trace_id
+                                                  // TracerProvider 在 bootstrap 安装
+
+app := risego.New(risego.WithHealthChecks(map[string]risego.HealthCheck{
+	"db":    func(ctx context.Context) error { return db.Ping(ctx) },
+	"redis": func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+}))
+// 自动注册 /healthz（Liveness）与 /readyz（Readiness，单项 500ms 超时）
+```
+
+优雅停机（总纲 §11.5 五阶段固定顺序）：
+
+```go
+app.OnShutdown(risego.StageQueue, "worker", func(ctx context.Context) error {
+	return worker.Stop(ctx)
+})
+// Server → after-requests → scheduler → queue(30s) → flush → close
+```
+
+---
+
+## 配置与密钥（S20）
+
+```bash
+go run . config:check    # 必需环境变量 + 密钥强度（最小长度）+ .env 提示
+```
+
+```go
+cli.Execute(cli.Options{
+	App:         app,
+	DB:          db,
+	RequiredEnv: []string{"RISEGO_DSN"},
+	SecretEnv:   map[string]int{"JWT_SECRET": 32},
+})
+```
+
+---
+
+## 测试
+
+```bash
+go test ./... -count=1            # 单元
+go test -race ./... -count=1      # 并发
+go test -tags integration ./...   # PG 集成（testcontainers / RISEGO_TEST_PG_DSN）
+go run ./internal/doctest ./docs  # 文档示例编译门禁
+```
+
+---
+
+## 目录结构
+
+框架仓库（应用仓库由 `rise new` 分离生成）：
+
+```text
+risego/
+├── cmd/rise/            # 全局脚手架（new/make:*/doctor）
+├── 根包                  # App/Context/Router/响应/错误映射
+├── errs/                # 第 0 层错误包（所有层共用）
+├── database/ schema/ migrate/ orm/ paginate/
+├── validate/ cache/ session/ auth/ crypt/ middleware/
+├── queue/ schedule/ event/ storage/ mail/ metrics/ cli/ view/
+├── internal/{templates,scaffold,doctest,apisurface}/
+├── examples/blog-api/   # 可运行示例（/api/v1/users 三条路由）
+├── docs/                # 01–06 设计文档 + ADR + en/ + 快照
+└── .agents/skills/      # AI 代理技能（11 个）
+```
+
+---
 
 ## 设计原则速览
 
 1. 基于 Go 标准库 `net/http`（Go 1.22+ `ServeMux` 模式路由），不依赖第三方 Web 框架。
-2. 无全局容器、无 Facade：依赖在 `bootstrap` 启动期显式装配。
-3. PostgreSQL 首发（pgx/v5）；事务显式传参，不通过 ctx 隐式携带。
-4. 泛型 ORM（自研，基于 pgx），反射仅用于结构体→列映射且结果缓存。
-5. 错误模型：`errs.Error` 业务码与 HTTP 状态码解耦，生产响应永不泄漏内部信息。
+2. 无全局容器、无 Facade：依赖在 `bootstrap` 启动期显式装配（D03）。
+3. PostgreSQL 首发（pgx/v5）；事务显式传参，不通过 ctx 隐式携带（D10）。
+4. 泛型 ORM（自研，基于 pgx），反射仅用于结构体→列映射且结果缓存（D06）。
+5. 错误模型：`errs.Error` 业务码与 HTTP 状态码解耦，生产响应永不泄漏内部信息（S17）。
+6. 金额禁 float（D18）；时间统一 UTC + `timestamptz`（D19）。
+
+## 文档
+
+| 编号 | 文档 | 说明 |
+| --- | --- | --- |
+| 00 | 《RiseGo Framework 建设方案》（总纲，仓库外工作区） | 决策 D01–D22、路线图 |
+| 01 | [产品需求与总体规划](docs/01-产品需求与总体规划.md) | 定位/边界/版本 |
+| 02 | [总体架构设计规范](docs/02-总体架构设计规范.md) | 分层/依赖/生命周期 |
+| 03 | [API 设计规范](docs/03-API设计规范.md) | 47 个签名逐条规范 |
+| 04 | [数据库与 ORM 设计规范](docs/04-数据库与ORM设计规范.md) | SQL 规则/边界行为 |
+| 05 | [实施与质量验收规范](docs/05-实施与质量验收规范.md) | 测试/CI/门禁 |
+| 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
+| — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…006 |
+| — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | v1.0.0 门禁记录 |
 
 ## 里程碑
 
-M0 设计冻结（文档 01–06 + ADR）→ M1 垂直切片（route → controller → bind/validate → QueryBuilder → response/error）→ … → v1.0。完整路线图见文档 01 §4。
+M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
+M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
+**M10 v1.0.0**（当前）。完整路线图见文档 01 §4。
+
+## 安全与支持
+
+- 安全漏洞报告流程见 [SECURITY.md](SECURITY.md)（90 天协调披露）。
+- v1.0.x 提供安全补丁；升级指引见各 minor 的 CHANGELOG `BREAKING` 标注。
