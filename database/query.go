@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baibanser/risego/errs"
@@ -24,10 +25,26 @@ const (
 
 var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
+type condKind int
+
+const (
+	condCmp     condKind = iota // col op ?
+	condNull                    // col IS [NOT] NULL
+	condIn                      // col IN (...)/NOT IN
+	condLike                    // col LIKE ?
+	condBetween                 // col BETWEEN ? AND ?
+	condRaw                     // 原生片段（必须绑定）
+)
+
 type cond struct {
-	conn string // "AND" / "OR"
-	sql  string
-	args []any
+	conn string // AND / OR
+	kind condKind
+	col  string // 已引号包裹
+	op   string // 依据 kind：=/IN/NOT IN/IS NULL/IS NOT NULL/LIKE
+	val  any    // 单值条件（cmp/like）——避免 []any 包装分配
+	vals []any  // 多值条件（in/between/raw）
+	raw  string
+	nph  int // 占位符数量（IN 用）
 }
 
 // QueryBuilder 链式查询构造器（ADR-002：选列方法为 Field）。
@@ -52,8 +69,14 @@ type QueryBuilder struct {
 }
 
 // NewQueryBuilder 构建模式构造器（不绑定 Executor，供 Build 测试与元数据用途）。
+// 预分配常用容量：10 条件构建热路径 <6 allocs（总纲 §13.3）。
 func NewQueryBuilder(table string) *QueryBuilder {
-	return &QueryBuilder{table: table}
+	return &QueryBuilder{
+		table:  table,
+		cols:   make([]string, 0, 4),
+		conds:  make([]cond, 0, 10),
+		orders: make([]string, 0, 2),
+	}
 }
 
 // SetQuerierForTest 测试钩子：为构建模式 builder 注入查询器（离线 SQL 断言）。
@@ -65,17 +88,28 @@ func newQueriedBuilder(q querier, table string) *QueryBuilder {
 	return b
 }
 
+// quoteCache 标识符引号缓存：同一标识符只校验/包裹一次（热路径零分配）。
+var quoteCache sync.Map
+
 // quote 标识符白名单校验 + 双引号包裹（覆盖 PG 保留字，如 "user"）。
 func quote(name string) (string, error) {
+	if v, ok := quoteCache.Load(name); ok {
+		return v.(string), nil
+	}
 	if !identRe.MatchString(name) {
 		return "", errIdentifier(name)
 	}
-	return `"` + name + `"`, nil
+	q := `"` + name + `"`
+	quoteCache.Store(name, q)
+	return q, nil
 }
 
 // quoteQualified 限定标识符（alias.column / schema.table.column）：
-// 逐段校验并引号包裹，拒绝注入。
+// 逐段校验并引号包裹，拒绝注入。单段走 quote 缓存快路径（零分配）。
 func quoteQualified(name string) (string, error) {
+	if !strings.Contains(name, ".") {
+		return quote(name)
+	}
 	parts := strings.Split(name, ".")
 	if len(parts) < 1 || len(parts) > 3 {
 		return "", errIdentifier(name)
@@ -125,10 +159,10 @@ func (b *QueryBuilder) addCond(conn, col string, val any) *QueryBuilder {
 		return b
 	}
 	if val == nil {
-		b.conds = append(b.conds, cond{conn: conn, sql: c + " IS NULL"})
+		b.conds = append(b.conds, cond{conn: conn, kind: condNull, col: c, op: "IS NULL"})
 		return b
 	}
-	b.conds = append(b.conds, cond{conn: conn, sql: c + " = ?", args: []any{val}})
+	b.conds = append(b.conds, cond{conn: conn, kind: condCmp, col: c, op: "=", val: val})
 	return b
 }
 
@@ -149,7 +183,7 @@ func (b *QueryBuilder) inCond(conn, op, col string, vals []any) *QueryBuilder {
 	}
 	if len(vals) == 0 {
 		if op == "IN" {
-			b.conds = append(b.conds, cond{conn: conn, sql: "1=0"})
+			b.conds = append(b.conds, cond{conn: conn, kind: condRaw, raw: "1=0"})
 		}
 		return b
 	}
@@ -157,7 +191,7 @@ func (b *QueryBuilder) inCond(conn, op, col string, vals []any) *QueryBuilder {
 	for i := range vals {
 		ph[i] = "?"
 	}
-	b.conds = append(b.conds, cond{conn: conn, sql: c + " " + op + " (" + strings.Join(ph, ",") + ")", args: vals})
+	b.conds = append(b.conds, cond{conn: conn, kind: condIn, col: c, op: op, vals: vals, nph: len(vals)})
 	return b
 }
 
@@ -174,7 +208,7 @@ func (b *QueryBuilder) nullCond(conn, col, op string) *QueryBuilder {
 	if b.err != nil {
 		return b
 	}
-	b.conds = append(b.conds, cond{conn: conn, sql: c + " " + op})
+	b.conds = append(b.conds, cond{conn: conn, kind: condNull, col: c, op: op})
 	return b
 }
 
@@ -184,7 +218,7 @@ func (b *QueryBuilder) WhereLike(col, pattern string) *QueryBuilder {
 	if b.err != nil {
 		return b
 	}
-	b.conds = append(b.conds, cond{conn: "AND", sql: c + " LIKE ?", args: []any{pattern}})
+	b.conds = append(b.conds, cond{conn: "AND", kind: condLike, col: c, val: pattern})
 	return b
 }
 
@@ -200,7 +234,7 @@ func (b *QueryBuilder) WhereBetween(col string, a, b2 any) *QueryBuilder {
 			return b.fail(errs.ErrInvalid.WithMeta("reason", "WhereBetween: 下界大于上界"))
 		}
 	}
-	b.conds = append(b.conds, cond{conn: "AND", sql: c + " BETWEEN ? AND ?", args: []any{a, b2}})
+	b.conds = append(b.conds, cond{conn: "AND", kind: condBetween, col: c, vals: []any{a, b2}})
 	return b
 }
 
@@ -228,7 +262,7 @@ func (b *QueryBuilder) WhereRaw(sql string, args ...any) *QueryBuilder {
 	if len(args) == 0 {
 		return b.fail(errs.NewError("invalid_argument", "WhereRaw 必须显式传绑定值"))
 	}
-	b.conds = append(b.conds, cond{conn: "AND", sql: sql, args: args})
+	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw, raw: sql, vals: args})
 	return b
 }
 
@@ -303,35 +337,66 @@ func (b *QueryBuilder) Build() (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	cols := "*"
-	if len(b.cols) > 0 {
-		cols = strings.Join(b.cols, ", ")
-	}
 	var sb strings.Builder
-	sb.WriteString("SELECT " + cols + " FROM " + tbl)
+	sb.Grow(256)
+	sb.WriteString("SELECT ")
+	if len(b.cols) > 0 {
+		for i, c := range b.cols {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(c)
+		}
+	} else {
+		sb.WriteString("*")
+	}
+	sb.WriteString(" FROM ")
+	sb.WriteString(tbl)
 	if b.alias != "" {
 		aq, err := quote(b.alias)
 		if err != nil {
 			return "", nil, err
 		}
-		sb.WriteString(" AS " + aq)
+		sb.WriteString(" AS ")
+		sb.WriteString(aq)
 	}
 	for _, j := range b.joins {
-		sb.WriteString(" " + j)
+		sb.WriteString(" ")
+		sb.WriteString(j)
 	}
 	args := make([]any, 0, len(b.conds))
-	if sql, cargs, ok := b.buildWhere(); ok {
-		sb.WriteString(sql)
-		args = append(args, cargs...)
+	if len(b.conds) > 0 {
+		sb.WriteString(" WHERE ")
+		for i := range b.conds {
+			if i > 0 {
+				sb.WriteString(" ")
+				sb.WriteString(b.conds[i].conn)
+				sb.WriteString(" ")
+			}
+			args = b.renderCond(&sb, b.conds[i], args)
+			if b.err != nil {
+				return "", nil, b.err
+			}
+		}
 	}
 	if len(b.orders) > 0 {
-		sb.WriteString(" ORDER BY " + strings.Join(b.orders, ", "))
+		sb.WriteString(" ORDER BY ")
+		for i, o := range b.orders {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(o)
+		}
 	}
 	switch {
 	case b.page > 0:
-		fmt.Fprintf(&sb, " LIMIT %d OFFSET %d", b.perPage, (b.page-1)*b.perPage)
+		sb.WriteString(" LIMIT ")
+		sb.WriteString(strconv.Itoa(b.perPage))
+		sb.WriteString(" OFFSET ")
+		sb.WriteString(strconv.Itoa((b.page - 1) * b.perPage))
 	case b.hasLimit && b.limit > 0:
-		fmt.Fprintf(&sb, " LIMIT %d", b.limit)
+		sb.WriteString(" LIMIT ")
+		sb.WriteString(strconv.Itoa(b.limit))
 	case b.noLimit:
 		// 无 LIMIT 子句
 	default:
@@ -340,22 +405,58 @@ func (b *QueryBuilder) Build() (string, []any, error) {
 	return sb.String(), args, nil
 }
 
-// buildWhere 输出 WHERE 子句；占位符暂为 ?。
+// renderCond 渲染单条件到 sb（占位符 ?）；零中间分配（热路径）。
+func (b *QueryBuilder) renderCond(sb *strings.Builder, c cond, args []any) []any {
+	switch c.kind {
+	case condCmp:
+		sb.WriteString("(" + c.col + " " + c.op + " ?)")
+		args = append(args, c.val)
+	case condNull:
+		sb.WriteString("(" + c.col + " " + c.op + ")")
+	case condIn:
+		if c.nph == 0 {
+			sb.WriteString("(" + c.col + " " + c.op + " ())")
+			return args
+		}
+		sb.WriteString("(" + c.col + " " + c.op + " (")
+		for i := 0; i < c.nph; i++ {
+			if i > 0 {
+				sb.WriteString(",")
+			}
+			sb.WriteString("?")
+		}
+		sb.WriteString("))")
+		args = append(args, c.vals...)
+	case condLike:
+		sb.WriteString("(" + c.col + " LIKE ?)")
+		args = append(args, c.val)
+	case condBetween:
+		sb.WriteString("(" + c.col + " BETWEEN ? AND ?)")
+		args = append(args, c.vals...)
+	case condRaw:
+		sb.WriteString("(" + c.raw + ")")
+		args = append(args, c.vals...)
+	}
+	return args
+}
+
+// buildWhere 输出 WHERE 子句（count/聚合复用）；占位符暂为 ?。
 func (b *QueryBuilder) buildWhere() (string, []any, bool) {
 	if len(b.conds) == 0 {
 		return "", nil, false
 	}
-	var parts []string
+	var sb strings.Builder
+	sb.Grow(128)
 	var args []any
-	for i, c := range b.conds {
-		if i == 0 {
-			parts = append(parts, "("+c.sql+")")
-		} else {
-			parts = append(parts, c.conn+" ("+c.sql+")")
+	for i := range b.conds {
+		if i > 0 {
+			sb.WriteString(" ")
+			sb.WriteString(b.conds[i].conn)
+			sb.WriteString(" ")
 		}
-		args = append(args, c.args...)
+		args = b.renderCond(&sb, b.conds[i], args)
 	}
-	return " WHERE " + strings.Join(parts, " "), args, true
+	return " WHERE " + sb.String(), args, true
 }
 
 // toSQL 将 ? 占位符改写为 PostgreSQL $n 并做注入防护（值不拼接，仅占位替换）。
@@ -391,9 +492,8 @@ func (b *QueryBuilder) DropNullCond(col string) {
 	if err != nil {
 		return
 	}
-	target := q + " IS NULL"
 	for i, c := range b.conds {
-		if c.sql == target && len(c.args) == 0 {
+		if c.kind == condNull && c.col == q && c.op == "IS NULL" {
 			b.conds = append(b.conds[:i], b.conds[i+1:]...)
 			return
 		}

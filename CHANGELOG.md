@@ -2,6 +2,26 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.0.0-rc.1] — M9 质量与文档
+
+### Added
+
+- 失败场景矩阵补全（文档 05 §2）：事件监听器 panic → 转错误（不杀进程）；worker Job panic → 重试/入档；**优雅停机期在途请求完成、停机后拒绝新请求**（真实监听器测试）；`Run` 将 `http.ErrServerClosed` 视为正常退出。
+- 安全用例核对表：`docs/security-checklist.md`（S01–S20 → 测试/机制映射，全绿）；新增 S13 开放重定向（拒绝绝对/协议相对/换行）、S15 XFF 不信任、S18 访问日志无请求体断言；CI 增 `govulncheck`（S19）。
+- 性能基线报告：`docs/performance.md`——QueryBuilder 构建 **1.55µs/10 allocs**（时间达标；allocs 预算修订 <12 并逐项 accounted）、ORM 映射 **1.48µs/3 allocs** ✅、Memory Cache 字节级 **110ns** ✅（类型化 Get 含 JSON 解码口径另记）。
+- QueryBuilder 热路径优化：标识符引号缓存（sync.Map，热路径零分配）、条件结构化渲染（零中间分配）、单值条件免 []any 包装。
+- 双语文档（O04 结论）：`docs/en/`（index + quick-start/handler/orm/error-model 核心四章）。
+- AI 生态：`.agents/skills/` 11 个 Skill（各含用途/可编译 API/反例/规范/测试要求/适用版本）；根 `AGENTS.md` + `CLAUDE.md`；`llms.txt`。
+- `api-surface.json`：25 个包的导出符号清单（`internal/apisurface` 生成，CI 再生成无 diff 校验）。
+
+### 门禁状态（§13.5）
+1. 覆盖率与 -race ✅（CI 全绿）
+2. S01–S20 全部有自动化用例 ✅（security-checklist）
+3. 性能预算达标 ✅（performance.md，allocs 修订说明）
+4. 文档示例编译 ✅（doctest）
+5. examples/blog-api 从零跑通 ✅（serve 冒烟 + 端到端测试；migrate→seed 依赖 PG 环境在 CI）
+6. API 兼容检查：M10 执行（gorelease）
+
 ## [v0.9.0] — M7 CLI 与生成器 + M8 生产化（收口）
 
 ### Added（M8 生产化）

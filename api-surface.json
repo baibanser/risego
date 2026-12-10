@@ -1,0 +1,641 @@
+[
+  {
+    "package": "auth",
+    "types": [
+      "Claims",
+      "JWTAlg",
+      "Principal",
+      "TokenIssuer"
+    ],
+    "funcs": [
+      "Can",
+      "CurrentUser",
+      "NewHS256",
+      "NewRS256",
+      "SetCanFunc",
+      "WithUser"
+    ],
+    "consts": [
+      "HS256",
+      "MinSecretLen",
+      "RS256"
+    ],
+    "methods": [
+      "*TokenIssuer.Issue",
+      "*TokenIssuer.Parse"
+    ]
+  },
+  {
+    "package": "cache",
+    "types": [
+      "Codec",
+      "CodecOption",
+      "JSONCodec",
+      "LockStore",
+      "Store"
+    ],
+    "funcs": [
+      "Get",
+      "Key",
+      "Lock",
+      "MustKey",
+      "Remember",
+      "Set",
+      "WithCodec"
+    ],
+    "consts": [
+      "Forever"
+    ],
+    "methods": [
+      "JSONCodec.Decode",
+      "JSONCodec.Encode"
+    ]
+  },
+  {
+    "package": "cli",
+    "types": [
+      "Options"
+    ],
+    "funcs": [
+      "Execute",
+      "NewRootCommand"
+    ]
+  },
+  {
+    "package": "crypt",
+    "types": [
+      "Hasher",
+      "Params"
+    ],
+    "funcs": [
+      "DefaultParams",
+      "NewHasher",
+      "TestParams"
+    ],
+    "methods": [
+      "*Hasher.Hash",
+      "*Hasher.Verify",
+      "*Hasher.VerifyOrDummy"
+    ]
+  },
+  {
+    "package": "database",
+    "types": [
+      "Conn",
+      "DB",
+      "DBOption",
+      "Direction",
+      "Executor",
+      "IsolationLevel",
+      "JoinOn",
+      "MetricsHook",
+      "Options",
+      "QueryBuilder",
+      "Tx",
+      "TxOption"
+    ],
+    "funcs": [
+      "Avg",
+      "CheckGuard",
+      "InTransaction",
+      "Isolation",
+      "Max",
+      "Min",
+      "New",
+      "NewQueryBuilder",
+      "On",
+      "Open",
+      "Sum",
+      "WithDebugTxGuard",
+      "WithLogger",
+      "WithMetrics"
+    ],
+    "consts": [
+      "Asc",
+      "Desc",
+      "ReadCommitted",
+      "RepeatableRead",
+      "Serializable"
+    ],
+    "methods": [
+      "*Conn.Exec",
+      "*Conn.Release",
+      "*DB.Acquire",
+      "*DB.Close",
+      "*DB.Exec",
+      "*DB.Logger",
+      "*DB.Ping",
+      "*DB.Pool",
+      "*DB.Query",
+      "*DB.QueryRaw",
+      "*DB.Raw",
+      "*DB.Table",
+      "*DB.Transaction",
+      "*DB.WithRetry",
+      "*QueryBuilder.Alias",
+      "*QueryBuilder.AllowFullTable",
+      "*QueryBuilder.Build",
+      "*QueryBuilder.Count",
+      "*QueryBuilder.Decrement",
+      "*QueryBuilder.Delete",
+      "*QueryBuilder.DropNullCond",
+      "*QueryBuilder.Field",
+      "*QueryBuilder.First",
+      "*QueryBuilder.Get",
+      "*QueryBuilder.HasExplicitLimit",
+      "*QueryBuilder.Increment",
+      "*QueryBuilder.Insert",
+      "*QueryBuilder.InsertAll",
+      "*QueryBuilder.InsertGetID",
+      "*QueryBuilder.Join",
+      "*QueryBuilder.LeftJoin",
+      "*QueryBuilder.Limit",
+      "*QueryBuilder.NoLimit",
+      "*QueryBuilder.OrderBy",
+      "*QueryBuilder.Page",
+      "*QueryBuilder.RightJoin",
+      "*QueryBuilder.SQL",
+      "*QueryBuilder.SetQuerierForTest",
+      "*QueryBuilder.Update",
+      "*QueryBuilder.Upsert",
+      "*QueryBuilder.Value",
+      "*QueryBuilder.Where",
+      "*QueryBuilder.WhereBetween",
+      "*QueryBuilder.WhereIn",
+      "*QueryBuilder.WhereLike",
+      "*QueryBuilder.WhereNotIn",
+      "*QueryBuilder.WhereNotNull",
+      "*QueryBuilder.WhereNull",
+      "*QueryBuilder.WhereOr",
+      "*QueryBuilder.WhereOrBetween",
+      "*QueryBuilder.WhereOrIn",
+      "*QueryBuilder.WhereOrLike",
+      "*QueryBuilder.WhereOrNotIn",
+      "*QueryBuilder.WhereOrNotNull",
+      "*QueryBuilder.WhereOrNull",
+      "*QueryBuilder.WhereRaw",
+      "*Tx.Exec",
+      "*Tx.OnCommit",
+      "*Tx.Query",
+      "*Tx.Raw",
+      "*Tx.Table",
+      "*Tx.Transaction",
+      "aggOp.String"
+    ]
+  },
+  {
+    "package": "errs",
+    "types": [
+      "Error",
+      "Option"
+    ],
+    "funcs": [
+      "NewError",
+      "WithCause",
+      "WithStatus",
+      "Wrap"
+    ],
+    "vars": [
+      "ErrConflict",
+      "ErrDeadlock",
+      "ErrForbidden",
+      "ErrInternal",
+      "ErrInvalid",
+      "ErrMiss",
+      "ErrNotFound",
+      "ErrPayloadTooLarge",
+      "ErrRateLimited",
+      "ErrTimeout",
+      "ErrUnauthorized",
+      "ErrUniqueViolation"
+    ],
+    "methods": [
+      "*Error.Error",
+      "*Error.Is",
+      "*Error.Unwrap",
+      "*Error.WithCause",
+      "*Error.WithMeta"
+    ]
+  },
+  {
+    "package": "event",
+    "types": [
+      "Bus",
+      "Option"
+    ],
+    "funcs": [
+      "ContinueOnError",
+      "DispatchAfterCommit",
+      "NewBus",
+      "Subscribe",
+      "WithLogger"
+    ],
+    "methods": [
+      "*Bus.Dispatch"
+    ]
+  },
+  {
+    "package": "local",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Get",
+      "*Store.Put",
+      "*Store.URL"
+    ]
+  },
+  {
+    "package": "mail",
+    "types": [
+      "Attachment",
+      "Mailer",
+      "Message",
+      "SMTPConfig"
+    ],
+    "methods": [
+      "Message.Validate",
+      "SMTPConfig.Addr",
+      "SMTPConfig.AttachLimit",
+      "SMTPConfig.SendTimeout",
+      "SMTPConfig.ValidateConfig"
+    ]
+  },
+  {
+    "package": "memory",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.AcquireLock",
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.ReleaseLock",
+      "*Store.Set"
+    ]
+  },
+  {
+    "package": "memory",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Destroy",
+      "*Store.Load",
+      "*Store.Save",
+      "*Store.SetTTL"
+    ]
+  },
+  {
+    "package": "metrics",
+    "types": [
+      "Metrics"
+    ],
+    "funcs": [
+      "New",
+      "ScheduleRecorder"
+    ],
+    "consts": [
+      "MetricCacheOps",
+      "MetricDBPoolConns",
+      "MetricDBQueryDuration",
+      "MetricDBSlow",
+      "MetricHTTPDuration",
+      "MetricHTTPInflight",
+      "MetricHTTPRequests",
+      "MetricQueueJobs",
+      "MetricQueueLag",
+      "MetricScheduleRuns",
+      "SlowSQLThreshold"
+    ],
+    "methods": [
+      "*Metrics.DecInflight",
+      "*Metrics.Handler",
+      "*Metrics.IncCacheOp",
+      "*Metrics.IncInflight",
+      "*Metrics.IncQueueJob",
+      "*Metrics.IncScheduleRun",
+      "*Metrics.ObserveDBQuery",
+      "*Metrics.ObserveHTTP",
+      "*Metrics.Registry",
+      "*Metrics.SetDBPoolConns",
+      "*Metrics.SetQueueLag",
+      "*scheduleRecorder.Record"
+    ]
+  },
+  {
+    "package": "middleware",
+    "types": [
+      "CORSOptions",
+      "SecurityHeadersOptions"
+    ],
+    "funcs": [
+      "AccessLog",
+      "BodyLimit",
+      "CORS",
+      "CSRF",
+      "Compress",
+      "LoginRateLimit",
+      "MaxBytesErr",
+      "Metrics",
+      "RateLimit",
+      "RateLimitKey",
+      "Recover",
+      "RequestID",
+      "RequestTimeout",
+      "RequirePermission",
+      "SecurityHeaders",
+      "Session",
+      "TokenAuth",
+      "Trace",
+      "WrapHTTP"
+    ]
+  },
+  {
+    "package": "migrate",
+    "types": [
+      "Irreversible",
+      "Migration",
+      "Option",
+      "Runner",
+      "StatusRow"
+    ],
+    "funcs": [
+      "AllowDestructive",
+      "NewRunner"
+    ],
+    "methods": [
+      "*Runner.Fresh",
+      "*Runner.Migrate",
+      "*Runner.Rollback",
+      "*Runner.Status"
+    ]
+  },
+  {
+    "package": "orm",
+    "types": [
+      "Builder",
+      "Hooks",
+      "Model",
+      "Repository",
+      "RepositoryOption"
+    ],
+    "funcs": [
+      "LoadHasMany",
+      "New",
+      "WithDeletedAtColumn",
+      "WithHooks",
+      "WithTimestampColumns"
+    ],
+    "vars": [
+      "Asc",
+      "Desc"
+    ],
+    "methods": [
+      "*Builder.Count",
+      "*Builder.Field",
+      "*Builder.First",
+      "*Builder.Get",
+      "*Builder.Limit",
+      "*Builder.NoLimit",
+      "*Builder.OrderBy",
+      "*Builder.Page",
+      "*Builder.Paginate",
+      "*Builder.Unscoped",
+      "*Builder.Where",
+      "*Builder.WhereBetween",
+      "*Builder.WhereIn",
+      "*Builder.WhereLike",
+      "*Builder.WhereNotIn",
+      "*Builder.WhereNotNull",
+      "*Builder.WhereNull",
+      "*Builder.WhereOr",
+      "*Hooks.AfterCreate",
+      "*Hooks.AfterDelete",
+      "*Hooks.AfterUpdate",
+      "*Hooks.BeforeCreate",
+      "*Hooks.BeforeDelete",
+      "*Hooks.BeforeUpdate",
+      "*Repository.Create",
+      "*Repository.Delete",
+      "*Repository.Find",
+      "*Repository.Hooks",
+      "*Repository.Query",
+      "*Repository.Save",
+      "*Repository.Table",
+      "*Repository.UpdateByID"
+    ]
+  },
+  {
+    "package": "paginate",
+    "types": [
+      "Result"
+    ],
+    "methods": [
+      "*Result.LastPage"
+    ]
+  },
+  {
+    "package": "queue",
+    "types": [
+      "DispatchOption",
+      "HandlerRegistry",
+      "Job",
+      "Worker",
+      "WorkerOption"
+    ],
+    "funcs": [
+      "Decoder",
+      "Delay",
+      "Dispatch",
+      "EnsureTables",
+      "MaxAttempts",
+      "NewWorker",
+      "Priority",
+      "Unique",
+      "WithConcurrency",
+      "WithLease",
+      "WithLogger",
+      "WithMetrics",
+      "WithPollInterval"
+    ],
+    "methods": [
+      "*Worker.Failed",
+      "*Worker.RetryFailed",
+      "*Worker.Run"
+    ]
+  },
+  {
+    "package": "redis",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Destroy",
+      "*Store.Load",
+      "*Store.Save"
+    ]
+  },
+  {
+    "package": "redis",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.AcquireLock",
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.ReleaseLock",
+      "*Store.Set"
+    ]
+  },
+  {
+    "package": "schedule",
+    "types": [
+      "Recorder",
+      "RunRecord",
+      "Runner",
+      "Task"
+    ],
+    "funcs": [
+      "New",
+      "WithTimezone"
+    ],
+    "methods": [
+      "*Runner.Add",
+      "*Runner.DailyAt",
+      "*Runner.EveryMinute",
+      "*Runner.Run",
+      "*Runner.WithLocker",
+      "*Runner.WithRecorder",
+      "*Runner.WithTickInterval",
+      "slogRecorder.Record"
+    ]
+  },
+  {
+    "package": "schema",
+    "types": [
+      "Builder",
+      "Column",
+      "Table"
+    ],
+    "funcs": [
+      "NewBuilderForTest"
+    ],
+    "methods": [
+      "*Builder.AddColumn",
+      "*Builder.Create",
+      "*Builder.DropTable",
+      "*Builder.Raw",
+      "*Builder.Statements",
+      "*Column.Default",
+      "*Column.Index",
+      "*Column.Nullable",
+      "*Column.Unique",
+      "*Table.BigIncrements",
+      "*Table.BigInteger",
+      "*Table.Boolean",
+      "*Table.Decimal",
+      "*Table.Increments",
+      "*Table.Integer",
+      "*Table.JSONB",
+      "*Table.SoftDeletesTZ",
+      "*Table.String",
+      "*Table.Text",
+      "*Table.TimestampTZ",
+      "*Table.TimestampsTZ"
+    ]
+  },
+  {
+    "package": "session",
+    "types": [
+      "Config",
+      "Data",
+      "Session",
+      "Store"
+    ],
+    "funcs": [
+      "Load"
+    ],
+    "methods": [
+      "*Session.CSRFToken",
+      "*Session.Destroy",
+      "*Session.Get",
+      "*Session.GetInt64",
+      "*Session.GetString",
+      "*Session.ID",
+      "*Session.Regenerate",
+      "*Session.Save",
+      "*Session.Set",
+      "Config.DeleteCookieHeader",
+      "Config.SetCookieHeader",
+      "Config.WithDefaults"
+    ]
+  },
+  {
+    "package": "smtp",
+    "types": [
+      "Mailer"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Mailer.Send"
+    ]
+  },
+  {
+    "package": "storage",
+    "types": [
+      "PutOption",
+      "Store",
+      "URLOption",
+      "URLOpts"
+    ],
+    "funcs": [
+      "ValidateKey",
+      "WithBaseURL",
+      "WithContentType"
+    ]
+  },
+  {
+    "package": "validate",
+    "types": [
+      "Errors",
+      "FieldError",
+      "RuleSet"
+    ],
+    "funcs": [
+      "FromRules",
+      "Struct"
+    ],
+    "methods": [
+      "*Errors.Error",
+      "*Errors.Len",
+      "*RuleSet.ValidateMap"
+    ]
+  }
+]

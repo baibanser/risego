@@ -28,8 +28,12 @@ jobs:
         run: go test ./... -count=1
       - name: Race detector
         run: go test -race ./... -count=1
+      - name: Govulncheck（S19）
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: Doctest（文档示例编译门禁）
         run: go run ./internal/doctest ./docs
+      - name: API surface 校验（再生成无 diff）
+        run: go run ./internal/apisurface . api-surface.json && git diff --exit-code api-surface.json
       - name: Build matrix
         run: go build ./...
 

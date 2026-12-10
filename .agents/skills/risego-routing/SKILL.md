@@ -1,0 +1,30 @@
+# 路由与分组
+
+适用版本：v0.9.0+（ risego）
+
+## 模块用途
+ServeMux 更具体者胜；尾部斜杠默认严格。
+
+## 正确 API（可编译）
+```go
+app.Routes(func(r *risego.Router) {
+	r.Group("/api/v1", func(g *risego.Group) {
+		g.Use(middleware.Auth())
+		g.Get("/users/{id}", ctrl.Show)
+	})
+})
+```
+
+## 常见反例
+参数语法混用文档外写法（:id 会被归一化但只教 {id}）；运行期才发现的路径冲突（冲突在注册期 panic）。
+
+## 代码规范
+- 强制约束遵循 docs/01–06 与 ADR；`MUST/MUST NOT` 以总纲 §2 为准。
+- 新代码禁用兼容层返回 `any` 的 API（Input/All 除外，仅迁移用）。
+
+## 测试要求
+- 每个公开行为至少 1 个测试；数据层需 PG 集成测试（-tags integration）。
+- 本 Skill 的代码片段由 doctest 门禁保证可编译。
+
+## 参考
+docs/01–06、docs/adr/、CHANGELOG.md。

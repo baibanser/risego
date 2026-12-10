@@ -1,0 +1,28 @@
+# QueryBuilder 与事务
+
+适用版本：v0.9.0+（ risego）
+
+## 模块用途
+标识符白名单 + 参数化；WhereIn 空切片恒假 1=0。
+
+## 正确 API（可编译）
+```go
+err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+	_, err := tx.Table("orders").Insert(ctx, m)
+	return err
+})
+```
+
+## 常见反例
+事务闭包内使用 db（WithTxGuard 会 panic）；Limit(0)（报错，无限制用 NoLimit）；Update/Delete 无条件不 AllowFullTable。
+
+## 代码规范
+- 强制约束遵循 docs/01–06 与 ADR；`MUST/MUST NOT` 以总纲 §2 为准。
+- 新代码禁用兼容层返回 `any` 的 API（Input/All 除外，仅迁移用）。
+
+## 测试要求
+- 每个公开行为至少 1 个测试；数据层需 PG 集成测试（-tags integration）。
+- 本 Skill 的代码片段由 doctest 门禁保证可编译。
+
+## 参考
+docs/01–06、docs/adr/、CHANGELOG.md。

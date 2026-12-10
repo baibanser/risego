@@ -331,7 +331,7 @@ func (b *QueryBuilder) WhereOrLike(col, pattern string) *QueryBuilder {
 	if b.err != nil {
 		return b
 	}
-	b.conds = append(b.conds, cond{conn: "OR", sql: c + " LIKE ?", args: []any{pattern}})
+	b.conds = append(b.conds, cond{conn: "OR", kind: condLike, col: c, vals: []any{pattern}})
 	return b
 }
 
@@ -345,7 +345,7 @@ func (b *QueryBuilder) WhereOrBetween(col string, a, b2 any) *QueryBuilder {
 			return b.fail(errs.ErrInvalid.WithMeta("reason", "WhereOrBetween: 下界大于上界"))
 		}
 	}
-	b.conds = append(b.conds, cond{conn: "OR", sql: c + " BETWEEN ? AND ?", args: []any{a, b2}})
+	b.conds = append(b.conds, cond{conn: "OR", kind: condBetween, col: c, vals: []any{a, b2}})
 	return b
 }
 

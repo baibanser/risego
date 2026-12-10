@@ -5,11 +5,13 @@ package event
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"sync"
 
 	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/errs"
 )
 
 // Bus 事件总线。
@@ -59,13 +61,14 @@ func Subscribe[T any](b *Bus, fn func(ctx context.Context, e T) error) {
 }
 
 // Dispatch 同步派发：按注册顺序执行；默认任一失败即中断并返回该错误。
+// 监听器 panic → 转为错误（失败矩阵 #8：panic 恢复边界）。
 func (b *Bus) Dispatch(ctx context.Context, e any) error {
 	t := reflect.TypeOf(e)
 	b.mu.RLock()
 	entries := append([]handlerEntry(nil), b.handlers[t]...)
 	b.mu.RUnlock()
 	for _, h := range entries {
-		if err := h.fn(ctx, e); err != nil {
+		if err := safeCall(h.fn, ctx, e); err != nil {
 			if b.continueOnError {
 				b.logger.Warn("事件监听器失败（ContinueOnError）", "type", t.String(), "msg", err.Error())
 				continue
@@ -74,6 +77,15 @@ func (b *Bus) Dispatch(ctx context.Context, e any) error {
 		}
 	}
 	return nil
+}
+
+func safeCall(fn func(ctx context.Context, e any) error, ctx context.Context, e any) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errs.Wrap(fmt.Errorf("listener panic: %v", r), "internal_error", "事件监听器 panic")
+		}
+	}()
+	return fn(ctx, e)
 }
 
 // DispatchAfterCommit 事务后派发（ADR-003 显式传 tx）：

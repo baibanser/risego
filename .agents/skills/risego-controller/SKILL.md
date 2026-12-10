@@ -1,0 +1,29 @@
+# Controller 与响应
+
+适用版本：v0.9.0+（ risego）
+
+## 模块用途
+缓冲响应模型（D09）：返回 error 丢弃缓冲；Stream/SSE 一旦 commit 不可回退。
+
+## 正确 API（可编译）
+```go
+func (c *UserController) Show(ctx *risego.Context) error {
+	m, err := c.svc.Find(ctx, ctx.ParamInt64("id"))
+	if err != nil { return err }
+	return ctx.Success("操作成功", toDTO(m))
+}
+```
+
+## 常见反例
+Controller 写 SQL/开事务；直接返回 Model（必须 DTO/投影）；ctx.Error 与 return err 双重处理。
+
+## 代码规范
+- 强制约束遵循 docs/01–06 与 ADR；`MUST/MUST NOT` 以总纲 §2 为准。
+- 新代码禁用兼容层返回 `any` 的 API（Input/All 除外，仅迁移用）。
+
+## 测试要求
+- 每个公开行为至少 1 个测试；数据层需 PG 集成测试（-tags integration）。
+- 本 Skill 的代码片段由 doctest 门禁保证可编译。
+
+## 参考
+docs/01–06、docs/adr/、CHANGELOG.md。

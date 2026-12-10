@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/validate"
@@ -50,10 +51,11 @@ func (c *Context) Error(err error) error {
 }
 
 // Redirect 校验目标为相对路径或白名单域（S13），默认 302。
+// 拒绝绝对地址与协议相对地址（//host），防开放重定向。
 func (c *Context) Redirect(target string, code ...int) error {
 	u, err := url.Parse(target)
-	if err != nil || u.IsAbs() {
-		// 绝对地址仅允许白名单域（默认空 = 全部拒绝），v0.1 保守策略
+	if err != nil || u.IsAbs() || strings.HasPrefix(target, "//") ||
+		strings.HasPrefix(target, "\\\\") || strings.Contains(target, "\r") || strings.Contains(target, "\n") {
 		return errInvalid("Redirect 目标必须为相对路径")
 	}
 	status := http.StatusFound

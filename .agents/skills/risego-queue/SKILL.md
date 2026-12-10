@@ -1,0 +1,27 @@
+# 队列
+
+适用版本：v0.9.0+（ risego）
+
+## 模块用途
+PG SKIP LOCKED；失败入 rise_failed_jobs；优雅停机由 ctx 取消驱动。
+
+## 正确 API（可编译）
+```go
+queue.Dispatch(ctx, db, &SendEmail{UserID: 100}, queue.Unique("email:100"))
+w := queue.NewWorker(db, handlers, queue.WithConcurrency(4))
+_ = w.Run(ctx)
+```
+
+## 常见反例
+假设恰好一次（至少一次语义：Job 必须幂等）；Job 里阻塞过长超过租约（重投）。
+
+## 代码规范
+- 强制约束遵循 docs/01–06 与 ADR；`MUST/MUST NOT` 以总纲 §2 为准。
+- 新代码禁用兼容层返回 `any` 的 API（Input/All 除外，仅迁移用）。
+
+## 测试要求
+- 每个公开行为至少 1 个测试；数据层需 PG 集成测试（-tags integration）。
+- 本 Skill 的代码片段由 doctest 门禁保证可编译。
+
+## 参考
+docs/01–06、docs/adr/、CHANGELOG.md。

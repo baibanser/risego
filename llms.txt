@@ -1,0 +1,21 @@
+# llms.txt — RiseGo Framework（AI 代理站点索引）
+
+> A ThinkPHP-inspired Go Web Framework. Module: github.com/baibanser/risego. License: MIT. Chinese-first docs; English core in docs/en/.
+
+## Docs
+- [Design docs 01–06 (zh, authoritative)](docs/): requirements, architecture, API spec, database/ORM, quality, error model
+- [ADRs](docs/adr/README.md): decision records (errs layering, Field naming, DispatchAfterCommit, column names, Limit semantics, Input order)
+- [English core](docs/en/index.md): quick start, handlers, ORM, error model
+- [Performance](docs/performance.md): §13.3 budgets & baselines
+- [Security checklist](docs/security-checklist.md): S01–S20 → tests
+- [CHANGELOG](CHANGELOG.md)
+
+## API surface
+- [api-surface.json](api-surface.json): frozen list of exported symbols per package (regenerated each release; do not hallucinate APIs beyond this file)
+
+## Key facts for agents
+- Handler: `func(ctx *risego.Context) error`; responses buffered (D09).
+- Errors: `*errs.Error` from package `errs`; `orm.Find` miss → `errs.ErrNotFound`.
+- Transactions explicit: pass `*database.Tx`; no tx in context (D10).
+- QueryBuilder select-column method is `Field` (no `Select`); `Limit(0)` errors (ADR-005).
+- Money: decimal only (D18). Time: UTC + timestamptz (D19).

@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -180,10 +181,19 @@ func (w *Worker) process(ctx context.Context, c claimed) error {
 	if err != nil {
 		return w.fail(ctx, c, "payload 还原失败: "+err.Error())
 	}
-	// 任务执行超时受租约约束
+	// 任务执行超时受租约约束；panic → 视为任务失败走重试/入档（失败矩阵 #8）
 	runCtx, cancel := context.WithTimeout(ctx, w.lease)
 	defer cancel()
-	if err := job.Handle(runCtx); err != nil {
+	runErr := func() (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				w.logger.Error("job panic", "name", c.Name, "id", c.ID, "panic", r)
+				err = errs.Wrap(fmt.Errorf("panic: %v", r), "internal_error", "任务 panic")
+			}
+		}()
+		return job.Handle(runCtx)
+	}()
+	if runErr != nil {
 		if ctx.Err() != nil {
 			// 优雅停机：当前任务将因租约到期被重投（至少一次）
 			w.logger.Warn("shutdown: 任务将由租约重投", "name", c.Name, "id", c.ID)

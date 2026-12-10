@@ -1,0 +1,26 @@
+# 泛型 ORM
+
+适用版本：v0.9.0+（ risego）
+
+## 模块用途
+列名覆盖 ADR-004；Hooks 显式注册；Find 未命中固定 errs.ErrNotFound。
+
+## 正确 API（可编译）
+```go
+repo := orm.New[model.User](db)
+u, err := repo.Find(ctx, 100) // 未命中 → errs.ErrNotFound
+```
+
+## 常见反例
+金额字段 float（D18 直接报错）；Save 期望 upsert（零主键=插入否则全量更新）；忽略软删除过滤再自写 deleted_at 条件。
+
+## 代码规范
+- 强制约束遵循 docs/01–06 与 ADR；`MUST/MUST NOT` 以总纲 §2 为准。
+- 新代码禁用兼容层返回 `any` 的 API（Input/All 除外，仅迁移用）。
+
+## 测试要求
+- 每个公开行为至少 1 个测试；数据层需 PG 集成测试（-tags integration）。
+- 本 Skill 的代码片段由 doctest 门禁保证可编译。
+
+## 参考
+docs/01–06、docs/adr/、CHANGELOG.md。
