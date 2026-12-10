@@ -1,0 +1,365 @@
+package database
+
+import (
+	"context"
+	"strings"
+
+	"github.com/baibanser/risego/errs"
+)
+
+// ---- 连接（文档 04 §4.1「连接」组） ----
+
+// JoinOn 描述一个 ON 条件：三段均为标识符，op 走白名单。
+type JoinOn struct {
+	Left  string
+	Op    string
+	Right string
+}
+
+// On 构造 ON 条件。
+func On(left, op, right string) JoinOn { return JoinOn{Left: left, Op: op, Right: right} }
+
+var joinOps = map[string]bool{"=": true, "!=": true, "<>": true, ">": true, ">=": true, "<": true, "<=": true}
+
+func (b *QueryBuilder) join(kind, table string, ons []JoinOn) *QueryBuilder {
+	t := b.checkIdent("表", table)
+	if b.err != nil {
+		return b
+	}
+	if len(ons) == 0 {
+		return b.fail(errs.NewError("invalid_argument", kind+" 必须提供至少一个 ON 条件"))
+	}
+	parts := make([]string, 0, len(ons))
+	for _, on := range ons {
+		if !joinOps[on.Op] {
+			return b.fail(errs.NewError("invalid_argument", "Join ON 运算符不在白名单: "+on.Op))
+		}
+		l := b.checkIdent("列", on.Left)
+		r := b.checkIdent("列", on.Right)
+		if b.err != nil {
+			return b
+		}
+		parts = append(parts, l+" "+on.Op+" "+r)
+	}
+	b.joins = append(b.joins, kind+" "+t+" ON "+strings.Join(parts, " AND "))
+	return b
+}
+
+// Join INNER JOIN。
+func (b *QueryBuilder) Join(table string, ons ...JoinOn) *QueryBuilder {
+	return b.join("JOIN", table, ons)
+}
+
+// LeftJoin LEFT JOIN。
+func (b *QueryBuilder) LeftJoin(table string, ons ...JoinOn) *QueryBuilder {
+	return b.join("LEFT JOIN", table, ons)
+}
+
+// RightJoin RIGHT JOIN。
+func (b *QueryBuilder) RightJoin(table string, ons ...JoinOn) *QueryBuilder {
+	return b.join("RIGHT JOIN", table, ons)
+}
+
+// Alias 主表别名（FROM "user" AS "u"）。
+func (b *QueryBuilder) Alias(name string) *QueryBuilder {
+	if _, err := quote(name); err != nil {
+		return b.fail(err)
+	}
+	b.alias = name
+	return b
+}
+
+// ---- 聚合（文档 04 §4.1：返回 (T, error)，空集返回零值） ----
+
+type aggOp string
+
+const (
+	aggSum aggOp = "SUM"
+	aggAvg aggOp = "AVG"
+	aggMax aggOp = "MAX"
+	aggMin aggOp = "MIN"
+)
+
+func (o aggOp) String() string { return string(o) }
+
+// aggregate 通用聚合：SELECT op("col") FROM ... WHERE ...；NULL → 零值（空集返回 0 语义）。
+func aggregate[T any](ctx context.Context, b *QueryBuilder, op aggOp, col string) (T, error) {
+	var zero T
+	if b.err != nil {
+		return zero, b.err
+	}
+	c := b.checkIdent("列", col)
+	tbl, err := quote(b.table)
+	if err != nil {
+		return zero, err
+	}
+	from := tbl
+	if b.alias != "" {
+		aq, err := quote(b.alias)
+		if err != nil {
+			return zero, err
+		}
+		from += " AS " + aq
+	}
+	for _, j := range b.joins {
+		from += " " + j
+	}
+	sql := `SELECT ` + op.String() + `(` + c + `) FROM ` + from
+	args := []any{}
+	if w, wargs, ok := b.buildWhere(); ok {
+		sql += w
+		args = append(args, wargs...)
+	}
+	rows, err := b.rows(ctx, sql, args)
+	if err != nil {
+		return zero, wrapDB(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return zero, wrapDB(rows.Err())
+	}
+	var p *T
+	if err := rows.Scan(&p); err != nil {
+		return zero, wrapDB(err)
+	}
+	if p == nil {
+		return zero, nil // 空集：SUM/AVG/MAX/MIN 返回零值而非错误
+	}
+	return *p, nil
+}
+
+// Sum 聚合求和；金额列 MUST 扫描为 pgtype.Numeric/decimal（D18 禁 float 金额）。
+func Sum[T any](ctx context.Context, b *QueryBuilder, col string) (T, error) {
+	return aggregate[T](ctx, b, aggSum, col)
+}
+
+// Avg 聚合平均（建议 T=float64）。
+func Avg[T any](ctx context.Context, b *QueryBuilder, col string) (T, error) {
+	return aggregate[T](ctx, b, aggAvg, col)
+}
+
+// Max 聚合最大值。
+func Max[T any](ctx context.Context, b *QueryBuilder, col string) (T, error) {
+	return aggregate[T](ctx, b, aggMax, col)
+}
+
+// Min 聚合最小值。
+func Min[T any](ctx context.Context, b *QueryBuilder, col string) (T, error) {
+	return aggregate[T](ctx, b, aggMin, col)
+}
+
+// ---- 写操作补全（文档 04 §4.1「写」组） ----
+
+// InsertAll 批量插入：以首行列为列序，行键不一致报错；
+// 超过 500 行自动分块（PG 65535 参数上限防护）。
+func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (int64, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	if len(rows) == 0 {
+		return 0, errs.NewError("invalid_argument", "InsertAll 需要至少一行")
+	}
+	tbl, err := quote(b.table)
+	if err != nil {
+		return 0, err
+	}
+	cols := make([]string, 0, len(rows[0]))
+	for k := range rows[0] {
+		cols = append(cols, k)
+	}
+	sortStrings(cols)
+	qcols := make([]string, len(cols))
+	for i, c := range cols {
+		qcols[i] = b.checkIdent("列", c)
+	}
+	if b.err != nil {
+		return 0, b.err
+	}
+	var affected int64
+	const chunk = 500
+	for start := 0; start < len(rows); start += chunk {
+		end := min(start+chunk, len(rows))
+		batch := rows[start:end]
+		ph := make([]string, 0, len(batch))
+		args := make([]any, 0, len(batch)*len(cols))
+		for _, row := range batch {
+			if len(row) != len(cols) {
+				return 0, errs.NewError("invalid_argument", "InsertAll 行键不一致")
+			}
+			phRow := make([]string, 0, len(cols))
+			for _, c := range cols {
+				v, ok := row[c]
+				if !ok {
+					return 0, errs.NewError("invalid_argument", "InsertAll 行键不一致: 缺少 "+c)
+				}
+				phRow = append(phRow, "?")
+				args = append(args, v)
+			}
+			ph = append(ph, "("+strings.Join(phRow, ", ")+")")
+		}
+		sql := "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES " + strings.Join(ph, ", ")
+		if _, err := b.exec(ctx, sql, args...); err != nil {
+			return affected, wrapDB(err)
+		}
+		affected += int64(len(batch))
+	}
+	return affected, nil
+}
+
+// Upsert 插入或更新：ON CONFLICT (conflictCols) DO UPDATE SET updateCols；
+// updateCols 为空 → DO NOTHING。
+func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (int64, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	tbl, err := quote(b.table)
+	if err != nil {
+		return 0, err
+	}
+	cols := make([]string, 0, len(data))
+	for k := range data {
+		cols = append(cols, k)
+	}
+	sortStrings(cols)
+	qcols := make([]string, 0, len(cols))
+	ph := make([]string, 0, len(cols))
+	args := make([]any, 0, len(data))
+	for _, c := range cols {
+		qcols = append(qcols, b.checkIdent("列", c))
+		ph = append(ph, "?")
+		args = append(args, data[c])
+	}
+	if b.err != nil {
+		return 0, b.err
+	}
+	qconf := make([]string, 0, len(conflictCols))
+	for _, c := range conflictCols {
+		qconf = append(qconf, b.checkIdent("列", c))
+	}
+	if b.err != nil {
+		return 0, b.err
+	}
+	sql := "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ") ON CONFLICT (" + strings.Join(qconf, ", ") + ")"
+	if len(updateCols) == 0 {
+		sql += " DO NOTHING"
+	} else {
+		sets := make([]string, 0, len(updateCols))
+		for _, c := range updateCols {
+			qc := b.checkIdent("列", c)
+			if b.err != nil {
+				return 0, b.err
+			}
+			v, ok := data[c]
+			if !ok {
+				return 0, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
+			}
+			sets = append(sets, qc+" = ?")
+			args = append(args, v)
+		}
+		sql += " DO UPDATE SET " + strings.Join(sets, ", ")
+	}
+	tag, err := b.exec(ctx, sql, args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// Increment 原子自增（UPDATE ... SET col = col + ?）；amount 必须 > 0。
+// 金额自增 MUST 用 decimal 运算后走 Update（D18）。
+func (b *QueryBuilder) Increment(ctx context.Context, col string, amount int64) (int64, error) {
+	return b.incr(ctx, col, amount, "+")
+}
+
+// Decrement 原子自减；amount 必须 > 0（负数请用 Increment，避免语义歧义）。
+func (b *QueryBuilder) Decrement(ctx context.Context, col string, amount int64) (int64, error) {
+	return b.incr(ctx, col, amount, "-")
+}
+
+func (b *QueryBuilder) incr(ctx context.Context, col string, amount int64, sign string) (int64, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	if amount <= 0 {
+		return 0, errs.NewError("invalid_argument", sign+"Increment 金额必须 > 0")
+	}
+	b.requireWhere()
+	if b.err != nil {
+		return 0, b.err
+	}
+	tbl, err := quote(b.table)
+	if err != nil {
+		return 0, err
+	}
+	qc := b.checkIdent("列", col)
+	if b.err != nil {
+		return 0, b.err
+	}
+	sql := "UPDATE " + tbl + " SET " + qc + " = " + qc + " " + sign + " ?"
+	args := []any{amount}
+	if w, wargs, ok := b.buildWhere(); ok {
+		sql += w
+		args = append(args, wargs...)
+	}
+	tag, err := b.exec(ctx, sql, args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// ---- WhereOr 变体（TP whereOrXxx 心智） ----
+
+func (b *QueryBuilder) WhereOrIn(col string, vals ...any) *QueryBuilder {
+	return b.inCond("OR", "IN", col, vals)
+}
+
+func (b *QueryBuilder) WhereOrNotIn(col string, vals ...any) *QueryBuilder {
+	return b.inCond("OR", "NOT IN", col, vals)
+}
+
+func (b *QueryBuilder) WhereOrNull(col string) *QueryBuilder {
+	return b.nullCond("OR", col, "IS NULL")
+}
+
+func (b *QueryBuilder) WhereOrNotNull(col string) *QueryBuilder {
+	return b.nullCond("OR", col, "IS NOT NULL")
+}
+
+func (b *QueryBuilder) WhereOrLike(col, pattern string) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	b.conds = append(b.conds, cond{conn: "OR", sql: c + " LIKE ?", args: []any{pattern}})
+	return b
+}
+
+func (b *QueryBuilder) WhereOrBetween(col string, a, b2 any) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	if af, aok := toFloat(a); aok {
+		if bf, bok := toFloat(b2); bok && af > bf {
+			return b.fail(errs.ErrInvalid.WithMeta("reason", "WhereOrBetween: 下界大于上界"))
+		}
+	}
+	b.conds = append(b.conds, cond{conn: "OR", sql: c + " BETWEEN ? AND ?", args: []any{a, b2}})
+	return b
+}
+
+func sortStrings(s []string) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j] < s[j-1]; j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

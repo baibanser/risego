@@ -2,6 +2,22 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v0.4.0] — M3 后半：Schema + Migration
+
+### Added
+
+- `schema`：DDL 构造器——`Create/DropTable/AddColumn/Raw`，列类型 `BigIncrements/Increments/String/Text/Integer/BigInteger/Boolean/Decimal/JSONB/TimestampTZ`，修饰符 `Nullable/Unique/Default/Index`，`TimestampsTZ/SoftDeletesTZ`（ADR-004 列名）；非法标识符与注入字符在迁移定义期 panic。
+- `migrate`：迁移执行器——`rise_migrations` 版本表、`Migrate`（**pg_advisory_lock 多实例互斥** + 逐迁移事务）、`Status`、`Rollback(step)`（倒序、拒绝未知迁移）、`Fresh`、`_destructive` 门禁（须 `AllowDestructive()`）、`Irreversible` 拒绝回滚。
+- `database`：`DB.Acquire`（迁移锁专用连接）、`DB.Raw/QueryRaw`、`Tx.Raw`。
+- PG 集成测试（testcontainers/`RISEGO_TEST_PG_DSN` 双模式，无 Docker 自动跳过）：CRUD/事务嵌套/TxGuard/ctx 取消回滚/迁移生命周期/**并发迁移锁**；CI 增加 postgres services 集成 job。
+
+## [v0.3.0] — M3 前半：QueryBuilder 全方法 + Tx
+
+### Added
+
+- QueryBuilder：泛型聚合 `Sum/Avg/Max/Min[T]`（空集返回零值，`pgtype.Numeric` 兼容金额 D18）、`Join/LeftJoin/RightJoin + On`（ON 运算符白名单）、`Alias`、限定标识符（`alias.column` 逐段校验）、`WhereOrIn/WhereOrNotIn/WhereOrNull/WhereOrNotNull/WhereOrLike/WhereOrBetween`、`InsertAll`（行键一致性校验 + 500 行分块）、`Upsert`（`ON CONFLICT` DO UPDATE/DO NOTHING）、`Increment/Decrement`（原子、amount>0、空条件 panic）。
+- 事务：`SAVEPOINT` 嵌套（`tx.Transaction`，深度 ≥3 记 Warn）、隔离级别选项 `Isolation(Serializable)`、`WithRetry` 指数退避（50ms→1s）、`WithDebugTxGuard`（事务内误用 db 的读/写全部 panic）。
+
 ## [v0.2.0] — M2 HTTP 核心完备
 
 ### Added

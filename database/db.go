@@ -4,8 +4,8 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/baibanser/risego/errs"
@@ -36,8 +36,20 @@ type Executor interface {
 // DB 是连接池句柄。App 持有它仅供框架内部使用（文档 02 §4.2），
 // 业务依赖经 bootstrap 注入。
 type DB struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	logger *slog.Logger
+	guard  bool // Debug TxGuard：事务内误用 db 检测（文档 04 §7.2）
 }
+
+// DBOption DB 构造选项。
+type DBOption func(*DB)
+
+// WithDebugTxGuard 开启事务内误用 db 检测（Debug 构建/开发环境启用）：
+// 事务闭包内经 db 发起的查询（读/写）将 panic，提示改用 tx。
+func WithDebugTxGuard() DBOption { return func(d *DB) { d.guard = true } }
+
+// WithLogger DB 日志（嵌套事务过深告警等）。
+func WithLogger(l *slog.Logger) DBOption { return func(d *DB) { d.logger = l } }
 
 // Open 建立连接池。启动期失败直接返回错误（运行期不静默重试）。
 func Open(ctx context.Context, opts Options) (*pgxpool.Pool, error) {
@@ -69,10 +81,18 @@ func Open(ctx context.Context, opts Options) (*pgxpool.Pool, error) {
 }
 
 // New 用已有连接池构造 DB。
-func New(pool *pgxpool.Pool) *DB { return &DB{pool: pool} }
+func New(pool *pgxpool.Pool, opts ...DBOption) *DB {
+	d := &DB{pool: pool, logger: slog.Default()}
+	for _, f := range opts {
+		f(d)
+	}
+	return d
+}
 
 func (db *DB) Table(name string) *QueryBuilder {
-	return newQueriedBuilder(db.pool, name)
+	b := newQueriedBuilder(db.pool, name)
+	b.db = db
+	return b
 }
 
 // Close 关闭连接池。
@@ -81,66 +101,53 @@ func (db *DB) Close() { db.pool.Close() }
 // Ping 健康检查用。
 func (db *DB) Ping(ctx context.Context) error { return db.pool.Ping(ctx) }
 
-// Transaction 执行事务闭包（D10：tx 显式传参）。
-// 闭包返回 error → 回滚；panic → 回滚后重抛；提交失败返回给调用者。
-func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) error {
-	tx, err := db.pool.Begin(ctx)
+// Pool 返回底层连接池（migrate/healthz 框架内部使用）。
+func (db *DB) Pool() *pgxpool.Pool { return db.pool }
+
+// Logger 返回 DB 日志。
+func (db *DB) Logger() *slog.Logger { return db.logger }
+
+// QueryRaw 原生查询（返回行集）；MUST 参数化，仅限 Repository 内部使用。
+func (db *DB) QueryRaw(ctx context.Context, sql string, args ...any) ([]map[string]any, error) {
+	rows, err := db.pool.Query(ctx, sql, args...)
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "database: 开启事务失败")
+		return nil, wrapDB(err)
 	}
-	t := &Tx{q: tx}
-	if err := t.run(ctx, fn); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return errs.Wrap(err, "internal_error", "database: 提交事务失败")
-	}
-	return nil
+	defer rows.Close()
+	return collectRows(rows)
 }
 
-// Tx 事务句柄。闭包内所有操作 MUST 使用 tx（文档 04 §7）。
-type Tx struct {
-	q  querier
-	pt pgx.Tx // 供 SAVEPOINT 嵌套（M3）
+// Acquire 取一条专用连接（迁移 advisory lock 等场景需要持有连接）。
+type Conn struct{ c *pgxpool.Conn }
+
+// Exec 在该连接上执行语句。
+func (c *Conn) Exec(ctx context.Context, sql string, args ...any) (int64, error) {
+	tag, err := c.c.Exec(ctx, sql, args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
 }
 
-func (tx *Tx) Table(name string) *QueryBuilder { return newQueriedBuilder(tx.q, name) }
+// Release 归还连接。
+func (c *Conn) Release() { c.c.Release() }
 
-func (tx *Tx) run(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK")
-			panic(r)
-		}
-	}()
-	if err := fn(ctx, tx); err != nil {
-		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK")
-		return err
+func (db *DB) Acquire(ctx context.Context) (*Conn, error) {
+	c, err := db.pool.Acquire(ctx)
+	if err != nil {
+		return nil, errs.Wrap(err, "internal_error", "database: 获取连接失败")
 	}
-	return nil
+	return &Conn{c: c}, nil
 }
 
-// WithRetry 序列化冲突（40001）重试，仅用于幂等操作（M3 补退避策略）。
-func (db *DB) WithRetry(ctx context.Context, attempts int, fn func(ctx context.Context) error) error {
-	var last error
-	for i := 0; i < attempts; i++ {
-		last = fn(ctx)
-		if last == nil {
-			return nil
-		}
-		if !isSerializationFailure(last) {
-			return last
-		}
+// Raw 执行原生 SQL（Exec 语义，返回受影响行数）；
+// MUST 参数化，仅限 Repository/migrate 内部使用（文档 04 §4.1）。
+func (db *DB) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
+	tag, err := db.pool.Exec(ctx, sql, args...)
+	if err != nil {
+		return 0, wrapDB(err)
 	}
-	return last
-}
-
-func isSerializationFailure(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return pgErr.Code == "40001" || pgErr.Code == "40P01"
-	}
-	return false
+	return tag.RowsAffected(), nil
 }
 
 func errNoExecutor() error {

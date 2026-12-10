@@ -1,0 +1,155 @@
+package database
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/baibanser/risego/errs"
+	"github.com/jackc/pgx/v5"
+)
+
+// IsolationLevel 事务隔离级别（文档 04 §7.6）。
+type IsolationLevel string
+
+const (
+	ReadCommitted  IsolationLevel = "READ COMMITTED" // PG 默认
+	RepeatableRead IsolationLevel = "REPEATABLE READ"
+	Serializable   IsolationLevel = "SERIALIZABLE"
+)
+
+// TxOption 事务选项。
+type TxOption func(*pgx.TxOptions)
+
+// Isolation 指定隔离级别，默认 ReadCommitted。
+func Isolation(level IsolationLevel) TxOption {
+	return func(o *pgx.TxOptions) { o.IsoLevel = pgx.TxIsoLevel(level) }
+}
+
+// txKey 在事务闭包的 ctx 上标记当前 Tx（WithTxGuard 检测用，非事务传播）。
+type txKey struct{}
+
+// Transaction 执行事务闭包（D10：tx 显式传参）。
+// 闭包返回 error → 回滚；panic → 回滚后重抛；提交失败返回给调用者。
+func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *Tx) error, opts ...TxOption) error {
+	var to pgx.TxOptions
+	for _, f := range opts {
+		f(&to)
+	}
+	tx, err := db.pool.BeginTx(ctx, to)
+	if err != nil {
+		return errs.Wrap(err, "internal_error", "database: 开启事务失败")
+	}
+	t := &Tx{q: tx, pt: tx, depth: 1, logger: db.logger}
+	if err := t.run(ctx, fn); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return errs.Wrap(err, "internal_error", "database: 提交事务失败")
+	}
+	return nil
+}
+
+// Tx 事务句柄。闭包内所有操作 MUST 使用 tx（文档 04 §7）。
+type Tx struct {
+	q      querier
+	pt     pgx.Tx
+	depth  int // SAVEPOINT 嵌套深度
+	logger *slog.Logger
+}
+
+func (tx *Tx) Table(name string) *QueryBuilder { return newQueriedBuilder(tx.q, name) }
+
+// Raw 事务内执行原生 SQL（Exec 语义；MUST 参数化，仅限 Repository 内部）。
+func (tx *Tx) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
+	tag, err := tx.q.Exec(ctx, sql, args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (tx *Tx) run(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK")
+			panic(r)
+		}
+	}()
+	// ctx 注入 tx 标记：仅用于 WithTxGuard 的「事务内误用 db」检测，
+	// 构成 D10 显式传参的辅助诊断，不改变事务显式传递语义。
+	txCtx := context.WithValue(ctx, txKey{}, tx)
+	if err := fn(txCtx, tx); err != nil {
+		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK")
+		return err
+	}
+	return nil
+}
+
+// Transaction 嵌套事务：SAVEPOINT 实现（文档 04 §7.5）。
+// 深度 ≥ 3 视为设计问题并记录 Warn 日志（文档 04 §7.5：默认两层，超三层告警）。
+func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) error {
+	if tx.depth >= 3 && tx.logger != nil {
+		tx.logger.Warn("嵌套事务过深（≥3 层），视为设计问题",
+			"depth", tx.depth, "建议", "拆分事务边界或在 Service 层组合")
+	}
+	sp := "risego_sp_" + itoaDepth(tx.depth)
+	if _, err := tx.q.Exec(ctx, "SAVEPOINT "+sp); err != nil {
+		return errs.Wrap(err, "internal_error", "database: SAVEPOINT 失败")
+	}
+	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger}
+	err := inner.run(ctx, fn)
+	if err != nil {
+		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+sp)
+		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "RELEASE SAVEPOINT "+sp)
+		return err
+	}
+	if _, err := tx.q.Exec(ctx, "RELEASE SAVEPOINT "+sp); err != nil {
+		return errs.Wrap(err, "internal_error", "database: RELEASE SAVEPOINT 失败")
+	}
+	return nil
+}
+
+func itoaDepth(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [8]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}
+
+// WithRetry 序列化冲突（40001）重试：指数退避（50ms 起步，封顶 1s），
+// 仅用于幂等操作（文档 04 §7.7）。
+func (db *DB) WithRetry(ctx context.Context, attempts int, fn func(ctx context.Context) error) error {
+	var last error
+	backoff := 50 * time.Millisecond
+	for i := 0; i < attempts; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		last = fn(ctx)
+		if last == nil {
+			return nil
+		}
+		if !isSerializationFailure(last) {
+			return last
+		}
+		if i < attempts-1 {
+			select {
+			case <-time.After(backoff):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			if backoff < time.Second {
+				backoff *= 2
+			}
+		}
+	}
+	return last
+}

@@ -33,7 +33,10 @@ type cond struct {
 // 链式对象 MUST NOT 并发复用；每次查询构造新对象（文档 04 §4.3）。
 type QueryBuilder struct {
 	q        querier // nil = 仅构建模式（Build/测试用）
+	db       *DB     // 来源 DB（Tx 构造的 builder 为 nil）；WithTxGuard 检测用
 	table    string
+	alias    string
+	joins    []string
 	cols     []string
 	conds    []cond
 	orders   []string
@@ -51,6 +54,9 @@ func NewQueryBuilder(table string) *QueryBuilder {
 	return &QueryBuilder{table: table}
 }
 
+// SetQuerierForTest 测试钩子：为构建模式 builder 注入查询器（离线 SQL 断言）。
+func (b *QueryBuilder) SetQuerierForTest(q querier) { b.q = q }
+
 func newQueriedBuilder(q querier, table string) *QueryBuilder {
 	b := NewQueryBuilder(table)
 	b.q = q
@@ -65,6 +71,24 @@ func quote(name string) (string, error) {
 	return `"` + name + `"`, nil
 }
 
+// quoteQualified 限定标识符（alias.column / schema.table.column）：
+// 逐段校验并引号包裹，拒绝注入。
+func quoteQualified(name string) (string, error) {
+	parts := strings.Split(name, ".")
+	if len(parts) < 1 || len(parts) > 3 {
+		return "", errIdentifier(name)
+	}
+	var q []string
+	for _, p := range parts {
+		pq, err := quote(p)
+		if err != nil {
+			return "", err
+		}
+		q = append(q, pq)
+	}
+	return strings.Join(q, "."), nil
+}
+
 func (b *QueryBuilder) fail(err error) *QueryBuilder {
 	if b.err == nil {
 		b.err = err
@@ -73,7 +97,7 @@ func (b *QueryBuilder) fail(err error) *QueryBuilder {
 }
 
 func (b *QueryBuilder) checkIdent(kind, name string) string {
-	q, err := quote(name)
+	q, err := quoteQualified(name)
 	if err != nil {
 		b.fail(err)
 		return name
@@ -278,6 +302,16 @@ func (b *QueryBuilder) Build() (string, []any, error) {
 	}
 	var sb strings.Builder
 	sb.WriteString("SELECT " + cols + " FROM " + tbl)
+	if b.alias != "" {
+		aq, err := quote(b.alias)
+		if err != nil {
+			return "", nil, err
+		}
+		sb.WriteString(" AS " + aq)
+	}
+	for _, j := range b.joins {
+		sb.WriteString(" " + j)
+	}
 	args := make([]any, 0, len(b.conds))
 	if sql, cargs, ok := b.buildWhere(); ok {
 		sb.WriteString(sql)
@@ -334,7 +368,28 @@ func toSQL(sql string) string {
 
 // ---- 执行 ----
 
+// guardCheck WithTxGuard（Debug）检测：事务闭包内经 db 发起的操作直接 panic，
+// 提示改用 tx（文档 04 §7.2「事务内误用 db」最难排查，故在开发期拦下）。
+func (b *QueryBuilder) guardCheck(ctx context.Context) {
+	if b.db != nil && b.db.guard && ctx.Value(txKey{}) != nil {
+		panic(errs.NewError("internal_error",
+			"事务内误用 db：请使用 Transaction 闭包参数 tx 操作（文档 04 §7.2，WithTxGuard）"))
+	}
+}
+
+func (b *QueryBuilder) exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	b.guardCheck(ctx)
+	if b.err != nil {
+		return pgconn.CommandTag{}, b.err
+	}
+	if b.q == nil {
+		return pgconn.CommandTag{}, errNoExecutor()
+	}
+	return b.q.Exec(ctx, toSQL(sql), args...)
+}
+
 func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (pgx.Rows, error) {
+	b.guardCheck(ctx)
 	if b.q == nil {
 		return nil, errNoExecutor()
 	}
@@ -466,7 +521,7 @@ func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, 
 	if b.err != nil {
 		return 0, b.err
 	}
-	tag, err := b.q.Exec(ctx, toSQL("INSERT INTO "+tbl+" ("+strings.Join(cols, ", ")+") VALUES ("+strings.Join(ph, ", ")+")"), args...)
+	tag, err := b.exec(ctx, "INSERT INTO "+tbl+" ("+strings.Join(cols, ", ")+") VALUES ("+strings.Join(ph, ", ")+")", args...)
 	if err != nil {
 		return 0, wrapDB(err)
 	}
@@ -535,7 +590,7 @@ func (b *QueryBuilder) Update(ctx context.Context, data map[string]any) (int64, 
 		sql += w
 		args = append(args, wargs...)
 	}
-	tag, err := b.q.Exec(ctx, toSQL(sql), args...)
+	tag, err := b.exec(ctx, sql, args...)
 	if err != nil {
 		return 0, wrapDB(err)
 	}
@@ -561,7 +616,7 @@ func (b *QueryBuilder) Delete(ctx context.Context) (int64, error) {
 		sql += w
 		args = append(args, wargs...)
 	}
-	tag, err := b.q.Exec(ctx, toSQL(sql), args...)
+	tag, err := b.exec(ctx, sql, args...)
 	if err != nil {
 		return 0, wrapDB(err)
 	}
@@ -581,10 +636,15 @@ func (b *QueryBuilder) clone() *QueryBuilder {
 	nb.cols = append([]string(nil), b.cols...)
 	nb.conds = append([]cond(nil), b.conds...)
 	nb.orders = append([]string(nil), b.orders...)
+	nb.joins = append([]string(nil), b.joins...)
 	return &nb
 }
 
 func collect(rows pgx.Rows) ([]map[string]any, error) {
+	return collectRows(rows)
+}
+
+func collectRows(rows pgx.Rows) ([]map[string]any, error) {
 	fds := rows.FieldDescriptions()
 	out := make([]map[string]any, 0, 8)
 	for rows.Next() {

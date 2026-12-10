@@ -1,0 +1,303 @@
+//go:build integration
+
+// PG 集成测试（文档 05 §1：数据层测试 ≥85%，含 PG 真实环境）。
+// 运行方式二选一：
+//  1. RISEGO_TEST_PG_DSN="postgres://..." go test -tags integration ./...
+//  2. 本机有 Docker 时自动启动 postgres:16-alpine（testcontainers）
+//
+// 两种前提都不满足时自动跳过（本地无 Docker 环境）。
+package database_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/migrate"
+	"github.com/baibanser/risego/schema"
+	"github.com/testcontainers/testcontainers-go"
+	tcpg "github.com/testcontainers/testcontainers-go/modules/postgres"
+)
+
+var (
+	pgOnce sync.Once
+	pgPool *database.DB
+	pgErr  error
+)
+
+func testDB(t *testing.T) *database.DB {
+	t.Helper()
+	pgOnce.Do(func() {
+		ctx := context.Background()
+		if dsn := os.Getenv("RISEGO_TEST_PG_DSN"); dsn != "" {
+			pool, err := database.Open(ctx, database.Options{DSN: dsn})
+			pgPool, pgErr = database.New(pool), err
+			return
+		}
+		ctr, err := tcpg.Run(ctx, "postgres:16-alpine",
+			tcpg.WithDatabase("risego"),
+			tcpg.WithUsername("risego"),
+			tcpg.WithPassword("risego"),
+			testcontainers.WithCmdArgs("-c", "fsync=off"),
+		)
+		if err != nil {
+			pgErr = err // 通常为无 Docker：由调用方 Skip
+			return
+		}
+		t.Cleanup(func() { _ = ctr.Terminate(ctx) })
+		dsn, _ := ctr.ConnectionString(ctx, "sslmode=disable")
+		pool, err := database.Open(ctx, database.Options{DSN: dsn})
+		pgPool, pgErr = database.New(pool), err
+	})
+	if pgErr != nil {
+		t.Skipf("PG 集成环境不可用（无 Docker 且未设 RISEGO_TEST_PG_DSN）: %v", pgErr)
+	}
+	return pgPool
+}
+
+func intSchema(t *testing.T, db *database.DB) {
+	t.Helper()
+	b := &schema.Builder{}
+	b.Create("user", func(t *schema.Table) {
+		t.BigIncrements("id")
+		t.String("username", 32).Unique()
+		t.String("email", 128)
+		t.Integer("status").Default("1")
+		t.TimestampsTZ()
+	})
+	b.Create("wallet", func(t *schema.Table) {
+		t.BigIncrements("id")
+		t.BigInteger("user_id")
+		t.Decimal("balance", 20, 2).Default("0")
+	})
+	for _, s := range b.Statements() {
+		if _, err := db.Raw(context.Background(), s); err != nil {
+			t.Fatalf("建表失败: %v (%s)", err, s)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = db.Raw(context.Background(), `DROP TABLE IF EXISTS "wallet"`)
+		_, _ = db.Raw(context.Background(), `DROP TABLE IF EXISTS "user"`)
+	})
+}
+
+func TestPGQueryBuilderCRUD(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	intSchema(t, db)
+
+	id, err := db.Table("user").InsertGetID(ctx, map[string]any{"username": "tom", "email": "t@x.com"})
+	if err != nil || id == 0 {
+		t.Fatalf("InsertGetID: %v id=%d", err, id)
+	}
+	if _, err := db.Table("user").InsertAll(ctx, []map[string]any{
+		{"username": "jerry", "email": "j@x.com"},
+		{"username": "spike", "email": "s@x.com"},
+	}); err != nil {
+		t.Fatalf("InsertAll: %v", err)
+	}
+	rows, err := db.Table("user").Field("username").Where("status", 1).OrderBy("id", database.Asc).Get(ctx)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("Get: %v rows=%d", err, len(rows))
+	}
+	first, err := db.Table("user").Where("username", "tom").First(ctx)
+	if err != nil || first["email"] != "t@x.com" {
+		t.Fatalf("First: %v %v", err, first)
+	}
+	if _, err := db.Table("user").Where("username", "nobody").First(ctx); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("未命中应 ErrNotFound: %v", err)
+	}
+	// Upsert：username 唯一冲突走 UPDATE
+	if _, err := db.Table("user").Upsert(ctx,
+		map[string]any{"username": "tom", "email": "tom@new.com"},
+		[]string{"username"}, []string{"email"}); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+	v, _ := db.Table("user").Value(ctx, "email")
+	if v != "tom@new.com" {
+		t.Fatalf("Upsert 后 email 应更新: %v", v)
+	}
+	// Increment/Decrement
+	if _, err := db.Table("wallet").Insert(ctx, map[string]any{"user_id": id, "balance": "100.00"}); err != nil {
+		t.Fatalf("wallet Insert: %v", err)
+	}
+	if _, err := db.Table("wallet").Where("user_id", id).Increment(ctx, "balance", 50); err != nil {
+		t.Fatalf("Increment: %v", err)
+	}
+	wr, err := db.QueryRaw(ctx, `SELECT "balance"::text AS b FROM "wallet" LIMIT 1`)
+	if err != nil || wr[0]["b"] != "150.00" {
+		t.Fatalf("Increment 后余额应为 150.00: %v %v", err, wr)
+	}
+	// 聚合
+	n, err := database.Sum[int64](ctx, db.Table("user"), "id")
+	if err != nil || n == 0 {
+		t.Fatalf("Sum: %v %d", err, n)
+	}
+	// 全表防护在真实环境依然生效
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("空条件 Delete 应 panic")
+			}
+		}()
+		_, _ = db.Table("user").Delete(ctx)
+	}()
+}
+
+func TestPGTransactionSavepointAndGuard(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	intSchema(t, db)
+
+	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "outer", "email": "o@x.com"}); err != nil {
+			return err
+		}
+		// 嵌套：内层失败回滚到 SAVEPOINT，外层继续
+		return tx.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+			if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "inner", "email": "i@x.com"}); err != nil {
+				return err
+			}
+			return errs.NewError("conflict", "触发内层回滚")
+		})
+	})
+	if err != nil {
+		t.Fatalf("嵌套事务不应向上传播内层错误: %v", err)
+	}
+	n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "inner"), "id")
+	if n != 0 {
+		t.Fatalf("SAVEPOINT 回滚后 inner 不应存在: %d", n)
+	}
+	m, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "outer"), "id")
+	if m == 0 {
+		t.Fatal("外层写入应保留")
+	}
+	// WithTxGuard：事务内误用 db → panic
+	gdb := database.New(db.Pool(), database.WithDebugTxGuard(), database.WithLogger(db.Logger()))
+	defer gdb.Close()
+	_ = gdb.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("WithTxGuard 应检测事务内误用 db")
+			}
+		}()
+		_, _ = gdb.Table("user").Get(ctx)
+		return nil
+	})
+	// ctx 取消 → 回滚
+	cctx, cancel := context.WithCancel(ctx)
+	_ = db.Transaction(cctx, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "cancelled", "email": "c@x.com"}); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	})
+	time.Sleep(50 * time.Millisecond)
+	n, _ = database.Sum[int64](ctx, db.Table("user").Where("username", "cancelled"), "id")
+	if n != 0 {
+		t.Fatalf("ctx 取消应回滚: %d", n)
+	}
+}
+
+type demoMigration struct{ name string }
+
+func (m demoMigration) Name() string { return m.name }
+func (m demoMigration) Up(b *schema.Builder) error {
+	b.Create("posts", func(t *schema.Table) {
+		t.BigIncrements("id")
+		t.String("title", 200)
+		t.TimestampsTZ()
+	})
+	return nil
+}
+func (m demoMigration) Down(b *schema.Builder) error {
+	b.DropTable("posts")
+	return nil
+}
+
+type destructiveMigration struct{ name string }
+
+func (m destructiveMigration) Name() string                 { return m.name }
+func (m destructiveMigration) Up(b *schema.Builder) error   { b.DropTable("posts"); return nil }
+func (m destructiveMigration) Down(b *schema.Builder) error { return nil }
+
+func TestPGMigrationLifecycle(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	r := migrate.NewRunner(db, nil)
+	ms := []migrate.Migration{demoMigration{name: "0001_create_posts"}}
+
+	if err := r.Migrate(ctx, ms); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if err := r.Migrate(ctx, ms); err != nil {
+		t.Fatalf("Migrate 幂等: %v", err)
+	}
+	status, err := r.Status(ctx, ms)
+	if err != nil || len(status) != 1 || !status[0].Applied {
+		t.Fatalf("Status: %v %+v", err, status)
+	}
+	if _, err := db.Raw(ctx, `SELECT 1 FROM "posts" LIMIT 1`); err != nil {
+		t.Fatalf("posts 表应存在: %v", err)
+	}
+	if err := r.Rollback(ctx, ms, 1); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if _, err := db.Raw(ctx, `SELECT 1 FROM "posts" LIMIT 1`); err == nil {
+		t.Fatal("回滚后 posts 表应不存在")
+	}
+	// 重建后再验证破坏性门禁
+	if err := r.Migrate(ctx, ms); err != nil {
+		t.Fatal(err)
+	}
+	dm := destructiveMigration{name: "0002_drop_posts_destructive"}
+	all := append(ms, dm)
+	if err := r.Migrate(ctx, all); err == nil {
+		t.Fatal("破坏性迁移未允许时应拒绝")
+	}
+	if err := r.Migrate(ctx, all, migrate.AllowDestructive()); err != nil {
+		t.Fatalf("显式允许后应通过: %v", err)
+	}
+}
+
+func TestPGMigrationLockConcurrent(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	ms := []migrate.Migration{demoMigration{name: "0001_create_posts"}}
+	// 清理历史状态，保证并发从零开始
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "rise_migrations"`)
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "posts"`)
+	t.Cleanup(func() {
+		_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "rise_migrations"`)
+		_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "posts"`)
+	})
+
+	var wg sync.WaitGroup
+	errsCh := make(chan error, 3)
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := migrate.NewRunner(db, nil)
+			errsCh <- r.Migrate(ctx, ms)
+		}()
+	}
+	wg.Wait()
+	close(errsCh)
+	for err := range errsCh {
+		if err != nil {
+			t.Fatalf("并发迁移应全部成功（锁互斥）: %v", err)
+		}
+	}
+	// posts 只建一次且迁移记录只有一条
+	n, err := database.Sum[int64](ctx, db.Table("rise_migrations").Where("name", "0001_create_posts"), "version")
+	if err != nil || n != 1 {
+		t.Fatalf("迁移记录应恰好 1 条: %d %v", n, err)
+	}
+}
