@@ -7,7 +7,7 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.24（D15）
 - 许可证：MIT
-- 状态：**v0.6.0（M4 数据层 II）**：泛型 ORM（软删除/时间戳/钩子/分页/LoadHasMany）+ 元数据缓存，映射基准 1.5µs/3 allocs 达标
+- 状态：**v0.7.0（M5 认证与会话）**：Session（Memory/Redis 双超时）、CSRF、Argon2id、JWT 白名单、Policy 授权；S03–S08 用例全绿
 
 ## 文档
 

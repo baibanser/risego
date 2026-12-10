@@ -2,6 +2,22 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v0.7.0] — M5 认证与会话
+
+### Added
+
+- `session`：`Store` 接口 + Memory/Redis 驱动（JSON 序列化语义：数值读回 float64，`GetInt64` 已兼容）；双超时（空闲 + 绝对，总纲 §6.4）；`Regenerate` 保存时销毁旧 ID（S05 会话固定防护）；`CSRFToken`（S03 双提交）；Cookie 安全属性 S04（`__Host-` 前缀默认、HttpOnly 强制、Secure 生产必开、SameSite=Lax、`__Host-` 下禁止 Domain）。
+- `middleware.Session`：装载/延迟保存/Set-Cookie；`middleware.CSRF`（S03）：仅 Cookie 认证写请求强制校验，**Bearer Token 跳过**（文档必写规则），安全方法跳过，令牌恒定时间比较。
+- `crypt`：Argon2id（S06，可配 m/t/p，PHC 格式，**仅接受 argon2id——MD5/SHA1/bcrypt/argon2i 一律拒绝**）；`VerifyOrDummy`（S08：用户不存在路径对同参数 dummy 哈希执行完整校验，登录计时恒定化）。
+- `auth`：JWT **仅 HS256/RS256 白名单**（S07：header.alg 必须等于配置算法——alg=none/大小写变体/算法混用全拒绝；exp 必校验；aud 配置即强制；HS256 密钥 ≥32 字节）；`Principal/Can/WithUser/SetCanFunc`（授权 v1 只有 Policy）。
+- `middleware.TokenAuth/RequirePermission/LoginRateLimit`（登录限流 = M2 RateLimitKey 按 IP+用户名组合键）。
+- `ctx.Session()/ctx.User()` 正式实装（文档 03 §4.2 签名兑现）。
+- 新依赖：`go-redis/v9`（生产）、`miniredis`（仅测试）。
+
+### Security
+
+- S03–S08 自动化用例全绿：CSRF 跨站表单拒绝/合法放行/Bearer 跳过；Cookie 属性检查；会话固定攻击（登录轮换 ID + 旧 ID 失效）；空闲/绝对双超时；弱哈希格式拒绝；JWT alg 混淆（RS256→HS256、none、大小写变体）与 exp/aud/密钥长度；登录计时容差测试（两条路径比值 <3x）。
+
 ## [v0.6.0] — M4 后半：分页 + 元数据缓存 + 基准达标
 
 ### Added

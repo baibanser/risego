@@ -1,0 +1,70 @@
+package middleware
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/auth"
+	"github.com/baibanser/risego/errs"
+)
+
+// TokenAuth JWT API Token 认证中间件（S07）：
+// Authorization: Bearer <token> → Parse → 装配 ctx.User()。
+// 仅用于 API/移动端；Web 默认认证是 Cookie + Session（总纲 §10）。
+func TokenAuth(issuer *auth.TokenIssuer) risego.Middleware {
+	return func(next risego.Handler) risego.Handler {
+		return func(c *risego.Context) error {
+			h := c.Header("Authorization")
+			if !strings.HasPrefix(strings.ToLower(h), "bearer ") {
+				return errs.ErrUnauthorized
+			}
+			token := strings.TrimSpace(h[7:])
+			claims, err := issuer.Parse(token)
+			if err != nil {
+				return err
+			}
+			p := &auth.Principal{Username: claims.Subject}
+			if id, err := strconv.ParseInt(claims.Subject, 10, 64); err == nil {
+				p.ID = id
+			}
+			applyUser(c, p)
+			return next(c)
+		}
+	}
+}
+
+// RequirePermission 授权中间件（总纲 §10 授权 v1 只有 Policy）：
+// auth.Can(ctx, action) 不过 → 403 forbidden。
+func RequirePermission(action string) risego.Middleware {
+	return func(next risego.Handler) risego.Handler {
+		return func(c *risego.Context) error {
+			if !auth.Can(c.Request().Context(), action) {
+				return errs.ErrForbidden
+			}
+			return next(c)
+		}
+	}
+}
+
+// LoginRateLimit 登录限流（总纲 §10/S14）：键 = IP + 用户名占位，
+// 组合 M2 的 RateLimitKey 语义，防撞库与单账号爆破。
+// usernameKeyFn 为可选的自定义键来源（如从 body 提取用户名）。
+func LoginRateLimit(n int, window time.Duration, usernameKeyFn func(c *risego.Context) string) risego.Middleware {
+	return RateLimitKey(n, window, func(c *risego.Context) string {
+		key := c.Request().RemoteAddr
+		if usernameKeyFn != nil {
+			if u := usernameKeyFn(c); u != "" {
+				key += "|" + u
+			}
+		}
+		return key
+	})
+}
+
+// applyUser 装配主体：同时挂接 ctx.User() 与 context.Context（auth.Can 查找源）。
+func applyUser(c *risego.Context, p *auth.Principal) {
+	c.SetUser(p)
+	c.Context = auth.WithUser(c.Context, p)
+}

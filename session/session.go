@@ -1,0 +1,295 @@
+// Package session 是 RiseGo 会话实现（总纲 §6.4 / 文档 03 §4.2）：
+// 双超时（空闲 + 绝对）、登录后 Regenerate 防 固定攻击（S05）、
+// Cookie 安全属性（S04：HttpOnly / Secure / SameSite / __Host- 前缀推荐）。
+//
+// 分层：不依赖根包 risego（文档 02 §2.2.2 同组规则）。
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"net/http"
+	"time"
+
+	"github.com/baibanser/risego/errs"
+)
+
+// Store 会话存储接口（P4 解耦边界）。
+type Store interface {
+	// Load 读取会话数据；不存在返回 (nil, false, nil)。
+	Load(ctx context.Context, id string) (*Data, bool, error)
+	// Save 写入会话数据（含 LastSeen 时间戳维护由驱动实现）。
+	Save(ctx context.Context, id string, d *Data) error
+	// Destroy 删除会话。
+	Destroy(ctx context.Context, id string) error
+}
+
+// Data 会话数据（序列化为 JSON 存储）。
+type Data struct {
+	Values    map[string]any `json:"values"`
+	CreatedAt time.Time      `json:"created_at"`
+	LastSeen  time.Time      `json:"last_seen"`
+}
+
+func newData(now time.Time) *Data {
+	return &Data{Values: map[string]any{}, CreatedAt: now, LastSeen: now}
+}
+
+// Config 会话配置（总纲 §6.4）。
+type Config struct {
+	CookieName      string        // 默认 "__Host-session"（S04 推荐前缀：Secure+Path=/+无 Domain 强制）
+	Secure          bool          // 生产 MUST true
+	HttpOnly        bool          // 默认 true
+	SameSite        string        // "Lax"（默认）/ "Strict" / "None"
+	Path            string        // 默认 "/"
+	Domain          string        // __Host- 前缀下 MUST 为空
+	IdleTimeout     time.Duration // 空闲超时，默认 30m
+	AbsoluteTimeout time.Duration // 绝对超时，默认 24h
+}
+
+// WithDefaults 填充配置默认值并做 S04 强制项（HttpOnly 强制开启）。
+func (c Config) WithDefaults() Config {
+	return c.withDefaults()
+}
+
+func (c Config) withDefaults() Config {
+	if c.CookieName == "" {
+		c.CookieName = "__Host-session"
+	}
+	if c.Path == "" {
+		c.Path = "/"
+	}
+	if !c.HttpOnly {
+		c.HttpOnly = true // S04：HttpOnly 强制
+	}
+	if c.SameSite == "" {
+		c.SameSite = "Lax"
+	}
+	if c.IdleTimeout <= 0 {
+		c.IdleTimeout = 30 * time.Minute
+	}
+	if c.AbsoluteTimeout <= 0 {
+		c.AbsoluteTimeout = 24 * time.Hour
+	}
+	return c
+}
+
+// SetCookieHeader 渲染 Set-Cookie 值（供中间件写入缓冲响应）。
+func (c Config) SetCookieHeader(id string, maxAge time.Duration) string {
+	s := c.CookieName + "=" + id + "; Path=" + c.Path + "; Max-Age=" + itoa(int(maxAge.Seconds()))
+	if c.HttpOnly {
+		s += "; HttpOnly"
+	}
+	if c.Secure {
+		s += "; Secure"
+	}
+	s += "; SameSite=" + c.SameSite
+	if c.Domain != "" {
+		s += "; Domain=" + c.Domain
+	}
+	return s
+}
+
+// DeleteCookieHeader 清除 Cookie。
+func (c Config) DeleteCookieHeader() string {
+	s := c.CookieName + "=; Path=" + c.Path + "; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+	if c.HttpOnly {
+		s += "; HttpOnly"
+	}
+	if c.Secure {
+		s += "; Secure"
+	}
+	s += "; SameSite=" + c.SameSite
+	return s
+}
+
+// Session 请求级会话句柄：由 middleware.Session 装配并在请求结束统一保存。
+type Session struct {
+	store     Store
+	cfg       Config
+	id        string // 当前 ID
+	oldID     string // Regenerate 前的旧 ID（保存时销毁，S05）
+	data      *Data
+	loaded    bool
+	destroyed bool
+	dirty     bool
+}
+
+// ID 当前会话 ID。
+func (s *Session) ID() string { return s.id }
+
+// Set 写入会话值。
+func (s *Session) Set(key string, v any) {
+	s.ensure()
+	s.data.Values[key] = v
+	s.dirty = true
+}
+
+// Get 读取会话值。
+func (s *Session) Get(key string) (any, bool) {
+	if s.data == nil {
+		return nil, false
+	}
+	v, ok := s.data.Values[key]
+	return v, ok
+}
+
+// GetString 读取字符串值。
+func (s *Session) GetString(key string) string {
+	v, ok := s.Get(key)
+	if !ok {
+		return ""
+	}
+	if str, ok := v.(string); ok {
+		return str
+	}
+	return ""
+}
+
+// GetInt64 读取整型值。
+func (s *Session) GetInt64(key string) int64 {
+	v, ok := s.Get(key)
+	if !ok {
+		return 0
+	}
+	switch x := v.(type) {
+	case int64:
+		return x
+	case float64: // JSON 反序列化
+		return int64(x)
+	case int:
+		return int64(x)
+	}
+	return 0
+}
+
+// Regenerate 轮换会话 ID：登录成功后 MUST 调用（S05 会话固定攻击防护）。
+// 旧 ID 在请求结束保存阶段销毁。
+func (s *Session) Regenerate() {
+	s.ensure()
+	if s.id != "" {
+		s.oldID = s.id
+	}
+	s.id = newID()
+	s.dirty = true
+}
+
+// Destroy 销毁会话（登出）。
+func (s *Session) Destroy() {
+	s.destroyed = true
+	s.dirty = true
+}
+
+// CSRFToken 返回 CSRF 令牌（惰性生成并存入会话，S03 双提交模式）。
+func (s *Session) CSRFToken() string {
+	s.ensure()
+	if t, ok := s.data.Values["_csrf"].(string); ok && t != "" {
+		return t
+	}
+	t := newID()
+	s.data.Values["_csrf"] = t
+	s.dirty = true
+	return t
+}
+
+func (s *Session) ensure() {
+	if s.data == nil {
+		s.data = newData(time.Now().UTC())
+		s.dirty = true
+	}
+}
+
+func newID() string {
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [8]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}
+
+// Load 由中间件调用：读取 Cookie → 加载 → 双超时校验（S05）。
+func Load(ctx context.Context, store Store, cfg Config, cookieID string, now time.Time) (*Session, error) {
+	return loadAndBuild(ctx, store, cfg, cookieID, now)
+}
+
+// Save 由中间件在响应写出前调用：处理 Regenerate 旧 ID 销毁与 Set-Cookie。
+func (s *Session) Save(ctx context.Context, w http.ResponseWriter) error {
+	return s.save(ctx, w)
+}
+
+// loadAndBuild 由中间件调用：读取 Cookie → 加载 → 双超时校验（S05）。
+func loadAndBuild(ctx context.Context, store Store, cfg Config, cookieID string, now time.Time) (*Session, error) {
+	s := &Session{store: store, cfg: cfg}
+	if cookieID == "" {
+		return s, nil
+	}
+	d, ok, err := store.Load(ctx, cookieID)
+	if err != nil {
+		return nil, errs.Wrap(err, "internal_error", "session: 读取失败")
+	}
+	if !ok {
+		return s, nil // 过期/不存在：新会话
+	}
+	// 双超时（总纲 §6.4）：空闲超时 + 绝对超时
+	if now.Sub(d.LastSeen) > cfg.IdleTimeout || now.Sub(d.CreatedAt) > cfg.AbsoluteTimeout {
+		_ = store.Destroy(ctx, cookieID)
+		return s, nil
+	}
+	s.id = cookieID
+	s.data = d
+	s.loaded = true
+	s.data.LastSeen = now
+	s.dirty = true // 续期 LastSeen
+	return s, nil
+}
+
+// save 由中间件在响应写出前调用。
+func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
+	if s == nil || !s.dirty {
+		return nil
+	}
+	cfg := s.cfg
+	if s.destroyed {
+		if s.id != "" {
+			if err := s.store.Destroy(ctx, s.id); err != nil {
+				return errs.Wrap(err, "internal_error", "session: 销毁失败")
+			}
+		}
+		w.Header().Add("Set-Cookie", cfg.DeleteCookieHeader())
+		s.dirty = false
+		return nil
+	}
+	if s.oldID != "" {
+		if err := s.store.Destroy(ctx, s.oldID); err != nil {
+			return errs.Wrap(err, "internal_error", "session: 旧会话销毁失败")
+		}
+		s.oldID = ""
+	}
+	if s.id == "" {
+		s.id = newID()
+	}
+	if s.data == nil {
+		s.data = newData(time.Now().UTC())
+	}
+	s.data.LastSeen = time.Now().UTC()
+	if err := s.store.Save(ctx, s.id, s.data); err != nil {
+		return errs.Wrap(err, "internal_error", "session: 保存失败")
+	}
+	maxAge := cfg.AbsoluteTimeout
+	w.Header().Add("Set-Cookie", cfg.SetCookieHeader(s.id, maxAge))
+	s.dirty = false
+	return nil
+}

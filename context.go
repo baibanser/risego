@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/session"
 	"github.com/baibanser/risego/validate"
 )
 
@@ -26,6 +27,8 @@ type Context struct {
 	formParsed bool
 	jsonBody   map[string]any
 	jsonErr    error
+	sess       *session.Session
+	user       any
 }
 
 var ctxPool = sync.Pool{New: func() any { return &Context{resp: &Response{}} }}
@@ -52,6 +55,8 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 	c.formParsed = false
 	c.jsonBody = nil
 	c.jsonErr = nil
+	c.sess = nil
+	c.user = nil
 	if requestID != "" {
 		c.logger = app.logger.With("request_id", requestID)
 	} else {
@@ -67,13 +72,18 @@ func (c *Context) Response() *Response         { return c.resp }
 func (c *Context) App() *App                   { return c.app } // 禁止经 App 获取 DB（文档 03 §4.2）
 func (c *Context) RequestID() string           { return c.requestID }
 func (c *Context) Logger() *slog.Logger        { return c.logger }
-func (c *Context) User() any                   { return nil } // M5 实装，签名不变
+func (c *Context) User() any                   { return c.user } // auth 中间件装配；未认证为 nil
 func (c *Context) ResponseCommitted() bool     { return c.resp.committed }
-func (c *Context) Locale() string              { return "zh-CN" } // M5 接 i18n
-func (c *Context) Session() *sessionStub       { return nil }     // M2 实装，签名不变
+func (c *Context) Locale() string              { return "zh-CN" } // i18n M9 接入
 
-// sessionStub 占位：M2 引入 session.Session 后移除。
-type sessionStub = struct{}
+// Session 返回当前会话（middleware.Session 装配；未启用时为 nil）。
+func (c *Context) Session() *session.Session { return c.sess }
+
+// SetUser 由框架中间件装配认证用户（文档 03 §4.2）。
+func (c *Context) SetUser(u any) { c.user = u }
+
+// SetSession 由框架中间件装配会话。
+func (c *Context) SetSession(s *session.Session) { c.sess = s }
 
 // ---- 输入读取器（文档 03 §8.2） ----
 
