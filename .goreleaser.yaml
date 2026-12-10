@@ -1,0 +1,58 @@
+version: 2
+
+# goreleaser 发布配置（总纲 §15.5）：
+# Tag 触发 → CHANGELOG 校验 → 测试（CI 已跑）→ 六平台二进制 → 校验和 → 发布。
+# 发布对象：全局脚手架 CLI `rise`（应用二进制由用户自行构建）。
+
+before:
+  hooks:
+    - go mod tidy
+    - go run ./internal/doctest ./docs
+    - go run ./internal/apisurface . api-surface.json
+
+builds:
+  - id: rise
+    main: ./cmd/rise
+    binary: rise
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    goamd64: [v3]
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - formats: [tar.gz]
+    name_template: >-
+      rise_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - LICENSE
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  use: github
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  draft: false
+  header: |
+    ## RiseGo {{ .Version }}
+
+    见 CHANGELOG.md；安全报告流程见 SECURITY.md。
+  mode: append
