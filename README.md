@@ -7,7 +7,7 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.24（D15）
 - 许可证：MIT
-- 状态：**M0 设计冻结完成**，进入 M1 垂直切片
+- 状态：**v0.1.0（M1 垂直切片）**：HTTP 核心 + validate + QueryBuilder + 错误模型，doctest 生效
 
 ## 文档
 

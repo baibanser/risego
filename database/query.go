@@ -1,0 +1,618 @@
+package database
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/baibanser/risego/errs"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// Direction 排序方向枚举：禁止字符串拼接（文档 04 §4.1）。
+type Direction string
+
+const (
+	Asc  Direction = "ASC"
+	Desc Direction = "DESC"
+)
+
+var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+type cond struct {
+	conn string // "AND" / "OR"
+	sql  string
+	args []any
+}
+
+// QueryBuilder 链式查询构造器（ADR-002：选列方法为 Field）。
+// 链式对象 MUST NOT 并发复用；每次查询构造新对象（文档 04 §4.3）。
+type QueryBuilder struct {
+	q        querier // nil = 仅构建模式（Build/测试用）
+	table    string
+	cols     []string
+	conds    []cond
+	orders   []string
+	limit    int
+	noLimit  bool
+	page     int
+	perPage  int
+	hasLimit bool
+	fullOK   bool
+	err      error
+}
+
+// NewQueryBuilder 构建模式构造器（不绑定 Executor，供 Build 测试与元数据用途）。
+func NewQueryBuilder(table string) *QueryBuilder {
+	return &QueryBuilder{table: table}
+}
+
+func newQueriedBuilder(q querier, table string) *QueryBuilder {
+	b := NewQueryBuilder(table)
+	b.q = q
+	return b
+}
+
+// quote 标识符白名单校验 + 双引号包裹（覆盖 PG 保留字，如 "user"）。
+func quote(name string) (string, error) {
+	if !identRe.MatchString(name) {
+		return "", errIdentifier(name)
+	}
+	return `"` + name + `"`, nil
+}
+
+func (b *QueryBuilder) fail(err error) *QueryBuilder {
+	if b.err == nil {
+		b.err = err
+	}
+	return b
+}
+
+func (b *QueryBuilder) checkIdent(kind, name string) string {
+	q, err := quote(name)
+	if err != nil {
+		b.fail(err)
+		return name
+	}
+	return q
+}
+
+// ---- 条件 ----
+
+// Where 单条件。val == nil 生成 IS NULL（与 TP5.1 一致，文档 04 §4.2）。
+func (b *QueryBuilder) Where(col string, val any) *QueryBuilder {
+	return b.addCond("AND", col, val)
+}
+
+// WhereOr 以 OR 连接前一条件的单条件。
+func (b *QueryBuilder) WhereOr(col string, val any) *QueryBuilder {
+	return b.addCond("OR", col, val)
+}
+
+func (b *QueryBuilder) addCond(conn, col string, val any) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	if val == nil {
+		b.conds = append(b.conds, cond{conn: conn, sql: c + " IS NULL"})
+		return b
+	}
+	b.conds = append(b.conds, cond{conn: conn, sql: c + " = ?", args: []any{val}})
+	return b
+}
+
+// WhereIn 空切片生成恒假条件 1=0（TP5.1 实际生成 IN (”)，行为差异见迁移对照表）。
+func (b *QueryBuilder) WhereIn(col string, vals ...any) *QueryBuilder {
+	return b.inCond("AND", "IN", col, vals)
+}
+
+// WhereNotIn 空切片不追加条件（NOT IN 空集恒真）。
+func (b *QueryBuilder) WhereNotIn(col string, vals ...any) *QueryBuilder {
+	return b.inCond("AND", "NOT IN", col, vals)
+}
+
+func (b *QueryBuilder) inCond(conn, op, col string, vals []any) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	if len(vals) == 0 {
+		if op == "IN" {
+			b.conds = append(b.conds, cond{conn: conn, sql: "1=0"})
+		}
+		return b
+	}
+	ph := make([]string, len(vals))
+	for i := range vals {
+		ph[i] = "?"
+	}
+	b.conds = append(b.conds, cond{conn: conn, sql: c + " " + op + " (" + strings.Join(ph, ",") + ")", args: vals})
+	return b
+}
+
+func (b *QueryBuilder) WhereNull(col string) *QueryBuilder {
+	return b.nullCond("AND", col, "IS NULL")
+}
+
+func (b *QueryBuilder) WhereNotNull(col string) *QueryBuilder {
+	return b.nullCond("AND", col, "IS NOT NULL")
+}
+
+func (b *QueryBuilder) nullCond(conn, col, op string) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	b.conds = append(b.conds, cond{conn: conn, sql: c + " " + op})
+	return b
+}
+
+// WhereLike 参数化 LIKE，pattern 是绑定值。
+func (b *QueryBuilder) WhereLike(col, pattern string) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	b.conds = append(b.conds, cond{conn: "AND", sql: c + " LIKE ?", args: []any{pattern}})
+	return b
+}
+
+// WhereBetween a > b 返回 invalid_argument（文档 04 §4.2）。
+func (b *QueryBuilder) WhereBetween(col string, a, b2 any) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	// 数值可比较时提前校验；非数值交由数据库
+	if af, aok := toFloat(a); aok {
+		if bf, bok := toFloat(b2); bok && af > bf {
+			return b.fail(errs.ErrInvalid.WithMeta("reason", "WhereBetween: 下界大于上界"))
+		}
+	}
+	b.conds = append(b.conds, cond{conn: "AND", sql: c + " BETWEEN ? AND ?", args: []any{a, b2}})
+	return b
+}
+
+func toFloat(v any) (float64, bool) {
+	switch x := v.(type) {
+	case int:
+		return float64(x), true
+	case int32:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case float32:
+		return float64(x), true
+	case float64:
+		return x, true
+	case string:
+		f, err := strconv.ParseFloat(x, 64)
+		return f, err == nil
+	}
+	return 0, false
+}
+
+// WhereRaw 追加原生条件，MUST 显式绑定参数（S01）。
+func (b *QueryBuilder) WhereRaw(sql string, args ...any) *QueryBuilder {
+	if len(args) == 0 {
+		return b.fail(errs.NewError("invalid_argument", "WhereRaw 必须显式传绑定值"))
+	}
+	b.conds = append(b.conds, cond{conn: "AND", sql: sql, args: args})
+	return b
+}
+
+// ---- 标识 / 排序 / 限制 ----
+
+// Field 选列（ADR-002 正式名；无 Select 方法）。
+func (b *QueryBuilder) Field(cols ...string) *QueryBuilder {
+	for _, c := range cols {
+		b.cols = append(b.cols, b.checkIdent("列", c))
+	}
+	return b
+}
+
+// OrderBy 方向为枚举。
+func (b *QueryBuilder) OrderBy(col string, dir Direction) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	if dir != Asc && dir != Desc {
+		return b.fail(errs.NewError("invalid_argument", "OrderBy 方向仅允许 Asc/Desc"))
+	}
+	b.orders = append(b.orders, c+" "+string(dir))
+	return b
+}
+
+// Limit n<=0 返回 invalid_argument（ADR-005）。
+func (b *QueryBuilder) Limit(n int) *QueryBuilder {
+	if n <= 0 {
+		return b.fail(errs.ErrInvalid.WithMeta("reason", "Limit 参数必须 > 0；无限制读查询用 NoLimit()"))
+	}
+	b.limit, b.hasLimit = n, true
+	return b
+}
+
+// NoLimit 显式声明读查询不限行数；不豁免写操作的空条件检查。
+func (b *QueryBuilder) NoLimit() *QueryBuilder {
+	b.noLimit = true
+	return b
+}
+
+// Page 分页，page/perPage 必须 >= 1。
+func (b *QueryBuilder) Page(page, perPage int) *QueryBuilder {
+	if page < 1 || perPage < 1 {
+		return b.fail(errs.ErrInvalid.WithMeta("reason", "Page 参数必须 >= 1"))
+	}
+	b.page, b.perPage = page, perPage
+	b.hasLimit = true
+	return b
+}
+
+// AllowFullTable 空条件写操作的显式逃生口。
+func (b *QueryBuilder) AllowFullTable() *QueryBuilder {
+	b.fullOK = true
+	return b
+}
+
+// ---- SQL 生成（纯函数，测试与 doctest 覆盖） ----
+
+// Build 生成 SELECT 语句与参数；占位符为 ?，执行层统一改写为 $n。
+// err 为构建期累积错误（如非法标识符、Limit<=0）。
+func (b *QueryBuilder) Build() (string, []any, error) {
+	if b.err != nil {
+		return "", nil, b.err
+	}
+	tbl, err := quote(b.table)
+	if err != nil {
+		return "", nil, err
+	}
+	cols := "*"
+	if len(b.cols) > 0 {
+		cols = strings.Join(b.cols, ", ")
+	}
+	var sb strings.Builder
+	sb.WriteString("SELECT " + cols + " FROM " + tbl)
+	args := make([]any, 0, len(b.conds))
+	if sql, cargs, ok := b.buildWhere(); ok {
+		sb.WriteString(sql)
+		args = append(args, cargs...)
+	}
+	if len(b.orders) > 0 {
+		sb.WriteString(" ORDER BY " + strings.Join(b.orders, ", "))
+	}
+	switch {
+	case b.page > 0:
+		fmt.Fprintf(&sb, " LIMIT %d OFFSET %d", b.perPage, (b.page-1)*b.perPage)
+	case b.hasLimit && b.limit > 0:
+		fmt.Fprintf(&sb, " LIMIT %d", b.limit)
+	case b.noLimit:
+		// 无 LIMIT 子句
+	default:
+		sb.WriteString(" LIMIT 0") // 未声明 Limit/Page/NoLimit 的读查询默认安全空集
+	}
+	return sb.String(), args, nil
+}
+
+// buildWhere 输出 WHERE 子句；占位符暂为 ?。
+func (b *QueryBuilder) buildWhere() (string, []any, bool) {
+	if len(b.conds) == 0 {
+		return "", nil, false
+	}
+	var parts []string
+	var args []any
+	for i, c := range b.conds {
+		if i == 0 {
+			parts = append(parts, "("+c.sql+")")
+		} else {
+			parts = append(parts, c.conn+" ("+c.sql+")")
+		}
+		args = append(args, c.args...)
+	}
+	return " WHERE " + strings.Join(parts, " "), args, true
+}
+
+// toSQL 将 ? 占位符改写为 PostgreSQL $n 并做注入防护（值不拼接，仅占位替换）。
+func toSQL(sql string) string {
+	var sb strings.Builder
+	n := 0
+	for _, r := range sql {
+		if r == '?' {
+			n++
+			sb.WriteString("$" + fmt.Sprint(n))
+		} else {
+			sb.WriteRune(r)
+		}
+	}
+	return sb.String()
+}
+
+// ---- 执行 ----
+
+func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (pgx.Rows, error) {
+	if b.q == nil {
+		return nil, errNoExecutor()
+	}
+	return b.q.Query(ctx, toSQL(sql), args...)
+}
+
+// Get 取多行（TP select() 心智的对应物，ADR-002）。
+func (b *QueryBuilder) Get(ctx context.Context) ([]map[string]any, error) {
+	sql, args, err := b.Build()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := b.rows(ctx, sql, args)
+	if err != nil {
+		return nil, wrapDB(err)
+	}
+	defer rows.Close()
+	return collect(rows)
+}
+
+// First 取单行；未命中返回 errs.ErrNotFound（与 orm.Find 语义一致）。
+func (b *QueryBuilder) First(ctx context.Context) (map[string]any, error) {
+	sql, args, err := b.limitOne()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := b.rows(ctx, sql, args)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	got, err := collect(rows)
+	if err != nil {
+		return nil, wrapDB(err)
+	}
+	if len(got) == 0 {
+		return nil, errs.ErrNotFound
+	}
+	return got[0], nil
+}
+
+// Value 取首行单列；未命中返回 errs.ErrNotFound。
+func (b *QueryBuilder) Value(ctx context.Context, col string) (any, error) {
+	sel := b.clone()
+	sel.cols = []string{sel.checkIdent("列", col)}
+	sel.orders = nil
+	sql, args, err := sel.limitOne()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := sel.rows(ctx, sql, args)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if rows.Err() != nil {
+			return nil, wrapDB(rows.Err())
+		}
+		return nil, errs.ErrNotFound
+	}
+	var v any
+	if err := rows.Scan(&v); err != nil {
+		return nil, wrapDB(err)
+	}
+	return v, nil
+}
+
+// limitOne 基于 Build 生成附加 LIMIT 1 的单行查询。
+func (b *QueryBuilder) limitOne() (string, []any, error) {
+	sql, args, err := b.Build()
+	if err != nil {
+		return "", nil, err
+	}
+	if b.page > 0 || (b.hasLimit && b.limit > 0) || b.noLimit || strings.Contains(sql, " LIMIT") {
+		// 已有限制子句则不再追加
+		return sql, args, nil
+	}
+	return sql + " LIMIT 1", args, nil
+}
+
+// Count 聚合计数；空集返回 0（文档 04 §4.1）。
+func (b *QueryBuilder) Count(ctx context.Context) (int64, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	tbl, err := quote(b.table)
+	if err != nil {
+		return 0, err
+	}
+	sql := "SELECT count(*) FROM " + tbl
+	args := []any{}
+	if w, wargs, ok := b.buildWhere(); ok {
+		sql += w
+		args = append(args, wargs...)
+	}
+	rows, err := b.rows(ctx, sql, args)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return 0, wrapDB(rows.Err())
+	}
+	var n int64
+	if err := rows.Scan(&n); err != nil {
+		return 0, wrapDB(err)
+	}
+	return n, nil
+}
+
+// Insert 写入单行，返回受影响行数。
+func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	tbl, err := quote(b.table)
+	if err != nil {
+		return 0, err
+	}
+	cols := make([]string, 0, len(data))
+	ph := make([]string, 0, len(data))
+	args := make([]any, 0, len(data))
+	for k, v := range data {
+		cols = append(cols, b.checkIdent("列", k))
+		ph = append(ph, "?")
+		args = append(args, v)
+	}
+	if b.err != nil {
+		return 0, b.err
+	}
+	tag, err := b.q.Exec(ctx, toSQL("INSERT INTO "+tbl+" ("+strings.Join(cols, ", ")+") VALUES ("+strings.Join(ph, ", ")+")"), args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// InsertGetID 用 INSERT ... RETURNING id（ADR-005：连接池下 lastval/lastInsertId 不可靠）。
+func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (int64, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	tbl, err := quote(b.table)
+	if err != nil {
+		return 0, err
+	}
+	cols := make([]string, 0, len(data))
+	ph := make([]string, 0, len(data))
+	args := make([]any, 0, len(data))
+	for k, v := range data {
+		cols = append(cols, b.checkIdent("列", k))
+		ph = append(ph, "?")
+		args = append(args, v)
+	}
+	if b.err != nil {
+		return 0, b.err
+	}
+	rows, err := b.q.Query(ctx, toSQL("INSERT INTO "+tbl+" ("+strings.Join(cols, ", ")+") VALUES ("+strings.Join(ph, ", ")+") RETURNING id"), args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return 0, wrapDB(rows.Err())
+	}
+	var id int64
+	if err := rows.Scan(&id); err != nil {
+		return 0, wrapDB(err)
+	}
+	return id, nil
+}
+
+// Update 空条件 MUST panic，逃生口 AllowFullTable()（文档 04 §4.2）。
+func (b *QueryBuilder) Update(ctx context.Context, data map[string]any) (int64, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	b.requireWhere()
+	if b.err != nil {
+		return 0, b.err
+	}
+	tbl, err := quote(b.table)
+	if err != nil {
+		return 0, err
+	}
+	sets := make([]string, 0, len(data))
+	args := make([]any, 0, len(data))
+	for k, v := range data {
+		sets = append(sets, b.checkIdent("列", k)+" = ?")
+		args = append(args, v)
+	}
+	if b.err != nil {
+		return 0, b.err
+	}
+	sql := "UPDATE " + tbl + " SET " + strings.Join(sets, ", ")
+	if w, wargs, ok := b.buildWhere(); ok {
+		sql += w
+		args = append(args, wargs...)
+	}
+	tag, err := b.q.Exec(ctx, toSQL(sql), args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// Delete 空条件 MUST panic（与 TP5.1 delete without condition 异常同构）。
+func (b *QueryBuilder) Delete(ctx context.Context) (int64, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	b.requireWhere()
+	if b.err != nil {
+		return 0, b.err
+	}
+	tbl, err := quote(b.table)
+	if err != nil {
+		return 0, err
+	}
+	sql := "DELETE FROM " + tbl
+	args := []any{}
+	if w, wargs, ok := b.buildWhere(); ok {
+		sql += w
+		args = append(args, wargs...)
+	}
+	tag, err := b.q.Exec(ctx, toSQL(sql), args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (b *QueryBuilder) requireWhere() {
+	if len(b.conds) == 0 && !b.fullOK {
+		// 冻结契约（文档 04 §4.2）：空条件写操作 MUST panic，防全表误操作
+		panic(errs.NewError("internal_error",
+			"Update/Delete 无 WHERE 条件：为防全表误操作已拦截；确需全表请显式 AllowFullTable()"))
+	}
+}
+
+func (b *QueryBuilder) clone() *QueryBuilder {
+	nb := *b
+	nb.cols = append([]string(nil), b.cols...)
+	nb.conds = append([]cond(nil), b.conds...)
+	nb.orders = append([]string(nil), b.orders...)
+	return &nb
+}
+
+func collect(rows pgx.Rows) ([]map[string]any, error) {
+	fds := rows.FieldDescriptions()
+	out := make([]map[string]any, 0, 8)
+	for rows.Next() {
+		vals, err := rows.Values()
+		if err != nil {
+			return nil, err
+		}
+		m := make(map[string]any, len(fds))
+		for i, fd := range fds {
+			m[string(fd.Name)] = vals[i]
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func wrapDB(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "23505":
+			return errs.Wrap(err, "db.unique_violation", "唯一约束冲突")
+		case "40001", "40P01":
+			return errs.Wrap(err, "db.deadlock", "数据库冲突，请重试")
+		}
+	}
+	return errs.Wrap(err, "internal_error", "数据库操作失败")
+}

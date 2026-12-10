@@ -1,0 +1,115 @@
+package risego
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+)
+
+// Router 是路由注册器（D02）：自研适配层，底层复用 Go 1.22+ ServeMux。
+type Router struct {
+	app   *App
+	mux   *http.ServeMux
+	named map[string]map[string]routeEntry // pattern → method → entry（route:list 用）
+}
+
+type routeEntry struct {
+	handler Handler
+	mws     []Middleware
+}
+
+// Group 路由分组（文档 03 §7.1）。
+type Group struct {
+	prefix string
+	mws    []Middleware
+	router *Router
+}
+
+// GroupOption 分组选项。
+type GroupOption func(*groupOpts)
+
+type groupOpts struct {
+	prefix string
+	name   string
+}
+
+// Prefix 子分组前缀。
+func Prefix(s string) GroupOption { return func(o *groupOpts) { o.prefix = s } }
+
+// Name 分组名（v1 用于 route:list 展示）。
+func Name(s string) GroupOption { return func(o *groupOpts) { o.name = s } }
+
+func newRouter(app *App) *Router {
+	return &Router{app: app, mux: http.NewServeMux(), named: map[string]map[string]routeEntry{}}
+}
+
+// normalizePattern 统一 {id} 参数语法：解析器同时接受 :id 并归一化（文档 03 §7.2.1）。
+func normalizePattern(p string) string {
+	parts := strings.Split(p, "/")
+	for i, seg := range parts {
+		if strings.HasPrefix(seg, ":") && len(seg) > 1 {
+			parts[i] = "{" + seg[1:] + "}"
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+// register 注册路由；冲突由 ServeMux 在注册期 panic（文档 03 §7.2.2）。
+func (r *Router) register(method, pattern string, h Handler, mws []Middleware) {
+	if h == nil {
+		panic(fmt.Sprintf("router: 路由 %s %s 注册了 nil handler", method, pattern))
+	}
+	p := normalizePattern(pattern)
+	key := method + " " + p
+	entry := routeEntry{handler: h, mws: mws}
+	if r.named[p] == nil {
+		r.named[p] = map[string]routeEntry{}
+	}
+	if _, dup := r.named[p][method]; dup {
+		panic(fmt.Sprintf("router: 路由冲突（重复注册）: %s", key))
+	}
+	r.named[p][method] = entry
+	r.mux.HandleFunc(key, func(w http.ResponseWriter, req *http.Request) {
+		r.app.runRoute(w, req, entry)
+	})
+}
+
+func (r *Router) handle(method, pattern string, h Handler) {
+	r.register(method, pattern, h, nil)
+}
+
+func (g *Group) handle(method, pattern string, h Handler) {
+	g.router.register(method, g.prefix+pattern, h, g.mws)
+}
+
+// ---- Router 公开方法 ----
+
+func (r *Router) Get(p string, h Handler)     { r.handle(http.MethodGet, p, h) }
+func (r *Router) Post(p string, h Handler)    { r.handle(http.MethodPost, p, h) }
+func (r *Router) Put(p string, h Handler)     { r.handle(http.MethodPut, p, h) }
+func (r *Router) Patch(p string, h Handler)   { r.handle(http.MethodPatch, p, h) }
+func (r *Router) Delete(p string, h Handler)  { r.handle(http.MethodDelete, p, h) }
+func (r *Router) Head(p string, h Handler)    { r.handle(http.MethodHead, p, h) }
+func (r *Router) Options(p string, h Handler) { r.handle(http.MethodOptions, p, h) }
+
+// Group 创建分组；执行顺序 = 全局 → 分组（父到子）→ 路由。
+func (r *Router) Group(prefix string, fn func(g *Group), opts ...GroupOption) *Group {
+	o := groupOpts{}
+	for _, f := range opts {
+		f(&o)
+	}
+	g := &Group{prefix: prefix + o.prefix, router: r}
+	fn(g)
+	return g
+}
+
+// Use 分组中间件。
+func (g *Group) Use(mw ...Middleware) { g.mws = append(g.mws, mw...) }
+
+// ---- Group 公开方法 ----
+
+func (g *Group) Get(p string, h Handler)    { g.handle(http.MethodGet, p, h) }
+func (g *Group) Post(p string, h Handler)   { g.handle(http.MethodPost, p, h) }
+func (g *Group) Put(p string, h Handler)    { g.handle(http.MethodPut, p, h) }
+func (g *Group) Patch(p string, h Handler)  { g.handle(http.MethodPatch, p, h) }
+func (g *Group) Delete(p string, h Handler) { g.handle(http.MethodDelete, p, h) }

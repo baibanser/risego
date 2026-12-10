@@ -21,3 +21,4 @@ rise
 # Coverage
 *.cover
 coverage.txt
+doctest-tmp-*

@@ -247,3 +247,28 @@ func Up(s *schema.Builder) {
 | 模型事件 `before_insert` 等（独立于 Hook） | `orm.Hooks[T]` 显式注册 | 命名差异 |
 | `getLastInsID`（PDO lastInsertId） | `InsertGetID`（`RETURNING id`） | 实现不同，语义一致 |
 | `input('id')` 默认 param（route > post > get） | `ctx.Input` 固定 body > form > query > path | 顺序差异（ADR-006），文档 03 §8.4 |
+
+## 11. doctest 示例（可编译，纳入 §13.6 门禁）
+
+```go
+package dbdoc
+
+import (
+	"fmt"
+
+	"github.com/baibanser/risego/database"
+)
+
+// ExampleQuery 演示 QueryBuilder 构建（Build 为纯函数，离线可测；
+// 标识符白名单校验 + 双引号包裹，值全参数化，S01）。
+func ExampleQuery() {
+	sql, args, err := database.NewQueryBuilder("user").
+		Field("id", "username").
+		Where("status", 1).
+		WhereLike("username", "%tom%").
+		OrderBy("id", database.Desc).
+		Limit(10).
+		Build()
+	fmt.Println(sql, args, err)
+}
+```

@@ -1,0 +1,94 @@
+// Package middleware 提供内置中间件（文档 03 §10.5）。
+// 依赖方向：middleware → 根包 risego（允许：中间件需要 Handler/Context 类型）。
+package middleware
+
+import (
+	"log/slog"
+	"net/http"
+	"runtime"
+	"time"
+
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/errs"
+)
+
+// Recover 恢复 handler 链上的 panic，转 500 包络（S17：堆栈仅进日志）。
+func Recover() risego.Middleware {
+	return func(next risego.Handler) risego.Handler {
+		return func(c *risego.Context) error {
+			defer func() {
+				if r := recover(); r != nil {
+					buf := make([]byte, 4096)
+					n := runtime.Stack(buf, false)
+					c.Logger().Error("panic recovered", "panic", r, "stack", string(buf[:n]))
+					c.Response().Abandon()
+					var e *errs.Error
+					if ee, ok := r.(*errs.Error); ok {
+						e = ee
+					} else {
+						e = errs.ErrInternal
+					}
+					writeMapped(c, e)
+				}
+			}()
+			return next(c)
+		}
+	}
+}
+
+func writeMapped(c *risego.Context, e *errs.Error) {
+	// 走默认映射写出（保持与 handler 返回错误同一出口）
+	c.Response().Abandon()
+	_ = c.Error(e)
+}
+
+// RequestID 将请求 ID 写入 X-Request-Id 响应头（ID 由 App 自动生成）。
+func RequestID() risego.Middleware {
+	return func(next risego.Handler) risego.Handler {
+		return func(c *risego.Context) error {
+			if rid := c.RequestID(); rid != "" {
+				c.Response().Header().Set("X-Request-Id", rid)
+			}
+			return next(c)
+		}
+	}
+}
+
+// AccessLog 访问日志：一请求一条；4xx Warn、5xx Error（总纲 §11.1）。
+// 得益于 D09 缓冲模型，中间件可读取最终状态码。
+func AccessLog(logger *slog.Logger) risego.Middleware {
+	return func(next risego.Handler) risego.Handler {
+		return func(c *risego.Context) error {
+			start := time.Now()
+			err := next(c)
+			status := c.Response().Status()
+			l := logger.With(
+				"request_id", c.RequestID(),
+				"method", c.Request().Method,
+				"path", c.Request().URL.Path,
+				"status", status,
+				"duration_ms", time.Since(start).Milliseconds(),
+			)
+			switch {
+			case status >= 500 || err != nil && status == 0:
+				l.Error("access")
+			case status >= 400:
+				l.Warn("access")
+			default:
+				l.Info("access")
+			}
+			return err
+		}
+	}
+}
+
+// WrapHTTP 标准库 http.Handler 转中间件（文档 03 §10.4）。
+// 注意：其写入绕过缓冲响应，应在响应写出前生效的中间件位置使用。
+func WrapHTTP(h http.Handler) risego.Middleware {
+	return func(next risego.Handler) risego.Handler {
+		return func(c *risego.Context) error {
+			h.ServeHTTP(c.Writer(), c.Request())
+			return nil
+		}
+	}
+}

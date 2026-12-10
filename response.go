@@ -1,0 +1,98 @@
+package risego
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/baibanser/risego/errs"
+)
+
+// Response 是缓冲响应（D09）：响应方法只记录意图，handler 返回后统一写出。
+type Response struct {
+	status    int
+	header    http.Header
+	body      []byte
+	committed bool // 流式接口（M2 Stream/SSE）写入后置 true
+}
+
+func newResponse() *Response {
+	return &Response{status: http.StatusOK, header: make(http.Header)}
+}
+
+// Status 返回当前缓冲状态码。
+func (r *Response) Status() int { return r.status }
+
+// Header 返回缓冲 Header，中间件可在 next 返回后改写。
+func (r *Response) Header() http.Header { return r.header }
+
+// Reset 重置缓冲（Context 池化复用）。
+func (r *Response) reset() {
+	r.status = http.StatusOK
+	r.header = make(http.Header)
+	r.body = r.body[:0]
+	r.committed = false
+}
+
+// Abandon 丢弃已缓冲的响应（中间件后置处理或 Recover 场景使用）。
+func (r *Response) Abandon() { r.reset() }
+
+// Encoder 包络编码接口（文档 03 §5.2）：包络结构可配置。
+type Encoder interface {
+	EncodeSuccess(code, message string, data any) ([]byte, error)
+	EncodeError(e *errs.Error) ([]byte, error)
+}
+
+// DefaultEncoder 产出 {"code":"ok","message":"操作成功","data":{}} 包络。
+type DefaultEncoder struct{}
+
+func (DefaultEncoder) EncodeSuccess(code, message string, data any) ([]byte, error) {
+	return json.Marshal(map[string]any{"code": code, "message": message, "data": data})
+}
+
+func (DefaultEncoder) EncodeError(e *errs.Error) ([]byte, error) {
+	var data any
+	if len(e.Meta) > 0 {
+		data = e.Meta // 校验失败时携带字段明细（文档 06 §5）
+	}
+	return json.Marshal(map[string]any{"code": e.Code, "message": e.Message, "data": data})
+}
+
+// ErrorHandler 错误映射写出接口（文档 06 §5），可用 WithErrorHandler 覆盖。
+type ErrorHandler interface {
+	Handle(c *Context, err error)
+}
+
+func writeBuffered(w http.ResponseWriter, r *Response) {
+	h := w.Header()
+	for k, vs := range r.header {
+		for _, v := range vs {
+			h.Add(k, v)
+		}
+	}
+	if r.status == http.StatusNoContent || r.status == http.StatusNotModified {
+		w.WriteHeader(r.status)
+		return
+	}
+	w.WriteHeader(r.status)
+	if len(r.body) > 0 {
+		_, _ = w.Write(r.body)
+	}
+}
+
+func setJSONHeader(r *Response) {
+	r.header.Set("Content-Type", "application/json; charset=utf-8")
+}
+
+func marshalJSON(v any) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, errs.Wrap(err, "internal_error", "响应编码失败")
+	}
+	return b, nil
+}
+
+// contentTypeOf 返回规范化的 Content-Type。
+func contentTypeOf(r *http.Request) string {
+	return strings.ToLower(strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]))
+}

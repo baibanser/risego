@@ -1,0 +1,147 @@
+package risego
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+
+	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/validate"
+)
+
+func errInvalid(msg string) error { return errs.NewError("invalid_argument", msg) }
+
+// ---- 响应方法（文档 03 §5.1）：只记录意图，统一写出（D09） ----
+
+// JSON 裸 JSON，不加包络。
+func (c *Context) JSON(v any) error {
+	b, err := marshalJSON(v)
+	if err != nil {
+		return err
+	}
+	setJSONHeader(c.resp)
+	c.resp.status = http.StatusOK
+	c.resp.body = b
+	return nil
+}
+
+// Success 包络成功响应（默认 200）。
+func (c *Context) Success(msg string, data any) error {
+	return c.writeEnvelope(http.StatusOK, "ok", msg, data)
+}
+
+// Created 包络 + 201。
+func (c *Context) Created(msg string, data any) error {
+	return c.writeEnvelope(http.StatusCreated, "ok", msg, data)
+}
+
+// NoContent 空响应 204。
+func (c *Context) NoContent() error {
+	c.resp.status = http.StatusNoContent
+	c.resp.body = nil
+	return nil
+}
+
+// Error 用错误映射写出（文档 06 §5），返回 nil 以便 return 链式写法。
+func (c *Context) Error(err error) error {
+	c.app.errorHandler.Handle(c, err)
+	return nil
+}
+
+// Redirect 校验目标为相对路径或白名单域（S13），默认 302。
+func (c *Context) Redirect(target string, code ...int) error {
+	u, err := url.Parse(target)
+	if err != nil || u.IsAbs() {
+		// 绝对地址仅允许白名单域（默认空 = 全部拒绝），v0.1 保守策略
+		return errInvalid("Redirect 目标必须为相对路径")
+	}
+	status := http.StatusFound
+	if len(code) > 0 {
+		status = code[0]
+	}
+	c.resp.status = status
+	c.resp.header.Set("Location", target)
+	return nil
+}
+
+func (c *Context) writeEnvelope(status int, code, message string, data any) error {
+	enc := c.app.encoder
+	b, err := enc.EncodeSuccess(code, message, data)
+	if err != nil {
+		// 编码失败降级为 500 纯文本（文档 03 §5.2）
+		c.resp.status = http.StatusInternalServerError
+		c.resp.header.Set("Content-Type", "text/plain; charset=utf-8")
+		c.resp.body = []byte("internal error: response encode failed")
+		return nil
+	}
+	setJSONHeader(c.resp)
+	c.resp.status = status
+	c.resp.body = b
+	return nil
+}
+
+// writeErrorEnvelope 由 ErrorHandler 调用：映射错误并写入缓冲。
+func (c *Context) writeErrorEnvelope(e *errs.Error) {
+	enc := c.app.encoder
+	b, err := enc.EncodeError(e)
+	if err != nil {
+		c.resp.status = http.StatusInternalServerError
+		c.resp.header.Set("Content-Type", "text/plain; charset=utf-8")
+		c.resp.body = []byte("internal error")
+		return
+	}
+	setJSONHeader(c.resp)
+	c.resp.status = e.Status
+	c.resp.body = b
+}
+
+// DefaultErrorHandler 总纲 §5.2 / 文档 06 §5 的默认映射。
+type DefaultErrorHandler struct{}
+
+func (DefaultErrorHandler) Handle(c *Context, err error) {
+	var ve *validate.Errors
+	if errors.As(err, &ve) {
+		// *validate.Errors → 422，data 携带字段明细（文档 06 §5）
+		fields := make([]map[string]string, 0, len(ve.Fields))
+		for _, f := range ve.Fields {
+			fields = append(fields, map[string]string{"field": f.Field, "rule": f.Rule, "message": f.Message})
+		}
+		e := errs.ErrInvalid.WithMeta("fields", fields)
+		c.writeErrorEnvelope(e)
+		return
+	}
+	var ce *errs.Error
+	if errors.As(err, &ce) {
+		c.writeErrorEnvelope(ce)
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		c.logClosed(err)
+		return // 499：仅日志，不写 body
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		c.writeErrorEnvelope(errs.ErrTimeout.WithCause(err))
+		c.logError(err)
+		return
+	}
+	// 未识别错误：通用文案，原始错误仅日志可见（S17）
+	c.writeErrorEnvelope(errs.ErrInternal.WithCause(err))
+	c.logError(err)
+}
+
+func (c *Context) logError(err error) {
+	c.Logger().Error("request error", "error_code", codeOf(err), "msg", err.Error())
+}
+
+func (c *Context) logClosed(err error) {
+	c.Logger().Info("client closed request", "msg", err.Error())
+}
+
+func codeOf(err error) string {
+	var ce *errs.Error
+	if errors.As(err, &ce) {
+		return ce.Code
+	}
+	return "internal_error"
+}

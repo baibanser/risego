@@ -378,3 +378,22 @@ M0 退出标准核对依据。共 47 个签名/契约项：**已定 47，待定 
 | §5.3 Context 方法缺 `User()` | 补入，M5 实装 | — |
 | 附录 B `Limit(0)` 视为不限制 | `Limit(0)`/负数一律报错；无限制读查询用显式 `NoLimit()` | ADR-005 |
 | §5.5 `ctx.Input` 顺序 | 固定 body > form > query > path；TP `param()` 顺序差异写入迁移对照表 | ADR-006 |
+
+## 14. doctest 示例（可编译，纳入 §13.6 门禁）
+
+```go
+package apidoc
+
+import (
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/errs"
+)
+
+// Show 是文档 03 §3.2 Controller 方法形态的可编译版本。
+func Show(c *risego.Context) error {
+	if c == nil {
+		return errs.ErrInvalid
+	}
+	return c.Success("操作成功", nil)
+}
+```
