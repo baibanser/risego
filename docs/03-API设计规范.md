@@ -1,0 +1,380 @@
+# 文档 03：RiseGo Framework API 设计规范
+
+> M0 交付物 · 总纲 §5/§6 的逐签名展开 · M1 的唯一前置之一
+
+---
+
+## 0. 文档信息
+
+| 项 | 内容 |
+| --- | --- |
+| 文档编号 | 03 |
+| 版本 | 0.1（M0 初稿） |
+| 状态 | 待冻结（冻结后进入 M1） |
+| 上游依据 | 《RiseGo Framework 建设方案》§2（决策 D01–D22）、§4、§5、§6、§7.2 |
+| 关联文档 | 02《总体架构设计规范》、04《数据库与 ORM 设计规范》、06《错误模型与错误码规范》 |
+| ADR | ADR-001、ADR-002、ADR-003、ADR-005、ADR-006 |
+
+**约定**：
+
+- `MUST / MUST NOT` 为强制约束，违反即 CI 失败；`SHOULD` 为默认做法，允许项目覆盖。
+- 每个 API 签名标注状态：**已定**（M1 可直接实现，变更需走 ADR）/ **待定**（进 M1 前必须有结论）。
+- 所有示例代码自 M1 起纳入 doctest（总纲 §13.6），不可编译即缺陷。
+
+---
+
+## 1. 范围
+
+本文档定义 HTTP 层与跨层契约的全部公开 API 签名：
+
+1. Handler 与 Context（§3、§4）
+2. 响应方法（§5）
+3. 错误 API（§6，类型与哨兵的完整规范见文档 06）
+4. Router / Group（§7）
+5. 请求绑定与输入读取器（§8）
+6. 验证 API（§9）
+7. 中间件 API（§10）
+8. Service 层签名规范（§11，跨层契约）
+
+QueryBuilder、ORM、事务等数据层 API 见文档 04。CLI、可观测性 API 不在本期规范内（M7/M8 前另行冻结）。
+
+---
+
+## 2. 全局规则
+
+1. **包名约定**：`risego` 根包聚合 HTTP 层；错误类型与哨兵位于独立包 `errs`（ADR-001），根包 re-export。`database`、`orm`、`validate`、`cache`、`queue`、`errs` MUST NOT import 根包 `risego`（总纲 §3.4）。
+2. **命名**：导出标识符用 Go 惯用短名（`Ctx` 除外，统一 `Context`）；缩写词保持一致（`ID`、`URL`、`HTTP`）。
+3. **错误返回**：返回 `error` 的函数 MUST 遵循 Go 惯例（最后一个返回值）；框架自身 MUST 返回 `*errs.Error`（文档 06），MUST NOT 裸 `errors.New`。
+4. **`any` 返回值**：仅允许出现在兼容层 API（§8.4）与响应 `data`；其余公开 API 禁止 `any` 返回值（总纲 §17 类型安全指标）。
+5. **泛型边界**（D12）：Go 不支持泛型方法，统一采用「泛型类型 + 包级函数」形态。
+6. **签名演进**：任何签名变更 MUST 附 ADR；v0.x 期间破坏性变更在 CHANGELOG 标注 `BREAKING`。
+
+---
+
+## 3. Handler
+
+### 3.1 唯一合法形态
+
+```go
+// 已定
+type Handler func(ctx *Context) error
+```
+
+规则：
+
+1. `nil` handler 在注册期 panic，不允许运行期发现。
+2. handler 返回非 nil error 时，缓冲响应 MUST 被丢弃（已 commit 的流式响应除外，见 §5.3），交由 ErrorHandler 映射（文档 06 §5）。
+3. Controller 方法形态 `func (c *UserController) Show(ctx *risego.Context) error` 与 `Handler` 签名一致，可直接注册；Controller 不承担业务逻辑（总纲 §7.2）。
+
+### 3.2 Controller 组织方式
+
+```go
+// 已定
+type UserController struct {
+	svc *service.User
+}
+
+func NewUserController(svc *service.User) *UserController { return &UserController{svc: svc} }
+
+func (c *UserController) Index(ctx *risego.Context) error {
+	page, err := c.svc.Paginate(ctx, ctx.QueryInt("page", 1), ctx.QueryInt("per_page", 15))
+	if err != nil {
+		return err
+	}
+	return ctx.Success("操作成功", page)
+}
+```
+
+---
+
+## 4. Context
+
+### 4.1 类型
+
+```go
+// 已定
+type Context struct {
+	context.Context // 内嵌：*Context 满足 context.Context，可直接传给 Service
+	// 非导出字段：request、buffered response、路由参数、session、locale 等
+}
+```
+
+### 4.2 公开方法签名
+
+| 签名 | 语义 | 状态 |
+| --- | --- | --- |
+| `Request() *http.Request` | 原始请求 | 已定 |
+| `Response() *Response` | 缓冲响应，可读取/改写状态码与 Header | 已定 |
+| `App() *App` | 只读访问 App；**MUST NOT 用于获取 DB 等应用级依赖**（App 持有 DB 仅供框架内部 migrate/healthz 使用，业务依赖经 bootstrap 注入，见文档 02 §6） | 已定 |
+| `RequestID() string` | 本次请求 ID（中间件生成） | 已定 |
+| `Logger() *slog.Logger` | 已附带 `request_id`/`trace_id` 字段的 logger | 已定 |
+| `Session() *session.Session` | 会话（M2 实装，签名不变） | 已定 |
+| `Locale() string` | 当前 locale | 已定 |
+| `User() any` | 当前认证用户；未认证返回 `nil`（M5 实装，签名不变） | 已定 |
+| `ResponseCommitted() bool` | 流式响应是否已 commit | 已定 |
+
+**MUST NOT 提供**：`ctx.DB()`、`ctx.Cache()`、`ctx.Queue()` 等应用级依赖访问器（D03、总纲 §5.3）。
+
+### 4.3 生命周期规则
+
+1. `*Context` 由框架池化管理；handler 返回、响应写出后 MUST NOT 继续持有。
+2. 异步任务 MUST 用 `context.WithoutCancel(ctx)` 派生新的标准库 `context.Context`，禁止把 `*Context` 传入后台 goroutine。
+3. Service 层签名一律声明标准库 `context.Context`（D11），Controller 直接传 `ctx`（`*Context` 满足接口）。
+
+---
+
+## 5. 响应方法
+
+### 5.1 签名表
+
+所有响应方法返回 `error` 以便 `return` 链式写法。
+
+| 签名 | 语义 | 默认状态码 | 状态 |
+| --- | --- | --- | --- |
+| `JSON(v any) error` | 裸 JSON，不加包络 | 200 | 已定 |
+| `Success(msg string, data any) error` | 包络成功响应 | 200 | 已定 |
+| `Created(msg string, data any) error` | 包络 + 201 | 201 | 已定 |
+| `NoContent() error` | 空响应 | 204 | 已定 |
+| `Error(err error) error` | 用错误映射写出（文档 06 §5） | 由错误决定 | 已定 |
+| `Redirect(url string, code ...int) error` | 重定向；目标 MUST 为相对路径或白名单域（S13） | 302 | 已定 |
+| `View(name string, data any) error` | `html/template` 渲染 | 200 | 已定 |
+| `Download(path, filename string) error` | 文件下载，支持 Range/ETag/RFC 5987 | 200 | 已定 |
+| `Stream(contentType string, fn func(w io.Writer) error) error` | 流式输出，立即 commit | 200 | 已定 |
+| `SSE(fn func(ev *SSEWriter) error) error` | Server-Sent Events，立即 commit | 200 | 已定 |
+
+`*SSEWriter` 的方法面（`Event(name, data string) error`、`Retry(ms int)`、`Close()`）M2 冻结，状态：已定（签名），M2 实装。
+
+### 5.2 响应缓冲规则（D09）
+
+1. 除 `Stream`/`SSE` 外，响应方法**只记录意图**，不写 `http.ResponseWriter`；handler 返回后框架统一写出。
+2. 同一 handler 内多次设置响应，最后一次生效。
+3. handler 返回非 nil error 时缓冲响应 MUST 被丢弃；已 commit（流式）时 MUST 只记录日志并断开连接。
+4. `JSON` 与 `Success` 的区别 MUST 在文档显著提示：前者无包络，后者包 `code/message/data`。
+5. 包络结构 MUST 可经 `WithEncoder(encoder response.Encoder)` 配置；编码失败降级为 500 纯文本。
+
+```go
+// 已定
+type Encoder interface {
+	EncodeSuccess(w io.Writer, status int, code, message string, data any) error
+	EncodeError(w io.Writer, status int, e *errs.Error) error
+}
+```
+
+### 5.3 流式例外
+
+`Stream`/`SSE` 一旦开始写入即 commitment 生效：`ctx.ResponseCommitted() == true`，后续 error 只能记录日志，MUST NOT 再改状态码。
+
+---
+
+## 6. 错误 API
+
+完整规范见文档 06。本节只列 HTTP 层用到的签名。
+
+```go
+// 已定（根包 re-export，实体位于 errs 包，ADR-001）
+var (
+	ErrNotFound     = errs.ErrNotFound
+	ErrUnauthorized = errs.ErrUnauthorized
+	ErrForbidden    = errs.ErrForbidden
+	ErrConflict     = errs.ErrConflict
+	ErrRateLimited  = errs.ErrRateLimited
+	ErrTimeout      = errs.ErrTimeout
+	ErrInternal     = errs.ErrInternal
+	ErrInvalid      = errs.ErrInvalid
+)
+
+func NewError(code, message string, opts ...errs.Option) *errs.Error // 已定
+func Wrap(err error, code, message string) *errs.Error               // 已定
+```
+
+`DefaultErrorHandler` 的映射表与「生产响应永不泄漏内部信息」硬性要求见文档 06 §5。
+
+---
+
+## 7. Router 与 Group
+
+### 7.1 签名
+
+```go
+// 已定
+func (app *App) Routes(fn func(r *Router))          // 注册期一次性调用
+func (r *Router) Get(pattern string, h Handler)     // 同理有 Post/Put/Patch/Delete/Head/Options
+func (r *Router) Group(prefix string, fn func(g *Group), opts ...GroupOption) *Group
+
+// 已定
+type Group struct{ /* ... */ }
+func (g *Group) Use(mw ...Middleware)
+func (g *Group) Get(pattern string, h Handler) // 同理其他方法
+func Prefix(s string) GroupOption              // 子分组前缀
+func Name(s string) GroupOption                // 分组名（v1 用于 route:list 展示）
+```
+
+### 7.2 契约
+
+1. 参数语法统一 `{id}`；解析器同时接受 `:id` 并在注册期归一化，文档只教 `{id}`（已定）。
+2. 底层映射 Go 1.22+ `ServeMux` 模式（`"GET /users/{id}"`，D02）；冲突在**注册期** panic，并打印两条冲突路由（已定）。
+3. 优先级由 `ServeMux`「更具体者胜」决定，框架不自定义排序（已定）。
+4. 尾部斜杠默认严格匹配；`WithTrailingSlashRedirect()` 开启 301（已定）。
+5. 命名路由与 URL 反向生成 v1.1（P1）；路由缓存 v2（P2）。
+6. 资源路由 `r.Resource("/users", ctrl)` v1.1；v1 由 `rise make:crud` 展开为显式路由（已定）。
+7. `r.Static("/assets", "./public")`：内部 `http.FileServer` 包路径规范化 + 符号链接拒绝（S11）（已定）。
+8. `HEAD` 自动由 `GET` 路由承接并丢弃 body；`OPTIONS` 在启用 CORS 中间件时自动响应（已定）。
+
+---
+
+## 8. 请求绑定与输入
+
+### 8.1 Bind
+
+```go
+// 已定
+func (c *Context) Bind(dst any) error
+```
+
+1. 来源按 `Content-Type` 决定**单一**来源：`application/json` → body；`application/x-www-form-urlencoded` / `multipart/form-data` → 表单；`GET/DELETE` → query。**不做多来源合并**（总纲 §5.5）。
+2. 绑定成功后自动执行验证（§9）；失败返回 `*validate.Errors`（映射为 422，字段明细在 `data`）。
+3. 绑定目标 MUST 为指针；非指针在运行期返回 `errs.ErrInvalid`。
+
+### 8.2 强类型读取器
+
+| 签名 | 状态 |
+| --- | --- |
+| `Query(key string) string`、`QueryInt(key string, def int) int`、`QueryInt64(key string, def int64) int64` | 已定 |
+| `Post(key string) string`、`PostInt64(key string) int64` | 已定 |
+| `Param(key string) string`、`ParamInt64(key string) int64`、`ParamUUID(key string) string` | 已定 |
+| `Header(key string) string`、`Cookie(key string) string` | 已定 |
+| `File(name string) (*UploadedFile, error)` | 已定（M2 实装） |
+
+`*UploadedFile` 公开面（`Path/Size/OriginalName/ContentType/Extension`）M2 冻结，状态已定。
+
+### 8.3 上传安全（S10）
+
+上传 MUST 校验大小上限（默认 8MB，可配）、扩展名白名单、内容嗅探（`http.DetectContentType`）、随机重命名保留扩展名；临时文件由框架在请求结束时清理。（已定）
+
+### 8.4 兼容层（P1，文档标注「不推荐用于新代码」）
+
+| 签名 | 语义 | 状态 |
+| --- | --- | --- |
+| `Input(key string, def ...any) any` | 按**固定顺序** body > form > query > path 查找（ADR-006）；与 TP `param()` 的 route > post > get 顺序不同，迁移对照表 MUST 标注 | 已定 |
+| `All() map[string]any` | 合并输入集合；仅用于日志/审计 | 已定 |
+| `Only(keys ...string) map[string]any` | 白名单裁剪，防批量赋值（S09） | 已定 |
+| `Except(keys ...string) map[string]any` | 黑名单裁剪 | 已定 |
+
+`Input` 返回 `any` 是全框架唯一允许的 `any` 读取返回值（总纲 §17 例外登记）。
+
+---
+
+## 9. 验证 API
+
+```go
+// 已定：权威实现（D08）
+type Errors struct { /* 字段错误集合 */ }
+func (e *Errors) Error() string
+func (e *Errors) Fields() []FieldError
+
+// 已定
+type FieldError struct {
+	Field   string
+	Rule    string
+	Message string
+}
+
+// 已定：TP 字符串规则适配器（兼容层）
+type Rules map[string]string // 例：{"username": "require|min:3|max:30"}
+func FromRules(rules Rules) RuleSet
+```
+
+契约：
+
+1. 权威实现 `go-playground/validator/v10` + struct tag `validate:"..."`；字符串规则经 `FromRules` 翻译为同一套校验，共用 `*validate.Errors`（D08）。
+2. TP 规则映射表（`require→required`、`min/max→字符串长度语义` 等）在 M1 实现时冻结并纳入文档 06 附录（已定）。
+3. 支持规则集：required、长度、数值范围、email、手机号（可配正则）、url、regexp、confirmed、in、自定义验证器注册、场景（`validate.Only("create")`）、中英消息（已定）。
+4. 两套写法 MUST NOT 产生两套错误 JSON。
+
+---
+
+## 10. 中间件 API
+
+```go
+// 已定
+type Middleware func(next Handler) Handler
+```
+
+1. 执行顺序 = 全局 → 分组（父到子）→ 路由（已定）。
+2. **不提供** `ctx.Next()`（避免双执行语义）；中间件 MUST `return next(ctx)` 严格单链（已定）。
+3. 后置处理（改状态码、加头、压缩）通过 `defer` 或 `next` 返回后操作 `ctx.Response()` 实现，依赖 D09 缓冲模型（已定）。
+4. 与 `net/http` 互操作（已定）：
+
+```go
+func WrapHTTP(h http.Handler) Middleware       // 已定：标准库 handler 转中间件
+func ToHTTPHandler(mw Middleware, h Handler) http.Handler // 已定：反方向
+```
+
+5. v1 内置中间件清单（均已定，M2 实装）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`、`CORS`、`RateLimit(n, window)`、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5）、`Auth`（M5）。
+6. panic 恢复边界：`Recover` MUST 覆盖 handler、中间件、监听器三个位置；Job 内 panic 由 worker 恢复（文档 05 失败矩阵）。
+
+---
+
+## 11. Service 层签名规范（跨层契约）
+
+1. Service 第一个参数 MUST 为标准库 `context.Context`（D11）；禁止声明 `*risego.Context` 参数（已定）。
+2. 应用级依赖经构造函数注入，MUST NOT 从 ctx 或全局获取（D03、P2/P3）（已定）。
+
+```go
+// 已定
+type User struct {
+	db    *database.DB
+	cache cache.Store
+}
+
+func NewUser(db *database.DB, c cache.Store) *User
+
+func (s *User) Paginate(ctx context.Context, page, perPage int) (*paginate.Result[model.User], error)
+func (s *User) Create(ctx context.Context, in CreateUserInput) (*model.User, error)
+```
+
+3. Service MUST NOT：读 `http.Request`、写响应、依赖 `*risego.Context`；事务边界在 Service，事务经 `db.Transaction` 显式传参（D10，文档 04 §7）。
+4. Controller → Service 返回 Model 时，Controller MUST 转 DTO 或显式投影后再响应（总纲 §7.3）。
+
+---
+
+## 12. API 签名状态总表
+
+M0 退出标准核对依据。共 47 个签名/契约项：**已定 47，待定 0**。延迟实装项（M2/M5/M7）均已在标注列注明，签名本身不变。
+
+| # | 签名/契约 | 状态 | 备注 |
+| --- | --- | --- | --- |
+| 1 | `type Handler func(ctx *Context) error` | 已定 | §3.1 |
+| 2 | Controller 方法形态与注册 | 已定 | §3.2 |
+| 3 | `Context` 类型（内嵌 context.Context） | 已定 | §4.1 |
+| 4 | `Request/Response/App/RequestID/Logger/Session/Locale/User/ResponseCommitted` | 已定 | §4.2；User/Session M5 实装 |
+| 5 | 禁止 `ctx.DB()` 等 | 已定 | §4.2 |
+| 6 | Context 池化与 `WithoutCancel` 派生规则 | 已定 | §4.3 |
+| 7–16 | 响应方法 ×10 | 已定 | §5.1；File/SSEWriter M2 实装 |
+| 17 | `Encoder` 接口 + `WithEncoder` | 已定 | §5.2 |
+| 18 | 缓冲/丢弃/commit 规则 | 已定 | §5.2、§5.3 |
+| 19–22 | 错误构造 API（NewError/Wrap/哨兵 re-export） | 已定 | §6、文档 06 |
+| 23–30 | Router/Group 签名与 8 条契约 | 已定 | §7 |
+| 31 | `Bind` 与单一来源规则 | 已定 | §8.1 |
+| 32–36 | 强类型读取器 ×5 组 | 已定 | §8.2 |
+| 37–40 | 兼容层 `Input/All/Only/Except` | 已定 | §8.4、ADR-006 |
+| 41 | `Errors/FieldError/FromRules` | 已定 | §9 |
+| 42 | TP 规则映射表 | 已定 | §9.2（M1 实现时冻结明细） |
+| 43 | `Middleware` 签名与 6 条契约 | 已定 | §10 |
+| 44 | `WrapHTTP/ToHTTPHandler` | 已定 | §10.4 |
+| 45 | 内置中间件清单 | 已定 | §10.5 |
+| 46 | Service 签名规范 4 条 | 已定 | §11 |
+| 47 | DTO/投影输出规则 | 已定 | §11.4 |
+
+---
+
+## 13. 与总纲 §5 的差异索引
+
+| 总纲原文 | 本文档处理 | ADR |
+| --- | --- | --- |
+| §5.2 错误哨兵位于 `package risego` | 类型与哨兵下沉至 `errs` 包，根包 re-export，保持用法不变 | ADR-001 |
+| §8.3「`Select` 为正式名」 | 选列方法正式名为 `Field`；不提供 `Select` 别名（避免与 TP `select()`＝取多行的心智冲突）；本表在文档 04 §4 | ADR-002 |
+| §9.4 `DispatchAfterCommit(ctx, event)` 自动检测 | 显式传 tx：`bus.DispatchAfterCommit(ctx, tx, event)`；自动检测语义删除 | ADR-003 |
+| §5.3 Context 方法缺 `User()` | 补入，M5 实装 | — |
+| 附录 B `Limit(0)` 视为不限制 | `Limit(0)`/负数一律报错；无限制读查询用显式 `NoLimit()` | ADR-005 |
+| §5.5 `ctx.Input` 顺序 | 固定 body > form > query > path；TP `param()` 顺序差异写入迁移对照表 | ADR-006 |
