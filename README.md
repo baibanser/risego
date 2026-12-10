@@ -7,7 +7,7 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.24（D15）
 - 许可证：MIT
-- 状态：**v0.7.0（M5 认证与会话）**：Session（Memory/Redis 双超时）、CSRF、Argon2id、JWT 白名单、Policy 授权；S03–S08 用例全绿
+- 状态：**v0.8.0（M6 设施）**：Cache（Remember/Lock）、Queue（PG SKIP LOCKED + 租约重投）、Scheduler（多实例互斥）、Event（事务后派发）、Storage(local)、Mail(SMTP)
 
 ## 文档
 

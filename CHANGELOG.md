@@ -2,6 +2,19 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v0.8.0] — M6 设施
+
+### Added
+
+- `cache`：`Store` 接口 + Memory/Redis 驱动；`ErrMiss` 哨兵；Key 规范校验（`模块:实体:标识[:版本]`）；TTL 显式（`cache.Forever` 常量，禁止默认永久）；泛型 `Get[T]/Set[T]/Remember[T]`（singleflight 防击穿，错误不缓存）；`Lock`（Redis SET NX PX + Lua 校验持有者、Memory token 锁）；**Redis 故障降级策略=报错不静默**（文档 05 §2.2 落地并有用例）。
+- `queue`（D13 PG 驱动）：`rise_jobs`/`rise_failed_jobs`；`FOR UPDATE SKIP LOCKED` 多 worker 认领；**租约超时重投（至少一次）**；指数退避重试 → 失败入档；延迟/唯一任务（部分唯一索引 + DO NOTHING）/优先级/并发/优雅停机（ctx 取消停止取新任务）；`Decoder[T]` payload 还原；`Failed/RetryFailed`。**偏离总纲**：`Job.Handle(ctx) error` 依赖经构造函数注入（worker.Deps 改为显式注入，符合 P3），已记录。
+- `event`：类型化 `Subscribe[T]/Dispatch`（顺序执行、失败中断、`ContinueOnError`）；`DispatchAfterCommit(ctx, tx, event)`（**ADR-003 显式传 tx**）。
+- `database`：`Tx.OnCommit` 原语（回调汇聚根事务、提交路径外异步执行、回滚不执行——集成测试验证提交/回滚两路）。
+- `schedule`：`EveryMinute/DailyAt/Interval`（时区显式，At 注册期校验）；**多实例 cache.Lock 互斥**（占用记 Skipped）；`Recorder` 执行记录（默认 slog，DB 落 rise_schedule_runs 由项目实现接口）；错过执行补一次；`WithTickInterval` 供测试。
+- `storage`：`Store` 接口 + local 驱动（S11：键校验拒绝 `..`/绝对路径 + EvalSymlinks 符号链接逃逸）。
+- `mail`：`Mailer` 接口 + SMTP 驱动（隐式 TLS/STARTTLS、ctx 超时断连、RFC 2047 中文主题、multipart 附件、消息校验）。
+- PG 集成测试（tagged，无 Docker 跳过）：队列全生命周期（处理/重试入档/去重/延迟/**租约重投**/**优雅停机**）、事务后事件两路。
+
 ## [v0.7.0] — M5 认证与会话
 
 ### Added

@@ -1,0 +1,149 @@
+package memory
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/baibanser/risego/cache"
+	"github.com/baibanser/risego/errs"
+)
+
+func parseInt(s string) int64 { n, _ := strconv.ParseInt(s, 10, 64); return n }
+func itoa(n int64) string     { return strconv.FormatInt(n, 10) }
+
+func newToken() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// Store 内存缓存驱动（测试/单实例；生产用 cache/redis）。
+type Store struct {
+	mu    sync.RWMutex
+	items map[string]memItem
+	locks map[string]string // key → token
+}
+
+type memItem struct {
+	val       []byte
+	expiresAt time.Time // zero = 永久
+}
+
+// New 构造内存驱动。
+func New() *Store {
+	return &Store{items: map[string]memItem{}, locks: map[string]string{}}
+}
+
+func (s *Store) expired(i memItem) bool {
+	return !i.expiresAt.IsZero() && time.Now().After(i.expiresAt)
+}
+
+func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
+	s.mu.RLock()
+	i, ok := s.items[key]
+	s.mu.RUnlock()
+	if !ok || s.expired(i) {
+		if ok {
+			_ = s.Delete(ctx, key)
+		}
+		return nil, errs.ErrMiss
+	}
+	out := make([]byte, len(i.val))
+	copy(out, i.val)
+	return out, nil
+}
+
+func (s *Store) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
+	i := memItem{val: append([]byte(nil), val...)}
+	if ttl != cache.Forever {
+		if ttl <= 0 {
+			return errs.NewError("invalid_argument", "cache: TTL 必须显式为正数或 cache.Forever")
+		}
+		i.expiresAt = time.Now().Add(ttl)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items[key] = i
+	return nil
+}
+
+func (s *Store) Delete(ctx context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.items, key)
+	return nil
+}
+
+func (s *Store) Exists(ctx context.Context, key string) (bool, error) {
+	s.mu.RLock()
+	i, ok := s.items[key]
+	s.mu.RUnlock()
+	if ok && s.expired(i) {
+		ok = false
+	}
+	return ok, nil
+}
+
+func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i, ok := s.items[key]
+	if !ok || s.expired(i) {
+		i = memItem{}
+	}
+	var cur int64
+	// 内存驱动存储原始字节：约定为整数的十进制文本（与 Redis INCR 语义一致）
+	if len(i.val) > 0 {
+		cur = parseInt(string(i.val))
+	}
+	cur += delta
+	s.items[key] = memItem{val: []byte(itoa(cur))}
+	return cur, nil
+}
+
+func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i, ok := s.items[key]
+	if !ok || s.expired(i) {
+		return false, nil
+	}
+	if ttl != cache.Forever {
+		i.expiresAt = time.Now().Add(ttl)
+	}
+	s.items[key] = i
+	return true, nil
+}
+
+// AcquireLock 单实例互斥（token 校验释放）。
+func (s *Store) AcquireLock(ctx context.Context, key string, ttl time.Duration) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token := newToken()
+	if owner, locked := s.locks[key]; locked {
+		_ = owner
+		return "", false, nil
+	}
+	s.locks[key] = token
+	time.AfterFunc(ttl, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if cur, ok := s.locks[key]; ok && cur == token {
+			delete(s.locks, key)
+		}
+	})
+	return token, true, nil
+}
+
+func (s *Store) ReleaseLock(ctx context.Context, key, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cur, ok := s.locks[key]; ok && cur == token {
+		delete(s.locks, key)
+	}
+	return nil
+}

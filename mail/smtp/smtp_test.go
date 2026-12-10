@@ -1,0 +1,76 @@
+package smtp
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/mail"
+)
+
+func TestMessageValidation(t *testing.T) {
+	valid := mail.Message{To: []string{"a@x.com"}, Subject: "hi", Text: "hello"}
+	if err := valid.Validate(0); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []mail.Message{
+		{Subject: "hi", Text: "x"},               // 无收件人
+		{To: []string{"a@x.com"}, Text: "x"},     // 无主题
+		{To: []string{"a@x.com"}, Subject: "hi"}, // 无正文
+	} {
+		if err := bad.Validate(0); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("非法消息应报错: %+v", bad)
+		}
+	}
+	// 附件上限
+	big := mail.Message{To: []string{"a@x.com"}, Subject: "s", Text: "t",
+		Attachments: []mail.Attachment{{Filename: "f", Content: make([]byte, 100)}}}
+	if err := big.Validate(10); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatal("超限附件应报错")
+	}
+}
+
+func TestSMTPConfigValidation(t *testing.T) {
+	if _, err := New(mail.SMTPConfig{Port: 587, From: "f@x.com"}); err == nil {
+		t.Fatal("缺 Host 应报错")
+	}
+	if _, err := New(mail.SMTPConfig{Host: "smtp.x.com", Port: 587}); err == nil {
+		t.Fatal("缺发件人应报错")
+	}
+	if _, err := New(mail.SMTPConfig{Host: "smtp.x.com", Port: 587, From: "f@x.com"}); err != nil {
+		t.Fatalf("合法配置不应报错: %v", err)
+	}
+}
+
+func TestBuildMIME(t *testing.T) {
+	msg := mail.Message{
+		To:          []string{"a@x.com"},
+		Cc:          []string{"b@x.com"},
+		Subject:     "季度报告",
+		Text:        "plain",
+		HTML:        "<p>html</p>",
+		Attachments: []mail.Attachment{{Filename: "data.txt", Content: []byte("attach")}},
+	}
+	body, boundary := buildMIME(msg, "noreply@x.com")
+	s := string(body)
+	for _, want := range []string{
+		"From: noreply@x.com",
+		"To: a@x.com",
+		"Cc: b@x.com",
+		"=?UTF-8?B?", // RFC 2047 中文主题
+		"multipart/mixed; boundary=\"" + boundary + "\"",
+		"multipart/alternative",
+		"text/plain; charset=utf-8",
+		"text/html; charset=utf-8",
+		"attachment; filename=\"data.txt\"",
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("MIME 缺少 %q", want)
+		}
+	}
+	// base64 附件内容可还原（摘要性验证）
+	if !strings.Contains(s, "YXR0YWNo") { // base64("attach")
+		t.Fatal("附件 base64 缺失")
+	}
+}

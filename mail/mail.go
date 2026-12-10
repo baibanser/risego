@@ -1,0 +1,96 @@
+// Package mail 提供邮件发送（总纲 §9.6）：
+// v1 SMTP 驱动；发送 MUST 支持超时与 ctx 取消；批量发送经 Queue。
+package mail
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/baibanser/risego/errs"
+)
+
+// Message 邮件消息（总纲 §9.6）。
+type Message struct {
+	To          []string
+	Cc          []string
+	Subject     string
+	Text        string
+	HTML        string
+	Attachments []Attachment
+}
+
+// Attachment 附件（大小上限可配，总纲 §9.6）。
+type Attachment struct {
+	Filename string
+	Content  []byte
+}
+
+// Validate 消息校验。
+func (m Message) Validate(maxAttachment int64) error {
+	if len(m.To) == 0 {
+		return errs.NewError("invalid_argument", "mail: 收件人不能为空")
+	}
+	if strings.TrimSpace(m.Subject) == "" {
+		return errs.NewError("invalid_argument", "mail: 主题不能为空")
+	}
+	if m.Text == "" && m.HTML == "" {
+		return errs.NewError("invalid_argument", "mail: 正文不能为空")
+	}
+	if maxAttachment > 0 {
+		for _, a := range m.Attachments {
+			if int64(len(a.Content)) > maxAttachment {
+				return errs.NewError("invalid_argument", "mail: 附件超过大小上限")
+			}
+		}
+	}
+	return nil
+}
+
+// Mailer 邮件发送接口（P4 解耦边界）。
+type Mailer interface {
+	Send(ctx context.Context, m Message) error
+}
+
+// SMTPConfig SMTP 驱动配置。
+type SMTPConfig struct {
+	Host        string
+	Port        int // 25/465(隐式 TLS)/587(STARTTLS)
+	Username    string
+	Password    string
+	From        string // 发件人 MUST 显式
+	UseTLS      bool   // 隐式 TLS（465）
+	Timeout     time.Duration
+	MaxAttachMB int64
+}
+
+// ValidateConfig SMTP 配置校验。
+func (c SMTPConfig) ValidateConfig() error {
+	if c.Host == "" || c.Port <= 0 {
+		return errs.NewError("internal_error", "mail: SMTP Host/Port 必须配置")
+	}
+	if strings.TrimSpace(c.From) == "" {
+		return errs.NewError("internal_error", "mail: 发件人必须配置")
+	}
+	return nil
+}
+
+// Addr SMTP 地址。
+func (c SMTPConfig) Addr() string { return fmt.Sprintf("%s:%d", c.Host, c.Port) }
+
+// SendTimeout 发送超时（默认 10s）。
+func (c SMTPConfig) SendTimeout() time.Duration {
+	if c.Timeout > 0 {
+		return c.Timeout
+	}
+	return 10 * time.Second
+}
+
+// AttachLimit 附件大小上限（默认 10MB）。
+func (c SMTPConfig) AttachLimit() int64 {
+	if c.MaxAttachMB > 0 {
+		return c.MaxAttachMB * 1024 * 1024
+	}
+	return 10 * 1024 * 1024
+}

@@ -1,0 +1,178 @@
+// Package smtp 是 SMTP 邮件驱动（总纲 §9.6）：
+// 隐式 TLS（465）与 STARTTLS（587）；发送 MUST 支持 ctx 超时/取消；
+// MIME 构造支持 HTML/纯文本与附件。
+package smtp
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"fmt"
+	"mime/multipart"
+	"net"
+	"net/smtp"
+	"net/textproto"
+	"strings"
+	"time"
+
+	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/mail"
+)
+
+// Mailer SMTP 驱动。
+type Mailer struct {
+	cfg mail.SMTPConfig
+}
+
+// New 构造 SMTP 驱动。
+func New(cfg mail.SMTPConfig) (*Mailer, error) {
+	if err := cfg.ValidateConfig(); err != nil {
+		return nil, err
+	}
+	return &Mailer{cfg: cfg}, nil
+}
+
+// Send 发送邮件；ctx 控制连接与发送全程超时。
+func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
+	if err := msg.Validate(m.cfg.AttachLimit()); err != nil {
+		return err
+	}
+	body, _ := buildMIME(msg, m.cfg.From)
+	dialer := &net.Dialer{Timeout: m.cfg.SendTimeout()}
+	var conn net.Conn
+	var err error
+	if m.cfg.UseTLS {
+		conn, err = tls.DialWithDialer(dialer, "tcp", m.cfg.Addr(), &tls.Config{ServerName: m.cfg.Host})
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", m.cfg.Addr())
+	}
+	if err != nil {
+		return errs.Wrap(err, "mail.unavailable", "SMTP 连接失败")
+	}
+	// ctx 取消即断开
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-done:
+		}
+	}()
+	defer close(done)
+
+	host, _, _ := strings.Cut(m.cfg.Addr(), ":")
+	cl, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return errs.Wrap(err, "mail.unavailable", "SMTP 握手失败")
+	}
+	defer cl.Close()
+
+	if err := cl.Hello(host); err != nil {
+		return errs.Wrap(err, "mail.unavailable", "SMTP Hello 失败")
+	}
+	// STARTTLS（非隐式 TLS 时尝试）
+	if !m.cfg.UseTLS {
+		if ok, _ := cl.Extension("STARTTLS"); ok {
+			if err := cl.StartTLS(&tls.Config{ServerName: host}); err != nil {
+				return errs.Wrap(err, "mail.unavailable", "STARTTLS 失败")
+			}
+		}
+	}
+	if m.cfg.Username != "" {
+		if err := cl.Auth(smtp.PlainAuth("", m.cfg.Username, m.cfg.Password, host)); err != nil {
+			return errs.Wrap(err, "mail.unavailable", "SMTP 认证失败")
+		}
+	}
+	if err := cl.Mail(m.cfg.From); err != nil {
+		return errs.Wrap(err, "mail.unavailable", "MAIL FROM 失败")
+	}
+	for _, to := range append(append([]string{}, msg.To...), msg.Cc...) {
+		if err := cl.Rcpt(to); err != nil {
+			return errs.Wrap(err, "mail.unavailable", "RCPT TO 失败")
+		}
+	}
+	w, err := cl.Data()
+	if err != nil {
+		return errs.Wrap(err, "mail.unavailable", "DATA 失败")
+	}
+	if _, err := w.Write(body); err != nil {
+		return errs.Wrap(err, "mail.unavailable", "写入正文失败")
+	}
+	if err := w.Close(); err != nil {
+		return errs.Wrap(err, "mail.unavailable", "结束 DATA 失败")
+	}
+	return cl.Quit()
+}
+
+// buildMIME 构造 multipart MIME（Text/HTML + 附件）。
+func buildMIME(msg mail.Message, from string) ([]byte, string) {
+	boundary := fmt.Sprintf("risego-%d", time.Now().UnixNano())
+	var sb strings.Builder
+	sb.WriteString("From: " + from + "\r\n")
+	sb.WriteString("To: " + strings.Join(msg.To, ", ") + "\r\n")
+	if len(msg.Cc) > 0 {
+		sb.WriteString("Cc: " + strings.Join(msg.Cc, ", ") + "\r\n")
+	}
+	sb.WriteString("Subject: " + encodeHeader(msg.Subject) + "\r\n")
+	sb.WriteString("MIME-Version: 1.0\r\n")
+	sb.WriteString("Content-Type: multipart/mixed; boundary=\"" + boundary + "\"\r\n\r\n")
+
+	mp := multipart.NewWriter(&sb)
+	_ = mp.SetBoundary(boundary)
+
+	// 正文（multipart/alternative）
+	alt, _ := mp.CreatePart(textproto.MIMEHeader{
+		"Content-Type": {"multipart/alternative; boundary=\"alt-" + boundary + "\""},
+	})
+	altW := multipart.NewWriter(alt)
+	_ = altW.SetBoundary("alt-" + boundary)
+	if msg.Text != "" {
+		p, _ := altW.CreatePart(textproto.MIMEHeader{"Content-Type": {"text/plain; charset=utf-8"}})
+		_, _ = p.Write([]byte(msg.Text))
+	}
+	if msg.HTML != "" {
+		p, _ := altW.CreatePart(textproto.MIMEHeader{"Content-Type": {"text/html; charset=utf-8"}})
+		_, _ = p.Write([]byte(msg.HTML))
+	}
+	altW.Close()
+
+	for _, a := range msg.Attachments {
+		h := textproto.MIMEHeader{
+			"Content-Type":              {"application/octet-stream"},
+			"Content-Disposition":       {"attachment; filename=\"" + sanitizeName(a.Filename) + "\""},
+			"Content-Transfer-Encoding": {"base64"},
+		}
+		p, _ := mp.CreatePart(h)
+		_, _ = p.Write([]byte(base64.StdEncoding.EncodeToString(a.Content)))
+	}
+	mp.Close()
+	return []byte(sb.String()), boundary
+}
+
+func sanitizeName(name string) string {
+	var sb strings.Builder
+	for _, r := range name {
+		if r > 32 && r < 127 && r != '"' && r != '\\' {
+			sb.WriteRune(r)
+		}
+	}
+	if s := sb.String(); s != "" {
+		return s
+	}
+	return "attachment"
+}
+
+// encodeHeader 主题 RFC 2047 B 编码（中文兼容）。
+func encodeHeader(s string) string {
+	needs := false
+	for _, r := range s {
+		if r > 127 {
+			needs = true
+			break
+		}
+	}
+	if !needs {
+		return s
+	}
+	return "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(s)) + "?="
+}
