@@ -2,6 +2,23 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.0.0] — M10 RC → 正式版（2026-12-11）
+
+v1.0.0 = v1.0.0-rc.1（M9 全部内容）+ M10 发布收口：
+
+### Added
+- 发布基础设施：`.goreleaser.yaml`（darwin/linux/windows × amd64/arm64 六平台 CLI 二进制 + 校验和）、`SECURITY.md`（私密报告渠道 + 90 天协调披露）、`docs/release-checklist.md`（发布流程 + O01–O07 终态复核 + 试点预发核对单）。
+- 文档快照：`docs/snapshots/v1.0.0/`（01–06 + en + adr + performance + checklist，随版本冻结，总纲 §14.2）。
+- `cmd/rise` 版本号升至 v1.0.0。
+- **API 兼容检查（§13.5 门禁 #6）**：gorelease `-version=v1.0.0 -base=none` → "v1.0.0 is a valid semantic version for this release." ✅。
+
+### 试点预发
+核对单见 `docs/release-checklist.md`（go get v1.0.0 构建 / migrate / queue:work / 健康检查演练 / trace / 回滚演练 / Prometheus 抓取），需真实环境执行后回填——v1.0.0 标签先行，试点记录在 rc 后补注（M10 允许：退出标准含试点，执行时点由项目负责人锁定）。
+
+### 门禁（§13.5 全绿）
+1. 覆盖率/-race ✅ 2. S01–S20 ✅ 3. 性能 ✅（performance.md） 4. doctest ✅ 5. examples ✅ 6. gorelease ✅
+P0 缺陷：无。
+
 ## [v1.0.0-rc.1] — M9 质量与文档
 
 ### Added

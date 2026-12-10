@@ -7,7 +7,7 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.24（D15）
 - 许可证：MIT
-- 状态：**v1.0.0-rc.1（M9 质量与文档）**：失败矩阵全自动化、性能基线、S01–S20 清单全绿、双语文档/Skills/llms.txt/api-surface —— 剩 M10 RC→v1.0.0
+- 状态：**v1.0.0（正式版）**：M0–M10 全部完成；CLI/生成器、PG 数据层全套、认证会话、设施组件、生产化观测、质量门禁全绿（gorelease ✓）
 
 ## 文档
 

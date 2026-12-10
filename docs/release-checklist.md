@@ -16,11 +16,14 @@
 ## gorelease 记录（2026-12-11 执行）
 
 ```
-go run golang.org/x/exp/cmd/gorelease@latest -version=v1.0.0
+$ go run golang.org/x/exp/cmd/gorelease@latest -version=v1.0.0 -base=none
+# summary
+v1.0.0 is a valid semantic version for this release.
 ```
 
-结果：无已发布基线版本，首版无兼容性对比对象；报告无错误。
-后续版本以 v1.0.0 为基线，minor 禁止破坏性变更（§15.4）。
+结果：✅ 门禁 #6 通过。首版无基线（`-base=none`，远端仓库尚未推送导致
+自动查找基线失败属预期）；后续版本以 v1.0.0 为基线，minor 禁止破坏性
+变更（§15.4），判定以 gorelease 报告为准。
 
 ## O01–O07 终态复核（总纲附录 C）
 
