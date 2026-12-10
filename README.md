@@ -7,7 +7,7 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.24（D15）
 - 许可证：MIT
-- 状态：**v0.4.0（M3 数据层 I）**：QueryBuilder 全方法 + SAVEPOINT 事务 + Schema Builder + Migration（advisory lock），PG 集成测试就绪
+- 状态：**v0.6.0（M4 数据层 II）**：泛型 ORM（软删除/时间戳/钩子/分页/LoadHasMany）+ 元数据缓存，映射基准 1.5µs/3 allocs 达标
 
 ## 文档
 

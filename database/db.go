@@ -29,8 +29,11 @@ type querier interface {
 }
 
 // Executor 可执行 SQL 的对象：*DB 与 *Tx 均实现（总纲 P2/D10）。
+// Query/Exec 供 orm 等上层直接执行（MUST 参数化）。
 type Executor interface {
 	Table(name string) *QueryBuilder
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 // DB 是连接池句柄。App 持有它仅供框架内部使用（文档 02 §4.2），
@@ -148,6 +151,30 @@ func (db *DB) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
 		return 0, wrapDB(err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// Query 原生查询（pgx.Rows）；供 orm 等上层使用，MUST 参数化。
+func (db *DB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	CheckGuard(ctx, db)
+	return db.pool.Query(ctx, sql, args...)
+}
+
+// Exec 原生执行；供 orm 等上层使用，MUST 参数化。
+func (db *DB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	CheckGuard(ctx, db)
+	return db.pool.Exec(ctx, sql, args...)
+}
+
+// InTransaction 报告 ctx 是否处于 Transaction 闭包内（诊断用）。
+func InTransaction(ctx context.Context) bool { return ctx.Value(txKey{}) != nil }
+
+// CheckGuard WithTxGuard 场景下供 orm 等上层在执行前复用同一检测：
+// 事务闭包内经 *DB 执行将 panic（文档 04 §7.2）。
+func CheckGuard(ctx context.Context, exec Executor) {
+	if db, ok := exec.(*DB); ok && db.guard && InTransaction(ctx) {
+		panic(errs.NewError("internal_error",
+			"事务内误用 db：请使用 Transaction 闭包参数 tx 操作（文档 04 §7.2，WithTxGuard）"))
+	}
 }
 
 func errNoExecutor() error {

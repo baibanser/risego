@@ -7,6 +7,7 @@ import (
 
 	"github.com/baibanser/risego/errs"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // IsolationLevel 事务隔离级别（文档 04 §7.6）。
@@ -67,6 +68,16 @@ func (tx *Tx) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
 		return 0, wrapDB(err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// Query 事务内原生查询（pgx.Rows）；供 orm 使用。
+func (tx *Tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return tx.q.Query(ctx, sql, args...)
+}
+
+// Exec 事务内原生执行；供 orm 使用。
+func (tx *Tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return tx.q.Exec(ctx, sql, args...)
 }
 
 func (tx *Tx) run(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) (err error) {

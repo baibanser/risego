@@ -2,6 +2,32 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v0.6.0] — M4 后半：分页 + 元数据缓存 + 基准达标
+
+### Added
+
+- `paginate.Result[T]`（Items/Total/Page/PerPage/LastPage）。
+- ORM `Paginate`（count + data 两条 SQL，快照不一致已在文档声明）与 `LoadHasMany`（显式二次查询，外键 IN 分块 500，挂接由调用方显式完成——D06 无魔法赋值）。
+- `orm.New[T]` 支持 `WithHooks/WithTimestampColumns/WithDeletedAtColumn`。
+- 映射基准 `BenchmarkORMMapRow`（20 字段）：**约 1.5µs / 3 allocs**，达标（预算 <2µs / <8 allocs）。
+
+## [v0.5.0] — M4 前半：ORM CRUD / 软删除 / 时间戳
+
+### Added
+
+- `orm.Model`（ID/CreatedAt/UpdatedAt/DeletedAt，ADR-004 列名可覆盖）。
+- 元数据反射解析 + `sync.Map` 缓存（D06：仅首次；D20 表名 snake_case 单数，`TableName()` 可覆盖；**D18 float 字段构造期报错**；嵌入式 `orm.Model` 展平）。
+- `Repository[T]`（`orm.New[T](exec)` 接受 `database.Executor`，传 tx 即走事务，D10）：
+  - `Find` 未命中统一 `errs.ErrNotFound`（ADR-001）；
+  - `Create` 回填自增 ID（`RETURNING id`）与 UTC 时间戳（D19）；
+  - `Save` 主键零值→插入，否则全字段更新 + `updated_at`，0 行 → `ErrNotFound`（语义已入文档）；
+  - `UpdateByID`（禁止更新主键/软删除列，未知列拒绝）；
+  - `Delete` 软删除优先（`deleted_at = now()`），物理删除仅无软删除列时；
+  - `Query(ctx)` 类型化 Builder：条件方法与 database 同名同义 + `Unscoped()`；
+  - 软删除过滤自动追加为首个 AND 条件（OR 链语义正确）。
+- 模型事件 `orm.Hooks[T]`：Before/AfterCreate/Update/Delete 显式注册（TP before_insert 对照已登记迁移表）。
+- `database`：`Executor` 扩展 `Query/Exec`（DB 侧带 TxGuard 检测）、`CheckGuard/InTransaction` 导出、`QueryBuilder.SQL()`（$n 形式）与 `DropNullCond`。
+
 ## [v0.4.0] — M3 后半：Schema + Migration
 
 ### Added

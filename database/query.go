@@ -268,6 +268,11 @@ func (b *QueryBuilder) NoLimit() *QueryBuilder {
 	return b
 }
 
+// HasExplicitLimit 报告查询是否已带行数限制（orm First 补 LIMIT 1 用）。
+func (b *QueryBuilder) HasExplicitLimit() bool {
+	return b.page > 0 || (b.hasLimit && b.limit > 0) || b.noLimit
+}
+
 // Page 分页，page/perPage 必须 >= 1。
 func (b *QueryBuilder) Page(page, perPage int) *QueryBuilder {
 	if page < 1 || perPage < 1 {
@@ -367,6 +372,31 @@ func toSQL(sql string) string {
 }
 
 // ---- 执行 ----
+
+// SQL 返回可直接执行的 SQL（占位符已转换为 $n）与参数。
+func (b *QueryBuilder) SQL() (string, []any, error) {
+	sql, args, err := b.Build()
+	if err != nil {
+		return "", nil, err
+	}
+	return toSQL(sql), args, nil
+}
+
+// DropNullCond 移除「col IS NULL」形态的条件（orm Unscoped 用：
+// 移除查询构造时置入的软删除过滤）。
+func (b *QueryBuilder) DropNullCond(col string) {
+	q, err := quoteQualified(col)
+	if err != nil {
+		return
+	}
+	target := q + " IS NULL"
+	for i, c := range b.conds {
+		if c.sql == target && len(c.args) == 0 {
+			b.conds = append(b.conds[:i], b.conds[i+1:]...)
+			return
+		}
+	}
+}
 
 // guardCheck WithTxGuard（Debug）检测：事务闭包内经 db 发起的操作直接 panic，
 // 提示改用 tx（文档 04 §7.2「事务内误用 db」最难排查，故在开发期拦下）。

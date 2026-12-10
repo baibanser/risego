@@ -1,0 +1,229 @@
+// Package orm 是 RiseGo 泛型 ORM（D05，基于 pgx）：
+// 反射仅用于结构体 → 列映射且首次解析后缓存（D06）；Find 未命中返回
+// errs.ErrNotFound（ADR-001）；软删除/时间戳/列名遵循文档 04 §2 与 ADR-004。
+//
+// 分层：只依赖 database 与 errs，MUST NOT 依赖根包 risego（文档 02 §2.2）。
+package orm
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/baibanser/risego/errs"
+)
+
+// Model 推荐嵌入的基础结构（文档 04 §2）：
+// ID 自增主键 + ADR-004 默认列名（可经 Repository 选项覆盖）。
+type Model struct {
+	ID        int64      `db:"id"`
+	CreatedAt time.Time  `db:"created_at"`
+	UpdatedAt time.Time  `db:"updated_at"`
+	DeletedAt *time.Time `db:"deleted_at"`
+}
+
+var metaCache sync.Map // reflect.Type → *metaData
+
+type metaData struct {
+	typ      reflect.Type
+	table    string
+	pkCol    string
+	pkIndex  []int
+	cols     []string         // 插入/全量更新列（按声明序；不含 pk 与软删除列）
+	colIndex map[string][]int // 列名 → 字段索引路径（映射用）
+	created  string           // created_at 列名（"" = 无时间戳）
+	createdI []int
+	updated  string
+	updatedI []int
+	deleted  string // 软删除列名（"" = 无软删除）
+	deletedI []int
+}
+
+// parseName TP 心智的表名推导（D20）：snake_case 单数，源码已核实
+// TP5.1 Loader::parseName 不做复数化（User → user，UserGroup → user_group）。
+func parseName(name string) string {
+	var sb strings.Builder
+	for i, r := range name {
+		if r >= 'A' && r <= 'Z' {
+			if i > 0 {
+				sb.WriteByte('_')
+			}
+			sb.WriteRune(r + ('a' - 'A'))
+		} else {
+			sb.WriteRune(r)
+		}
+	}
+	return sb.String()
+}
+
+type metaOptions struct {
+	createdCol string // 覆盖 created_at（ADR-004）
+	updatedCol string
+	deletedCol string
+}
+
+func parseMeta[T any](o metaOptions) (*metaData, error) {
+	typ := reflect.TypeOf(*new(T))
+	for typ.Kind() == reflect.Ptr {
+		typ = typ.Elem()
+	}
+	if typ.Kind() != reflect.Struct {
+		return nil, errs.NewError("internal_error", fmt.Sprintf("orm: %s 必须为结构体", typ))
+	}
+	if v, ok := metaCache.Load(cacheKey(typ, o)); ok {
+		return v.(*metaData), nil
+	}
+	m := &metaData{typ: typ, colIndex: map[string][]int{}}
+	if tn, ok := any(new(T)).(interface{ TableName() string }); ok {
+		m.table = tn.TableName()
+	} else {
+		m.table = parseName(typ.Name())
+	}
+	// ADR-004：列名覆盖——模型字段名不变，默认列名改写
+	if o.createdCol != "" {
+		m.created = o.createdCol
+	} else {
+		m.created = "created_at"
+	}
+	if o.updatedCol != "" {
+		m.updated = o.updatedCol
+	} else {
+		m.updated = "updated_at"
+	}
+	if o.deletedCol != "" {
+		m.deleted = o.deletedCol
+	} else {
+		m.deleted = "deleted_at"
+	}
+	if err := m.walk(typ, nil, 0); err != nil {
+		return nil, err
+	}
+	if m.pkCol == "" {
+		return nil, errs.NewError("internal_error",
+			fmt.Sprintf("orm: %s 缺少主键列（默认字段 ID → id）", typ))
+	}
+	metaCache.Store(cacheKey(typ, o), m)
+	return m, nil
+}
+
+func cacheKey(t reflect.Type, o metaOptions) cacheKeyStruct {
+	return cacheKeyStruct{t: t, c: o.createdCol, u: o.updatedCol, d: o.deletedCol}
+}
+
+type cacheKeyStruct struct {
+	t       reflect.Type
+	c, u, d string
+}
+
+// walk 递归展平字段（嵌入深度 ≤2），收集列映射与特殊列。
+func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
+	if depth > 2 {
+		return nil
+	}
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		idx := append(append([]int(nil), prefix...), i)
+		// 嵌入结构体展平（orm.Model）
+		if f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("db") == "" {
+			if err := m.walk(f.Type, idx, depth+1); err != nil {
+				return err
+			}
+			continue
+		}
+		// D18：float 一律拒绝（金额必须 decimal/pgtype.Numeric）
+		switch f.Type.Kind() {
+		case reflect.Float32, reflect.Float64:
+			return errs.NewError("internal_error",
+				fmt.Sprintf("orm: %s.%s 为 %s——D18 禁止 float（金额用 decimal/pgtype.Numeric）",
+					m.typ, f.Name, f.Type))
+		}
+		col := f.Tag.Get("db")
+		if col == "" {
+			col = parseName(f.Name)
+		}
+		if col == "-" {
+			continue
+		}
+		// ADR-004 覆盖：默认列名改写（模型字段名不变）
+		if col == "created_at" && m.created != "created_at" {
+			col = m.created
+		}
+		if col == "updated_at" && m.updated != "updated_at" {
+			col = m.updated
+		}
+		if col == "deleted_at" && m.deleted != "deleted_at" {
+			col = m.deleted
+		}
+		m.colIndex[col] = idx
+		switch col {
+		case m.created:
+			m.createdI = idx
+		case m.updated:
+			m.updatedI = idx
+		case m.deleted:
+			m.deletedI = idx
+		}
+		// 主键：列 id 且整型
+		if col == "id" && isIntKind(f.Type.Kind()) && m.pkCol == "" {
+			m.pkCol = col
+			m.pkIndex = idx
+		}
+		// 软删除：覆盖列或默认 deleted_at，类型 *time.Time
+		if col == m.deleted && f.Type == reflect.TypeOf((*time.Time)(nil)) {
+			m.deletedI = idx
+		}
+		if col == m.created && f.Type == reflect.TypeOf(time.Time{}) {
+			m.createdI = idx
+		}
+		if col == m.updated && f.Type == reflect.TypeOf(time.Time{}) {
+			m.updatedI = idx
+		}
+		// 插入/全量更新列：排除 pk 与软删除列
+		if col != m.pkCol && col != m.deleted {
+			m.cols = append(m.cols, col)
+		}
+	}
+	return nil
+}
+
+func isIntKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return true
+	}
+	return false
+}
+
+// insertValues 从模型取插入列的值（不含 pk/软删除；时间戳由调用方先行写入模型）。
+func (m *metaData) insertValues(v reflect.Value) ([]string, []any) {
+	cols := make([]string, 0, len(m.cols))
+	args := make([]any, 0, len(m.cols))
+	for _, col := range m.cols {
+		idx, ok := m.colIndex[col]
+		if !ok {
+			continue
+		}
+		cols = append(cols, col)
+		args = append(args, fieldByIndex(v, idx).Interface())
+	}
+	return cols, args
+}
+
+func fieldByIndex(v reflect.Value, idx []int) reflect.Value {
+	for _, i := range idx {
+		if v.Kind() == reflect.Ptr {
+			if v.IsNil() {
+				return reflect.Value{}
+			}
+			v = v.Elem()
+		}
+		v = v.Field(i)
+	}
+	return v
+}
