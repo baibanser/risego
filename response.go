@@ -23,6 +23,15 @@ func newResponse() *Response {
 // Status 返回当前缓冲状态码。
 func (r *Response) Status() int { return r.status }
 
+// Committed 流式接口是否已写出（commitment，文档 03 §5.3）。
+func (r *Response) Committed() bool { return r.committed }
+
+// Body 当前缓冲体（只读用途，如压缩中间件）。
+func (r *Response) Body() []byte { return r.body }
+
+// SetBody 覆盖缓冲体（压缩等后置中间件使用）。
+func (r *Response) SetBody(b []byte) { r.body = b }
+
 // Header 返回缓冲 Header，中间件可在 next 返回后改写。
 func (r *Response) Header() http.Header { return r.header }
 
@@ -34,8 +43,13 @@ func (r *Response) reset() {
 	r.committed = false
 }
 
-// Abandon 丢弃已缓冲的响应（中间件后置处理或 Recover 场景使用）。
-func (r *Response) Abandon() { r.reset() }
+// Abandon 丢弃已缓冲的响应体与状态，保留 Header
+// （中间件设置的 Retry-After/CORS/安全头必须在错误路径存活）。
+func (r *Response) Abandon() {
+	r.status = http.StatusOK
+	r.body = r.body[:0]
+	r.committed = false
+}
 
 // Encoder 包络编码接口（文档 03 §5.2）：包络结构可配置。
 type Encoder interface {
@@ -63,7 +77,7 @@ type ErrorHandler interface {
 	Handle(c *Context, err error)
 }
 
-func writeBuffered(w http.ResponseWriter, r *Response) {
+func writeBuffered(w http.ResponseWriter, r *Response, isHead bool) {
 	h := w.Header()
 	for k, vs := range r.header {
 		for _, v := range vs {
@@ -75,7 +89,8 @@ func writeBuffered(w http.ResponseWriter, r *Response) {
 		return
 	}
 	w.WriteHeader(r.status)
-	if len(r.body) > 0 {
+	// HEAD：由 GET 路由承接但丢弃 body（文档 03 §7.2.8）
+	if !isHead && len(r.body) > 0 {
 		_, _ = w.Write(r.body)
 	}
 }

@@ -116,6 +116,13 @@ func (DefaultErrorHandler) Handle(c *Context, err error) {
 		c.writeErrorEnvelope(ce)
 		return
 	}
+	// *http.MaxBytesError → 413（BodyLimit/上传超限，文档 06 §7）
+	var mbe *http.MaxBytesError
+	if errors.As(err, &mbe) {
+		c.writeErrorEnvelope(errs.ErrPayloadTooLarge.WithCause(err))
+		c.logError(err)
+		return
+	}
 	if errors.Is(err, context.Canceled) {
 		c.logClosed(err)
 		return // 499：仅日志，不写 body
@@ -142,6 +149,9 @@ func codeOf(err error) string {
 	var ce *errs.Error
 	if errors.As(err, &ce) {
 		return ce.Code
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
 	}
 	return "internal_error"
 }

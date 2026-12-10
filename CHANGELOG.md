@@ -2,9 +2,26 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased]
+## [v0.2.0] — M2 HTTP 核心完备
 
-### Added（v0.1.0 / M1 垂直切片）
+### Added
+
+- 中间件：`SecurityHeaders`（S16）、`CORS`（OPTIONS 预检自动响应；凭证模式禁止通配 Origin）、`RateLimit/RateLimitKey`（内存令牌桶，S14；Redis 驱动 M6）、`RequestTimeout`（单请求超时层）、`BodyLimit`（413）、`Compress`（仅 JSON/text 且未 commit）。
+- 响应面：`ctx.Stream`/`ctx.SSE`（commitment 语义：`ResponseCommitted`，错误仅记日志）、`ctx.View`（html/template 自动转义，S02）、`ctx.Download`（Range/ETag/RFC 5987）、`r.Static`（规范化 + 符号链接包含性检查，S11）。
+- 上传：`ctx.File` + `UploadedFile.Save`（8MB 默认上限、扩展白名单、内容嗅探复核、随机命名、请求结束清理临时文件，S10）。
+- 错误码：新增 `payload_too_large`（413，文档 06 §7 登记）。
+- CI：GitHub Actions（gofmt -l/vet/golangci-lint/test/-race/doctest，Go 1.24+最新两个 minor）+ `.golangci.yml` depguard 分层规则（errs 第 0 层、database/validate 禁依赖根包）。
+- `Response` 公开面：`Committed/Body/SetBody/Abandon`（压缩等后置中间件与 Recover 使用）。
+
+### Fixed
+
+- 错误路径保留中间件设置的 Header（`Retry-After`/CORS/安全头不再被丢弃）。
+- HEAD 由 GET 路由承接并丢弃 body（含 Stream/SSE 直写路径）。
+- Download/Static 改用 header-only flush，状态码交给 `ServeContent/ServeFile`（Range/304 正确返回）。
+
+## [v0.1.0] — M1 垂直切片
+
+### Added
 
 - `errs`：第 0 层错误包（ADR-001）——`*errs.Error`、8 个框架哨兵、组件哨兵、`NewError/Wrap/WithMeta/WithCause`，`Is` 按业务码比较。
 - 根包 `risego`：`Handler func(ctx *Context) error`（D09）、`Context`（池化、Bind、强类型读取器、兼容层 `Input/All/Only/Except`，ADR-006）、缓冲响应与默认包络 `{"code","message","data"}`、`DefaultErrorHandler` 映射（422/4xx/499/504/500）、`Router/Group`（ServeMux 适配、`:id` 归一化、注册期冲突 panic）、`App`（Use/Routes/Run/优雅停机雏形）。

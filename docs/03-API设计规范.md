@@ -108,7 +108,7 @@ type Context struct {
 | `App() *App` | 只读访问 App；**MUST NOT 用于获取 DB 等应用级依赖**（App 持有 DB 仅供框架内部 migrate/healthz 使用，业务依赖经 bootstrap 注入，见文档 02 §6） | 已定 |
 | `RequestID() string` | 本次请求 ID（中间件生成） | 已定 |
 | `Logger() *slog.Logger` | 已附带 `request_id`/`trace_id` 字段的 logger | 已定 |
-| `Session() *session.Session` | 会话（M2 实装，签名不变） | 已定 |
+| `Session() *session.Session` | 会话（M5 实装，签名不变；路线图 M5 为 Session/Cookie/CSRF 收口点） | 已定 |
 | `Locale() string` | 当前 locale | 已定 |
 | `User() any` | 当前认证用户；未认证返回 `nil`（M5 实装，签名不变） | 已定 |
 | `ResponseCommitted() bool` | 流式响应是否已 commit | 已定 |
@@ -142,7 +142,9 @@ type Context struct {
 | `Stream(contentType string, fn func(w io.Writer) error) error` | 流式输出，立即 commit | 200 | 已定 |
 | `SSE(fn func(ev *SSEWriter) error) error` | Server-Sent Events，立即 commit | 200 | 已定 |
 
-`*SSEWriter` 的方法面（`Event(name, data string) error`、`Retry(ms int)`、`Close()`）M2 冻结，状态：已定（签名），M2 实装。
+`*SSEWriter` 的方法面（`Event(name, data string) error`、`Retry(ms int)`）已于 M2 实装并冻结，状态：已定。
+
+`View/Download/Stream/SSE` 与 `File/UploadedFile`（`OriginalName/Size/ContentType/Extension/Save`）均已于 M2 实装并纳入测试（§17 门禁）。
 
 ### 5.2 响应缓冲规则（D09）
 

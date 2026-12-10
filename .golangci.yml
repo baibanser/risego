@@ -1,0 +1,40 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - errcheck
+    - depguard
+    - misspell
+
+linters-settings:
+  depguard:
+    rules:
+      # 第 0 层：errs 不依赖任何框架包（文档 02 §2.2.1）
+      errs-zero-layer:
+        list-mode: strict
+        files:
+          - "**/risego/errs/**"
+        deny:
+          - pkg: "github.com/baibanser/risego"
+            desc: "errs MUST NOT 依赖框架包（ADR-001）"
+          - pkg: "github.com/baibanser/risego/**"
+            desc: "errs MUST NOT 依赖框架包（ADR-001）"
+      # 数据层/验证层禁依赖根包（文档 02 §2.2.2）
+      data-no-root:
+        files:
+          - "**/risego/database/**"
+          - "**/risego/validate/**"
+        deny:
+          - pkg: "github.com/baibanser/risego"
+            desc: "database/validate MUST NOT 依赖根包 risego（总纲 §3.4）"
+          - pkg: "github.com/baibanser/risego/router/**"
+            desc: "分层规则"
+          - pkg: "github.com/baibanser/risego/middleware/**"
+            desc: "分层规则"
+
+output:
+  show-stats: true

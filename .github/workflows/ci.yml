@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        go: ["1.24.x", "1.25.x", "1.26.x"] # D15：1.24 + 最新两个 minor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - name: Format check（只报错不改写，文档 05 §3）
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Vet
+        run: go vet ./...
+      - name: Static analysis
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+      - name: Unit tests
+        run: go test ./... -count=1
+      - name: Race detector
+        run: go test -race ./... -count=1
+      - name: Doctest（文档示例编译门禁）
+        run: go run ./internal/doctest ./docs
+      - name: Build matrix
+        run: go build ./...

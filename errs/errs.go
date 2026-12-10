@@ -98,4 +98,5 @@ var (
 	ErrMiss            = NewError("cache.miss", "缓存未命中", WithStatus(404))
 	ErrUniqueViolation = NewError("db.unique_violation", "唯一约束冲突", WithStatus(409))
 	ErrDeadlock        = NewError("db.deadlock", "数据库冲突", WithStatus(409))
+	ErrPayloadTooLarge = NewError("payload_too_large", "请求体过大", WithStatus(413))
 )

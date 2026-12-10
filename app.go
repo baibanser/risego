@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"html/template"
 	"log/slog"
 	"net/http"
 	"os"
@@ -26,6 +27,8 @@ type App struct {
 	notFound     Handler
 	encoder      Encoder
 	errorHandler ErrorHandler
+	templates    *template.Template // ctx.View 使用
+	maxUpload    int64              // 上传大小上限，默认 8MB
 	mux          http.Handler
 	built        bool
 }
@@ -111,20 +114,30 @@ func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry routeEntr
 	rid := a.requestID()
 	c.reset(a, w, req, rid)
 	defer release(c)
+	// 上传临时文件在请求结束时清理（S10）
+	defer func() {
+		if req.MultipartForm != nil {
+			_ = req.MultipartForm.RemoveAll()
+		}
+	}()
 
 	err := chain(a.global, func(c *Context) error {
 		return chain(entry.mws, entry.handler)(c)
 	})(c)
 
-	// handler 返回错误：丢弃缓冲响应（未 commit 时），交 ErrorHandler 映射（文档 03 §5.2.3）
-	if err != nil && !c.resp.committed {
-		c.resp.reset()
+	// 流式接口已 commit：不再写出缓冲响应；错误仅记录日志（文档 03 §5.3）
+	if c.resp.committed {
+		if err != nil {
+			c.Logger().Error("error after stream commit", "msg", err.Error())
+		}
+		return
+	}
+	// handler 返回错误：丢弃缓冲体（保留中间件 Header），交 ErrorHandler 映射（文档 03 §5.2.3）
+	if err != nil {
+		c.resp.Abandon()
 		a.errorHandler.Handle(c, err)
 	}
-	if err != nil && c.resp.committed {
-		c.Logger().Error("error after stream commit", "msg", err.Error()) // 文档 03 §5.3
-	}
-	writeBuffered(w, c.resp)
+	writeBuffered(w, c.resp, req.Method == http.MethodHead)
 }
 
 // Handler 返回完整 http.Handler（测试与 net/http 生态互操作）。
@@ -167,7 +180,7 @@ func recoverHandler() Middleware {
 					buf := make([]byte, 4096)
 					n := runtime.Stack(buf, false)
 					c.Logger().Error("panic recovered", "panic", r, "stack", string(buf[:n]))
-					c.resp.reset() // 丢弃已缓冲的成功响应
+					c.resp.Abandon() // 丢弃已缓冲的成功响应，保留 Header
 					c.writeErrorEnvelope(errs.ErrInternal)
 				}
 			}()
