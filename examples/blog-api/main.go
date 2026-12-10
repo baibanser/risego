@@ -14,6 +14,7 @@ import (
 	"os"
 
 	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/cli"
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/middleware"
 )
@@ -52,7 +53,8 @@ func bootstrap() error {
 			g.Post("/users", api.Create)
 		})
 	})
-	return app.Run()
+	// D14：内置子命令（serve/route:list/queue:work/...），不再直接 app.Run()
+	return cli.Execute(cli.Options{App: app, DB: db})
 }
 
 func envOr(k, def string) string {

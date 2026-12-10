@@ -148,6 +148,14 @@ func (a *App) Handler() http.Handler {
 	return a.router.mux
 }
 
+// RouteList 全部已注册路由（route:list，D14）。
+func (a *App) RouteList() []RouteInfo {
+	if !a.built {
+		return nil
+	}
+	return a.router.RouteList()
+}
+
 // Run 启动 HTTP 服务，阻塞直至 SIGTERM/SIGINT（优雅停机顺序 M8 完整实现）。
 func (a *App) Run() error {
 	srv := &http.Server{

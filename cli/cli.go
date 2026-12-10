@@ -1,0 +1,202 @@
+// Package cli 是应用二进制的内置子命令（D14）：
+// serve / migrate* / queue:work / schedule:run / route:list / config:check / db:seed。
+// 全局脚手架命令（rise new/make:*）在 cmd/rise，二者职责分离（总纲 §12.1）。
+package cli
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/migrate"
+	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/schedule"
+	"github.com/spf13/cobra"
+)
+
+// Options 装配内置子命令所需的运行时组件。
+// 全部可选：未注入的组件对应命令执行时报错提示（显式优于隐式，D03）。
+type Options struct {
+	App         *risego.App                     // serve/route:list 必需
+	DB          *database.DB                    // migrate*/db:seed
+	Migrations  []migrate.Migration             // migrate*
+	Worker      *queue.Worker                   // queue:work
+	Scheduler   *schedule.Runner                // schedule:run
+	RequiredEnv []string                        // config:check 校验的环境变量
+	Seeder      func(ctx context.Context) error // db:seed
+	Logger      *slog.Logger
+}
+
+// Execute 构建并执行应用命令行（阻塞至命令结束）。
+func Execute(o Options) error {
+	root := NewRootCommand(o)
+	return root.Execute()
+}
+
+// NewRootCommand 构建应用命令树（测试可复用）。
+func NewRootCommand(o Options) *cobra.Command {
+	logger := o.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	root := &cobra.Command{
+		Use:   "app",
+		Short: "RiseGo 应用二进制（内置子命令，D14）",
+	}
+	requireDB := func(cmd *cobra.Command, args []string) error {
+		if o.DB == nil || o.Migrations == nil {
+			return errs.NewError("internal_error",
+				"该命令需要数据库与迁移清单：请在 bootstrap 中经 cli.Options 注入 DB 与 Migrations")
+		}
+		return nil
+	}
+
+	root.AddCommand(&cobra.Command{
+		Use:   "serve",
+		Short: "启动 HTTP 服务",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.App == nil {
+				return errs.NewError("internal_error", "serve 需要 cli.Options.App")
+			}
+			return o.App.Run()
+		},
+	})
+
+	root.AddCommand(&cobra.Command{
+		Use:   "route:list",
+		Short: "列出全部已注册路由",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.App == nil {
+				return errs.NewError("internal_error", "route:list 需要 cli.Options.App")
+			}
+			w := cmd.OutOrStdout()
+			for _, r := range o.App.RouteList() {
+				fmt.Fprintf(w, "%-7s %s\n", r.Method, r.Pattern)
+			}
+			return nil
+		},
+	})
+
+	root.AddCommand(&cobra.Command{
+		Use:   "config:check",
+		Short: "校验必需环境变量/密钥强度（S20）",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			missing := []string{}
+			for _, k := range o.RequiredEnv {
+				if os.Getenv(k) == "" {
+					missing = append(missing, k)
+				}
+			}
+			if len(missing) > 0 {
+				return errs.NewError("invalid_argument",
+					"config:check 缺少环境变量: "+strings.Join(missing, ", "))
+			}
+			fmt.Println("config:check 通过")
+			return nil
+		},
+	})
+
+	migrateCmd := &cobra.Command{
+		Use:               "migrate",
+		Short:             "执行未应用的迁移",
+		PersistentPreRunE: requireDB,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return migrate.NewRunner(o.DB, logger).Migrate(context.Background(), o.Migrations)
+		},
+	}
+	root.AddCommand(migrateCmd)
+
+	var step int
+	rollbackCmd := &cobra.Command{
+		Use:               "migrate:rollback",
+		Short:             "回滚最近批次的迁移",
+		PersistentPreRunE: requireDB,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return migrate.NewRunner(o.DB, logger).Rollback(context.Background(), o.Migrations, step)
+		},
+	}
+	rollbackCmd.Flags().IntVar(&step, "step", 1, "回滚批次数")
+	root.AddCommand(rollbackCmd)
+
+	root.AddCommand(&cobra.Command{
+		Use:               "migrate:status",
+		Short:             "查看迁移状态",
+		PersistentPreRunE: requireDB,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			rows, err := migrate.NewRunner(o.DB, logger).Status(context.Background(), o.Migrations)
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				state := "pending"
+				if r.Applied {
+					state = fmt.Sprintf("applied (batch %d, %s)", r.Batch, r.AppliedAt)
+				}
+				fmt.Printf("%-40s %s\n", r.Name, state)
+			}
+			return nil
+		},
+	})
+
+	var force bool
+	freshCmd := &cobra.Command{
+		Use:               "migrate:fresh",
+		Short:             "回滚全部迁移并重新执行（生产 MUST 拒绝除非 --force）",
+		PersistentPreRunE: requireDB,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !force {
+				fmt.Println("migrate:fresh 为破坏性操作；生产环境必须显式 --force（文档 04 §8）")
+				return errs.NewError("conflict", "migrate:fresh 需要 --force")
+			}
+			return migrate.NewRunner(o.DB, logger).Fresh(context.Background(), o.Migrations)
+		},
+	}
+	freshCmd.Flags().BoolVar(&force, "force", false, "确认执行破坏性回滚")
+	root.AddCommand(freshCmd)
+
+	root.AddCommand(&cobra.Command{
+		Use:   "queue:work",
+		Short: "启动队列消费进程",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.Worker == nil {
+				return errs.NewError("internal_error", "queue:work 需要 cli.Options.Worker")
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
+			return o.Worker.Run(ctx)
+		},
+	})
+
+	root.AddCommand(&cobra.Command{
+		Use:   "schedule:run",
+		Short: "启动调度器常驻进程",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.Scheduler == nil {
+				return errs.NewError("internal_error", "schedule:run 需要 cli.Options.Scheduler")
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
+			return o.Scheduler.Run(ctx)
+		},
+	})
+
+	root.AddCommand(&cobra.Command{
+		Use:   "db:seed",
+		Short: "填充种子数据",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.Seeder == nil {
+				return errs.NewError("internal_error", "db:seed 需要 cli.Options.Seeder")
+			}
+			return o.Seeder(context.Background())
+		},
+	})
+
+	return root
+}

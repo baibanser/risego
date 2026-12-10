@@ -1,0 +1,40 @@
+// Package bootstrap 是应用唯一装配点（文档 02 §6）：显式装配，无全局容器（D03）。
+package bootstrap
+
+import (
+	"log/slog"
+	"os"
+
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/cli"
+	"github.com/baibanser/risego/middleware"
+	"{{.Module}}/routes"
+)
+
+// New 构造应用。
+func New() *risego.App {
+	app := risego.New(risego.WithAddr(envOr("APP_ADDR", ":8080")))
+	app.Use(
+		middleware.Recover(),
+		middleware.RequestID(),
+		middleware.AccessLog(slog.Default()),
+		middleware.SecurityHeaders(),
+	)
+	app.Routes(routes.Register)
+	return app
+}
+
+// Execute 应用二进制内置子命令入口（D14）：serve / route:list / config:check。
+// 接入数据库/队列/调度时，经 cli.Options 注入 DB/Migrations/Worker/Scheduler。
+func Execute() {
+	if err := cli.Execute(cli.Options{App: New()}); err != nil {
+		os.Exit(1)
+	}
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}

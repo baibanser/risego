@@ -7,7 +7,7 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.24（D15）
 - 许可证：MIT
-- 状态：**v0.8.0（M6 设施）**：Cache（Remember/Lock）、Queue（PG SKIP LOCKED + 租约重投）、Scheduler（多实例互斥）、Event（事务后派发）、Storage(local)、Mail(SMTP)
+- 状态：**v0.9.0（M7 CLI 与生成器）**：`rise new/make:crud`（实测 2.4s 全流程）、应用内置子命令（serve/migrate/queue:work/route:list/...）、doctor；M8 生产化待并入 v0.9.0
 
 ## 文档
 

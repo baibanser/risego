@@ -1,0 +1,14 @@
+// Package routes 注册应用路由：v1 只有显式注册（文档 02 §8.2）；
+// TP 的 controller/action URL 习惯由 `rise make:crud` 展开为显式路由。
+package routes
+
+import "github.com/baibanser/risego"
+
+// Register 注册全部路由。
+func Register(r *risego.Router) {
+	r.Group("/api/v1", func(g *risego.Group) {
+		g.Get("/healthz", func(c *risego.Context) error {
+			return c.Success("ok", map[string]any{"status": "up"})
+		})
+	})
+}

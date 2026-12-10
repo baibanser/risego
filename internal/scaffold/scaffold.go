@@ -1,0 +1,301 @@
+// Package scaffold 是 rise 生成器实现（总纲 §7.5/§12.2）：
+// 只产出可编译、可运行的骨架；生成物带 Code generated 头；
+// 模板版本与 CLI 版本绑定（.risego-version）。
+package scaffold
+
+import (
+	"bytes"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"text/template"
+
+	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/internal/templates"
+)
+
+// Data 模板渲染数据。
+type Data struct {
+	Module    string
+	Version   string
+	Name      string // User
+	Table     string // user（snake_case 单数，D20）
+	ModuleDir string // api / admin
+	Number    string // 迁移序号 0001
+}
+
+var identRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
+
+// parseName 驼峰 → snake_case 单数（D20，与 TP parseName 一致）。
+func parseName(name string) string {
+	var sb strings.Builder
+	for i, r := range name {
+		if r >= 'A' && r <= 'Z' {
+			if i > 0 {
+				sb.WriteByte('_')
+			}
+			sb.WriteRune(r + ('a' - 'A'))
+		} else {
+			sb.WriteRune(r)
+		}
+	}
+	return sb.String()
+}
+
+func validateStructName(name string) error {
+	if !identRe.MatchString(name) {
+		return errs.NewError("invalid_argument",
+			fmt.Sprintf("名称 %q 必须为驼峰式大写开头（如 User、UserGroup）", name))
+	}
+	return nil
+}
+
+// render 渲染模板字符串。
+func render(tmpl string, data Data) ([]byte, error) {
+	t, err := template.New("t").Parse(tmpl)
+	if err != nil {
+		return nil, errs.Wrap(err, "internal_error", "scaffold: 模板解析失败")
+	}
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, data); err != nil {
+		return nil, errs.Wrap(err, "internal_error", "scaffold: 模板渲染失败")
+	}
+	return buf.Bytes(), nil
+}
+
+// NewProject 生成 API Starter 项目（总纲 §12.2 rise new）。
+func NewProject(root, module, version string) error {
+	if module == "" {
+		return errs.NewError("invalid_argument", "rise new: 模块路径不能为空")
+	}
+	if _, err := os.Stat(root); err == nil {
+		entries, _ := os.ReadDir(root)
+		if len(entries) > 0 {
+			return errs.NewError("invalid_argument", "rise new: 目标目录非空: "+root)
+		}
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return errs.Wrap(err, "internal_error", "rise new: 创建目录失败")
+	}
+	data := Data{Module: module, Version: version}
+	err := walkTemplates("starter", func(rel, content string) error {
+		out, rerr := render(content, data)
+		if rerr != nil {
+			return rerr
+		}
+		target := filepath.Join(root, strings.TrimSuffix(rel, ".tmpl"))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return errs.Wrap(err, "internal_error", "rise new: 创建目录失败")
+		}
+		return os.WriteFile(target, out, 0o644)
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("已生成 %s（模块 %s，版本 %s）\n下一步：\n  cd %s\n  go mod tidy\n  go run . serve\n", root, module, version, root)
+	return nil
+}
+
+// walkTemplates 遍历内嵌子树（rel 为子树内相对路径）。
+func walkTemplates(root string, fn func(rel, content string) error) error {
+	return fs.WalkDir(templates.FS, root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := templates.FS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(p, root+"/")
+		return fn(rel, string(raw))
+	})
+}
+
+// templatesRead 从内嵌 FS 读取模板。
+func templatesRead(name string) (string, error) {
+	raw, err := templates.FS.ReadFile(name)
+	if err != nil {
+		return "", errs.Wrap(err, "internal_error", "rise: 读取模板失败")
+	}
+	return string(raw), nil
+}
+
+// MakeCRUD 一次生成 controller/service/model/validate/migration/测试（总纲 §12.2）。
+func MakeCRUD(root, module, moduleDir, name string) error {
+	if err := validateStructName(name); err != nil {
+		return err
+	}
+	if moduleDir == "" {
+		moduleDir = "api"
+	}
+	data := Data{
+		Module:    module,
+		Name:      name,
+		Table:     parseName(name),
+		ModuleDir: moduleDir,
+	}
+	num, err := NextMigrationNumber(filepath.Join(root, "database", "migrations"))
+	if err != nil {
+		return err
+	}
+	data.Number = num
+	targets := []struct {
+		tmpl string
+		rel  string
+	}{
+		{"crud/model.go.tmpl", fmt.Sprintf("app/%s/model/%s.go", moduleDir, data.Table)},
+		{"crud/validate.go.tmpl", fmt.Sprintf("app/%s/validate/%s.go", moduleDir, data.Table)},
+		{"crud/validate_test.go.tmpl", fmt.Sprintf("app/%s/validate/%s_test.go", moduleDir, data.Table)},
+		{"crud/service.go.tmpl", fmt.Sprintf("app/%s/service/%s.go", moduleDir, data.Table)},
+		{"crud/controller.go.tmpl", fmt.Sprintf("app/%s/controller/%s.go", moduleDir, data.Table)},
+		{"crud/migration.go.tmpl", fmt.Sprintf("database/migrations/%s_create_%s.go", num, data.Table)},
+		{"crud/routes.go.tmpl", fmt.Sprintf("routes/%s.go", data.Table)},
+	}
+	for _, t := range targets {
+		content, err := templatesRead(t.tmpl)
+		if err != nil {
+			return err
+		}
+		out, err := render(content, data)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(root, t.rel)
+		if _, err := os.Stat(target); err == nil {
+			return errs.NewError("conflict", "rise: 文件已存在，拒绝覆盖: "+t.rel)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return errs.Wrap(err, "internal_error", "rise: 创建目录失败")
+		}
+		if err := os.WriteFile(target, out, 0o644); err != nil {
+			return errs.Wrap(err, "internal_error", "rise: 写入失败")
+		}
+	}
+	fmt.Printf("已生成 %s CRUD（migration %s_create_%s）；在 bootstrap 中接线 routes.Register%sRoutes\n",
+		name, num, data.Table, name)
+	return nil
+}
+
+// MakeMigration 生成迁移骨架（Up/Down，文档 04 §8）。
+func MakeMigration(root, name string) (string, error) {
+	if name == "" || strings.ContainsAny(name, " /\\") {
+		return "", errs.NewError("invalid_argument", "rise: 迁移名称非法")
+	}
+	num, err := NextMigrationNumber(filepath.Join(root, "database", "migrations"))
+	if err != nil {
+		return "", err
+	}
+	data := Data{Number: num, Name: name}
+	tmpl := `// Code generated by rise. DO NOT EDIT.
+// 破坏性操作请在文件名追加 _destructive（执行需 --allow-destructive，文档 04 §8.4）。
+// Down 无法无损还原时实现 Irreversible() bool 返回 true。
+
+package migrations
+
+import "github.com/baibanser/risego/schema"
+
+// Migration{{.Number}}_{{.Name}} {{.Name}}
+type Migration{{.Number}}_{{.Name}} struct{}
+
+func (Migration{{.Number}}_{{.Name}}) Name() string { return "{{.Number}}_{{.Name}}" }
+
+func (Migration{{.Number}}_{{.Name}}) Up(b *schema.Builder) error {
+	// b.Create("table", func(t *schema.Table) { ... })
+	return nil
+}
+
+func (Migration{{.Number}}_{{.Name}}) Down(b *schema.Builder) error {
+	// b.DropTable("table")
+	return nil
+}
+`
+	out, err := render(tmpl, data)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(root, "database", "migrations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", errs.Wrap(err, "internal_error", "rise: 创建目录失败")
+	}
+	target := filepath.Join(dir, fmt.Sprintf("%s_%s.go", num, name))
+	if err := os.WriteFile(target, out, 0o644); err != nil {
+		return "", errs.Wrap(err, "internal_error", "rise: 写入失败")
+	}
+	return target, nil
+}
+
+// MakeSimple 生成单项骨架（make:model/service/controller/validate 复用 crud 模板）。
+func MakeSimple(root, module, moduleDir, name, tmpl string) error {
+	if err := validateStructName(name); err != nil {
+		return err
+	}
+	if moduleDir == "" {
+		moduleDir = "api"
+	}
+	data := Data{Module: module, Name: name, Table: parseName(name), ModuleDir: moduleDir}
+	content, err := templatesRead(tmpl)
+	if err != nil {
+		return err
+	}
+	rel := tmplRelPath(tmpl, data.Table)
+	target := filepath.Join(root, rel)
+	if _, err := os.Stat(target); err == nil {
+		return errs.NewError("conflict", "rise: 文件已存在，拒绝覆盖: "+rel)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return errs.Wrap(err, "internal_error", "rise: 创建目录失败")
+	}
+	out, err := render(content, data)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(target, out, 0o644); err != nil {
+		return errs.Wrap(err, "internal_error", "rise: 写入失败")
+	}
+	fmt.Println("已生成", target)
+	return nil
+}
+
+// tmplRelPath 模板 → 项目内相对路径。
+func tmplRelPath(tmpl, table string) string {
+	switch tmpl {
+	case "crud/model.go.tmpl":
+		return fmt.Sprintf("app/api/model/%s.go", table)
+	case "crud/service.go.tmpl":
+		return fmt.Sprintf("app/api/service/%s.go", table)
+	case "crud/controller.go.tmpl":
+		return fmt.Sprintf("app/api/controller/%s.go", table)
+	case "crud/validate.go.tmpl":
+		return fmt.Sprintf("app/api/validate/%s.go", table)
+	}
+	return ""
+}
+
+// NextMigrationNumber 计算下一个迁移序号（0001 起）。
+func NextMigrationNumber(dir string) (string, error) {
+	max := 0
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "0001", nil
+		}
+		return "", errs.Wrap(err, "internal_error", "rise: 读取迁移目录失败")
+	}
+	re := regexp.MustCompile(`^(\d{4})_`)
+	for _, e := range entries {
+		if m := re.FindStringSubmatch(e.Name()); m != nil {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > max {
+				max = n
+			}
+		}
+	}
+	return fmt.Sprintf("%04d", max+1), nil
+}
+
+// SortStrings 供内部排序。
+func SortStrings(s []string) { sort.Strings(s) }

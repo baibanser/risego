@@ -75,6 +75,12 @@ func WithHooks[T any](h *Hooks[T]) RepositoryOption[T] {
 	return func(o *modelOpts[T]) { o.hooks = h }
 }
 
+// Asc/Desc 排序方向（委托 database 枚举，禁止字符串拼接）。
+var (
+	Asc  = database.Asc
+	Desc = database.Desc
+)
+
 // Repository 泛型仓储（文档 04 §5）：绑定 Executor，传 tx 即走事务（D10）。
 type Repository[T any] struct {
 	exec  database.Executor

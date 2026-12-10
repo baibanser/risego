@@ -103,6 +103,37 @@ func (r *Router) Group(prefix string, fn func(g *Group), opts ...GroupOption) *G
 	return g
 }
 
+// RouteInfo route:list 输出行。
+type RouteInfo struct {
+	Method  string
+	Pattern string
+}
+
+// RouteList 返回全部已注册路由（app route:list 用，D14）。
+func (r *Router) RouteList() []RouteInfo {
+	out := make([]RouteInfo, 0, len(r.named))
+	for pattern, methods := range r.named {
+		for method := range methods {
+			out = append(out, RouteInfo{Method: method, Pattern: pattern})
+		}
+	}
+	sortSlice(out, func(i, j int) bool {
+		if out[i].Pattern != out[j].Pattern {
+			return out[i].Pattern < out[j].Pattern
+		}
+		return out[i].Method < out[j].Method
+	})
+	return out
+}
+
+func sortSlice(s []RouteInfo, less func(i, j int) bool) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && less(j, j-1); j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}
+
 // Use 分组中间件。
 func (g *Group) Use(mw ...Middleware) { g.mws = append(g.mws, mw...) }
 
