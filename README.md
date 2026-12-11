@@ -7,7 +7,7 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.24（D15）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 状态：**v1.0.0（正式版）**——M0–M10 全部完成，§13.5 门禁全绿（gorelease ✓）
+- 状态：**v1.1.0（v1.1 第一梯队）**：config 包(D16)、ORM 关联/Restore、queue.Backend 抽象+Redis 驱动、SQLite 测试驱动
 
 ---
 

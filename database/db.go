@@ -43,10 +43,13 @@ type MetricsHook interface {
 
 // DB 是连接池句柄。App 持有它仅供框架内部使用（文档 02 §4.2），
 // 业务依赖经 bootstrap 注入。
+// pool 为 pgx 后端连接池（PG）；q 为非 pgx 后端（如 SQLite）的查询器。
+// Table/Query/Exec 经 q 优先路由（非 nil 时），否则走 pool。
 type DB struct {
 	pool    *pgxpool.Pool
+	q       querier // 非 pgx 后端（SQLite 等）；Table/Query/Exec 优先走此
 	logger  *slog.Logger
-	guard   bool // Debug TxGuard：事务内误用 db 检测（文档 04 §7.2）
+	guard   bool
 	metrics MetricsHook
 }
 
@@ -62,6 +65,23 @@ func WithLogger(l *slog.Logger) DBOption { return func(d *DB) { d.logger = l } }
 
 // WithMetrics 挂接查询指标（risego_db_query_duration_seconds 等）。
 func WithMetrics(h MetricsHook) DBOption { return func(d *DB) { d.metrics = h } }
+
+// QueryExecer 是非 pgx 后端（SQLite 等）需实现的最小接口（ADR-010）。
+// pgx.Rows/CommandTag 由 sqlite 驱动的适配器提供。
+type QueryExecer interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// NewFromQueryExecer 从非 pgx 后端构造 DB（ADR-010：SQLite 等测试驱动）。
+// Ping/Pool/Acquire 不可用（仅 Table/Query/Exec/Raw 路径可用）。
+func NewFromQueryExecer(q QueryExecer, opts ...DBOption) *DB {
+	d := &DB{q: q, logger: slog.Default()}
+	for _, f := range opts {
+		f(d)
+	}
+	return d
+}
 
 // Open 建立连接池。启动期失败直接返回错误（运行期不静默重试）。
 func Open(ctx context.Context, opts Options) (*pgxpool.Pool, error) {
@@ -102,27 +122,45 @@ func New(pool *pgxpool.Pool, opts ...DBOption) *DB {
 }
 
 func (db *DB) Table(name string) *QueryBuilder {
-	b := newQueriedBuilder(db.pool, name)
+	q := db.querierOr()
+	b := newQueriedBuilder(q, name)
 	b.db = db
 	b.metrics = db.metrics
 	return b
 }
 
+// querierOr 返回可用查询器：q 非 nil → q；否则 pool。
+func (db *DB) querierOr() querier {
+	if db.q != nil {
+		return db.q
+	}
+	return db.pool
+}
+
 // Close 关闭连接池。
-func (db *DB) Close() { db.pool.Close() }
+func (db *DB) Close() {
+	if db.pool != nil {
+		db.pool.Close()
+	}
+}
 
 // Ping 健康检查用。
-func (db *DB) Ping(ctx context.Context) error { return db.pool.Ping(ctx) }
+func (db *DB) Ping(ctx context.Context) error {
+	if db.pool == nil {
+		return nil // 非 pgx 后端（SQLite）
+	}
+	return db.pool.Ping(ctx)
+}
 
 // Pool 返回底层连接池（migrate/healthz 框架内部使用）。
-func (db *DB) Pool() *pgxpool.Pool { return db.pool }
+func (db *DB) Pool() *pgxpool.Pool { return db.pool } // 非 pgx 后端返回 nil
 
 // Logger 返回 DB 日志。
 func (db *DB) Logger() *slog.Logger { return db.logger }
 
 // QueryRaw 原生查询（返回行集）；MUST 参数化，仅限 Repository 内部使用。
 func (db *DB) QueryRaw(ctx context.Context, sql string, args ...any) ([]map[string]any, error) {
-	rows, err := db.pool.Query(ctx, sql, args...)
+	rows, err := db.query(ctx, sql, args...)
 	if err != nil {
 		return nil, wrapDB(err)
 	}
@@ -156,7 +194,7 @@ func (db *DB) Acquire(ctx context.Context) (*Conn, error) {
 // Raw 执行原生 SQL（Exec 语义，返回受影响行数）；
 // MUST 参数化，仅限 Repository/migrate 内部使用（文档 04 §4.1）。
 func (db *DB) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
-	tag, err := db.pool.Exec(ctx, sql, args...)
+	tag, err := db.execRaw(ctx, sql, args...)
 	if err != nil {
 		return 0, wrapDB(err)
 	}
@@ -166,12 +204,33 @@ func (db *DB) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
 // Query 原生查询（pgx.Rows）；供 orm 等上层使用，MUST 参数化。
 func (db *DB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	CheckGuard(ctx, db)
-	return db.pool.Query(ctx, sql, args...)
+	return db.query(ctx, sql, args...)
 }
 
 // Exec 原生执行；供 orm 等上层使用，MUST 参数化。
 func (db *DB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	CheckGuard(ctx, db)
+	return db.execRaw(ctx, sql, args...)
+}
+
+// query/execRaw 统一路由：q 非 nil → q；否则 pool。
+func (db *DB) query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if db.q != nil {
+		return db.q.Query(ctx, sql, args...)
+	}
+	if db.pool == nil {
+		return nil, errs.NewError("internal_error", "database: 无可用后端")
+	}
+	return db.pool.Query(ctx, sql, args...)
+}
+
+func (db *DB) execRaw(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if db.q != nil {
+		return db.q.Exec(ctx, sql, args...)
+	}
+	if db.pool == nil {
+		return pgconn.CommandTag{}, errs.NewError("internal_error", "database: 无可用后端")
+	}
 	return db.pool.Exec(ctx, sql, args...)
 }
 

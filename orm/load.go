@@ -8,6 +8,29 @@ import (
 	"github.com/baibanser/risego/errs"
 )
 
+// LoadBelongsTo 反向关联（多对一）：parents 各持外键 parentFKField（如 "UserID"），
+// 批量查 related 表 WHERE relatedKey IN (fk 值集合)，按外键一对一映射。
+// 缺失关联的键不出现在返回 map。
+func LoadBelongsTo[P, C any](ctx context.Context, related *Repository[C], parents []P, parentFKField, relatedKey string) (map[int64]*C, error) {
+	many, err := LoadHasMany[P, C](ctx, related, parents, parentFKField, relatedKey)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]*C, len(many))
+	for k, list := range many {
+		if len(list) > 0 {
+			c := list[0]
+			out[k] = &c
+		}
+	}
+	return out, nil
+}
+
+// LoadHasOne 一对一关联（父持子外键，同 BelongsTo 查询形态，取首条）。
+func LoadHasOne[P, C any](ctx context.Context, related *Repository[C], parents []P, parentFKField, relatedKey string) (map[int64]*C, error) {
+	return LoadBelongsTo[P, C](ctx, related, parents, parentFKField, relatedKey)
+}
+
 // LoadHasMany 显式 HasMany 二次查询辅助（文档 04 §5.6，v1 仅此一种关联）：
 // 取出 parents 的 parentField（如 "ID"）键值，批量查询 child 表
 // WHERE childFK IN (keys)，按外键分组返回。

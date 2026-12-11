@@ -1,0 +1,113 @@
+// Package sqlite 是 SQLite 驱动（ADR-010：仅 ORM/测试场景）。
+// 经 pgx.Rows/CommandTag 适配器实现 database.QueryExecer，
+// 使 database.DB/ORM 全链路跑在 SQLite 上（无需 Docker/PG）。
+// queue/migrate/advisory-lock 仍 PG-only。
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/errs"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	_ "modernc.org/sqlite"
+)
+
+// Open 打开 SQLite 数据库并返回 database.DB。
+func Open(path string, opts ...database.DBOption) (*database.DB, error) {
+	if path == "" {
+		return nil, errs.NewError("invalid_argument", "sqlite: 数据库路径不能为空")
+	}
+	raw, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		return nil, errs.Wrap(err, "internal_error", "sqlite: 打开数据库失败")
+	}
+	return database.NewFromQueryExecer(&rowsAdapter{db: raw}, opts...), nil
+}
+
+// rowsAdapter 包装 *sql.DB 实现 database.QueryExecer。
+type rowsAdapter struct{ db *sql.DB }
+
+func (a *rowsAdapter) Query(ctx context.Context, sqlStr string, args ...any) (pgx.Rows, error) {
+	rows, err := a.db.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	return &sqliteRows{rows: rows}, nil
+}
+
+func (a *rowsAdapter) Exec(ctx context.Context, sqlStr string, args ...any) (pgconn.CommandTag, error) {
+	res, err := a.db.ExecContext(ctx, sqlStr, args...)
+	if err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	n, _ := res.RowsAffected()
+	var op string
+	switch {
+	case strings.HasPrefix(strings.TrimSpace(sqlStr), "INSERT"):
+		op = "INSERT"
+	case strings.HasPrefix(strings.TrimSpace(sqlStr), "UPDATE"):
+		op = "UPDATE"
+	case strings.HasPrefix(strings.TrimSpace(sqlStr), "DELETE"):
+		op = "DELETE"
+	default:
+		op = "EXEC"
+	}
+	return pgconn.NewCommandTag(fmt.Sprintf("%s 0 %d", op, n)), nil
+}
+
+// sqliteRows 包装 *sql.Rows 实现 pgx.Rows。
+type sqliteRows struct {
+	rows *sql.Rows
+	cols []string
+}
+
+func (r *sqliteRows) Next() bool { return r.rows.Next() }
+
+func (r *sqliteRows) Scan(dest ...any) error { return r.rows.Scan(dest...) }
+
+func (r *sqliteRows) Values() ([]any, error) {
+	if r.cols == nil {
+		cols, err := r.rows.Columns()
+		if err != nil {
+			return nil, err
+		}
+		r.cols = cols
+	}
+	n := len(r.cols)
+	ptrs := make([]any, n)
+	for i := range ptrs {
+		ptrs[i] = new(any)
+	}
+	if err := r.rows.Scan(ptrs...); err != nil {
+		return nil, err
+	}
+	out := make([]any, n)
+	for i, p := range ptrs {
+		out[i] = *p.(*any)
+	}
+	return out, nil
+}
+
+func (r *sqliteRows) RawValues() [][]byte { return nil }
+
+func (r *sqliteRows) FieldDescriptions() []pgconn.FieldDescription {
+	cols, _ := r.rows.Columns()
+	fds := make([]pgconn.FieldDescription, len(cols))
+	for i, c := range cols {
+		fds[i] = pgconn.FieldDescription{Name: c}
+	}
+	return fds
+}
+
+func (r *sqliteRows) CommandTag() pgconn.CommandTag { return pgconn.NewCommandTag("") }
+func (r *sqliteRows) Connection() *pgx.Conn         { return nil }
+func (r *sqliteRows) Err() error                    { return r.rows.Err() }
+func (r *sqliteRows) Close()                        { _ = r.rows.Close() }
+func (r *sqliteRows) Conn() *pgx.Conn               { return nil }
+func (r *sqliteRows) TypeMap() *pgtype.Map          { return nil }

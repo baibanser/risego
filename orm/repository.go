@@ -16,12 +16,14 @@ import (
 // Hooks 模型事件（文档 04 §5.5）：显式注册，不靠方法名反射；
 // 任一钩子返回 error 即中止并向上返回。TP 对照：before_insert 等（迁移表登记）。
 type Hooks[T any] struct {
-	beforeCreate []func(context.Context, *T) error
-	afterCreate  []func(context.Context, *T) error
-	beforeUpdate []func(context.Context, *T) error
-	afterUpdate  []func(context.Context, *T) error
-	beforeDelete []func(context.Context, *T) error
-	afterDelete  []func(context.Context, *T) error
+	beforeCreate  []func(context.Context, *T) error
+	afterCreate   []func(context.Context, *T) error
+	beforeUpdate  []func(context.Context, *T) error
+	afterUpdate   []func(context.Context, *T) error
+	beforeDelete  []func(context.Context, *T) error
+	afterDelete   []func(context.Context, *T) error
+	beforeRestore []func(context.Context, *T) error
+	afterRestore  []func(context.Context, *T) error
 }
 
 func (h *Hooks[T]) BeforeCreate(fn func(context.Context, *T) error) {
@@ -41,6 +43,12 @@ func (h *Hooks[T]) BeforeDelete(fn func(context.Context, *T) error) {
 }
 func (h *Hooks[T]) AfterDelete(fn func(context.Context, *T) error) {
 	h.afterDelete = append(h.afterDelete, fn)
+}
+func (h *Hooks[T]) BeforeRestore(fn func(context.Context, *T) error) {
+	h.beforeRestore = append(h.beforeRestore, fn)
+}
+func (h *Hooks[T]) AfterRestore(fn func(context.Context, *T) error) {
+	h.afterRestore = append(h.afterRestore, fn)
 }
 
 func (h *Hooks[T]) run(ctx context.Context, m *T, fns []func(context.Context, *T) error) error {
@@ -398,6 +406,39 @@ func (r *Repository[T]) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
+// Restore 恢复软删除行（文档 04 §5.5，v1.1）：deleted_at 置 NULL。
+// 仅在模型有软删除列时可用；0 行 → errs.ErrNotFound。
+// 含 Before/AfterRestore 钩子。
+func (r *Repository[T]) Restore(ctx context.Context, id int64) error {
+	database.CheckGuard(ctx, r.exec)
+	if r.meta.deleted == "" {
+		return errs.NewError("invalid_argument", "orm: 模型无软删除列，Restore 不可用")
+	}
+	var hookTarget *T
+	if r.hooks != nil {
+		m, err := r.Query(ctx).Unscoped().Where(r.meta.pkCol, id).First(ctx)
+		if err != nil {
+			return err
+		}
+		hookTarget = m
+		if err := r.hooks.run(ctx, m, r.hooks.beforeRestore); err != nil {
+			return err
+		}
+	}
+	sql := `UPDATE "` + r.meta.table + `" SET ` + quoteIdent(r.meta.deleted) + ` = NULL WHERE ` + quoteIdent(r.meta.pkCol) + ` = $1 AND ` + quoteIdent(r.meta.deleted) + ` IS NOT NULL`
+	tag, err := r.exec.Exec(ctx, sql, id)
+	if err != nil {
+		return wrapDB(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errs.ErrNotFound
+	}
+	if r.hooks != nil && hookTarget != nil {
+		return r.hooks.run(ctx, hookTarget, r.hooks.afterRestore)
+	}
+	return nil
+}
+
 // ---- 映射（元数据缓存后零反射路径的唯一剩余反射为字段定位，均为索引直取） ----
 
 func mapRows[T any](rows pgx.Rows, m *metaData) ([]T, error) {
@@ -478,6 +519,24 @@ func setValue(fv reflect.Value, v any) error {
 			return nil
 		}
 	case reflect.Struct: // time.Time / pgtype.Numeric / decimal 等
+		// SQLite：TEXT 列存时间字符串 → time.Time（ADR-010）
+		if fv.Type() == reflect.TypeOf(time.Time{}) {
+			if str, ok := v.(string); ok {
+				for _, layout := range []string{
+					time.RFC3339Nano,
+					"2006-01-02 15:04:05.999999999-07:00",
+					"2006-01-02 15:04:05.999999999",
+					"2006-01-02 15:04:05",
+					time.RFC3339,
+					"2006-01-02 15:04:05.999999999 -0700 MST", // Go time.Time.String()
+				} {
+					if t, err := time.Parse(layout, str); err == nil {
+						fv.Set(reflect.ValueOf(t.UTC()))
+						return nil
+					}
+				}
+			}
+		}
 		if sv.Type().ConvertibleTo(fv.Type()) && sv.Type() != reflect.TypeOf(pgtype.Numeric{}) {
 			fv.Set(sv.Convert(fv.Type()))
 			return nil
@@ -499,7 +558,7 @@ func setValue(fv reflect.Value, v any) error {
 
 func scanFail(fv reflect.Value, v any) error {
 	return errs.NewError("internal_error",
-		fmt.Sprintf("orm: 列 %s 无法从 %T 映射到 %s", "", v, fv.Type()))
+		fmt.Sprintf("orm: 无法从 %T(%q) 映射到 %s", v, v, fv.Type()))
 }
 
 func deref(v reflect.Value) reflect.Value {

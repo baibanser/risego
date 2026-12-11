@@ -2,6 +2,29 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.1.0] — v1.1 第一梯队（config / ORM 关联 / Redis 队列 / SQLite）
+
+### BREAKING
+- `queue.NewWorker(db *database.DB, handlers, ...)` → `queue.NewWorker(backend queue.Backend, handlers, ...)`；
+  迁移：`queue.NewWorker(queue.NewPostgresBackend(db), handlers, ...)`。`queue.Dispatch` 同理。
+- 详见 ADR-008。
+
+### Added
+- **config 包**（D16 实装，ADR-007）：`Load[T]/MustLoad/Check`——YAML + env（`RISEGO_<NAME>_<FIELD>` 覆盖优先）+ `config:"required"` tag 校验；`cli config:check` 经 `ConfigDir` 接线逐 yaml 校验；starter 模板 bootstrap 接线 `config.MustLoad[DatabaseConfig]`。
+- **ORM 关联与 Restore**（ADR-009）：`orm.LoadBelongsTo/LoadHasOne`（显式模式扩展，复用 LoadHasMany 批量 IN）；`repo.Restore(ctx, id)`（软删除恢复）；`Hooks[T]` 增 `BeforeRestore/AfterRestore`。
+- **queue.Backend 抽象与 Redis 驱动**（ADR-008）：`queue.Backend` 接口（Enqueue/Claim/Complete/Fail/RequeueExpired/Failed/RetryFailed/Lag）+ `PostgresBackend`（D13 默认，逻辑原样迁入）+ Redis 驱动（zset 键设计、Lua 原子 promote、unique set 防重复）。
+- **SQLite 驱动**（ADR-010，仅测试场景）：`database/sqlite`（modernc.org/sqlite 纯 Go + pgx.Rows 适配器）→ `database.NewFromQueryExecer`；schema Builder 风言占位；`orm/sqlite_test.go` 全生命周期（CRUD/软删除/分页/关联）跑在 SQLite 上（无需 Docker/PG）。
+- CI：coverage（`-coverpkg=./...`）+ benchstat 回归检查（`scripts/bench-check.sh`）步骤。
+- `database/coverage.md` 覆盖率基线（54.0%，含核心包达标分析）。
+- 真实 kill -9 进程级崩溃恢复测试（`queue/kill9_integration_test.go`，-tags integration）。
+
+### Fixed
+- `middleware/auth.go` 0% 覆盖补齐（TokenAuth/RequirePermission/LoginRateLimit）+ **TokenAuth 401 映射缺陷修复**（NewError 默认 Status=500，统一改 unauth helper 401）+ RequirePermission 读 `c.Context`（非 `Request().Context()`）。
+- 文档标签更新（README "M0 初稿"→实际版本）+ 偏差修订（docs/02 §9 view/hash/trace 折叠、docs/04 Executor Raw 语义、docs/05 §2 Redis 降级策略标注已定）。
+
+### 文档
+- ADR-007…010（config API / queue Backend / ORM 关联 / SQLite 边界）。
+
 ## [v1.0.2] — First/Value 单行查询缺陷修复
 
 ### Fixed

@@ -105,6 +105,7 @@
       "MetricsHook",
       "Options",
       "QueryBuilder",
+      "QueryExecer",
       "Tx",
       "TxOption"
     ],
@@ -116,6 +117,7 @@
       "Max",
       "Min",
       "New",
+      "NewFromQueryExecer",
       "NewQueryBuilder",
       "On",
       "Open",
@@ -409,7 +411,9 @@
       "RepositoryOption"
     ],
     "funcs": [
+      "LoadBelongsTo",
       "LoadHasMany",
+      "LoadHasOne",
       "New",
       "WithDeletedAtColumn",
       "WithHooks",
@@ -440,15 +444,18 @@
       "*Builder.WhereOr",
       "*Hooks.AfterCreate",
       "*Hooks.AfterDelete",
+      "*Hooks.AfterRestore",
       "*Hooks.AfterUpdate",
       "*Hooks.BeforeCreate",
       "*Hooks.BeforeDelete",
+      "*Hooks.BeforeRestore",
       "*Hooks.BeforeUpdate",
       "*Repository.Create",
       "*Repository.Delete",
       "*Repository.Find",
       "*Repository.Hooks",
       "*Repository.Query",
+      "*Repository.Restore",
       "*Repository.Save",
       "*Repository.Table",
       "*Repository.UpdateByID"
@@ -517,9 +524,14 @@
       "New"
     ],
     "methods": [
-      "*Store.Destroy",
-      "*Store.Load",
-      "*Store.Save"
+      "*Store.AcquireLock",
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.ReleaseLock",
+      "*Store.Set"
     ]
   },
   {
@@ -531,14 +543,9 @@
       "New"
     ],
     "methods": [
-      "*Store.AcquireLock",
-      "*Store.Delete",
-      "*Store.Exists",
-      "*Store.Expire",
-      "*Store.Get",
-      "*Store.Incr",
-      "*Store.ReleaseLock",
-      "*Store.Set"
+      "*Store.Destroy",
+      "*Store.Load",
+      "*Store.Save"
     ]
   },
   {
@@ -634,6 +641,27 @@
     ],
     "methods": [
       "*Mailer.Send"
+    ]
+  },
+  {
+    "package": "sqlite",
+    "funcs": [
+      "Open"
+    ],
+    "methods": [
+      "*rowsAdapter.Exec",
+      "*rowsAdapter.Query",
+      "*sqliteRows.Close",
+      "*sqliteRows.CommandTag",
+      "*sqliteRows.Conn",
+      "*sqliteRows.Connection",
+      "*sqliteRows.Err",
+      "*sqliteRows.FieldDescriptions",
+      "*sqliteRows.Next",
+      "*sqliteRows.RawValues",
+      "*sqliteRows.Scan",
+      "*sqliteRows.TypeMap",
+      "*sqliteRows.Values"
     ]
   },
   {
