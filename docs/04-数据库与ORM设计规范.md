@@ -123,6 +123,7 @@ users, err := db.Table("user").
 | `WhereBetween(col, a, b)` | `a > b` → `errs.ErrInvalid` | |
 | `Limit(n)` | `n <= 0` → `errs.ErrInvalid`（ADR-005：总纲「Limit(0) 不限制」废止——与 SQL `LIMIT 0` 空集语义及 TP 行为冲突，且是防全表检查的漏洞） | 无限制读查询用显式 `NoLimit()` |
 | 读查询未声明 `Limit`/`Page`/`NoLimit` | 默认生成 `LIMIT 0`，返回**安全空集**（v1.3.3 CORE-004 契约明确化） | 这是框架主动的安全策略：调用方必须显式选择读取范围（单条 `First`/`Find`、分页 `Page`/`Paginate`、全量 `NoLimit`）；框架内部所有读取路径均已显式声明 |
+| `Value`/`Get`/`QueryRaw` 返回类型（CORE-003） | 文本类列（VARCHAR/CHAR/TEXT/ENUM/JSON 等）统一返回 `string`（三库一致，v1.3.3 起适配器按列类型把驱动 `[]byte` 归一为 `string`） | BINARY/VARBINARY/BLOB 保持 `[]byte`（不破坏二进制语义）；NULL → `nil`；MySQL DATETIME 经 `parseTime=true` 为 `time.Time`；未命中记录返回错误 |
 | `Update/Delete` 无条件 | panic（防全表误操作；与 TP5.1 抛异常同构，TP 需显式传 `true`） | 逃生口 `AllowFullTable()` |
 
 ### 4.3 SQL 生成硬性规则（已定）

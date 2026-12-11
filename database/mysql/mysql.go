@@ -115,8 +115,30 @@ func commandTag(sqlStr string, res sql.Result) (pgconn.CommandTag, error) {
 
 // sqlRows 包装 *sql.Rows 实现 pgx.Rows（与 sqlite 适配器同模式）。
 type sqlRows struct {
-	rows *sql.Rows
-	cols []string
+	rows  *sql.Rows
+	cols  []string
+	types []*sql.ColumnType
+}
+
+// normalizeDriverValue CORE-003：database/sql 文本协议对 VARCHAR/TEXT 等
+// 文本类列返回 []byte；按列声明类型统一转换为 string，与 pgx（PG 原生
+// string）行为一致。BINARY/VARBINARY/BLOB 系列保持 []byte（不破坏二进制
+// 字段语义）；NULL 保持 nil；parseTime=true 下 DATETIME 已是 time.Time。
+func normalizeDriverValue(v any, ct *sql.ColumnType) any {
+	b, ok := v.([]byte)
+	if !ok || ct == nil {
+		return v
+	}
+	name := strings.ToUpper(ct.DatabaseTypeName())
+	if i := strings.IndexByte(name, '('); i >= 0 {
+		name = name[:i]
+	}
+	switch name {
+	case "VARCHAR", "CHAR", "NVARCHAR", "NCHAR", "TEXT", "TINYTEXT",
+		"MEDIUMTEXT", "LONGTEXT", "ENUM", "SET", "CLOB", "JSON":
+		return string(b)
+	}
+	return v
 }
 
 func (r *sqlRows) Next() bool                    { return r.rows.Next() }
@@ -136,6 +158,11 @@ func (r *sqlRows) Values() ([]any, error) {
 			return nil, err
 		}
 		r.cols = cols
+		types, err := r.rows.ColumnTypes()
+		if err != nil {
+			return nil, err
+		}
+		r.types = types
 	}
 	n := len(r.cols)
 	ptrs := make([]any, n)
@@ -147,7 +174,11 @@ func (r *sqlRows) Values() ([]any, error) {
 	}
 	out := make([]any, n)
 	for i, p := range ptrs {
-		out[i] = *p.(*any)
+		var ct *sql.ColumnType
+		if i < len(r.types) {
+			ct = r.types[i]
+		}
+		out[i] = normalizeDriverValue(*p.(*any), ct)
 	}
 	return out, nil
 }

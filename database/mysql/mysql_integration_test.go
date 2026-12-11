@@ -89,3 +89,50 @@ func TestMySQLQueryCRUD(t *testing.T) {
 		t.Fatalf("Value: %v %v", err, name)
 	}
 }
+
+// CORE-003：MySQL Value/Get 返回类型契约。
+// go-sql-driver 文本协议对 VARCHAR/TEXT/JSON 返回 []byte，须按列类型归一为 string
+// （与 pgx/PG 行为一致）；BLOB 保持 []byte；NULL 保持 nil；DATETIME 经 parseTime 为 time.Time。
+func TestMySQLValueTypeContract(t *testing.T) {
+	ctx, db := mysqlDB(t)
+	if _, err := db.Raw(ctx, "CREATE TABLE IF NOT EXISTS `mq_type_doc` (\n"+
+		"  id BIGINT AUTO_INCREMENT PRIMARY KEY,\n"+
+		"  name VARCHAR(64) NOT NULL,\n"+
+		"  note TEXT NULL,\n"+
+		"  payload BLOB NULL,\n"+
+		"  applied_at DATETIME NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Raw(context.Background(), "DROP TABLE IF EXISTS `mq_type_doc`")
+	})
+	if _, err := db.Table("mq_type_doc").Insert(ctx, map[string]any{
+		"name": "a", "note": "hello", "payload": []byte{0x01, 0x02},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Table("mq_type_doc").Field("name", "note", "payload", "applied_at").NoLimit().Get(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("Get: %v rows=%d", err, len(rows))
+	}
+	r := rows[0]
+	if s, ok := r["name"].(string); !ok || s != "a" {
+		t.Fatalf("VARCHAR 应返回 string, got %T: %v", r["name"], r["name"])
+	}
+	if s, ok := r["note"].(string); !ok || s != "hello" {
+		t.Fatalf("TEXT 应返回 string, got %T: %v", r["note"], r["note"])
+	}
+	if b, ok := r["payload"].([]byte); !ok || len(b) != 2 || b[0] != 0x01 {
+		t.Fatalf("BLOB 应保持 []byte, got %T: %v", r["payload"], r["payload"])
+	}
+	if r["applied_at"] != nil {
+		t.Fatalf("NULL 应保持 nil, got %T: %v", r["applied_at"], r["applied_at"])
+	}
+	v, err := db.Table("mq_type_doc").Where("name", "a").Value(ctx, "note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := v.(string); !ok || s != "hello" {
+		t.Fatalf("Value TEXT 应返回 string, got %T: %v", v, v)
+	}
+}
