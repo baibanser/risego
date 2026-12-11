@@ -4,13 +4,22 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/baibanser/risego/errs"
 )
 
 // Router 是路由注册器（D02）：自研适配层，底层复用 Go 1.22+ ServeMux。
 type Router struct {
-	app   *App
-	mux   *http.ServeMux
-	named map[string]map[string]routeEntry // pattern → method → entry（route:list 用）
+	app         *App
+	mux         *http.ServeMux
+	named       map[string]map[string]routeEntry // pattern → method → entry（route:list 用）
+	namedRoutes map[string]namedRoute            // name → method+pattern（URL 反向生成）
+}
+
+// namedRoute 已命名路由信息。
+type namedRoute struct {
+	Method  string
+	Pattern string
 }
 
 type routeEntry struct {
@@ -75,6 +84,65 @@ func (r *Router) register(method, pattern string, h Handler, mws []Middleware) {
 	})
 }
 
+// registerNamed 注册带名称的路由（Named builder 调用）。
+func (r *Router) registerNamed(name, method, pattern string, h Handler, mws []Middleware) {
+	if r.namedRoutes == nil {
+		r.namedRoutes = map[string]namedRoute{}
+	}
+	if _, dup := r.namedRoutes[name]; dup {
+		panic(fmt.Sprintf("router: 命名路由重复: %q", name))
+	}
+	p := normalizePattern(pattern)
+	r.namedRoutes[name] = namedRoute{Method: method, Pattern: p}
+	r.register(method, p, h, mws)
+}
+
+// NamedRouteBuilder 命名路由链式注册器。
+type NamedRouteBuilder struct {
+	router *Router
+	name   string
+}
+
+func (nb *NamedRouteBuilder) Get(p string, h Handler) {
+	nb.router.registerNamed(nb.name, http.MethodGet, p, h, nil)
+}
+func (nb *NamedRouteBuilder) Post(p string, h Handler) {
+	nb.router.registerNamed(nb.name, http.MethodPost, p, h, nil)
+}
+func (nb *NamedRouteBuilder) Put(p string, h Handler) {
+	nb.router.registerNamed(nb.name, http.MethodPut, p, h, nil)
+}
+func (nb *NamedRouteBuilder) Patch(p string, h Handler) {
+	nb.router.registerNamed(nb.name, http.MethodPatch, p, h, nil)
+}
+func (nb *NamedRouteBuilder) Delete(p string, h Handler) {
+	nb.router.registerNamed(nb.name, http.MethodDelete, p, h, nil)
+}
+
+// Named 创建命名路由注册器（URL 反向生成用，文档 03 §7.2.5 P1）。
+func (r *Router) Named(name string) *NamedRouteBuilder {
+	return &NamedRouteBuilder{router: r, name: name}
+}
+
+// URL 路由反向生成（文档 03 §7.2.5 P1）：按名称替换 {param} 占位符。
+// params key 为路由参数名；未知名 → errs.ErrInvalid。
+func (r *Router) URL(name string, params map[string]string) (string, error) {
+	nr, ok := r.namedRoutes[name]
+	if !ok {
+		return "", errs.NewError("invalid_argument", fmt.Sprintf("router: 未知名路由 %q", name))
+	}
+	u := nr.Pattern
+	for k, v := range params {
+		u = strings.ReplaceAll(u, "{"+k+"}", v)
+	}
+	// 检查未替换的占位符
+	if strings.Contains(u, "{") && strings.Contains(u, "}") {
+		return "", errs.NewError("invalid_argument",
+			fmt.Sprintf("router: URL %q 缺少参数（路由 %q 需要更多占位符值）", u, name))
+	}
+	return u, nil
+}
+
 func (r *Router) handle(method, pattern string, h Handler) {
 	r.register(method, pattern, h, nil)
 }
@@ -133,6 +201,29 @@ func sortSlice(s []RouteInfo, less func(i, j int) bool) {
 			s[j], s[j-1] = s[j-1], s[j]
 		}
 	}
+}
+
+// ResourceHandler RESTful 资源控制器接口（文档 03 §7.2.6，P1）。
+// 实现全部五方法生成完整 CRUD；子集接口只注册存在的方法。
+type ResourceHandler interface {
+	Index(ctx *Context) error
+	Store(ctx *Context) error
+	Show(ctx *Context) error
+	Update(ctx *Context) error
+	Destroy(ctx *Context) error
+}
+
+// Resource 注册 RESTful 资源路由（文档 03 §7.2.6，P1）：
+// GET prefix（Index）、POST prefix（Store）、GET prefix/{id}（Show）、
+// PUT/PATCH prefix/{id}（Update）、DELETE prefix/{id}（Destroy）。
+func (r *Router) Resource(prefix string, ctrl ResourceHandler) {
+	p := strings.TrimSuffix(prefix, "/")
+	r.Get(p, ctrl.Index)
+	r.Post(p, ctrl.Store)
+	r.Get(p+"/{id}", ctrl.Show)
+	r.Put(p+"/{id}", ctrl.Update)
+	r.Patch(p+"/{id}", ctrl.Update)
+	r.Delete(p+"/{id}", ctrl.Destroy)
 }
 
 // Use 分组中间件。

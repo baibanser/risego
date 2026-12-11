@@ -285,6 +285,14 @@ func (a *App) RouteList() []RouteInfo {
 	return a.router.RouteList()
 }
 
+// RouteURL 路由反向生成（文档 03 §7.2.5 P1）。
+func (a *App) RouteURL(name string, params map[string]string) (string, error) {
+	if !a.built {
+		return "", errs.NewError("invalid_argument", "app: Routes 未调用")
+	}
+	return a.router.URL(name, params)
+}
+
 // Run 启动 HTTP 服务，阻塞直至 SIGTERM/SIGINT（优雅停机顺序见 Shutdown）。
 func (a *App) Run() error {
 	a.srv = &http.Server{
