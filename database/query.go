@@ -389,10 +389,10 @@ func allDigits(s string) bool {
 }
 
 // jsonPathCond JSONB 路径条件公共实现（SEC-001）：
-// - PostgreSQL：path 参数化，col #>> text[]（段数组作为绑定参数）。
-// - MySQL/SQLite：保留既有 col->>'path' 字面语法（path 已严格校验，
-//   白名单字符集内不含引号/注释/运算符，无注入可能）；
-//   完整 JSON 方言函数分支（JSON_EXTRACT/json_extract）留待后续版本。
+//   - PostgreSQL：path 参数化，col #>> text[]（段数组作为绑定参数）。
+//   - MySQL/SQLite：保留既有 col->>'path' 字面语法（path 已严格校验，
+//     白名单字符集内不含引号/注释/运算符，无注入可能）；
+//     完整 JSON 方言函数分支（JSON_EXTRACT/json_extract）留待后续版本。
 func (b *QueryBuilder) jsonPathCond(conn, col, path, op string, val any) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
