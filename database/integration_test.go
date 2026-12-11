@@ -205,6 +205,38 @@ func TestPGTransactionSavepointAndGuard(t *testing.T) {
 	}
 }
 
+// TestPGJSONPathQuery SEC-001：JSON path 参数化在真实 PG 环境的专项测试。
+func TestPGJSONPathQuery(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	if _, err := db.Raw(ctx, `CREATE TABLE IF NOT EXISTS "json_doc" (id bigserial PRIMARY KEY, meta jsonb)`); err != nil {
+		t.Fatalf("建表失败: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "json_doc"`) })
+	if _, err := db.Table("json_doc").InsertAll(ctx, []map[string]any{
+		{"meta": `{"status":"active","level":{"tier":1}}`},
+		{"meta": `{"status":"disabled","level":{"tier":2}}`},
+	}); err != nil {
+		t.Fatalf("InsertAll: %v", err)
+	}
+	rows, err := db.Table("json_doc").WhereJSONPath("meta", "$.status", "=", "active").NoLimit().Get(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("普通路径查询: %v rows=%d", err, len(rows))
+	}
+	rows, err = db.Table("json_doc").WhereJSONPath("meta", "$.level.tier", "=", 1).NoLimit().Get(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("嵌套路径查询: %v rows=%d", err, len(rows))
+	}
+	rows, err = db.Table("json_doc").WhereJSONPath("meta", "$.status", "=", "active").
+		OrJSONPath("meta", "$.level.tier", "=", 2).NoLimit().Get(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("OrJSONPath 组合查询: %v rows=%d", err, len(rows))
+	}
+	if _, _, err := db.Table("json_doc").WhereJSONPath("meta", "$.status' OR '1'='1", "=", "x").Build(); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("恶意 path 应被 builder 拒绝: %v", err)
+	}
+}
+
 type demoMigration struct{ name string }
 
 func (m demoMigration) Name() string { return m.name }

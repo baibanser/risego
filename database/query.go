@@ -333,9 +333,67 @@ func (b *QueryBuilder) WhereRaw(sql string, args ...any) *QueryBuilder {
 
 var jsonPathOpRe = regexp.MustCompile(`^[=!<>]+$`)
 
-// WhereJSONPath JSONB 路径查询：col->>'$.key' op ?
-// op 白名单：= != > < >= <=。
-func (b *QueryBuilder) WhereJSONPath(col, path, op string, val any) *QueryBuilder {
+// parseJSONPath 将 `$.a.b[0]` 解析为段数组 ["a","b","0"]（SEC-001）。
+// 仅接受 $ 开头、点分隔的 [A-Za-z0-9_]+ 标识符段与 [N] 数字下标；
+// 引号、注释符、运算符、空段等一律拒绝，杜绝 path 注入面。
+func parseJSONPath(path string) ([]string, error) {
+	invalid := func(reason string) error {
+		return errs.NewError("invalid_argument", "JSON path 非法("+reason+"): "+path)
+	}
+	if path == "" || path[0] != '$' {
+		return nil, invalid("必须以 $ 开头")
+	}
+	body := path[1:]
+	if body == "" {
+		return nil, invalid("路径为空")
+	}
+	var segs []string
+	for body != "" {
+		switch body[0] {
+		case '.':
+			body = body[1:]
+			i := 0
+			for i < len(body) && isJSONPathSegByte(body[i]) {
+				i++
+			}
+			if i == 0 {
+				return nil, invalid("含空段或非法字符")
+			}
+			segs = append(segs, body[:i])
+			body = body[i:]
+		case '[':
+			j := strings.IndexByte(body, ']')
+			if j < 1 || !allDigits(body[1:j]) {
+				return nil, invalid("数组下标非法")
+			}
+			segs = append(segs, body[1:j])
+			body = body[j+1:]
+		default:
+			return nil, invalid("含非法字符")
+		}
+	}
+	return segs, nil
+}
+
+func isJSONPathSegByte(c byte) bool {
+	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func allDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+// jsonPathCond JSONB 路径条件公共实现（SEC-001）：
+// - PostgreSQL：path 参数化，col #>> text[]（段数组作为绑定参数）。
+// - MySQL/SQLite：保留既有 col->>'path' 字面语法（path 已严格校验，
+//   白名单字符集内不含引号/注释/运算符，无注入可能）；
+//   完整 JSON 方言函数分支（JSON_EXTRACT/json_extract）留待后续版本。
+func (b *QueryBuilder) jsonPathCond(conn, col, path, op string, val any) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
 		return b
@@ -343,9 +401,24 @@ func (b *QueryBuilder) WhereJSONPath(col, path, op string, val any) *QueryBuilde
 	if !jsonPathOpRe.MatchString(op) {
 		return b.fail(errs.NewError("invalid_argument", "WhereJSONPath op 白名单外: "+op))
 	}
-	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw,
-		raw: c + `->>'` + path + `' ` + op + ` ?`, vals: []any{val}})
+	segs, err := parseJSONPath(path)
+	if err != nil {
+		return b.fail(err)
+	}
+	if b.dialect == DialectMySQL || b.dialect == DialectSQLite {
+		b.conds = append(b.conds, cond{conn: conn, kind: condRaw,
+			raw: c + `->>'` + path + `' ` + op + ` ?`, vals: []any{val}})
+		return b
+	}
+	b.conds = append(b.conds, cond{conn: conn, kind: condRaw,
+		raw: c + ` #>> ? ` + op + ` ?`, vals: []any{segs, val}})
 	return b
+}
+
+// WhereJSONPath JSONB 路径查询：col #>> ? op ?（path 参数化）。
+// op 白名单：= != > < >= <=。
+func (b *QueryBuilder) WhereJSONPath(col, path, op string, val any) *QueryBuilder {
+	return b.jsonPathCond("AND", col, path, op, val)
 }
 
 // WhereJSONContains JSONB 包含：col @> ?。
