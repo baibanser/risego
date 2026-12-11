@@ -73,7 +73,7 @@ ON CONFLICT (id) DO UPDATE SET data = $2, last_seen = $4`,
 }
 
 func (s *Store) Destroy(ctx context.Context, id string) error {
-	_, err := s.db.Raw(ctx, `DELETE FROM "rise_sessions" WHERE id = $1`)
+	_, err := s.db.Raw(ctx, `DELETE FROM "rise_sessions" WHERE id = $1`, id)
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "session/database: 删除失败")
 	}

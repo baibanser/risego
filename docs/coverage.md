@@ -5,7 +5,8 @@
 
 ## 基线
 
-- **v1.1.2 起阈值固化：total ≥ 53%**（棘轮语义，防回归；v1.0.2 首测 54.0%，v1.1.2 实测 53.3%——新增 Database 驱动子包未测拉低）。
+- **阈值棘轮**：v1.1.2 起 53% → **v1.3.1 起 58%**（实测 58.3%；queue/migrate/session-db/cache-db/errors/locale/form/cli 等补测抬升）。
+- 60% 目标依赖 QueryExecer 事务扩展（migrate/tx 的 SQLite 化前置），记为后续项。
 - 核心包 ≥80% 为远期目标（docs/05 §1），随测试补齐逐步上调阈值。
 
 ## 已知低覆盖项与处置

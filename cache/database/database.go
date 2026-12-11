@@ -17,6 +17,15 @@ type Store struct {
 	db *database.DB
 }
 
+// q 标识符引号（方言感知，ADR-012）。
+func (s *Store) q(name string) string {
+	q, err := database.QuoteIdent(name, s.db.Dialect())
+	if err != nil {
+		panic(err)
+	}
+	return q
+}
+
 // New 构造 cache database 驱动。
 func New(db *database.DB) *Store {
 	return &Store{db: db}
@@ -35,8 +44,9 @@ func (s *Store) Ensure(ctx context.Context) error {
 }
 
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
+	// 过期比较用参数绑定（time.Now），跨方言一致——SQLite 无 now() 函数
 	rows, err := s.db.QueryRaw(ctx, `SELECT value FROM "rise_cache" WHERE key = $1
-AND (expires_at IS NULL OR expires_at > now())`, key)
+AND (expires_at IS NULL OR expires_at > $2)`, key, time.Now().UTC())
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "cache/database: 读取失败")
 	}
@@ -72,12 +82,15 @@ ON CONFLICT (key) DO UPDATE SET value = $2, expires_at = $3`, key, val, exp)
 
 func (s *Store) Delete(ctx context.Context, key string) error {
 	_, err := s.db.Raw(ctx, `DELETE FROM "rise_cache" WHERE key = $1`, key)
-	return errs.Wrap(err, "internal_error", "cache/database: 删除失败")
+	if err != nil {
+		return errs.Wrap(err, "internal_error", "cache/database: 删除失败")
+	}
+	return nil
 }
 
 func (s *Store) Exists(ctx context.Context, key string) (bool, error) {
 	rows, err := s.db.QueryRaw(ctx, `SELECT 1 FROM "rise_cache" WHERE key = $1
-AND (expires_at IS NULL OR expires_at > now())`, key)
+AND (expires_at IS NULL OR expires_at > $2)`, key, time.Now().UTC())
 	if err != nil {
 		return false, errs.Wrap(err, "internal_error", "cache/database: Exists 失败")
 	}
@@ -85,10 +98,27 @@ AND (expires_at IS NULL OR expires_at > now())`, key)
 }
 
 func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error) {
-	// Upsert + RETURNING：原子递增（value 存 TEXT，转 bigint 运算后回写）
-	rows, err := s.db.QueryRaw(ctx, `INSERT INTO "rise_cache" (key, value) VALUES ($1, $2)
+	// value 存 TEXT；原子递增按方言（ADR-012）：
+	// PG/SQLite 单语句 RETURNING；MySQL ON DUPLICATE KEY UPDATE 原子写 + 回读。
+	var rows []map[string]any
+	var err error
+	switch s.db.Dialect() {
+	case database.DialectMySQL:
+		if _, err = s.db.Raw(ctx, `INSERT INTO `+s.q("rise_cache")+` (key, value) VALUES ($1, $2)
+ON DUPLICATE KEY UPDATE value = CAST(CAST(value AS SIGNED) + $3 AS CHAR)`,
+			key, strconv.FormatInt(delta, 10), delta); err != nil {
+			return 0, errs.Wrap(err, "internal_error", "cache/database: Incr 失败")
+		}
+		rows, err = s.db.QueryRaw(ctx, `SELECT value FROM `+s.q("rise_cache")+` WHERE key = $1`, key)
+	case database.DialectSQLite:
+		rows, err = s.db.QueryRaw(ctx, `INSERT INTO `+s.q("rise_cache")+` (key, value) VALUES ($1, $2)
+ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(`+s.q("rise_cache")+`.value AS INTEGER) + $3 AS TEXT)
+RETURNING CAST(`+s.q("rise_cache")+`.value AS INTEGER)`, key, strconv.FormatInt(delta, 10), delta)
+	default: // PG
+		rows, err = s.db.QueryRaw(ctx, `INSERT INTO "rise_cache" (key, value) VALUES ($1, $2)
 ON CONFLICT (key) DO UPDATE SET value = ("rise_cache".value::text::bigint + $3)::text
 RETURNING ("rise_cache".value::text::bigint)`, key, strconv.FormatInt(delta, 10), delta)
+	}
 	if err != nil {
 		return 0, errs.Wrap(err, "internal_error", "cache/database: Incr 失败")
 	}
@@ -118,9 +148,10 @@ func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool
 	if ttl != cache.Forever && ttl <= 0 {
 		return false, errs.NewError("invalid_argument", "cache/database: TTL 非法")
 	}
+	// 过期比较参数绑定（跨方言一致——SQLite 无 now()）
 	n, err := s.db.Raw(ctx, `UPDATE "rise_cache" SET expires_at = $1 WHERE key = $2
-AND (expires_at IS NULL OR expires_at > now())`,
-		time.Now().UTC().Add(ttl), key)
+AND (expires_at IS NULL OR expires_at > $3)`,
+		time.Now().UTC().Add(ttl), key, time.Now().UTC())
 	if err != nil {
 		return false, errs.Wrap(err, "internal_error", "cache/database: Expire 失败")
 	}

@@ -18,6 +18,7 @@ type fakeQuerier struct {
 	querySQL []string
 	execSQL  []string
 	execArgs [][]any
+	execErr  error // 注入执行错误（wrapDB 映射测试用）
 }
 
 func (f *fakeQuerier) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
@@ -28,6 +29,9 @@ func (f *fakeQuerier) Query(ctx context.Context, sql string, args ...any) (pgx.R
 func (f *fakeQuerier) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	f.execSQL = append(f.execSQL, sql)
 	f.execArgs = append(f.execArgs, args)
+	if f.execErr != nil {
+		return pgconn.CommandTag{}, f.execErr
+	}
 	return pgconn.NewCommandTag("INSERT 0 1"), nil
 }
 

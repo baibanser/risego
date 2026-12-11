@@ -1,7 +1,10 @@
 package cli_test
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -68,5 +71,58 @@ func TestUnwiredCommandErrors(t *testing.T) {
 	root2.SetArgs([]string{"queue:work"})
 	if err := root2.Execute(); !errors.Is(err, errs.ErrInternal) {
 		t.Fatalf("未注入 Worker 应显式报错: %v", err)
+	}
+}
+
+// db:seed：无 Seeder 报错；有 Seeder 执行。
+func TestSeedCommand(t *testing.T) {
+	root := cli.NewRootCommand(cli.Options{App: testApp()})
+	root.SetArgs([]string{"db:seed"})
+	if err := root.Execute(); !errors.Is(err, errs.ErrInternal) {
+		t.Fatalf("未注入 Seeder 应显式报错: %v", err)
+	}
+	seeded := false
+	root2 := cli.NewRootCommand(cli.Options{App: testApp(), Seeder: func(ctx context.Context) error {
+		seeded = true
+		return nil
+	}})
+	root2.SetArgs([]string{"db:seed"})
+	if err := root2.Execute(); err != nil {
+		t.Fatalf("Seeder 执行应成功: %v", err)
+	}
+	if !seeded {
+		t.Fatal("Seeder 回调应被调用")
+	}
+	// Seeder 返回错误 → 命令失败
+	root3 := cli.NewRootCommand(cli.Options{App: testApp(), Seeder: func(ctx context.Context) error {
+		return errors.New("seed boom")
+	}})
+	root3.SetArgs([]string{"db:seed"})
+	if err := root3.Execute(); err == nil {
+		t.Fatal("Seeder 失败应向上传播")
+	}
+}
+
+// config:check ConfigDir：yaml 语法问题被检出。
+func TestConfigCheckConfigDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("name: [unclosed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := cli.NewRootCommand(cli.Options{App: testApp(), ConfigDir: dir})
+	root.SetArgs([]string{"config:check"})
+	if err := root.Execute(); err == nil {
+		t.Fatal("坏 yaml 应报错")
+	}
+	// 合法 yaml（七件全量）→ 通过
+	for _, name := range []string{"app", "database", "cache", "queue", "log", "session", "auth"} {
+		if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte("name: ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root2 := cli.NewRootCommand(cli.Options{App: testApp(), ConfigDir: dir})
+	root2.SetArgs([]string{"config:check"})
+	if err := root2.Execute(); err != nil {
+		t.Fatalf("合法 yaml 应通过: %v", err)
 	}
 }
