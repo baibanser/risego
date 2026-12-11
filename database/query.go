@@ -805,11 +805,16 @@ func (b *QueryBuilder) Value(ctx context.Context, col string) (any, error) {
 		}
 		return nil, errs.ErrNotFound
 	}
-	var v any
-	if err := rows.Scan(&v); err != nil {
+	// 走 Values()（经适配器方言归一化，CORE-003）：直接 Scan(&v) 会绕过
+	// mysql/sqlite 适配器的文本列 []byte→string 转换，与 Get 契约不一致。
+	vals, err := rows.Values()
+	if err != nil {
 		return nil, wrapDB(err)
 	}
-	return v, nil
+	if len(vals) == 0 {
+		return nil, errs.ErrNotFound
+	}
+	return vals[0], nil
 }
 
 // limitOne 生成单行查询：清除默认 LIMIT 0（Build 的安全默认），
