@@ -21,3 +21,11 @@ func (r *Result[T]) LastPage() int {
 	}
 	return int(p)
 }
+
+// CursorResult keyset 分页结果（文档 04 §6，v1.1.x P1）：
+// 不执行 count，通过 NextCursor 探测是否还有更多数据。
+type CursorResult[T any] struct {
+	Items      []T
+	NextCursor string // 最后一项的主键 base64 编码；"" = 无更多
+	HasMore    bool
+}

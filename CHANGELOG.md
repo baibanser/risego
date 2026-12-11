@@ -2,6 +2,18 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.1.1] — v1.1.x 第二梯队
+
+### Added
+- **命名路由 + URL 反向生成**（文档 03 §7.2.5 P1）：`r.Named(name).Get(...)` 链式注册、`app.RouteURL(name, params)` 反向生成；命名冲突注册期 panic。
+- **资源路由 r.Resource**（文档 03 §7.2.6 P1）：RESTful 五方法自动注册（Index/Store/Show/Update/Destroy），支持部分实现。
+- **Cursor keyset 分页**（文档 04 §6 P1）：`paginate.CursorResult[T]`、`orm.Builder[T].CursorPaginate(ctx, cursor, limit)`——主键 keyset（`WHERE pk > $cursor ORDER BY pk LIMIT n+1`），无 count SQL。
+- **JSONB 查询**：`WhereJSONPath/WhereJSONContains/WhereJSONKeyExists` + `Or` 变体；path/op 白名单校验；`database.Quote` 导出。
+- **i18n lang 包**（文档 06 §8）：`lang.Translator` 接口（Null/Map 实现）、`lang.ParseAcceptLanguage`、`ctx.Locale()` 从 Accept-Language 解析、`errs.WithMessage`、`writeErrorEnvelope` 经 `App.WithTranslator` 挂接翻译、`middleware.Locale`。
+- **Session/Cache Database 驱动**：`session/database`（`rise_sessions` 表 UPSERT）+ `cache/database`（`rise_cache` 表 UPSERT + 原子 Incr）——PG/SQLite 兼容。
+- `database.QueryExecer` 接口导出 + `NewFromQueryExecer`（ADR-010 SQLite 驱动基础设施）。
+- `database.Quote` 导出标识符引号包裹。
+
 ## [v1.1.0] — v1.1 第一梯队（config / ORM 关联 / Redis 队列 / SQLite）
 
 ### BREAKING

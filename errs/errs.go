@@ -54,6 +54,13 @@ func (e *Error) WithCause(cause error) *Error {
 	return &c
 }
 
+// WithMessage 返回携带新 message 的副本（i18n 翻译用，文档 06 §8）。
+func (e *Error) WithMessage(msg string) *Error {
+	c := *e
+	c.Message = msg
+	return &c
+}
+
 // Option 定制 *Error。
 type Option func(*Error)
 

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/lang"
 )
 
 // ShutdownStage 停机阶段（总纲 §11.5 顺序固定）：
@@ -76,6 +77,7 @@ type App struct {
 	errorHandler ErrorHandler
 	templates    *template.Template // ctx.View 使用
 	maxUpload    int64              // 上传大小上限，默认 8MB
+	translator   lang.Translator
 	healthChecks map[string]HealthCheck
 	srv          *http.Server
 	hooks        map[ShutdownStage][]shutdownHook
@@ -115,6 +117,9 @@ func New(opts ...Option) *App {
 	}
 	if a.errorHandler == nil {
 		a.errorHandler = DefaultErrorHandler{}
+	}
+	if a.translator == nil {
+		a.translator = lang.NullTranslator{}
 	}
 	return a
 }

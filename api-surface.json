@@ -95,6 +95,39 @@
   {
     "package": "database",
     "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Delete",
+      "*Store.Ensure",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.Set"
+    ]
+  },
+  {
+    "package": "database",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Destroy",
+      "*Store.Ensure",
+      "*Store.Load",
+      "*Store.Save"
+    ]
+  },
+  {
+    "package": "database",
+    "types": [
       "Conn",
       "DB",
       "DBOption",
@@ -121,6 +154,7 @@
       "NewQueryBuilder",
       "On",
       "Open",
+      "Quote",
       "Sum",
       "WithDebugTxGuard",
       "WithLogger",
@@ -167,6 +201,8 @@
       "*QueryBuilder.LeftJoin",
       "*QueryBuilder.Limit",
       "*QueryBuilder.NoLimit",
+      "*QueryBuilder.OrJSONContains",
+      "*QueryBuilder.OrJSONPath",
       "*QueryBuilder.OrderBy",
       "*QueryBuilder.Page",
       "*QueryBuilder.RightJoin",
@@ -178,6 +214,9 @@
       "*QueryBuilder.Where",
       "*QueryBuilder.WhereBetween",
       "*QueryBuilder.WhereIn",
+      "*QueryBuilder.WhereJSONContains",
+      "*QueryBuilder.WhereJSONKeyExists",
+      "*QueryBuilder.WhereJSONPath",
       "*QueryBuilder.WhereLike",
       "*QueryBuilder.WhereNotIn",
       "*QueryBuilder.WhereNotNull",
@@ -230,6 +269,7 @@
       "*Error.Is",
       "*Error.Unwrap",
       "*Error.WithCause",
+      "*Error.WithMessage",
       "*Error.WithMeta"
     ]
   },
@@ -248,6 +288,23 @@
     ],
     "methods": [
       "*Bus.Dispatch"
+    ]
+  },
+  {
+    "package": "lang",
+    "types": [
+      "MapTranslator",
+      "NullTranslator",
+      "Translator"
+    ],
+    "funcs": [
+      "LocaleFromContext",
+      "ParseAcceptLanguage",
+      "WithLocale"
+    ],
+    "methods": [
+      "MapTranslator.T",
+      "NullTranslator.T"
     ]
   },
   {
@@ -291,14 +348,10 @@
       "New"
     ],
     "methods": [
-      "*Store.AcquireLock",
-      "*Store.Delete",
-      "*Store.Exists",
-      "*Store.Expire",
-      "*Store.Get",
-      "*Store.Incr",
-      "*Store.ReleaseLock",
-      "*Store.Set"
+      "*Store.Destroy",
+      "*Store.Load",
+      "*Store.Save",
+      "*Store.SetTTL"
     ]
   },
   {
@@ -310,10 +363,14 @@
       "New"
     ],
     "methods": [
-      "*Store.Destroy",
-      "*Store.Load",
-      "*Store.Save",
-      "*Store.SetTTL"
+      "*Store.AcquireLock",
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.ReleaseLock",
+      "*Store.Set"
     ]
   },
   {
@@ -365,6 +422,7 @@
       "CORS",
       "CSRF",
       "Compress",
+      "Locale",
       "LoginRateLimit",
       "MaxBytesErr",
       "Metrics",
@@ -425,6 +483,7 @@
     ],
     "methods": [
       "*Builder.Count",
+      "*Builder.CursorPaginate",
       "*Builder.Field",
       "*Builder.First",
       "*Builder.Get",
@@ -464,6 +523,7 @@
   {
     "package": "paginate",
     "types": [
+      "CursorResult",
       "Result"
     ],
     "methods": [
@@ -524,14 +584,9 @@
       "New"
     ],
     "methods": [
-      "*Store.AcquireLock",
-      "*Store.Delete",
-      "*Store.Exists",
-      "*Store.Expire",
-      "*Store.Get",
-      "*Store.Incr",
-      "*Store.ReleaseLock",
-      "*Store.Set"
+      "*Store.Destroy",
+      "*Store.Load",
+      "*Store.Save"
     ]
   },
   {
@@ -543,9 +598,14 @@
       "New"
     ],
     "methods": [
-      "*Store.Destroy",
-      "*Store.Load",
-      "*Store.Save"
+      "*Store.AcquireLock",
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.ReleaseLock",
+      "*Store.Set"
     ]
   },
   {

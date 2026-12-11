@@ -25,6 +25,7 @@ type Context struct {
 	requestID  string
 	pattern    string
 	traceID    string
+	locale     string
 	logger     *slog.Logger
 	formParsed bool
 	jsonBody   map[string]any
@@ -61,6 +62,7 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 	c.user = nil
 	c.pattern = ""
 	c.traceID = ""
+	c.locale = ""
 	if requestID != "" {
 		c.logger = app.logger.With("request_id", requestID)
 	} else {
@@ -78,7 +80,18 @@ func (c *Context) RequestID() string           { return c.requestID }
 func (c *Context) Logger() *slog.Logger        { return c.logger }
 func (c *Context) User() any                   { return c.user } // auth 中间件装配；未认证为 nil
 func (c *Context) ResponseCommitted() bool     { return c.resp.committed }
-func (c *Context) Locale() string              { return "zh-CN" } // i18n M9 接入
+
+// Locale 当前请求 locale（middleware.Locale 装配或 Accept-Language 解析；
+// 未设置时返回 "zh-CN"）。
+func (c *Context) Locale() string {
+	if c.locale != "" {
+		return c.locale
+	}
+	return "zh-CN"
+}
+
+// SetLocale 由框架中间件装配 locale（lang.ParseAcceptLanguage / 自定义逻辑）。
+func (c *Context) SetLocale(l string) { c.locale = l }
 
 // Session 返回当前会话（middleware.Session 装配；未启用时为 nil）。
 func (c *Context) Session() *session.Session { return c.sess }

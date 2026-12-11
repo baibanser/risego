@@ -91,6 +91,11 @@ func newQueriedBuilder(q querier, table string) *QueryBuilder {
 // quoteCache 标识符引号缓存：同一标识符只校验/包裹一次（热路径零分配）。
 var quoteCache sync.Map
 
+// Quote 导出标识符引号包裹（白名单校验），供 orm 等上层使用。
+func Quote(name string) (string, error) {
+	return quote(name)
+}
+
 // quote 标识符白名单校验 + 双引号包裹（覆盖 PG 保留字，如 "user"）。
 func quote(name string) (string, error) {
 	if v, ok := quoteCache.Load(name); ok {
@@ -263,6 +268,47 @@ func (b *QueryBuilder) WhereRaw(sql string, args ...any) *QueryBuilder {
 		return b.fail(errs.NewError("invalid_argument", "WhereRaw 必须显式传绑定值"))
 	}
 	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw, raw: sql, vals: args})
+	return b
+}
+
+// ---- JSONB 查询（文档 04 §4.1，v1.1.x P1） ----
+
+var jsonPathOpRe = regexp.MustCompile(`^[=!<>]+$`)
+
+// WhereJSONPath JSONB 路径查询：col->>'$.key' op ?
+// op 白名单：= != > < >= <=。
+func (b *QueryBuilder) WhereJSONPath(col, path, op string, val any) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	if !jsonPathOpRe.MatchString(op) {
+		return b.fail(errs.NewError("invalid_argument", "WhereJSONPath op 白名单外: "+op))
+	}
+	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw,
+		raw: c + `->>'` + path + `' ` + op + ` ?`, vals: []any{val}})
+	return b
+}
+
+// WhereJSONContains JSONB 包含：col @> ?。
+func (b *QueryBuilder) WhereJSONContains(col string, val any) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw,
+		raw: c + ` @> ?`, vals: []any{val}})
+	return b
+}
+
+// WhereJSONKeyExists JSONB 键存在：col ? key。
+func (b *QueryBuilder) WhereJSONKeyExists(col, key string) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw,
+		raw: c + ` ?`, vals: []any{key}})
 	return b
 }
 

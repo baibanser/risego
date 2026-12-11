@@ -1,7 +1,8 @@
 package risego
 
+import "errors"
+
 import (
-	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/lang"
 )
 
 // flush 将缓冲响应立即写出并进入 commitment 状态（文档 03 §5.3）。
@@ -335,6 +337,10 @@ func WithTemplates(t *template.Template) Option { return func(a *App) { a.templa
 
 // WithMaxUpload 上传总大小上限（字节），默认 8MB。
 func WithMaxUpload(n int64) Option { return func(a *App) { a.maxUpload = n } }
+
+// WithTranslator 消息翻译器（文档 06 §8 i18n，v1.1.x）：
+// DefaultErrorHandler 写出错误前按 ctx.Locale 翻译 e.Message；默认 NullTranslator。
+func WithTranslator(t lang.Translator) Option { return func(a *App) { a.translator = t } }
 
 // WithHealthChecks 注册健康检查（总纲 §11.4）：
 // 框架自动注册 GET /healthz（Liveness，不查依赖）与 GET /readyz

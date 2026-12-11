@@ -84,8 +84,16 @@ func (c *Context) writeEnvelope(status int, code, message string, data any) erro
 }
 
 // writeErrorEnvelope 由 ErrorHandler 调用：映射错误并写入缓冲。
+// i18n（文档 06 §8）：在写出前经 translator 按 ctx.Locale 翻译 e.Message。
 func (c *Context) writeErrorEnvelope(e *errs.Error) {
 	enc := c.app.encoder
+	// i18n：翻译 message（不改 Code/Status/Meta）
+	if c.app.translator != nil {
+		translated := c.app.translator.T(c, e.Code, e.Message)
+		if translated != e.Message {
+			e = e.WithMessage(translated)
+		}
+	}
 	b, err := enc.EncodeError(e)
 	if err != nil {
 		c.resp.status = http.StatusInternalServerError
