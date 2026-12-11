@@ -262,15 +262,15 @@ func TestFindNotFoundUnified(t *testing.T) {
 // LIMIT 0（安全空集），必须显式选择读取范围；First 始终单条 LIMIT 1；
 // NoLimit 显式全量。三者均不得产生重复 LIMIT 子句。
 func TestORMDefaultLimitZeroContract(t *testing.T) {
-	nonEmpty := rowsOf(
-		[]pgconn.FieldDescription{{Name: "id"}, {Name: "username"}},
-		[][]any{{int64(1), "tom"}},
-	)
 	fe := &fakeExec{queryFn: func(sql string, args []any) (pgx.Rows, error) {
 		if contains(sql, "LIMIT 0") {
 			return emptyPGRows{}, nil
 		}
-		return nonEmpty, nil
+		// rowsOf 有迭代状态，每次查询必须返回新实例
+		return rowsOf(
+			[]pgconn.FieldDescription{{Name: "id"}, {Name: "username"}},
+			[][]any{{int64(1), "tom"}},
+		), nil
 	}}
 	repo := orm.New[User](fe)
 	ctx := context.Background()
