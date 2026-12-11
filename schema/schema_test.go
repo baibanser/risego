@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/schema"
 )
 
@@ -100,5 +101,43 @@ func TestIndexStatement(t *testing.T) {
 	}
 	if !strings.Contains(ss[1], `CREATE INDEX IF NOT EXISTS "idx_user_email" ON "user" ("email")`) {
 		t.Fatalf("Index 语句不符: %s", ss[1])
+	}
+}
+
+// v1.3.3 CI 修复回归：MySQL 列属性顺序（NOT NULL 必须在 AUTO_INCREMENT/
+// PRIMARY KEY 之前）与 DEFAULT now() → CURRENT_TIMESTAMP(6) 规范化。
+func TestMySQLColumnOrderAndDefault(t *testing.T) {
+	b := &schema.Builder{}
+	b.WithDialect(database.DialectMySQL).Create("my_mig_user", func(t *schema.Table) {
+		t.BigIncrements("id")
+		t.String("username", 32).Unique()
+		t.TimestampsTZ()
+		t.SoftDeletesTZ()
+	})
+	sql := b.Statements()[0]
+	for _, want := range []string{
+		"`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY",
+		"DEFAULT CURRENT_TIMESTAMP(6)",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Fatalf("MySQL DDL 缺少 %q:\n%s", want, sql)
+		}
+	}
+	if strings.Contains(sql, "AUTO_INCREMENT PRIMARY KEY NOT NULL") {
+		t.Fatalf("MySQL DDL 属性顺序非法:\n%s", sql)
+	}
+	if strings.Contains(sql, "DEFAULT now()") {
+		t.Fatalf("MySQL DDL 不得出现未规范化的 DEFAULT now():\n%s", sql)
+	}
+	// PG 方言不受影响
+	b2 := &schema.Builder{}
+	b2.WithDialect(database.DialectPostgres).Create("pg_user", func(t *schema.Table) {
+		t.BigIncrements("id")
+		t.TimestampsTZ()
+	})
+	pgSQL := b2.Statements()[0]
+	if !strings.Contains(pgSQL, "BIGSERIAL PRIMARY KEY NOT NULL") ||
+		!strings.Contains(pgSQL, "DEFAULT now()") {
+		t.Fatalf("PG DDL 行为不应变化:\n%s", pgSQL)
 	}
 }

@@ -105,8 +105,18 @@ func (t *Table) add(c colDef) *Column {
 	if err != nil {
 		panic(err)
 	}
-	sb.WriteString(q + " " + mapType(c.sqlType, t.dialect))
-	if !c.nullable {
+	// MySQL 列属性顺序约束（v1.3.3 CI 修复）：NOT NULL 必须位于
+	// AUTO_INCREMENT/PRIMARY KEY 之前（`BIGINT AUTO_INCREMENT PRIMARY KEY
+	// NOT NULL` 在 MySQL 8 为语法错误；SQLite 宽松、PG 原样，故仅在
+	// MySQL + AUTO_INCREMENT 时调整）。
+	typeSQL := mapType(c.sqlType, t.dialect)
+	notNull := !c.nullable
+	if notNull && t.dialect == database.DialectMySQL && strings.Contains(typeSQL, "AUTO_INCREMENT") {
+		typeSQL = strings.Replace(typeSQL, "AUTO_INCREMENT", "NOT NULL AUTO_INCREMENT", 1)
+		notNull = false
+	}
+	sb.WriteString(q + " " + typeSQL)
+	if notNull {
 		sb.WriteString(" NOT NULL")
 	}
 	if c.unique {
@@ -160,6 +170,10 @@ func mapDefault(def string, d database.Dialect) string {
 	}
 	if strings.Contains(def, "gen_random_uuid()") {
 		return "" // ADR-012 §4：uuidPK 在 MySQL/SQLite 由客户端生成，DDL 不设默认
+	}
+	if d == database.DialectMySQL && strings.Contains(def, "now()") {
+		// MySQL：now() 规范化为 CURRENT_TIMESTAMP(6)（与 DATETIME(6) 精度匹配）
+		return "CURRENT_TIMESTAMP(6)"
 	}
 	if d == database.DialectSQLite && strings.Contains(def, "now()") {
 		// SQLite：DEFAULT 必须常量或括号表达式（修复：DEFAULT now() 语法错误）
