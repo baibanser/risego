@@ -2,6 +2,29 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.3.1] — 收尾轮：coverage + TTL 缓存 + 示例 + docs 站点
+
+### Added
+- **rbac.NewStoreWithCache(db, ttl)**：权限查询 TTL 缓存（ADR-013 预留）——默认关
+  （NewStore 行为不变）；任一写方法清空整个缓存（保守正确，ADR 注明细化方向）。
+- **examples/blog-api RBAC 用法**：EnsureTables/SeedDefaults/rbac.Middleware/
+  RequirePermission 全链路接线 + README curl 演示步骤。
+- **docs 站点骨架**（MkDocs + material）：mkdocs.yml（docs 零拷贝复用）+ docs/index.md +
+  `.github/workflows/docs.yml`（v* tag 自动部署 Pages，strict 构建已验证）。
+- 测试补齐：queue 单测（fake Backend 全分支：成功/重试/未知 handler/还原失败/panic
+  恢复/优雅停机 + backoff 表驱动）；session/database + cache/database 驱动 sqlite 生命周期；
+  middleware/locale、database/errors（wrapDB 映射）、metrics/schedule、form 解析、
+  cli db:seed/config:check ConfigDir 分支。
+
+### Fixed（补测暴露的真实缺陷）
+- `session/database.Destroy` 丢失 id 绑定参数（占位符带参数缺失，PG 同样会失败）。
+- `cache/database` 三处方言缺陷：Delete 缺 nil 守卫（成功路径也报错）、`now()`
+  SQLite 不存在（Get/Exists/Expire 改参数绑定）、Incr PG 专属 `::` 语法（三方言分支）。
+
+### Misc
+- coverage 棘轮 53% → **58%**（实测 58.3%；60% 目标依赖 QueryExecer 事务扩展
+  ——migrate/tx 的 SQLite 化前置，记为后续项）。docs/coverage.md 更新。
+
 ## [v1.3.0] — RBAC 主线（ADR-013）
 
 ### Added

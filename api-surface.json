@@ -636,6 +636,7 @@
       "EnsureTables",
       "Middleware",
       "NewStore",
+      "NewStoreWithCache",
       "SeedDefaults"
     ],
     "methods": [

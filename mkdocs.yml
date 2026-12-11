@@ -1,0 +1,33 @@
+site_name: RiseGo Framework
+site_description: TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架
+site_url: https://baibanser.github.io/risego/
+repo_url: https://github.com/baibanser/risego
+repo_name: baibanser/risego
+
+docs_dir: docs
+theme:
+  name: material
+  language: zh
+  palette:
+    - scheme: default
+      primary: indigo
+
+nav:
+  - 首页: index.md
+  - 总体规划: 01-产品需求与总体规划.md
+  - 架构设计: 02-总体架构设计规范.md
+  - API 设计: 03-API设计规范.md
+  - 数据库与 ORM: 04-数据库与ORM设计规范.md
+  - 实施与验收: 05-实施与质量验收规范.md
+  - 错误模型: 06-错误模型与错误码规范.md
+  - 性能基线: performance.md
+  - 覆盖率: coverage.md
+  - 安全清单: security-checklist.md
+  - 发布清单: release-checklist.md
+  - ADR 索引: adr/README.md
+  - English: en/index.md
+
+markdown_extensions:
+  - admonition
+  - toc:
+      permalink: true

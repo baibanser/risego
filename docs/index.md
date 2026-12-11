@@ -1,0 +1,23 @@
+# RiseGo Framework
+
+TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架。
+
+- 显式装配，无全局容器（D03）：所有依赖经构造函数注入
+- 错误包络统一：`{"code": ..., "message": ..., "data": ...}`
+- PostgreSQL / MySQL / Redis 驱动；orm 泛型仓储 + 软删除 + RBAC（ADR-013）
+- 队列（PG/Redis）/ 调度 / 会话 / 缓存 / 邮件 / 存储 开箱即用
+
+## 快速开始
+
+```bash
+go install github.com/baibanser/risego/cmd/rise@latest
+rise new myapp --module myapp
+cd myapp && go mod tidy && go run . serve
+curl http://localhost:8080/api/v1/healthz
+```
+
+详细文档见左侧导航（01–06 规范、ADR、性能/安全清单）。
+
+## 版本
+
+当前：v1.3.0（RBAC 主线）。版本化文档随 tag 构建发布（`docs.yml`，v* tag 触发）。

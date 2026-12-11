@@ -1,0 +1,1692 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架">
+      
+      
+      
+        <link rel="canonical" href="https://baibanser.github.io/risego/snapshots/v1.0.0/03-API%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>文档 03：RiseGo Framework API 设计规范 - RiseGo Framework</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#03risego-framework-api" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href="../../.." title="RiseGo Framework" class="md-header__button md-logo" aria-label="RiseGo Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            RiseGo Framework
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              文档 03：RiseGo Framework API 设计规范
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/baibanser/risego" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    baibanser/risego
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="RiseGo Framework" class="md-nav__button md-logo" aria-label="RiseGo Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    RiseGo Framework
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/baibanser/risego" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    baibanser/risego
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    首页
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../01-%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82%E4%B8%8E%E6%80%BB%E4%BD%93%E8%A7%84%E5%88%92/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    总体规划
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../02-%E6%80%BB%E4%BD%93%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../03-API%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API 设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../04-%E6%95%B0%E6%8D%AE%E5%BA%93%E4%B8%8EORM%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数据库与 ORM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../05-%E5%AE%9E%E6%96%BD%E4%B8%8E%E8%B4%A8%E9%87%8F%E9%AA%8C%E6%94%B6%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实施与验收
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../06-%E9%94%99%E8%AF%AF%E6%A8%A1%E5%9E%8B%E4%B8%8E%E9%94%99%E8%AF%AF%E7%A0%81%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能基线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    覆盖率
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../security-checklist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全清单
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../release-checklist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    发布清单
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../en/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    English
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0. 文档信息
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 范围
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 全局规则
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-handler" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Handler
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Handler">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 唯一合法形态
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-controller" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 Controller 组织方式
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-context" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Context
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Context">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 类型
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 公开方法签名
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 生命周期规则
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 响应方法
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. 响应方法">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#51" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.1 签名表
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#52-d09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.2 响应缓冲规则（D09）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#53" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.3 流式例外
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 错误 API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-router-group" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Router 与 Group
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. Router 与 Group">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#71" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.1 签名
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#72" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.2 契约
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. 请求绑定与输入
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8. 请求绑定与输入">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#81-bind" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.1 Bind
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#82" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.2 强类型读取器
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#83-s10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.3 上传安全（S10）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#84-p1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.4 兼容层（P1，文档标注「不推荐用于新代码」）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. 验证 API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. 中间件 API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Service 层签名规范（跨层契约）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#12-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. API 签名状态总表
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#13-5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        13. 与总纲 §5 的差异索引
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#14-doctest-136" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. doctest 示例（可编译，纳入 §13.6 门禁）
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="03risego-framework-api">文档 03：RiseGo Framework API 设计规范<a class="headerlink" href="#03risego-framework-api" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>M0 交付物 · 总纲 §5/§6 的逐签名展开 · M1 的唯一前置之一</p>
+</blockquote>
+<hr />
+<h2 id="0">0. 文档信息<a class="headerlink" href="#0" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>文档编号</td>
+<td>03</td>
+</tr>
+<tr>
+<td>版本</td>
+<td>0.1（M0 初稿）</td>
+</tr>
+<tr>
+<td>状态</td>
+<td>待冻结（冻结后进入 M1）</td>
+</tr>
+<tr>
+<td>上游依据</td>
+<td>《RiseGo Framework 建设方案》§2（决策 D01–D22）、§4、§5、§6、§7.2</td>
+</tr>
+<tr>
+<td>关联文档</td>
+<td>02《总体架构设计规范》、04《数据库与 ORM 设计规范》、06《错误模型与错误码规范》</td>
+</tr>
+<tr>
+<td>ADR</td>
+<td>ADR-001、ADR-002、ADR-003、ADR-005、ADR-006</td>
+</tr>
+</tbody>
+</table>
+<p><strong>约定</strong>：</p>
+<ul>
+<li><code>MUST / MUST NOT</code> 为强制约束，违反即 CI 失败；<code>SHOULD</code> 为默认做法，允许项目覆盖。</li>
+<li>每个 API 签名标注状态：<strong>已定</strong>（M1 可直接实现，变更需走 ADR）/ <strong>待定</strong>（进 M1 前必须有结论）。</li>
+<li>所有示例代码自 M1 起纳入 doctest（总纲 §13.6），不可编译即缺陷。</li>
+</ul>
+<hr />
+<h2 id="1">1. 范围<a class="headerlink" href="#1" title="Permanent link">&para;</a></h2>
+<p>本文档定义 HTTP 层与跨层契约的全部公开 API 签名：</p>
+<ol>
+<li>Handler 与 Context（§3、§4）</li>
+<li>响应方法（§5）</li>
+<li>错误 API（§6，类型与哨兵的完整规范见文档 06）</li>
+<li>Router / Group（§7）</li>
+<li>请求绑定与输入读取器（§8）</li>
+<li>验证 API（§9）</li>
+<li>中间件 API（§10）</li>
+<li>Service 层签名规范（§11，跨层契约）</li>
+</ol>
+<p>QueryBuilder、ORM、事务等数据层 API 见文档 04。CLI、可观测性 API 不在本期规范内（M7/M8 前另行冻结）。</p>
+<hr />
+<h2 id="2">2. 全局规则<a class="headerlink" href="#2" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>包名约定</strong>：<code>risego</code> 根包聚合 HTTP 层；错误类型与哨兵位于独立包 <code>errs</code>（ADR-001），根包 re-export。<code>database</code>、<code>orm</code>、<code>validate</code>、<code>cache</code>、<code>queue</code>、<code>errs</code> MUST NOT import 根包 <code>risego</code>（总纲 §3.4）。</li>
+<li><strong>命名</strong>：导出标识符用 Go 惯用短名（<code>Ctx</code> 除外，统一 <code>Context</code>）；缩写词保持一致（<code>ID</code>、<code>URL</code>、<code>HTTP</code>）。</li>
+<li><strong>错误返回</strong>：返回 <code>error</code> 的函数 MUST 遵循 Go 惯例（最后一个返回值）；框架自身 MUST 返回 <code>*errs.Error</code>（文档 06），MUST NOT 裸 <code>errors.New</code>。</li>
+<li><strong><code>any</code> 返回值</strong>：仅允许出现在兼容层 API（§8.4）与响应 <code>data</code>；其余公开 API 禁止 <code>any</code> 返回值（总纲 §17 类型安全指标）。</li>
+<li><strong>泛型边界</strong>（D12）：Go 不支持泛型方法，统一采用「泛型类型 + 包级函数」形态。</li>
+<li><strong>签名演进</strong>：任何签名变更 MUST 附 ADR；v0.x 期间破坏性变更在 CHANGELOG 标注 <code>BREAKING</code>。</li>
+</ol>
+<hr />
+<h2 id="3-handler">3. Handler<a class="headerlink" href="#3-handler" title="Permanent link">&para;</a></h2>
+<h3 id="31">3.1 唯一合法形态<a class="headerlink" href="#31" title="Permanent link">&para;</a></h3>
+<pre><code class="language-go">// 已定
+type Handler func(ctx *Context) error
+</code></pre>
+<p>规则：</p>
+<ol>
+<li><code>nil</code> handler 在注册期 panic，不允许运行期发现。</li>
+<li>handler 返回非 nil error 时，缓冲响应 MUST 被丢弃（已 commit 的流式响应除外，见 §5.3），交由 ErrorHandler 映射（文档 06 §5）。</li>
+<li>Controller 方法形态 <code>func (c *UserController) Show(ctx *risego.Context) error</code> 与 <code>Handler</code> 签名一致，可直接注册；Controller 不承担业务逻辑（总纲 §7.2）。</li>
+</ol>
+<h3 id="32-controller">3.2 Controller 组织方式<a class="headerlink" href="#32-controller" title="Permanent link">&para;</a></h3>
+<pre><code class="language-go">// 已定
+type UserController struct {
+    svc *service.User
+}
+
+func NewUserController(svc *service.User) *UserController { return &amp;UserController{svc: svc} }
+
+func (c *UserController) Index(ctx *risego.Context) error {
+    page, err := c.svc.Paginate(ctx, ctx.QueryInt(&quot;page&quot;, 1), ctx.QueryInt(&quot;per_page&quot;, 15))
+    if err != nil {
+        return err
+    }
+    return ctx.Success(&quot;操作成功&quot;, page)
+}
+</code></pre>
+<hr />
+<h2 id="4-context">4. Context<a class="headerlink" href="#4-context" title="Permanent link">&para;</a></h2>
+<h3 id="41">4.1 类型<a class="headerlink" href="#41" title="Permanent link">&para;</a></h3>
+<pre><code class="language-go">// 已定
+type Context struct {
+    context.Context // 内嵌：*Context 满足 context.Context，可直接传给 Service
+    // 非导出字段：request、buffered response、路由参数、session、locale 等
+}
+</code></pre>
+<h3 id="42">4.2 公开方法签名<a class="headerlink" href="#42" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>签名</th>
+<th>语义</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Request() *http.Request</code></td>
+<td>原始请求</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Response() *Response</code></td>
+<td>缓冲响应，可读取/改写状态码与 Header</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>App() *App</code></td>
+<td>只读访问 App；<strong>MUST NOT 用于获取 DB 等应用级依赖</strong>（App 持有 DB 仅供框架内部 migrate/healthz 使用，业务依赖经 bootstrap 注入，见文档 02 §6）</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>RequestID() string</code></td>
+<td>本次请求 ID（中间件生成）</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Logger() *slog.Logger</code></td>
+<td>已附带 <code>request_id</code>/<code>trace_id</code> 字段的 logger</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Session() *session.Session</code></td>
+<td>会话（M5 实装，签名不变；路线图 M5 为 Session/Cookie/CSRF 收口点）</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Locale() string</code></td>
+<td>当前 locale</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>User() any</code></td>
+<td>当前认证用户；未认证返回 <code>nil</code>（M5 实装，签名不变）</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>ResponseCommitted() bool</code></td>
+<td>流式响应是否已 commit</td>
+<td>已定</td>
+</tr>
+</tbody>
+</table>
+<p><strong>MUST NOT 提供</strong>：<code>ctx.DB()</code>、<code>ctx.Cache()</code>、<code>ctx.Queue()</code> 等应用级依赖访问器（D03、总纲 §5.3）。</p>
+<h3 id="43">4.3 生命周期规则<a class="headerlink" href="#43" title="Permanent link">&para;</a></h3>
+<ol>
+<li><code>*Context</code> 由框架池化管理；handler 返回、响应写出后 MUST NOT 继续持有。</li>
+<li>异步任务 MUST 用 <code>context.WithoutCancel(ctx)</code> 派生新的标准库 <code>context.Context</code>，禁止把 <code>*Context</code> 传入后台 goroutine。</li>
+<li>Service 层签名一律声明标准库 <code>context.Context</code>（D11），Controller 直接传 <code>ctx</code>（<code>*Context</code> 满足接口）。</li>
+</ol>
+<hr />
+<h2 id="5">5. 响应方法<a class="headerlink" href="#5" title="Permanent link">&para;</a></h2>
+<h3 id="51">5.1 签名表<a class="headerlink" href="#51" title="Permanent link">&para;</a></h3>
+<p>所有响应方法返回 <code>error</code> 以便 <code>return</code> 链式写法。</p>
+<table>
+<thead>
+<tr>
+<th>签名</th>
+<th>语义</th>
+<th>默认状态码</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>JSON(v any) error</code></td>
+<td>裸 JSON，不加包络</td>
+<td>200</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Success(msg string, data any) error</code></td>
+<td>包络成功响应</td>
+<td>200</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Created(msg string, data any) error</code></td>
+<td>包络 + 201</td>
+<td>201</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>NoContent() error</code></td>
+<td>空响应</td>
+<td>204</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Error(err error) error</code></td>
+<td>用错误映射写出（文档 06 §5）</td>
+<td>由错误决定</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Redirect(url string, code ...int) error</code></td>
+<td>重定向；目标 MUST 为相对路径或白名单域（S13）</td>
+<td>302</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>View(name string, data any) error</code></td>
+<td><code>html/template</code> 渲染</td>
+<td>200</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Download(path, filename string) error</code></td>
+<td>文件下载，支持 Range/ETag/RFC 5987</td>
+<td>200</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Stream(contentType string, fn func(w io.Writer) error) error</code></td>
+<td>流式输出，立即 commit</td>
+<td>200</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>SSE(fn func(ev *SSEWriter) error) error</code></td>
+<td>Server-Sent Events，立即 commit</td>
+<td>200</td>
+<td>已定</td>
+</tr>
+</tbody>
+</table>
+<p><code>*SSEWriter</code> 的方法面（<code>Event(name, data string) error</code>、<code>Retry(ms int)</code>）已于 M2 实装并冻结，状态：已定。</p>
+<p><code>View/Download/Stream/SSE</code> 与 <code>File/UploadedFile</code>（<code>OriginalName/Size/ContentType/Extension/Save</code>）均已于 M2 实装并纳入测试（§17 门禁）。</p>
+<h3 id="52-d09">5.2 响应缓冲规则（D09）<a class="headerlink" href="#52-d09" title="Permanent link">&para;</a></h3>
+<ol>
+<li>除 <code>Stream</code>/<code>SSE</code> 外，响应方法<strong>只记录意图</strong>，不写 <code>http.ResponseWriter</code>；handler 返回后框架统一写出。</li>
+<li>同一 handler 内多次设置响应，最后一次生效。</li>
+<li>handler 返回非 nil error 时缓冲响应 MUST 被丢弃；已 commit（流式）时 MUST 只记录日志并断开连接。</li>
+<li><code>JSON</code> 与 <code>Success</code> 的区别 MUST 在文档显著提示：前者无包络，后者包 <code>code/message/data</code>。</li>
+<li>包络结构 MUST 可经 <code>WithEncoder(encoder response.Encoder)</code> 配置；编码失败降级为 500 纯文本。</li>
+</ol>
+<pre><code class="language-go">// 已定
+type Encoder interface {
+    EncodeSuccess(w io.Writer, status int, code, message string, data any) error
+    EncodeError(w io.Writer, status int, e *errs.Error) error
+}
+</code></pre>
+<h3 id="53">5.3 流式例外<a class="headerlink" href="#53" title="Permanent link">&para;</a></h3>
+<p><code>Stream</code>/<code>SSE</code> 一旦开始写入即 commitment 生效：<code>ctx.ResponseCommitted() == true</code>，后续 error 只能记录日志，MUST NOT 再改状态码。</p>
+<hr />
+<h2 id="6-api">6. 错误 API<a class="headerlink" href="#6-api" title="Permanent link">&para;</a></h2>
+<p>完整规范见文档 06。本节只列 HTTP 层用到的签名。</p>
+<pre><code class="language-go">// 已定（根包 re-export，实体位于 errs 包，ADR-001）
+var (
+    ErrNotFound     = errs.ErrNotFound
+    ErrUnauthorized = errs.ErrUnauthorized
+    ErrForbidden    = errs.ErrForbidden
+    ErrConflict     = errs.ErrConflict
+    ErrRateLimited  = errs.ErrRateLimited
+    ErrTimeout      = errs.ErrTimeout
+    ErrInternal     = errs.ErrInternal
+    ErrInvalid      = errs.ErrInvalid
+)
+
+func NewError(code, message string, opts ...errs.Option) *errs.Error // 已定
+func Wrap(err error, code, message string) *errs.Error               // 已定
+</code></pre>
+<p><code>DefaultErrorHandler</code> 的映射表与「生产响应永不泄漏内部信息」硬性要求见文档 06 §5。</p>
+<hr />
+<h2 id="7-router-group">7. Router 与 Group<a class="headerlink" href="#7-router-group" title="Permanent link">&para;</a></h2>
+<h3 id="71">7.1 签名<a class="headerlink" href="#71" title="Permanent link">&para;</a></h3>
+<pre><code class="language-go">// 已定
+func (app *App) Routes(fn func(r *Router))          // 注册期一次性调用
+func (r *Router) Get(pattern string, h Handler)     // 同理有 Post/Put/Patch/Delete/Head/Options
+func (r *Router) Group(prefix string, fn func(g *Group), opts ...GroupOption) *Group
+
+// 已定
+type Group struct{ /* ... */ }
+func (g *Group) Use(mw ...Middleware)
+func (g *Group) Get(pattern string, h Handler) // 同理其他方法
+func Prefix(s string) GroupOption              // 子分组前缀
+func Name(s string) GroupOption                // 分组名（v1 用于 route:list 展示）
+</code></pre>
+<h3 id="72">7.2 契约<a class="headerlink" href="#72" title="Permanent link">&para;</a></h3>
+<ol>
+<li>参数语法统一 <code>{id}</code>；解析器同时接受 <code>:id</code> 并在注册期归一化，文档只教 <code>{id}</code>（已定）。</li>
+<li>底层映射 Go 1.22+ <code>ServeMux</code> 模式（<code>"GET /users/{id}"</code>，D02）；冲突在<strong>注册期</strong> panic，并打印两条冲突路由（已定）。</li>
+<li>优先级由 <code>ServeMux</code>「更具体者胜」决定，框架不自定义排序（已定）。</li>
+<li>尾部斜杠默认严格匹配；<code>WithTrailingSlashRedirect()</code> 开启 301（已定）。</li>
+<li>命名路由与 URL 反向生成 v1.1（P1）；路由缓存 v2（P2）。</li>
+<li>资源路由 <code>r.Resource("/users", ctrl)</code> v1.1；v1 由 <code>rise make:crud</code> 展开为显式路由（已定）。</li>
+<li><code>r.Static("/assets", "./public")</code>：内部 <code>http.FileServer</code> 包路径规范化 + 符号链接拒绝（S11）（已定）。</li>
+<li><code>HEAD</code> 自动由 <code>GET</code> 路由承接并丢弃 body；<code>OPTIONS</code> 在启用 CORS 中间件时自动响应（已定）。</li>
+</ol>
+<hr />
+<h2 id="8">8. 请求绑定与输入<a class="headerlink" href="#8" title="Permanent link">&para;</a></h2>
+<h3 id="81-bind">8.1 Bind<a class="headerlink" href="#81-bind" title="Permanent link">&para;</a></h3>
+<pre><code class="language-go">// 已定
+func (c *Context) Bind(dst any) error
+</code></pre>
+<ol>
+<li>来源按 <code>Content-Type</code> 决定<strong>单一</strong>来源：<code>application/json</code> → body；<code>application/x-www-form-urlencoded</code> / <code>multipart/form-data</code> → 表单；<code>GET/DELETE</code> → query。<strong>不做多来源合并</strong>（总纲 §5.5）。</li>
+<li>绑定成功后自动执行验证（§9）；失败返回 <code>*validate.Errors</code>（映射为 422，字段明细在 <code>data</code>）。</li>
+<li>绑定目标 MUST 为指针；非指针在运行期返回 <code>errs.ErrInvalid</code>。</li>
+</ol>
+<h3 id="82">8.2 强类型读取器<a class="headerlink" href="#82" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>签名</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Query(key string) string</code>、<code>QueryInt(key string, def int) int</code>、<code>QueryInt64(key string, def int64) int64</code></td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Post(key string) string</code>、<code>PostInt64(key string) int64</code></td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Param(key string) string</code>、<code>ParamInt64(key string) int64</code>、<code>ParamUUID(key string) string</code></td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Header(key string) string</code>、<code>Cookie(key string) string</code></td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>File(name string) (*UploadedFile, error)</code></td>
+<td>已定（M2 实装）</td>
+</tr>
+</tbody>
+</table>
+<p><code>*UploadedFile</code> 公开面（<code>Path/Size/OriginalName/ContentType/Extension</code>）M2 冻结，状态已定。</p>
+<h3 id="83-s10">8.3 上传安全（S10）<a class="headerlink" href="#83-s10" title="Permanent link">&para;</a></h3>
+<p>上传 MUST 校验大小上限（默认 8MB，可配）、扩展名白名单、内容嗅探（<code>http.DetectContentType</code>）、随机重命名保留扩展名；临时文件由框架在请求结束时清理。（已定）</p>
+<h3 id="84-p1">8.4 兼容层（P1，文档标注「不推荐用于新代码」）<a class="headerlink" href="#84-p1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>签名</th>
+<th>语义</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Input(key string, def ...any) any</code></td>
+<td>按<strong>固定顺序</strong> body &gt; form &gt; query &gt; path 查找（ADR-006）；与 TP <code>param()</code> 的 route &gt; post &gt; get 顺序不同，迁移对照表 MUST 标注</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>All() map[string]any</code></td>
+<td>合并输入集合；仅用于日志/审计</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Only(keys ...string) map[string]any</code></td>
+<td>白名单裁剪，防批量赋值（S09）</td>
+<td>已定</td>
+</tr>
+<tr>
+<td><code>Except(keys ...string) map[string]any</code></td>
+<td>黑名单裁剪</td>
+<td>已定</td>
+</tr>
+</tbody>
+</table>
+<p><code>Input</code> 返回 <code>any</code> 是全框架唯一允许的 <code>any</code> 读取返回值（总纲 §17 例外登记）。</p>
+<hr />
+<h2 id="9-api">9. 验证 API<a class="headerlink" href="#9-api" title="Permanent link">&para;</a></h2>
+<pre><code class="language-go">// 已定：权威实现（D08）
+type Errors struct { /* 字段错误集合 */ }
+func (e *Errors) Error() string
+func (e *Errors) Fields() []FieldError
+
+// 已定
+type FieldError struct {
+    Field   string
+    Rule    string
+    Message string
+}
+
+// 已定：TP 字符串规则适配器（兼容层）
+type Rules map[string]string // 例：{&quot;username&quot;: &quot;require|min:3|max:30&quot;}
+func FromRules(rules Rules) RuleSet
+</code></pre>
+<p>契约：</p>
+<ol>
+<li>权威实现 <code>go-playground/validator/v10</code> + struct tag <code>validate:"..."</code>；字符串规则经 <code>FromRules</code> 翻译为同一套校验，共用 <code>*validate.Errors</code>（D08）。</li>
+<li>TP 规则映射表（<code>require→required</code>、<code>min/max→字符串长度语义</code> 等）在 M1 实现时冻结并纳入文档 06 附录（已定）。</li>
+<li>支持规则集：required、长度、数值范围、email、手机号（可配正则）、url、regexp、confirmed、in、自定义验证器注册、场景（<code>validate.Only("create")</code>）、中英消息（已定）。</li>
+<li>两套写法 MUST NOT 产生两套错误 JSON。</li>
+</ol>
+<hr />
+<h2 id="10-api">10. 中间件 API<a class="headerlink" href="#10-api" title="Permanent link">&para;</a></h2>
+<pre><code class="language-go">// 已定
+type Middleware func(next Handler) Handler
+</code></pre>
+<ol>
+<li>执行顺序 = 全局 → 分组（父到子）→ 路由（已定）。</li>
+<li><strong>不提供</strong> <code>ctx.Next()</code>（避免双执行语义）；中间件 MUST <code>return next(ctx)</code> 严格单链（已定）。</li>
+<li>后置处理（改状态码、加头、压缩）通过 <code>defer</code> 或 <code>next</code> 返回后操作 <code>ctx.Response()</code> 实现，依赖 D09 缓冲模型（已定）。</li>
+<li>与 <code>net/http</code> 互操作（已定）：</li>
+</ol>
+<pre><code class="language-go">func WrapHTTP(h http.Handler) Middleware       // 已定：标准库 handler 转中间件
+func ToHTTPHandler(mw Middleware, h Handler) http.Handler // 已定：反方向
+</code></pre>
+<ol>
+<li>v1 内置中间件清单（均已定，M2 实装）：<code>Recover</code>、<code>RequestID</code>、<code>AccessLog</code>、<code>SecurityHeaders</code>、<code>CORS</code>、<code>RateLimit(n, window)</code>、<code>RequestTimeout(d)</code>、<code>BodyLimit(n)</code>、<code>CSRF</code>（M5）、<code>Auth</code>（M5）。</li>
+<li>panic 恢复边界：<code>Recover</code> MUST 覆盖 handler、中间件、监听器三个位置；Job 内 panic 由 worker 恢复（文档 05 失败矩阵）。</li>
+</ol>
+<hr />
+<h2 id="11-service">11. Service 层签名规范（跨层契约）<a class="headerlink" href="#11-service" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Service 第一个参数 MUST 为标准库 <code>context.Context</code>（D11）；禁止声明 <code>*risego.Context</code> 参数（已定）。</li>
+<li>应用级依赖经构造函数注入，MUST NOT 从 ctx 或全局获取（D03、P2/P3）（已定）。</li>
+</ol>
+<pre><code class="language-go">// 已定
+type User struct {
+    db    *database.DB
+    cache cache.Store
+}
+
+func NewUser(db *database.DB, c cache.Store) *User
+
+func (s *User) Paginate(ctx context.Context, page, perPage int) (*paginate.Result[model.User], error)
+func (s *User) Create(ctx context.Context, in CreateUserInput) (*model.User, error)
+</code></pre>
+<ol>
+<li>Service MUST NOT：读 <code>http.Request</code>、写响应、依赖 <code>*risego.Context</code>；事务边界在 Service，事务经 <code>db.Transaction</code> 显式传参（D10，文档 04 §7）。</li>
+<li>Controller → Service 返回 Model 时，Controller MUST 转 DTO 或显式投影后再响应（总纲 §7.3）。</li>
+</ol>
+<hr />
+<h2 id="12-api">12. API 签名状态总表<a class="headerlink" href="#12-api" title="Permanent link">&para;</a></h2>
+<p>M0 退出标准核对依据。共 47 个签名/契约项：<strong>已定 47，待定 0</strong>。延迟实装项（M2/M5/M7）均已在标注列注明，签名本身不变。</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>签名/契约</th>
+<th>状态</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>type Handler func(ctx *Context) error</code></td>
+<td>已定</td>
+<td>§3.1</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Controller 方法形态与注册</td>
+<td>已定</td>
+<td>§3.2</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>Context</code> 类型（内嵌 context.Context）</td>
+<td>已定</td>
+<td>§4.1</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>Request/Response/App/RequestID/Logger/Session/Locale/User/ResponseCommitted</code></td>
+<td>已定</td>
+<td>§4.2；User/Session M5 实装</td>
+</tr>
+<tr>
+<td>5</td>
+<td>禁止 <code>ctx.DB()</code> 等</td>
+<td>已定</td>
+<td>§4.2</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Context 池化与 <code>WithoutCancel</code> 派生规则</td>
+<td>已定</td>
+<td>§4.3</td>
+</tr>
+<tr>
+<td>7–16</td>
+<td>响应方法 ×10</td>
+<td>已定</td>
+<td>§5.1；File/SSEWriter M2 实装</td>
+</tr>
+<tr>
+<td>17</td>
+<td><code>Encoder</code> 接口 + <code>WithEncoder</code></td>
+<td>已定</td>
+<td>§5.2</td>
+</tr>
+<tr>
+<td>18</td>
+<td>缓冲/丢弃/commit 规则</td>
+<td>已定</td>
+<td>§5.2、§5.3</td>
+</tr>
+<tr>
+<td>19–22</td>
+<td>错误构造 API（NewError/Wrap/哨兵 re-export）</td>
+<td>已定</td>
+<td>§6、文档 06</td>
+</tr>
+<tr>
+<td>23–30</td>
+<td>Router/Group 签名与 8 条契约</td>
+<td>已定</td>
+<td>§7</td>
+</tr>
+<tr>
+<td>31</td>
+<td><code>Bind</code> 与单一来源规则</td>
+<td>已定</td>
+<td>§8.1</td>
+</tr>
+<tr>
+<td>32–36</td>
+<td>强类型读取器 ×5 组</td>
+<td>已定</td>
+<td>§8.2</td>
+</tr>
+<tr>
+<td>37–40</td>
+<td>兼容层 <code>Input/All/Only/Except</code></td>
+<td>已定</td>
+<td>§8.4、ADR-006</td>
+</tr>
+<tr>
+<td>41</td>
+<td><code>Errors/FieldError/FromRules</code></td>
+<td>已定</td>
+<td>§9</td>
+</tr>
+<tr>
+<td>42</td>
+<td>TP 规则映射表</td>
+<td>已定</td>
+<td>§9.2（M1 实现时冻结明细）</td>
+</tr>
+<tr>
+<td>43</td>
+<td><code>Middleware</code> 签名与 6 条契约</td>
+<td>已定</td>
+<td>§10</td>
+</tr>
+<tr>
+<td>44</td>
+<td><code>WrapHTTP/ToHTTPHandler</code></td>
+<td>已定</td>
+<td>§10.4</td>
+</tr>
+<tr>
+<td>45</td>
+<td>内置中间件清单</td>
+<td>已定</td>
+<td>§10.5</td>
+</tr>
+<tr>
+<td>46</td>
+<td>Service 签名规范 4 条</td>
+<td>已定</td>
+<td>§11</td>
+</tr>
+<tr>
+<td>47</td>
+<td>DTO/投影输出规则</td>
+<td>已定</td>
+<td>§11.4</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="13-5">13. 与总纲 §5 的差异索引<a class="headerlink" href="#13-5" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>总纲原文</th>
+<th>本文档处理</th>
+<th>ADR</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>§5.2 错误哨兵位于 <code>package risego</code></td>
+<td>类型与哨兵下沉至 <code>errs</code> 包，根包 re-export，保持用法不变</td>
+<td>ADR-001</td>
+</tr>
+<tr>
+<td>§8.3「<code>Select</code> 为正式名」</td>
+<td>选列方法正式名为 <code>Field</code>；不提供 <code>Select</code> 别名（避免与 TP <code>select()</code>＝取多行的心智冲突）；本表在文档 04 §4</td>
+<td>ADR-002</td>
+</tr>
+<tr>
+<td>§9.4 <code>DispatchAfterCommit(ctx, event)</code> 自动检测</td>
+<td>显式传 tx：<code>bus.DispatchAfterCommit(ctx, tx, event)</code>；自动检测语义删除</td>
+<td>ADR-003</td>
+</tr>
+<tr>
+<td>§5.3 Context 方法缺 <code>User()</code></td>
+<td>补入，M5 实装</td>
+<td>—</td>
+</tr>
+<tr>
+<td>附录 B <code>Limit(0)</code> 视为不限制</td>
+<td><code>Limit(0)</code>/负数一律报错；无限制读查询用显式 <code>NoLimit()</code></td>
+<td>ADR-005</td>
+</tr>
+<tr>
+<td>§5.5 <code>ctx.Input</code> 顺序</td>
+<td>固定 body &gt; form &gt; query &gt; path；TP <code>param()</code> 顺序差异写入迁移对照表</td>
+<td>ADR-006</td>
+</tr>
+</tbody>
+</table>
+<h2 id="14-doctest-136">14. doctest 示例（可编译，纳入 §13.6 门禁）<a class="headerlink" href="#14-doctest-136" title="Permanent link">&para;</a></h2>
+<pre><code class="language-go">package apidoc
+
+import (
+    &quot;github.com/baibanser/risego&quot;
+    &quot;github.com/baibanser/risego/errs&quot;
+)
+
+// Show 是文档 03 §3.2 Controller 方法形态的可编译版本。
+func Show(c *risego.Context) error {
+    if c == nil {
+        return errs.ErrInvalid
+    }
+    return c.Success(&quot;操作成功&quot;, nil)
+}
+</code></pre>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": [], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

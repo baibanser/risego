@@ -415,6 +415,14 @@ risego/
 6. 金额禁 float（D18）；时间统一 UTC + `timestamptz`（D19）。
 
 ## 文档
+## 文档站点
+
+文档站随 `v*` tag 自动构建部署（GitHub Pages，`docs.yml`）；本地预览：
+
+```bash
+pip install -r requirements-docs.txt && mkdocs serve
+```
+
 
 | 编号 | 文档 | 说明 |
 | --- | --- | --- |
