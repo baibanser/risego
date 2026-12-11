@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/baibanser/risego/errs"
@@ -56,6 +57,7 @@ func (c Config) WithDefaults() Config {
 func (c Config) withDefaults() Config {
 	if c.CookieName == "" {
 		c.CookieName = "__Host-session"
+		c.Secure = true // S04/SEC-002：__Host- 前缀强制 Secure，保证默认配置合法
 	}
 	if c.Path == "" {
 		c.Path = "/"
@@ -73,6 +75,40 @@ func (c Config) withDefaults() Config {
 		c.AbsoluteTimeout = 24 * time.Hour
 	}
 	return c
+}
+
+// Validate 校验 Cookie 配置约束（SEC-002）。不满足约束返回明确错误，
+// 调用方（middleware.Session）在启动配置阶段即失败，禁止静默生成无效 Cookie：
+//   - __Host- 前缀：MUST Secure=true、Path="/"、无 Domain（浏览器硬性规则）
+//   - SameSite 仅接受 Strict / Lax / None；None 必须配 Secure（浏览器规则）
+//   - 本地 HTTP 开发：显式改用非 __Host- 名称并关闭 Secure（见 README 已知限制）
+func (c Config) Validate() error {
+	if strings.HasPrefix(c.CookieName, "__Host-") {
+		if !c.Secure {
+			return errs.NewError("invalid_argument",
+				"session 配置非法: __Host- 前缀 Cookie 必须开启 Secure")
+		}
+		if c.Path != "/" {
+			return errs.NewError("invalid_argument",
+				"session 配置非法: __Host- 前缀 Cookie 必须 Path=/")
+		}
+		if c.Domain != "" {
+			return errs.NewError("invalid_argument",
+				"session 配置非法: __Host- 前缀 Cookie 不能设置 Domain")
+		}
+	}
+	switch c.SameSite {
+	case "Strict", "Lax":
+	case "None":
+		if !c.Secure {
+			return errs.NewError("invalid_argument",
+				"session 配置非法: SameSite=None 必须开启 Secure（浏览器规则）")
+		}
+	default:
+		return errs.NewError("invalid_argument",
+			"session 配置非法: SameSite 仅接受 Strict / Lax / None, got "+c.SameSite)
+	}
+	return nil
 }
 
 // SetCookieHeader 渲染 Set-Cookie 值（供中间件写入缓冲响应）。

@@ -13,6 +13,10 @@ import (
 // Cookie 属性由 session.Config 控制（S04）。
 func Session(store session.Store, cfg session.Config) risego.Middleware {
 	c := cfg.WithDefaults()
+	// SEC-002：启动配置阶段强制校验，非法配置快速失败，不静默生成无效 Cookie。
+	if err := c.Validate(); err != nil {
+		panic("middleware: " + err.Error())
+	}
 	return func(next risego.Handler) risego.Handler {
 		return func(ctx *risego.Context) error {
 			cookieID := ""

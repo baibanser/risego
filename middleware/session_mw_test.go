@@ -150,3 +150,24 @@ func TestSessionIdleExpiry(t *testing.T) {
 		t.Fatal("过期后应重新下发会话 Cookie")
 	}
 }
+
+// SEC-002：非法 Cookie 配置必须在启动阶段快速失败，不静默生成无效 Cookie。
+func TestSessionInvalidConfigPanics(t *testing.T) {
+	cases := []session.Config{
+		{CookieName: "__Host-session", Secure: false, SameSite: "Lax"}, // 显式 __Host- 缺 Secure
+		{Secure: true, SameSite: "Lax", Path: "/app"},                  // __Host- 非法 Path
+		{Secure: true, SameSite: "Lax", Domain: "example.com"},         // __Host- 带 Domain
+		{CookieName: "sid", Secure: false, SameSite: "None"},           // None 缺 Secure
+		{CookieName: "sid", Secure: true, SameSite: "bogus"},           // SameSite 白名单外
+	}
+	for i, cfg := range cases {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("case %d: 非法配置应 panic", i)
+				}
+			}()
+			middleware.Session(memory.New(), cfg)
+		}()
+	}
+}
