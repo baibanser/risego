@@ -241,13 +241,14 @@ func (a *App) requestID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// runRoute 单请求流程：构造池化 Context → 全局+路由中间件链 → 缓冲写出。
+// runRoute 单请求流程：构造请求级 Context（SEC-004：取消池化）→ 全局+路由中间件链 → 缓冲写出。
+// 基准实测（BenchmarkContextPerRequest vs 池化复用）池化无收益且增加生命周期复杂度：
+// Response.reset 每次 make(http.Header)，复用反而多一次分配，且完整清场成本高于新建。
 func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry routeEntry) {
-	c := acquire()
+	c := &Context{resp: &Response{}}
 	rid := a.requestID()
 	c.reset(a, w, req, rid)
 	c.SetRoutePattern(entry.pattern)
-	defer release(c)
 	// 上传临时文件在请求结束时清理（S10）
 	defer func() {
 		if req.MultipartForm != nil {

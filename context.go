@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"sync"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/session"
@@ -34,20 +33,10 @@ type Context struct {
 	user       any
 }
 
-var ctxPool = sync.Pool{New: func() any { return &Context{resp: &Response{}} }}
-
-func acquire() *Context { return ctxPool.Get().(*Context) }
-func release(c *Context) {
-	if c.resp != nil && c.resp.committed {
-		return // 不回收已 commit 的上下文，避免误用
-	}
-	c.app = nil
-	c.req = nil
-	c.Context = nil
-	c.logger = nil
-	ctxPool.Put(c)
-}
-
+// SEC-004：Context 不再池化。原 sync.Pool 方案基准实测无收益
+// （Response.reset 每次 make(http.Header)，复用比新建多一次分配），
+// 且池化对象的 release → reset 间隙会残留请求级引用，生命周期复杂度高。
+// 每请求新建 Context，彻底消除跨请求数据串用的可能。
 func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, requestID string) {
 	c.app = app
 	c.req = r
