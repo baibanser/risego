@@ -153,7 +153,7 @@ func TestPGQueryBuilderCRUD(t *testing.T) {
 //   - 内层失败 → ROLLBACK TO SAVEPOINT，错误返回调用方；
 //   - 调用方捕获后继续 → 外层可提交；
 //   - 调用方透传 → 外层整体回滚。
-//   （sqlite 侧 TestTxNestedSavepoint 覆盖「丢弃错误继续」分支，语义一致。）
+//     （sqlite 侧 TestTxNestedSavepoint 覆盖「丢弃错误继续」分支，语义一致。）
 func TestPGTransactionSavepointAndGuard(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
