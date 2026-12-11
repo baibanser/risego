@@ -5,7 +5,7 @@
 面向商业应用的 Go 全栈开发框架：让 ThinkPHP 5.1 开发者沿用既有心智模型，同时获得 Go 的类型安全、并发模型与工程化能力。
 
 - 模块路径：`github.com/baibanser/risego`
-- 最低 Go 版本：1.24（D15）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
+- 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
 - 状态：**v1.1.0（v1.1 第一梯队）**：config 包(D16)、ORM 关联/Restore、queue.Backend 抽象+Redis 驱动、SQLite 测试驱动
 

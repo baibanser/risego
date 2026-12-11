@@ -194,7 +194,7 @@ func doctorCmd() *cobra.Command {
 				if len(v) >= 3 {
 					vv = strings.TrimPrefix(v[2], "go")
 				}
-				check("go >= 1.24 ("+vv+")", versionAtLeast(vv, "1.24"))
+				check("go >= 1.27 ("+vv+")", versionAtLeast(vv, "1.27"))
 			}
 			// 模板版本绑定
 			ver, _ := os.ReadFile(".risego-version")
