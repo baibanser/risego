@@ -23,7 +23,7 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Static analysis
-        uses: golangci/golangci-lint-action@v6
+        uses: golangci/golangci-lint-action@v7 # v6 不支持 golangci-lint v2 版本串（CI 2026-12-11 失败根因）
         with:
           version: v2.16.0 # DEV-002：固定版本（支持 Go 1.27；latest 会随上游漂移）
       - name: Unit tests
