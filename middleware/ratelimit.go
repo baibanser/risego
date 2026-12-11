@@ -39,6 +39,7 @@ func (l *rateLimiter) allow(now time.Time) bool {
 //   - 惰性淘汰：命中时发现空闲超过 idleTTL 即删除重建；
 //   - 低频清扫：每 rateSweepInterval 次 allow 做一次全量过期扫描（摊还 O(n/32)，不逐请求扫描）；
 //   - 数量上限：超过 maxKeys 时先清扫过期，仍超限则按 lastSeen 驱逐最旧 key。
+//
 // 清理全部在 ipLimiter.mu 持锁下进行，与查找/插入互斥，无并发竞态、无常驻 goroutine。
 const (
 	rateSweepInterval  = 32
