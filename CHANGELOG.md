@@ -2,6 +2,24 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.3.0] — RBAC 主线（ADR-013）
+
+### Added
+- **RBAC 四表约定**（ADR-013，v1.3 冻结）：roles / permissions / role_permissions / user_roles；
+  `rbac.EnsureTables` 幂等建表（PG/MySQL/SQLite 方言感知）；不加 FK（跨方言可移植，文档注明取舍）。
+- **auth/rbac 新包**：Role/Permission 模型（orm.Model，软删除）；Store——Grant/Revoke 授权、
+  Assign/Revoke 角色、PermissionsForUser（多角色聚合 JOIN + 软删除排除）、RoleNamesForUser；
+  复合主键关联表直 SQL（方言分支，ADR-013 §3）。
+- **rbac.Middleware(issuer, store)**：Token 认证 + 自动查表装配 Principal.Permissions——
+  RequirePermission/defaultCan **零配置生效**（收权即时生效，权限实时查 DB）；
+  `middleware.TokenAuthWithEnrich` 可注入扩展（TokenAuth 行为不变）。
+- **SeedDefaults 幂等种子**（只增不减）；配合 `cli db:seed` 使用。
+- 测试：sqlite 生命周期 + 中间件 e2e（200/403/401/通配/收权即时生效）+ PG 集成（真实环境）。
+
+### Note
+- 权限实时查 DB 不进 JWT（吊销即时生效）；性能优化（TTL 缓存）留待后续 minor（ADR-013 §3）。
+- 无 BREAKING：TokenAuth 行为不变，rbac.Middleware 为可选替代。
+
 ## [v1.2.0] — v1.2 首轮：MySQL 方言 + UUID 补全
 
 ### Added

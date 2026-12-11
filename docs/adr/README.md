@@ -12,6 +12,9 @@
 | ADR-008 | queue.Backend 抽象与 Redis 驱动（Worker 签名 BREAKING） | 已采纳 | 2026-12-12 | queue、cli |
 | ADR-009 | ORM 关联 API = LoadHasMany 显式模式扩展 + Restore | 已采纳 | 2026-12-12 | 04、orm |
 | ADR-010 | SQLite 驱动边界（仅 ORM/测试场景） | 已采纳 | 2026-12-12 | database、schema |
+| ADR-011 | ORM UUID 主键（选项式 WithUUIDPK；签名 id any 软 BREAKING） | 已采纳 | 2026-12-12 | 04、orm、schema |
+| ADR-012 | MySQL 方言与 Dialect 接口（toSQL/引号/LastInsertId/GET_LOCK） | 已采纳 | 2026-12-12 | database、schema、orm、migrate |
+| ADR-013 | RBAC 表约定与 Policy 集成（四表/零配置打通/实时查 DB） | 已采纳 | 2026-12-12 | 04、auth/rbac |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

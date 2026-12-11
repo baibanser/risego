@@ -14,25 +14,46 @@ import (
 // Authorization: Bearer <token> → Parse → 装配 ctx.User()。
 // 仅用于 API/移动端；Web 默认认证是 Cookie + Session（总纲 §10）。
 func TokenAuth(issuer *auth.TokenIssuer) risego.Middleware {
+	return TokenAuthWithEnrich(issuer, nil)
+}
+
+// TokenAuthWithEnrich 认证中间件可注入主体装配扩展（v1.3.0）：
+// enrich 在 Principal 装配后、next 前调用（如 rbac.Middleware 查表装配 Permissions）。
+// 失败向上返回（不静默）。
+func TokenAuthWithEnrich(issuer *auth.TokenIssuer, enrich func(c *risego.Context, p *auth.Principal) error) risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
-			h := c.Header("Authorization")
-			if !strings.HasPrefix(strings.ToLower(h), "bearer ") {
-				return errs.ErrUnauthorized
-			}
-			token := strings.TrimSpace(h[7:])
-			claims, err := issuer.Parse(token)
+			p, err := parseBearer(c, issuer)
 			if err != nil {
 				return err
 			}
-			p := &auth.Principal{Username: claims.Subject}
-			if id, err := strconv.ParseInt(claims.Subject, 10, 64); err == nil {
-				p.ID = id
+			if enrich != nil {
+				if err := enrich(c, p); err != nil {
+					return err
+				}
 			}
 			applyUser(c, p)
 			return next(c)
 		}
 	}
+}
+
+// parseBearer 解析 Authorization 头并构造 Principal（sub 纯数字时填 ID）。
+func parseBearer(c *risego.Context, issuer *auth.TokenIssuer) (*auth.Principal, error) {
+	h := c.Header("Authorization")
+	if !strings.HasPrefix(strings.ToLower(h), "bearer ") {
+		return nil, errs.ErrUnauthorized
+	}
+	token := strings.TrimSpace(h[7:])
+	claims, err := issuer.Parse(token)
+	if err != nil {
+		return nil, err
+	}
+	p := &auth.Principal{Username: claims.Subject}
+	if id, err := strconv.ParseInt(claims.Subject, 10, 64); err == nil {
+		p.ID = id
+	}
+	return p, nil
 }
 
 // RequirePermission 授权中间件（总纲 §10 授权 v1 只有 Policy）：

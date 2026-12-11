@@ -95,39 +95,6 @@
   {
     "package": "database",
     "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.Destroy",
-      "*Store.Ensure",
-      "*Store.Load",
-      "*Store.Save"
-    ]
-  },
-  {
-    "package": "database",
-    "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.Delete",
-      "*Store.Ensure",
-      "*Store.Exists",
-      "*Store.Expire",
-      "*Store.Get",
-      "*Store.Incr",
-      "*Store.Set"
-    ]
-  },
-  {
-    "package": "database",
-    "types": [
       "Conn",
       "DB",
       "DBOption",
@@ -250,6 +217,39 @@
       "*Tx.Table",
       "*Tx.Transaction",
       "aggOp.String"
+    ]
+  },
+  {
+    "package": "database",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Delete",
+      "*Store.Ensure",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.Set"
+    ]
+  },
+  {
+    "package": "database",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Destroy",
+      "*Store.Ensure",
+      "*Store.Load",
+      "*Store.Save"
     ]
   },
   {
@@ -455,6 +455,7 @@
       "SecurityHeaders",
       "Session",
       "TokenAuth",
+      "TokenAuthWithEnrich",
       "Trace",
       "WrapHTTP"
     ]
@@ -625,17 +626,29 @@
     ]
   },
   {
-    "package": "redis",
+    "package": "rbac",
     "types": [
+      "Permission",
+      "Role",
       "Store"
     ],
     "funcs": [
-      "New"
+      "EnsureTables",
+      "Middleware",
+      "NewStore",
+      "SeedDefaults"
     ],
     "methods": [
-      "*Store.Destroy",
-      "*Store.Load",
-      "*Store.Save"
+      "*Store.AssignRole",
+      "*Store.GrantPermission",
+      "*Store.Permissions",
+      "*Store.PermissionsForUser",
+      "*Store.RevokePermission",
+      "*Store.RevokeRole",
+      "*Store.RoleNamesForUser",
+      "*Store.Roles",
+      "Permission.TableName",
+      "Role.TableName"
     ]
   },
   {
@@ -655,6 +668,20 @@
       "*Store.Incr",
       "*Store.ReleaseLock",
       "*Store.Set"
+    ]
+  },
+  {
+    "package": "redis",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Destroy",
+      "*Store.Load",
+      "*Store.Save"
     ]
   },
   {
