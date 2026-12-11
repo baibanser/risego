@@ -61,9 +61,7 @@ func (b *Builder) Create(table string, fn func(t *Table)) {
 		panic(err)
 	}
 	b.stmts = append(b.stmts, sql)
-	for _, idx := range t.indexes {
-		b.stmts = append(b.stmts, idx)
-	}
+	b.stmts = append(b.stmts, t.indexes...)
 }
 
 // DropTable 删表（破坏性：调用方迁移文件名须标注 _destructive）。

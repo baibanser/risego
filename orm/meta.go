@@ -96,7 +96,7 @@ type metaOptions struct {
 
 func parseMeta[T any](o metaOptions) (*metaData, error) {
 	typ := reflect.TypeOf(*new(T))
-	for typ.Kind() == reflect.Ptr {
+	for typ.Kind() == reflect.Pointer {
 		typ = typ.Elem()
 	}
 	if typ.Kind() != reflect.Struct {
@@ -267,7 +267,7 @@ func (m *metaData) insertValues(v reflect.Value) ([]string, []any) {
 
 func fieldByIndex(v reflect.Value, idx []int) reflect.Value {
 	for _, i := range idx {
-		if v.Kind() == reflect.Ptr {
+		if v.Kind() == reflect.Pointer {
 			if v.IsNil() {
 				return reflect.Value{}
 			}

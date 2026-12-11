@@ -66,6 +66,6 @@ func pingRedis(addr string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	client := goredis.NewClient(&goredis.Options{Addr: addr})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	return client.Ping(ctx).Err()
 }

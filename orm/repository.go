@@ -587,12 +587,12 @@ func mapRows[T any](rows pgx.Rows, m *metaData) ([]T, error) {
 func setValue(fv reflect.Value, v any) error {
 	if v == nil {
 		switch fv.Kind() {
-		case reflect.Ptr, reflect.Interface, reflect.Slice, reflect.Map:
+		case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 			fv.Set(reflect.Zero(fv.Type()))
 		}
 		return nil
 	}
-	if fv.Kind() == reflect.Ptr {
+	if fv.Kind() == reflect.Pointer {
 		elem := reflect.New(fv.Type().Elem())
 		if err := setValue(elem.Elem(), v); err != nil {
 			return err
@@ -681,7 +681,7 @@ func scanFail(fv reflect.Value, v any) error {
 }
 
 func deref(v reflect.Value) reflect.Value {
-	for v.Kind() == reflect.Ptr {
+	for v.Kind() == reflect.Pointer {
 		v = v.Elem()
 	}
 	return v
@@ -692,11 +692,6 @@ func setTime(rv reflect.Value, idx []int, t time.Time) {
 	if f.IsValid() && f.CanSet() && f.Type() == reflect.TypeOf(time.Time{}) {
 		f.Set(reflect.ValueOf(t))
 	}
-}
-
-func quoteIdent(col string) string {
-	// 元数据列名来自 db 标签或 snake 字段名；此处防御性包裹
-	return `"` + col + `"`
 }
 
 func joinCols(cols []string) string {

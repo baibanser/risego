@@ -138,7 +138,7 @@ func (c *Context) Download(path, filename string) error {
 	if err != nil {
 		return errs.Wrap(err, "not_found", "文件不存在")
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "读取文件信息失败")
@@ -252,7 +252,7 @@ func (u *UploadedFile) Save(dir string, opts ...SaveOption) (string, error) {
 	if err != nil {
 		return "", errs.Wrap(err, "internal_error", "写入上传文件失败")
 	}
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 	if _, err := io.Copy(out, u.file); err != nil {
 		_ = os.Remove(dst)
 		return "", errs.Wrap(err, "internal_error", "保存上传文件失败")
@@ -318,7 +318,7 @@ func (c *Context) File(name string) (*UploadedFile, error) {
 	n, _ := f.Read(head)
 	ct := http.DetectContentType(head[:n])
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, errs.Wrap(err, "internal_error", "上传文件读取失败")
 	}
 	return &UploadedFile{fh: h, file: f, cType: ct}, nil

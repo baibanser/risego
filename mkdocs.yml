@@ -24,6 +24,7 @@ nav:
   - 覆盖率: coverage.md
   - 安全清单: security-checklist.md
   - 发布清单: release-checklist.md
+  - 验收审计: audit-2026-12-12.md
   - ADR 索引: adr/README.md
   - English: en/index.md
 

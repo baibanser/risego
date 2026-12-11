@@ -66,7 +66,7 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, opts ...storag
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "storage: 写入失败")
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if _, err := io.Copy(f, r); err != nil {
 		return errs.Wrap(err, "internal_error", "storage: 写入失败")
 	}

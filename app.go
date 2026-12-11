@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -72,7 +71,6 @@ type App struct {
 	db           any // *database.DB，用 any 避免 App→database 依赖反转（分层规则 2）
 	global       []Middleware
 	router       *Router
-	notFound     Handler
 	encoder      Encoder
 	errorHandler ErrorHandler
 	templates    *template.Template // ctx.View 使用
@@ -81,7 +79,6 @@ type App struct {
 	healthChecks map[string]HealthCheck
 	srv          *http.Server
 	hooks        map[ShutdownStage][]shutdownHook
-	mux          http.Handler
 	built        bool
 }
 
@@ -322,23 +319,5 @@ func (a *App) Run() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		return a.Shutdown(ctx)
-	}
-}
-
-// recoverHandler 兜底 panic 恢复（内置 middleware.Recover 是推荐入口）。
-func recoverHandler() Middleware {
-	return func(next Handler) Handler {
-		return func(c *Context) error {
-			defer func() {
-				if r := recover(); r != nil {
-					buf := make([]byte, 4096)
-					n := runtime.Stack(buf, false)
-					c.Logger().Error("panic recovered", "panic", r, "stack", string(buf[:n]))
-					c.resp.Abandon() // 丢弃已缓冲的成功响应，保留 Header
-					c.writeErrorEnvelope(errs.ErrInternal)
-				}
-			}()
-			return next(c)
-		}
 	}
 }

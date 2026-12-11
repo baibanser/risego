@@ -45,7 +45,7 @@ func toInt64(v any) int64 {
 // 嵌套结构与时间类型 M2 扩展）。查找顺序：form 标签 → json 标签 → 字段名小写。
 func fillForm(src map[string][]string, dst any) error {
 	rv := reflect.ValueOf(dst)
-	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return errInvalid("Bind 目标必须为非 nil 指针")
 	}
 	rv = rv.Elem()

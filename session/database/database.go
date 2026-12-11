@@ -57,10 +57,8 @@ func (s *Store) Save(ctx context.Context, id string, d *session.Data) error {
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "session/database: 序列化失败")
 	}
-	ttl := s.ttl
-	if ttl <= 0 {
-		ttl = 24 * time.Hour
-	}
+	// 注：过期由 session.Load 按 LastSeen/双超时判定（v1.3.3 移除 Save 中
+	// 从未使用的 ttl 本地计算——ineffassign）。
 	// UPSERT
 	_, err = s.db.Raw(ctx, `INSERT INTO "rise_sessions" (id, data, created_at, last_seen)
 VALUES ($1, $2, $3, $4)

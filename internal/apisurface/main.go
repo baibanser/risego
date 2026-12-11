@@ -78,7 +78,9 @@ func dirHasGo(dir string) bool {
 
 func scan(dir string) packageSurface {
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, dir, func(fi os.FileInfo) bool {
+	// 内部工具仅做 AST 扫描提取导出符号，不需要 build-tag 级别的包关联
+	// 精度；迁移 x/tools/go/packages 留待 v1.4.0（SA1019 弃用豁免）。
+	pkgs, err := parser.ParseDir(fset, dir, func(fi os.FileInfo) bool { //nolint:staticcheck // SA1019
 		return !strings.HasSuffix(fi.Name(), "_test.go")
 	}, 0)
 	if err != nil {

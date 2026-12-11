@@ -27,7 +27,7 @@ func TestLocalRoundTrip(t *testing.T) {
 	}
 	buf := make([]byte, 7)
 	_, _ = rc.Read(buf)
-	rc.Close()
+	_ = rc.Close()
 	if string(buf) != "PNGDATA" {
 		t.Fatalf("内容不符: %q", string(buf))
 	}

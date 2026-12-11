@@ -82,7 +82,7 @@ func (a *adapter) WithLock(ctx context.Context, name string, fn func() error) er
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "mysql: 获取专用连接失败")
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	var got int64
 	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 30)", name).Scan(&got); err != nil {
 		return errs.Wrap(err, "internal_error", "mysql: GET_LOCK 失败")

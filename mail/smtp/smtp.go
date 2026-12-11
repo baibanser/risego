@@ -65,7 +65,7 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	if err != nil {
 		return errs.Wrap(err, "mail.unavailable", "SMTP 握手失败")
 	}
-	defer cl.Close()
+	defer func() { _ = cl.Close() }()
 
 	if err := cl.Hello(host); err != nil {
 		return errs.Wrap(err, "mail.unavailable", "SMTP Hello 失败")
@@ -134,7 +134,7 @@ func buildMIME(msg mail.Message, from string) ([]byte, string) {
 		p, _ := altW.CreatePart(textproto.MIMEHeader{"Content-Type": {"text/html; charset=utf-8"}})
 		_, _ = p.Write([]byte(msg.HTML))
 	}
-	altW.Close()
+	_ = altW.Close()
 
 	for _, a := range msg.Attachments {
 		h := textproto.MIMEHeader{
@@ -145,7 +145,7 @@ func buildMIME(msg mail.Message, from string) ([]byte, string) {
 		p, _ := mp.CreatePart(h)
 		_, _ = p.Write([]byte(base64.StdEncoding.EncodeToString(a.Content)))
 	}
-	mp.Close()
+	_ = mp.Close()
 	return []byte(sb.String()), boundary
 }
 

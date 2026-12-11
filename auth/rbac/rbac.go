@@ -20,12 +20,13 @@ func EnsureTables(ctx context.Context, db *database.DB) error {
 	roleTS := "TIMESTAMPTZ NOT NULL DEFAULT now()"
 	soft := "TIMESTAMPTZ"
 	bigint := "BIGINT"
-	if d == database.DialectMySQL {
+	switch d {
+	case database.DialectMySQL:
 		rolePK = "BIGINT AUTO_INCREMENT PRIMARY KEY"
 		roleTS = "DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)"
 		soft = "DATETIME(6)"
 		bigint = "BIGINT"
-	} else if d == database.DialectSQLite {
+	case database.DialectSQLite:
 		rolePK = "INTEGER PRIMARY KEY AUTOINCREMENT"
 		roleTS = "TEXT NOT NULL DEFAULT (datetime('now'))"
 		soft = "TEXT"

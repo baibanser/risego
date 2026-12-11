@@ -16,10 +16,6 @@ type Response struct {
 	committed bool // 流式接口（M2 Stream/SSE）写入后置 true
 }
 
-func newResponse() *Response {
-	return &Response{status: http.StatusOK, header: make(http.Header)}
-}
-
 // Status 返回当前缓冲状态码。
 func (r *Response) Status() int { return r.status }
 
