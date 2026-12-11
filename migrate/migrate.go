@@ -252,10 +252,25 @@ func (r *Runner) appliedDetail(ctx context.Context) (map[string]appliedInfo, err
 	return out, nil
 }
 
+// batchSQL 当前批次查询 SQL（CORE-002：表名引用按方言——PG/SQLite 双引号、MySQL 反引号）。
+func batchSQL(d database.Dialect) (string, error) {
+	q, err := database.QuoteIdent(migrationsTable, d)
+	if err != nil {
+		return "", err
+	}
+	return "SELECT COALESCE(MAX(batch), 0) AS b FROM " + q, nil
+}
+
 func (r *Runner) currentBatch(ctx context.Context) (int64, error) {
 	// 修复（v1.3.2）：原实现用 SUM(batch) 当批次号——Rollback/Fresh 定位错批次
 	// （batch>1 时静默 no-op）、Migrate 批次号错乱。MAX 才是「当前批次」语义。
-	rows, err := r.db.QueryRaw(ctx, `SELECT COALESCE(MAX(batch), 0) AS b FROM "rise_migrations"`)
+	// 修复（v1.3.3 CORE-002）：表名引用方言化——原硬编码 PG 双引号在 MySQL
+	// （非 ANSI_QUOTES 模式）下报错。复用 database.QuoteIdent（PG/SQLite 双引号、MySQL 反引号）。
+	sql, err := batchSQL(r.db.Dialect())
+	if err != nil {
+		return 0, errs.Wrap(err, "internal_error", "migrate: 版本表名非法")
+	}
+	rows, err := r.db.QueryRaw(ctx, sql)
 	if err != nil {
 		return 0, errs.Wrap(err, "internal_error", "migrate: 批次查询失败")
 	}
