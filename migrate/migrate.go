@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
@@ -95,24 +96,54 @@ func ensureTable(ctx context.Context, db *database.DB) error {
 }
 
 // withLock 持有迁移互斥锁执行 fn：
-// PG = 池专用连接 advisory lock（现状）；MySQL/SQLite = 适配器 SingleConnLocker
+// PG = 池专用连接 advisory lock；MySQL/SQLite = 适配器 SingleConnLocker
 // （MySQL GET_LOCK 专用连接 / SQLite 单写者 no-op），ADR-012 §6。
 func (r *Runner) withLock(ctx context.Context, fn func() error) error {
 	if r.db.Dialect() != database.DialectPostgres {
 		return r.db.Lock(ctx, "risego_migrate", fn)
 	}
-	conn, err := r.db.Acquire(ctx)
-	if err != nil {
-		return errs.Wrap(err, "internal_error", "migrate: 获取连接失败")
+	return r.withAdvisoryLock(ctx, fn)
+}
+
+// withAdvisoryLock PG advisory lock（v1.3.3 CORE-006 重写）：
+// 原 pg_advisory_lock 阻塞等待不可取消、无诊断；多 Runner 并发时每个等待者
+// 长期占用一条池连接，池容量小（CI runner MaxConns 默认 4）时与锁持有者的
+// 工作连接竞争，可能形成池饥饿僵持（TestPGMigrationLockConcurrent 超 10 分钟）。
+// 改为 pg_try_advisory_lock 非阻塞获取 + 100ms 退避重试：
+//   - 每次尝试短暂占用连接，未得锁立即归还，不长期占用池资源；
+//   - 尊重 ctx 取消，返回带等待时长诊断的错误；
+//   - 获取成功后该连接专用持锁直至迁移结束（unlock 使用 WithoutCancel 清理）。
+func (r *Runner) withAdvisoryLock(ctx context.Context, fn func() error) error {
+	start := time.Now()
+	const retryInterval = 100 * time.Millisecond
+	for {
+		conn, err := r.db.Pool().Acquire(ctx)
+		if err != nil {
+			return errs.Wrap(err, "internal_error", "migrate: 获取连接失败")
+		}
+		var locked bool
+		if qerr := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", advisoryKey).Scan(&locked); qerr != nil {
+			conn.Release()
+			return errs.Wrap(qerr, "internal_error", "migrate: 获取迁移锁失败")
+		}
+		if locked {
+			defer func() {
+				_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", advisoryKey)
+				conn.Release()
+			}()
+			if waited := time.Since(start); waited >= retryInterval {
+				r.logger.Warn("migrate: 等待迁移锁", "waited", waited.Round(time.Millisecond))
+			}
+			return fn()
+		}
+		conn.Release() // 未得锁立即归还连接，不长期占用池资源
+		select {
+		case <-ctx.Done():
+			return errs.Wrap(ctx.Err(), "internal_error",
+				fmt.Sprintf("migrate: 等待迁移锁被取消（已等待 %s）", time.Since(start).Round(time.Millisecond)))
+		case <-time.After(retryInterval):
+		}
 	}
-	defer conn.Release()
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", advisoryKey); err != nil {
-		return errs.Wrap(err, "internal_error", "migrate: 获取迁移锁失败")
-	}
-	defer func() {
-		_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", advisoryKey)
-	}()
-	return fn()
 }
 
 // Acquire/Exec 适配 database.DB 的原始执行（migrate 内部使用）。

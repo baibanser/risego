@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -388,5 +389,48 @@ func TestPGMigrationLockConcurrent(t *testing.T) {
 	n, err := database.Sum[int64](ctx, db.Table("rise_migrations").Where("name", "0001_create_posts"), "version")
 	if err != nil || n != 1 {
 		t.Fatalf("迁移记录应恰好 1 条: %d %v", n, err)
+	}
+}
+
+// CORE-006：锁等待可取消——持有者占锁期间，等待者 ctx 取消应立即返回带诊断
+// 的错误，而非无限阻塞（try-lock + 退避重试语义验证）。
+func TestPGMigrationLockCancel(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "rise_migrations"`)
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "posts"`)
+	t.Cleanup(func() {
+		_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "rise_migrations"`)
+		_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "posts"`)
+	})
+
+	// 外部直接占用 advisory lock（与 migrate 相同的键 0x72697365）
+	conn, err := db.Pool().Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", int64(0x72697365)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", int64(0x72697365))
+	})
+
+	// 等待者在 300ms 后取消：Migrate 必须 promptly 返回错误（明确超时边界）
+	cctx, cancel := context.WithCancel(ctx)
+	time.AfterFunc(300*time.Millisecond, cancel)
+	r := migrate.NewRunner(db, nil)
+	start := time.Now()
+	err = r.Migrate(cctx, []migrate.Migration{demoMigration{name: "0001_create_posts"}})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("持锁者未释放时取消 ctx 应返回错误")
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("取消后不应长时间阻塞: %s", elapsed)
+	}
+	if !strings.Contains(err.Error(), "等待迁移锁被取消") {
+		t.Fatalf("错误应带锁等待诊断: %v", err)
 	}
 }
