@@ -620,15 +620,19 @@ func (b *QueryBuilder) Value(ctx context.Context, col string) (any, error) {
 	return v, nil
 }
 
-// limitOne 基于 Build 生成附加 LIMIT 1 的单行查询。
+// limitOne 生成单行查询：清除默认 LIMIT 0（Build 的安全默认），
+// 显式追加 LIMIT 1（修复：原先 Build 后已含 "LIMIT 0"，再追加会生成
+// "LIMIT 0 LIMIT 1" 语法错误，或被 Contains("LIMIT") 判断吞掉导致恒空集）。
 func (b *QueryBuilder) limitOne() (string, []any, error) {
-	sql, args, err := b.Build()
+	clone := b.clone()
+	clone.noLimit = true
+	clone.page = 0
+	clone.perPage = 0
+	clone.hasLimit = false
+	clone.limit = 0
+	sql, args, err := clone.Build()
 	if err != nil {
 		return "", nil, err
-	}
-	if b.page > 0 || (b.hasLimit && b.limit > 0) || b.noLimit || strings.Contains(sql, " LIMIT") {
-		// 已有限制子句则不再追加
-		return sql, args, nil
 	}
 	return sql + " LIMIT 1", args, nil
 }

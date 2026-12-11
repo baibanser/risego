@@ -187,12 +187,10 @@ func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
 
 // First 取单行；未命中返回 errs.ErrNotFound。
 func (b *Builder[T]) First(ctx context.Context) (*T, error) {
+	b.qb.Limit(1) // 终结语义：单行（覆盖 Build 的默认 LIMIT 0，此前会生成 "LIMIT 0 LIMIT 1"）
 	sql, args, err := b.qb.SQL()
 	if err != nil {
 		return nil, err
-	}
-	if !b.qb.HasExplicitLimit() {
-		sql += " LIMIT 1"
 	}
 	rows, err := b.repo.exec.Query(ctx, sql, args...)
 	if err != nil {

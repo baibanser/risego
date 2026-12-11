@@ -2,6 +2,22 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.0.2] — First/Value 单行查询缺陷修复
+
+### Fixed
+- **database `First`/`Value`**：单行查询此前会残留 Build 的默认安全子句
+  （`LIMIT 0`），导致「`LIMIT 0 LIMIT 1` 语法错误」（orm.First）或**恒空集
+  → 永远 ErrNotFound**（database.First/Value）。修复为显式清除默认子句后
+  追加 `LIMIT 1`。缺陷自 M1 引入；因集成测试本地无 Docker 一直跳过而未暴露，
+  由 myapp 项目真实 PG 环境首次跑通时发现。
+- 回归测试：`database/first_regression_test.go`（SQL 断言：恰好一个 LIMIT 1、
+  无 LIMIT 0 残留）。
+- `make:crud` 生成的 validate 测试包名修正为 `validate`（v1.0.1 后同包类型
+  引用无法编译的问题，commit 3a3263d）。
+
+### Note
+- 建议所有使用 `orm.Find`/`database.First/Value` 的项目升级到 v1.0.2。
+
 ## [v1.0.1] — `rise new` 生成完整约定目录树
 
 ### Fixed
