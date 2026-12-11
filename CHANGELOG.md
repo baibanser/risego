@@ -2,6 +2,71 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.3.3] — 稳定性专项：安全修复 + 数据库契约 + CI 恢复
+
+### Security（P0）
+- **SEC-001** `WhereJSONPath`/`OrJSONPath` SQL 注入修复：path 严格校验
+  （`$.seg[.seg]` 白名单，引号/注释/运算符拒绝）；PostgreSQL 生成
+  `col #>> $n`（路径段数组作为绑定参数，SQL 中不出现 path 字面量）。
+  MySQL/SQLite 保留既有 `->>'path'` 字面语法（path 已校验）。新增注入回归
+  测试与 PG 集成用例。
+- **SEC-002** Session Cookie 强制校验：`__Host-` 前缀强制 `Secure`/`Path=/`/
+  无 Domain；SameSite 仅接受 Strict/Lax/None 且 None 必须 Secure；默认配置
+  自动合法；`middleware.Session` 构造期非法配置 panic 快速失败。新增
+  `session.Config.Validate`（API surface 新增）。
+- **SEC-003** RateLimit key 淘汰机制：惰性淘汰（idleTTL=2×window）+ 低频
+  清扫（每 32 次 allow）+ maxKeys=65536 上限驱逐，防止无界内存增长；
+  清理全程持锁无竞态，`-race` 通过。
+- **SEC-004** Context 取消池化：基准实测池化无收益（`Response.reset` 每次
+  `make(http.Header)`，复用比新建多一次分配）且生命周期复杂，每请求新建，
+  彻底消除跨请求数据串用；保留请求隔离回归测试。
+
+### Changed（P1，行为契约明确化）
+- **CORE-004** 默认 LIMIT 0 安全空集契约写入文档 04 §4.2/ADR-005：
+  未声明读取范围的读查询返回空集是框架安全策略，框架内部所有读取路径
+  均已显式声明范围；补 ORM 读路径契约测试。
+- **CORE-003** `Value`/`Get`/`QueryRaw` 返回类型契约统一：文本类列
+  （VARCHAR/TEXT/JSON 等）三库一致返回 `string`（适配器按列类型把驱动
+  `[]byte` 归一）；BLOB 保持 `[]byte`；NULL → `nil`；MySQL DATETIME 经
+  `parseTime=true` 为 `time.Time`。
+- **CORE-001** 命名路由 `Router.URL` 参数按路径段转义（`url.PathEscape`）；
+  缺失参数替换前检查（防绕过）；新增多余参数检查（返回 `errs.ErrInvalid`）；
+  空参数值允许生成空段。
+- **CORE-005** 嵌套事务错误传播契约明确（实现不变，修测试）：内层失败
+  ROLLBACK TO SAVEPOINT 且错误返回调用方；捕获后继续 → 外层可提交；
+  透传 → 整体回滚；panic 整体回滚。PG 集成测试拆为四契约用例
+  （修正原「透传却断言 nil」的矛盾断言）。
+- **CORE-007** ORM 元数据构造期校验：重复列名（含导出嵌入结构体展平冲突）、
+  非法表名/列名一律报错（原静默覆盖）；校验失败不写 metaCache。
+
+### Fixed（P1/P2）
+- **CORE-002** migrate `currentBatch` 表名引用方言化：MySQL（非 ANSI_QUOTES）
+  下不再因硬编码 PG 双引号报错，Migrate/Rollback/Fresh/Status 全流程可用。
+- **CORE-006** PG 迁移锁改 `pg_try_advisory_lock` + 100ms 退避重试：等待可
+  取消（ctx 取消返回带时长诊断的错误）、不长期占用池连接（原阻塞式锁
+  在多 Runner + 小连接池下可能饥饿僵持，CI 超 10 分钟）。
+- **DEV-001** 统一 Go 版本到 1.27：go.mod/README/CI 矩阵/doctor/starter
+  模板一致；CI 加 `GOTOOLCHAIN=local` 禁止隐式工具链下载（audit F-16）。
+  **原 CI 矩阵 1.24/1.25/1.26 在 GOTOOLCHAIN=auto 下实际都跑 1.26 工具链，
+  属虚假兼容；本次正式放弃 1.24/1.25 兼容承诺。**
+- **DEV-002** golangci-lint 固定 v2.16.0；`.golangci.yml` 迁移到 v2 配置语法
+  （v1 键在 v2.16.0 下被静默忽略）；修复全部 45 项 lint 问题（errcheck/
+  govet/unused/staticcheck/ineffassign），分层规则适配新匹配语义。
+- **DEV-003** 脚手架 E2E：显式 `go mod tidy` 依赖准备阶段 + `GOPROXY=off`
+  构建验证独立可构建；starter 模板 require 版本与 CLI Version 常量联动。
+- **DEV-004** CI 全流程恢复：coverage 62.0%（≥61%）、doctest 8/8、
+  bench-check 改 min-of-5 采样消除共享 runner 误报（阈值不变）、
+  govulncheck 固定 v1.11.0、API surface 无非预期变化。
+- **DEV-005** 版本与文档统一：README 状态/安装命令/已知限制、CHANGELOG。
+
+### 升级说明
+- Go 最低版本 1.24/1.25 → **1.27**（DEV-001）。
+- `WhereJSONPath` 生成的 SQL 形态由 `col->>'$.path'` 变为 `col #>> $n`
+  （PG），功能等价；直接断言旧形态的代码需调整。
+- MySQL/SQLite 下 `Value`/`Get` 的文本列返回值由 `[]byte` 变为 `string`。
+- 非法 ORM 模型（重复列名/非法标识符）此前静默工作，现构造期报错。
+- `Router.URL` 多余参数此前被静默忽略，现返回 `errs.ErrInvalid`。
+
 ## [v1.3.2] — 非 pgx 事务支持（ADR-014）+ migrate/tx SQLite 化
 
 ### Added
