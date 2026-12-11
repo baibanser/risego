@@ -37,8 +37,8 @@ jobs:
           MIN_COVERAGE=61 bash scripts/coverage-check.sh
       - name: Bench regression check（总纲 §13.3）
         run: bash scripts/bench-check.sh
-      - name: Govulncheck（S19）
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Govulncheck（S19，DEV-002/004：固定版本）
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Doctest（文档示例编译门禁）
         run: go run ./internal/doctest ./docs
       - name: API surface 校验（再生成无 diff）

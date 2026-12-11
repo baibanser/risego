@@ -776,6 +776,7 @@
       "*Session.Set",
       "Config.DeleteCookieHeader",
       "Config.SetCookieHeader",
+      "Config.Validate",
       "Config.WithDefaults"
     ]
   },

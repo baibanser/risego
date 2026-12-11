@@ -12,10 +12,10 @@ if [[ ! -f "$BASELINE" ]]; then
   exit 1
 fi
 
-# 新跑基准（count=3 取均值）
+# 新跑基准（count=5 取最小值）
 TMP=$(mktemp)
 trap 'rm -f "$TMP"' EXIT
-go test ./database/ ./cache/ ./orm/ -run '^$' -bench . -benchtime=200000x -count=3 2>/dev/null \
+go test ./database/ ./cache/ ./orm/ -run '^$' -bench . -benchtime=200000x -count=5 2>/dev/null \
   | grep -E '^Benchmark' > "$TMP" || true
 
 if [[ ! -s "$TMP" ]]; then
@@ -23,15 +23,18 @@ if [[ ! -s "$TMP" ]]; then
   exit 1
 fi
 
-# 均值提取：$1=名称 $2=迭代 $3=ns/op
-mean_of() {
-  awk -v name="$1" '$1 ~ "^"name { s += $3; c++ } END { if (c > 0) printf "%.1f", s / c }' "$2"
+# min 提取（count=3 取最小值）：共享 runner 上单次 ns/op 离群波动可达 20%+，
+# 均值会被单次毛刺拉爆导致误报（v1.3.3 DEV-004）；min-of-N 是基准比对的
+# 标准实践，判定阈值（10%）不变。
+# $1=名称 $2=迭代 $3=ns/op
+min_of() {
+  awk -v name="$1" '$1 ~ "^"name { if (m == "" || $3 < m) m = $3 } END { if (m != "") printf "%.1f", m }' "$2"
 }
 
 failed=0
 for name in BenchmarkQueryBuilderBuild BenchmarkORMMapRow BenchmarkMemoryStoreGetRaw BenchmarkMemoryCacheGet; do
-  base=$(mean_of "$name" "$BASELINE")
-  new=$(mean_of "$name" "$TMP")
+  base=$(min_of "$name" "$BASELINE")
+  new=$(min_of "$name" "$TMP")
   if [[ -z "$base" || -z "$new" ]]; then
     echo "✗ $name: 基线或新数据缺失 (base=$base new=$new)"
     failed=1
