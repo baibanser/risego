@@ -1,0 +1,139 @@
+package middleware_test
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/auth"
+	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/middleware"
+)
+
+func tokenIssuer(t *testing.T) *auth.TokenIssuer {
+	t.Helper()
+	issuer, err := auth.NewHS256([]byte(strings.Repeat("k", 32)), "test-api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return issuer
+}
+
+// TokenAuth：合法 token → ctx.User() 装配；缺失/非法 → 401。
+func TestTokenAuth(t *testing.T) {
+	issuer := tokenIssuer(t)
+	token, err := issuer.Issue("100", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := risego.New()
+	app.Use(middleware.TokenAuth(issuer))
+	app.Routes(func(r *risego.Router) {
+		r.Get("/me", func(c *risego.Context) error {
+			u, ok := c.User().(*auth.Principal)
+			if !ok || u == nil {
+				return errs.NewError("internal_error", "user 未装配")
+			}
+			if u.Username != "100" {
+				t.Errorf("Subject 应映射 Username: %+v", u)
+			}
+			if u.ID != 100 {
+				t.Errorf("数字 Subject 应映射 ID: %+v", u)
+			}
+			return c.Success("ok", nil)
+		})
+	})
+	doWithHeader := func(header string) int {
+		req := httptest.NewRequest("GET", "/me", nil)
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := doWithHeader("Bearer " + token); code != 200 {
+		t.Fatalf("合法 token 应 200: %d", code)
+	}
+	if code := doWithHeader(""); code != 401 {
+		t.Fatalf("缺 Authorization 应 401: %d", code)
+	}
+	if code := doWithHeader("Bearer garbage"); code != 401 {
+		t.Fatalf("非法 token 应 401: %d", code)
+	}
+	if code := doWithHeader("Basic abc"); code != 401 {
+		t.Fatalf("非 Bearer 应 401: %d", code)
+	}
+}
+
+// RequirePermission：无权限 → 403；有权限/通配 → 放行。
+func TestRequirePermission(t *testing.T) {
+	issuer := tokenIssuer(t)
+	token, _ := issuer.Issue("100", time.Hour)
+
+	app := risego.New()
+	app.Use(middleware.TokenAuth(issuer))
+	app.Use(middleware.RequirePermission("user.update"))
+	app.Routes(func(r *risego.Router) {
+		r.Get("/x", func(c *risego.Context) error { return c.Success("ok", nil) })
+	})
+	do := func() int {
+		req := httptest.NewRequest("GET", "/x", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := do(); code != 403 {
+		t.Fatalf("无权限应 403: %d", code)
+	}
+	// 注入权限后放行
+	app2 := risego.New()
+	app2.Use(middleware.TokenAuth(issuer))
+	app2.Use(middleware.RequirePermission("user.update"))
+	app2.Routes(func(r *risego.Router) {
+		r.Get("/x", func(c *risego.Context) error { return c.Success("ok", nil) })
+	})
+	// 经 SetCanFunc 注入（Policy 授权 v1 形态）
+	auth.SetCanFunc(func(ctx context.Context, action string) bool {
+		return action == "user.update" && auth.CurrentUser(ctx) != nil
+	})
+	t.Cleanup(func() { auth.SetCanFunc(nil) })
+	req := httptest.NewRequest("GET", "/x", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	app2.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("自定义策略放行应 200: %d", rec.Code)
+	}
+}
+
+// LoginRateLimit：IP+用户名组合键。
+func TestLoginRateLimit(t *testing.T) {
+	app := risego.New()
+	app.Use(middleware.LoginRateLimit(2, time.Minute, func(c *risego.Context) string {
+		return c.Post("username")
+	}))
+	app.Routes(func(r *risego.Router) {
+		r.Post("/login", func(c *risego.Context) error { return c.NoContent() })
+	})
+	do := func(user string) int {
+		req := httptest.NewRequest("POST", "/login", strings.NewReader("username="+user))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if do("alice") != 204 || do("alice") != 204 {
+		t.Fatal("同用户前 2 次应通过")
+	}
+	if do("alice") != 429 {
+		t.Fatal("同用户第 3 次应 429")
+	}
+	if do("bob") != 204 {
+		t.Fatal("不同用户不受影响")
+	}
+}

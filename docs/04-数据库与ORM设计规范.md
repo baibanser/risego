@@ -31,6 +31,10 @@ type Executor interface {
 // *database.DB 与 *database.Tx 均实现（D10 的落点）
 ```
 
+> 实现偏差（v1.0.2 记录）：实际 `Executor = Table + Query(pgx.Rows) + Exec(CommandTag)`；
+> Raw 为 Exec 语义（返回受影响行数），行集语义由 `QueryRaw` 提供——比本节草案更贴近
+> migrate/ORM 的实际消费方式。本节以实现为准，M9 文档评审已确认。
+
 ---
 
 ## 2. 数据模型规范（已定）

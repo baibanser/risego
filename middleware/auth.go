@@ -37,10 +37,11 @@ func TokenAuth(issuer *auth.TokenIssuer) risego.Middleware {
 
 // RequirePermission 授权中间件（总纲 §10 授权 v1 只有 Policy）：
 // auth.Can(ctx, action) 不过 → 403 forbidden。
+// ctx 取 c.Context（TokenAuth 已将主体装配于此），非 Request().Context()。
 func RequirePermission(action string) risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
-			if !auth.Can(c.Request().Context(), action) {
+			if !auth.Can(c, action) {
 				return errs.ErrForbidden
 			}
 			return next(c)

@@ -28,6 +28,12 @@ jobs:
         run: go test ./... -count=1
       - name: Race detector
         run: go test -race ./... -count=1
+      - name: Coverage report（阈值随基线在后续 minor 固化）
+        run: |
+          go test -coverpkg=./... -coverprofile=coverage.txt ./... > /dev/null
+          go tool cover -func=coverage.txt | tail -1
+      - name: Bench regression check（总纲 §13.3）
+        run: bash scripts/bench-check.sh
       - name: Govulncheck（S19）
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: Doctest（文档示例编译门禁）

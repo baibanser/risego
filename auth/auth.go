@@ -165,7 +165,7 @@ func (t *TokenIssuer) sign(payload []byte) ([]byte, error) {
 func (t *TokenIssuer) Parse(token string) (*Claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return nil, errs.NewError("unauthorized", "token 格式非法")
+		return nil, unauth("token 格式非法")
 	}
 	var header struct {
 		Alg string `json:"alg"`
@@ -173,18 +173,18 @@ func (t *TokenIssuer) Parse(token string) (*Claims, error) {
 	}
 	hb, err := base64Decode(parts[0])
 	if err != nil {
-		return nil, errs.NewError("unauthorized", "token header 非法")
+		return nil, unauth("token header 非法")
 	}
 	if err := json.Unmarshal(hb, &header); err != nil {
-		return nil, errs.NewError("unauthorized", "token header 非法")
+		return nil, unauth("token header 非法")
 	}
 	// S07 alg 混淆防护：header.alg 必须等于配置算法，缺省即拒绝
 	if JWTAlg(header.Alg) != t.alg {
-		return nil, errs.NewError("unauthorized", "算法不在白名单")
+		return nil, unauth("算法不在白名单")
 	}
 	sig, err := base64Decode(parts[2])
 	if err != nil {
-		return nil, errs.NewError("unauthorized", "token 签名非法")
+		return nil, unauth("token 签名非法")
 	}
 	payload := parts[0] + "." + parts[1]
 	if err := t.verify([]byte(payload), sig); err != nil {
@@ -192,17 +192,17 @@ func (t *TokenIssuer) Parse(token string) (*Claims, error) {
 	}
 	cb, err := base64Decode(parts[1])
 	if err != nil {
-		return nil, errs.NewError("unauthorized", "token payload 非法")
+		return nil, unauth("token payload 非法")
 	}
 	var c Claims
 	if err := json.Unmarshal(cb, &c); err != nil {
-		return nil, errs.NewError("unauthorized", "token payload 非法")
+		return nil, unauth("token payload 非法")
 	}
 	if c.ExpiresAt.IsZero() || time.Now().After(c.ExpiresAt) {
-		return nil, errs.NewError("unauthorized", "token 已过期")
+		return nil, unauth("token 已过期")
 	}
 	if t.audience != "" && c.Audience != t.audience {
-		return nil, errs.NewError("unauthorized", "audience 不匹配")
+		return nil, unauth("audience 不匹配")
 	}
 	return &c, nil
 }
@@ -214,21 +214,27 @@ func (t *TokenIssuer) verify(payload, sig []byte) error {
 		mac.Write(payload)
 		want := mac.Sum(nil)
 		if !hmac.Equal(sig, want) { // hmac.Equal 为恒定时间比较
-			return errs.NewError("unauthorized", "签名校验失败")
+			return unauth("签名校验失败")
 		}
 		return nil
 	case RS256:
 		digest := sha256.Sum256(payload)
 		if !rsaVerify(t.rsaPub, digest[:], sig) {
-			return errs.NewError("unauthorized", "签名校验失败")
+			return unauth("签名校验失败")
 		}
 		return nil
 	}
-	return errs.NewError("unauthorized", "不支持的算法")
+	return unauth("不支持的算法")
 }
 
 func base64URL(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func base64Decode(s string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(s)
+}
+
+// unauth 统一 401 构造：Parse/校验失败的业务码 unauthorized + HTTP 401
+// （修复：NewError 默认 Status=500，未显式 WithStatus 的疏漏）。
+func unauth(msg string) *errs.Error {
+	return errs.NewError("unauthorized", msg, errs.WithStatus(401))
 }

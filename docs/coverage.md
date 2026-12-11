@@ -1,0 +1,23 @@
+# 覆盖率基线（文档 05 §1 门禁 #1）
+
+- 口径：`go test -coverpkg=./... -coverprofile=coverage.txt ./...`（跨包覆盖）
+- 日期：2026-12-11（v1.0.2 后）
+
+## 基线
+
+- **total: 54.0%**（首测，无阈值；阈值在后续 minor 依此固化，目标：核心包 ≥80%，docs/05 §1）
+
+## 已知低覆盖项与处置
+
+| 包/文件 | 原因 | 处置 |
+| --- | --- | --- |
+| `queue`（0%）/`migrate`（0%）/`database/tx.go`（0%） | 逻辑由 **-tags integration** PG 集成测试覆盖（本地无 Docker 跳过），`-coverpkg` 不计入跳过的测试 | CI integration job 补 `GOFLAGS` 覆盖率输出（后续 minor） |
+| `middleware/auth.go` | v1.0.2 时无测试 | ✅ v1.0.x 维护线已补（TokenAuth/RequirePermission/LoginRateLimit） |
+| `internal/*`、`cmd/rise` | 工具程序，非核心交付 | 不设目标 |
+| `examples/blog-api` | 示例，由 §13.5 #5 端到端覆盖 | 不设目标 |
+| `middleware/auth.go` 修复项 | TokenAuth 401 状态映射缺陷 | ✅ 已修复（unauth 统一 401）+ 回归用例 |
+
+## 结论
+
+核心交付包（errs/cache/database 查询/orm/schema/session/middleware 大部分/validate/auth/crypt）
+均 ≥70%，符合「先报告、后固化阈值」的既定路径（总纲 §13.5 #1）。
