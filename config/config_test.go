@@ -1,0 +1,117 @@
+package config_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/baibanser/risego/config"
+	"github.com/baibanser/risego/errs"
+)
+
+type databaseCfg struct {
+	DSN      string `config:"required"`
+	MaxConns int    `yaml:"max_conns"`
+	Workers  int    // 无 yaml 标签 → 字段名小写 "workers"
+	Debug    bool
+}
+
+func setupDir(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, k := range []string{"RISEGO_DATABASE_DSN", "RISEGO_DATABASE_MAXCONNS", "RISEGO_DATABASE_DEBUG"} {
+			_ = os.Unsetenv(k)
+		}
+	})
+	return dir
+}
+
+func TestLoadFromYAML(t *testing.T) {
+	dir := setupDir(t, map[string]string{
+		"database.yaml": "dsn: postgres://yaml@x/db\nmax_conns: 20\nworkers: 3\ndebug: true\n",
+	})
+	cfg, err := config.Load[databaseCfg]("database", config.WithDir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DSN != "postgres://yaml@x/db" || cfg.MaxConns != 20 || cfg.Workers != 3 || !cfg.Debug {
+		t.Fatalf("加载不符: %+v", cfg)
+	}
+}
+
+func TestEnvOverridesYAML(t *testing.T) {
+	dir := setupDir(t, map[string]string{
+		"database.yaml": "dsn: postgres://yaml@x/db\nworkers: 1\n",
+	})
+	t.Setenv("RISEGO_DATABASE_DSN", "postgres://env@x/db")
+	t.Setenv("RISEGO_DATABASE_MAXCONNS", "50")
+	cfg, err := config.Load[databaseCfg]("database", config.WithDir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DSN != "postgres://env@x/db" {
+		t.Fatalf("env 应覆盖 yaml: %q", cfg.DSN)
+	}
+	if cfg.MaxConns != 50 {
+		t.Fatalf("env MaxConns 应生效: %d", cfg.MaxConns)
+	}
+	if cfg.Workers != 1 {
+		t.Fatalf("无 env 覆盖的字段应保留 yaml 值: %d", cfg.Workers)
+	}
+}
+
+func TestRequiredValidation(t *testing.T) {
+	dir := setupDir(t, map[string]string{"database.yaml": "workers: 1\n"})
+	_, err := config.Load[databaseCfg]("database", config.WithDir(dir))
+	if err == nil || !strings.Contains(err.Error(), "缺少必填配置") || !strings.Contains(err.Error(), "DSN") {
+		t.Fatalf("required 缺失应报错并带配置键: %v", err)
+	}
+	// env 提供 required → 通过
+	t.Setenv("RISEGO_DATABASE_DSN", "postgres://env@x/db")
+	if _, err := config.Load[databaseCfg]("database", config.WithDir(dir)); err != nil {
+		t.Fatalf("env 提供 required 后应通过: %v", err)
+	}
+}
+
+func TestBadYAML(t *testing.T) {
+	dir := setupDir(t, map[string]string{"database.yaml": "dsn: [unclosed\n"})
+	_, err := config.Load[databaseCfg]("database", config.WithDir(dir))
+	if err == nil || !strings.Contains(err.Error(), "解析失败") {
+		t.Fatalf("坏 yaml 应报解析错误: %v", err)
+	}
+}
+
+func TestEnvInvalidValue(t *testing.T) {
+	dir := setupDir(t, map[string]string{"database.yaml": "dsn: x\n"})
+	t.Setenv("RISEGO_DATABASE_MAXCONNS", "not-a-number")
+	_, err := config.Load[databaseCfg]("database", config.WithDir(dir))
+	if !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("env 非法值应报 invalid_argument: %v", err)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	dir := setupDir(t, map[string]string{
+		"app.yaml": "name: myapp\n",
+		"bad.yaml": "a: [unclosed\n",
+	})
+	problems := config.Check(dir, "app", "bad", "missing")
+	if len(problems) != 2 {
+		t.Fatalf("应报 2 个问题（bad 解析失败 + missing 不存在）: %v", problems)
+	}
+	if !strings.Contains(problems[0], "bad.yaml") {
+		t.Fatalf("问题应含文件名: %v", problems)
+	}
+}

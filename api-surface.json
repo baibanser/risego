@@ -62,6 +62,20 @@
     ]
   },
   {
+    "package": "config",
+    "types": [
+      "Option",
+      "Options"
+    ],
+    "funcs": [
+      "Check",
+      "Load",
+      "MustLoad",
+      "WithDir",
+      "WithEnvPrefix"
+    ]
+  },
+  {
     "package": "crypt",
     "types": [
       "Hasher",
@@ -452,18 +466,24 @@
   {
     "package": "queue",
     "types": [
+      "Backend",
+      "Claimed",
       "DispatchOption",
+      "EnqueueSpec",
+      "FailedJob",
       "HandlerRegistry",
       "Job",
+      "PostgresBackend",
       "Worker",
       "WorkerOption"
     ],
     "funcs": [
-      "Decoder",
       "Delay",
       "Dispatch",
+      "DispatchDB",
       "EnsureTables",
       "MaxAttempts",
+      "NewPostgresBackend",
       "NewWorker",
       "Priority",
       "Unique",
@@ -474,6 +494,15 @@
       "WithPollInterval"
     ],
     "methods": [
+      "*PostgresBackend.Claim",
+      "*PostgresBackend.Complete",
+      "*PostgresBackend.Enqueue",
+      "*PostgresBackend.Ensure",
+      "*PostgresBackend.Fail",
+      "*PostgresBackend.Failed",
+      "*PostgresBackend.Lag",
+      "*PostgresBackend.RequeueExpired",
+      "*PostgresBackend.RetryFailed",
       "*Worker.Failed",
       "*Worker.RetryFailed",
       "*Worker.Run"

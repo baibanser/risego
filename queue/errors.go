@@ -1,0 +1,28 @@
+// 队列错误包装（与 database.wrapDB 同语义：唯一冲突/序列化冲突专用码，
+// 其余统一 internal_error 且原文仅日志可见，S17）。
+package queue
+
+import (
+	"errors"
+
+	"github.com/baibanser/risego/errs"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func wrapDB(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "23505":
+			return errs.Wrap(err, "db.unique_violation", "唯一约束冲突")
+		case "40001", "40P01":
+			return errs.Wrap(err, "db.deadlock", "数据库冲突，请重试")
+		}
+	}
+	return errs.Wrap(err, "internal_error", "队列数据操作失败")
+}
+
+var _ = errs.ErrNotFound

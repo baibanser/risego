@@ -8,6 +8,10 @@
 | ADR-004 | 时间戳/软删除默认列名与覆盖选项 | 已采纳 | 2026-12-11 | 04 |
 | ADR-005 | `Limit(0)` 语义废止；`NoLimit()` 显式方法；`InsertGetID` 理由修正 | 已采纳 | 2026-12-11 | 03、04 |
 | ADR-006 | `ctx.Input` 固定来源顺序，TP `param()` 差异文档化 | 已采纳 | 2026-12-11 | 03、04 |
+| ADR-007 | config 包 API（Load[T]/MustLoad/Check，env 覆盖优先） | 已采纳 | 2026-12-12 | 02、cli、starter 模板 |
+| ADR-008 | queue.Backend 抽象与 Redis 驱动（Worker 签名 BREAKING） | 已采纳 | 2026-12-12 | queue、cli |
+| ADR-009 | ORM 关联 API = LoadHasMany 显式模式扩展 + Restore | 已采纳 | 2026-12-12 | 04、orm |
+| ADR-010 | SQLite 驱动边界（仅 ORM/测试场景） | 已采纳 | 2026-12-12 | database、schema |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

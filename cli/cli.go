@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/config"
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/migrate"
@@ -31,6 +32,7 @@ type Options struct {
 	Scheduler   *schedule.Runner                // schedule:run
 	RequiredEnv []string                        // config:check 校验的环境变量
 	SecretEnv   map[string]int                  // config:check 校验密钥：变量名 → 最小长度（S20）
+	ConfigDir   string                          // config:check 校验的配置目录（非空时逐 yaml 校验）
 	Seeder      func(ctx context.Context) error // db:seed
 	Logger      *slog.Logger
 }
@@ -111,6 +113,13 @@ func NewRootCommand(o Options) *cobra.Command {
 			if _, err := os.Stat(".env"); os.IsNotExist(err) {
 				if _, err2 := os.Stat(".env.example"); err2 == nil {
 					fmt.Fprintln(cmd.ErrOrStderr(), "警告: 未找到 .env（可从 .env.example 复制）")
+				}
+			}
+			// D16：配置目录 yaml 校验（config.Check，ConfigDir 非空时启用）
+			if o.ConfigDir != "" {
+				for _, p := range config.Check(o.ConfigDir, "app", "database", "cache",
+					"queue", "log", "session", "auth") {
+					problems = append(problems, p)
 				}
 			}
 			if len(problems) > 0 {

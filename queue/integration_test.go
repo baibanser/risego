@@ -95,10 +95,10 @@ func TestPGQueueProcessAndComplete(t *testing.T) {
 			return j, nil
 		},
 	}
-	if _, err := queue.Dispatch(ctx, db, &countedJob{Name_: "counted", Counter: &counter}); err != nil {
+	if err := queue.DispatchDB(ctx, db, &countedJob{Name_: "counted", Counter: &counter}); err != nil {
 		t.Fatal(err)
 	}
-	w := queue.NewWorker(db, handlers, queue.WithConcurrency(2), queue.WithPollInterval(50*time.Millisecond))
+	w := queue.NewWorker(queue.NewPostgresBackend(db), handlers, queue.WithConcurrency(2), queue.WithPollInterval(50*time.Millisecond))
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	_ = w.Run(runCtx)
 	cancel()
@@ -123,10 +123,10 @@ func TestPGQueueRetryThenFailed(t *testing.T) {
 			return &failingJob{attempts: &attempts}, nil
 		},
 	}
-	if _, err := queue.Dispatch(ctx, db, &failingJob{attempts: &attempts}, queue.MaxAttempts(2)); err != nil {
+	if err := queue.DispatchDB(ctx, db, &failingJob{attempts: &attempts}, queue.MaxAttempts(2)); err != nil {
 		t.Fatal(err)
 	}
-	w := queue.NewWorker(db, handlers, queue.WithPollInterval(50*time.Millisecond))
+	w := queue.NewWorker(queue.NewPostgresBackend(db), handlers, queue.WithPollInterval(50*time.Millisecond))
 	runCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	_ = w.Run(runCtx)
 	cancel()
@@ -154,7 +154,7 @@ func TestPGQueueUniqueDedup(t *testing.T) {
 	ctx := context.Background()
 	job := &plainJob{name: "unique-job"}
 	for i := 0; i < 3; i++ {
-		if _, err := queue.Dispatch(ctx, db, job, queue.Unique("email:100")); err != nil {
+		if err := queue.DispatchDB(ctx, db, job, queue.Unique("email:100")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -180,10 +180,10 @@ func TestPGQueueDelay(t *testing.T) {
 			return &countingJob{ran: &ran}, nil
 		},
 	}
-	if _, err := queue.Dispatch(ctx, db, &countingJob{ran: &ran}, queue.Delay(2*time.Second)); err != nil {
+	if err := queue.DispatchDB(ctx, db, &countingJob{ran: &ran}, queue.Delay(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	w := queue.NewWorker(db, handlers, queue.WithPollInterval(50*time.Millisecond))
+	w := queue.NewWorker(queue.NewPostgresBackend(db), handlers, queue.WithPollInterval(50*time.Millisecond))
 	runCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	_ = w.Run(runCtx)
 	cancel()
@@ -218,7 +218,7 @@ VALUES ('crashed', '{}', 'running', now() - interval '10 minutes', now() - inter
 			return &countingJob{ran: &ran}, nil
 		},
 	}
-	w := queue.NewWorker(db, handlers, queue.WithPollInterval(50*time.Millisecond))
+	w := queue.NewWorker(queue.NewPostgresBackend(db), handlers, queue.WithPollInterval(50*time.Millisecond))
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	_ = w.Run(runCtx)
 	cancel()
@@ -232,7 +232,7 @@ func TestPGQueueGracefulShutdown(t *testing.T) {
 	db := qTestDB(t)
 	qReset(t, db)
 	ctx := context.Background()
-	w := queue.NewWorker(db, queue.HandlerRegistry{}, queue.WithPollInterval(50*time.Millisecond))
+	w := queue.NewWorker(queue.NewPostgresBackend(db), queue.HandlerRegistry{}, queue.WithPollInterval(50*time.Millisecond))
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	start := time.Now()

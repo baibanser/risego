@@ -101,7 +101,7 @@ func TestPGQueueKill9CrashRecovery(t *testing.T) {
 	}
 
 	// 投递长任务（2s sleep > 观察窗口）
-	if _, err := queue.Dispatch(ctx, db, kill9Job{Sleep: 2 * time.Second, Marker: "m1"}); err != nil {
+	if err := queue.DispatchDB(ctx, db, kill9Job{Sleep: 2 * time.Second, Marker: "m1"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -141,7 +141,7 @@ func TestPGQueueKill9CrashRecovery(t *testing.T) {
 	// 租约（2s）到期后，进程内新 worker 重投并完成（handler 直接写标记）
 	time.Sleep(2200 * time.Millisecond)
 	second := queue.NewWorker(
-		db,
+		queue.NewPostgresBackend(db),
 		queue.HandlerRegistry{
 			"kill9": func(payload []byte) (queue.Job, error) {
 				return markerJob{db: db}, nil

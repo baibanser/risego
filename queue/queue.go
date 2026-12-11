@@ -1,14 +1,11 @@
-// Package queue 是任务队列（D13：v1 仅 PostgreSQL 驱动，SKIP LOCKED）：
-// 至少一次语义（at-least-once）、租约超时重投、指数退避重试、
+// Package queue 是任务队列（D13）：Backend 抽象（ADR-008）+ PostgreSQL 驱动（D13 默认）
+// 与 Redis 驱动（v1.1）。至少一次语义（at-least-once）；租约超时重投；指数退避重试；
 // 延迟/唯一任务/优先级/并发/优雅停机（总纲 §9.2）。
-// Job 依赖经构造函数注入到 Job 结构体（D03），Handle 签名为
-// Handle(ctx) error——偏离总纲的 worker.Deps 形态（依赖显式注入更符合 P3）。
+// Job 依赖经构造函数注入到 Job 结构体（D03）。
 package queue
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"time"
 
@@ -82,64 +79,35 @@ func EnsureTables(ctx context.Context, db *database.DB) error {
 }
 
 // Dispatch 投递任务（payload JSON + JobName 还原，总纲 §9.2）。
-func Dispatch(ctx context.Context, db *database.DB, job Job, opts ...DispatchOption) (int64, error) {
+func Dispatch(ctx context.Context, backend Backend, job Job, opts ...DispatchOption) error {
 	o := dispatchOpts{maxAttempt: 5}
 	for _, f := range opts {
 		f(&o)
 	}
 	payload, err := json.Marshal(job)
 	if err != nil {
-		return 0, errs.Wrap(err, "invalid_argument", "queue: 任务序列化失败")
+		return errs.Wrap(err, "invalid_argument", "queue: 任务序列化失败")
 	}
 	runAt := time.Now().UTC()
 	if o.delay > 0 {
 		runAt = runAt.Add(o.delay)
 	}
-	insert := map[string]any{
-		"name":         job.Name(),
-		"payload":      string(payload),
-		"run_at":       runAt,
-		"max_attempts": o.maxAttempt,
-		"priority":     o.priority,
-	}
-	if o.uniqueKey != "" {
-		// 唯一任务：同 unique_key 冲突 → DO NOTHING（显式 key 优于隐式摘要）
-		if _, err := db.Table("rise_jobs").Upsert(ctx, insert,
-			[]string{"unique_key"}, nil); err != nil {
-			return 0, wrapDB(err)
-		}
-		return 0, nil
-	}
-	if _, err := db.Table("rise_jobs").Insert(ctx, insert); err != nil {
-		return 0, wrapDB(err)
-	}
-	return 0, nil
+	return backend.Enqueue(ctx, EnqueueSpec{
+		Name:        job.Name(),
+		Payload:     payload,
+		RunAt:       runAt,
+		MaxAttempts: o.maxAttempt,
+		Priority:    o.priority,
+		UniqueKey:   o.uniqueKey,
+	})
 }
 
-// claimSQL 认领一条任务：FOR UPDATE SKIP LOCKED（多 worker 安全）。
-const claimSQL = `UPDATE "rise_jobs" SET status = 'running', claimed_at = now(),
-  lease_until = now() + make_interval(secs => $1)
-WHERE id = (
-  SELECT id FROM "rise_jobs"
-  WHERE status = 'pending' AND run_at <= now()
-  ORDER BY "priority" DESC, id
-  LIMIT 1
-  FOR UPDATE SKIP LOCKED
-)
-RETURNING id, name, payload, attempts, max_attempts`
-
-// requeueExpired 将租约过期的 running 任务重投（至少一次语义：
-// worker 崩溃/kill -9 后任务必达，文档 05 §2.3）。
-func requeueExpired(ctx context.Context, db *database.DB) (int64, error) {
-	n, err := db.Raw(ctx, `UPDATE "rise_jobs" SET status = 'pending', lease_until = NULL
-WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()`)
-	if err != nil {
-		return 0, err
-	}
-	return n, nil
+// DispatchDB 兼容 helper：从 *database.DB 构造 PG 后端并投递。
+func DispatchDB(ctx context.Context, db *database.DB, job Job, opts ...DispatchOption) error {
+	return Dispatch(ctx, NewPostgresBackend(db), job, opts...)
 }
 
-// backoff 指数退避：base * 2^(attempts-1)，封顶 10 分钟。
+// backoff 指数退避：5s 起步 ×2，封顶 10 分钟。
 func backoff(attempt int) time.Duration {
 	d := 5 * time.Second
 	for i := 1; i < attempt && d < 10*time.Minute; i++ {
@@ -149,26 +117,4 @@ func backoff(attempt int) time.Duration {
 		d = 10 * time.Minute
 	}
 	return d
-}
-
-// claimed 一条被认领的任务。
-type claimed struct {
-	ID          int64
-	Name        string
-	Payload     []byte
-	Attempts    int
-	MaxAttempts int
-}
-
-func wrapDB(err error) error {
-	if err == nil {
-		return nil
-	}
-	return errs.Wrap(err, "internal_error", "queue: 数据库操作失败")
-}
-
-func newID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
 }

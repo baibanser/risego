@@ -2,17 +2,26 @@
 package bootstrap
 
 import (
+	"context"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/baibanser/risego"
 	"github.com/baibanser/risego/cli"
+	"github.com/baibanser/risego/config"
+	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/middleware"
 	"{{.Module}}/routes"
 )
 
-// New 构造应用。
-func New() *risego.App {
+// DatabaseConfig 数据库配置（config/database.yaml；env RISEGO_DATABASE_DSN 覆盖优先，ADR-007）。
+type DatabaseConfig struct {
+	DSN string `config:"required"`
+}
+
+// New 构造应用。配置了数据库 DSN（yaml 或 env）时接线数据库连接。
+func New() (*risego.App, *database.DB) {
 	app := risego.New(risego.WithAddr(envOr("APP_ADDR", ":8080")))
 	app.Use(
 		middleware.Recover(),
@@ -20,14 +29,31 @@ func New() *risego.App {
 		middleware.AccessLog(slog.Default()),
 		middleware.SecurityHeaders(),
 	)
-	app.Routes(routes.Register)
-	return app
+
+	// D16：config/database.yaml 或 env RISEGO_DATABASE_DSN 提供即可接线
+	var db *database.DB
+	if cfg, err := config.Load[DatabaseConfig]("database"); err == nil && cfg.DSN != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		pool, err := database.Open(ctx, database.Options{DSN: cfg.DSN})
+		if err != nil {
+			slog.Error("数据库连接失败", "msg", err.Error())
+			os.Exit(1)
+		}
+		db = database.New(pool)
+	}
+
+	app.Routes(func(r *risego.Router) {
+		routes.Register(r)
+	})
+	return app, db
 }
 
-// Execute 应用二进制内置子命令入口（D14）：serve / route:list / config:check。
-// 接入数据库/队列/调度时，经 cli.Options 注入 DB/Migrations/Worker/Scheduler。
+// Execute 应用二进制内置子命令入口（D14）：serve / migrate / route:list 等。
+// 接入队列/调度时，经 cli.Options 注入 Worker/Scheduler。
 func Execute() {
-	if err := cli.Execute(cli.Options{App: New()}); err != nil {
+	app, db := New()
+	if err := cli.Execute(cli.Options{App: app, DB: db}); err != nil {
 		os.Exit(1)
 	}
 }
