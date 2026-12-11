@@ -11,11 +11,12 @@ import (
 // rateLimiter 内存令牌桶（S14）。v1 仅单实例内存实现；
 // Redis 令牌桶随 M6 提供（多实例部署必须切换），接口保持一致。
 type rateLimiter struct {
-	mu     sync.Mutex
-	tokens float64
-	last   time.Time
-	rate   float64 // tokens per second
-	burst  float64
+	mu       sync.Mutex
+	tokens   float64
+	last     time.Time
+	lastSeen time.Time // SEC-003：最后使用时间（仅 ipLimiter 外层锁下读写），用于空闲淘汰
+	rate     float64   // tokens per second
+	burst    float64
 }
 
 func (l *rateLimiter) allow(now time.Time) bool {
@@ -34,23 +35,75 @@ func (l *rateLimiter) allow(now time.Time) bool {
 	return true
 }
 
+// SEC-003 内存淘汰策略（防止 key 无界增长）：
+//   - 惰性淘汰：命中时发现空闲超过 idleTTL 即删除重建；
+//   - 低频清扫：每 rateSweepInterval 次 allow 做一次全量过期扫描（摊还 O(n/32)，不逐请求扫描）；
+//   - 数量上限：超过 maxKeys 时先清扫过期，仍超限则按 lastSeen 驱逐最旧 key。
+// 清理全部在 ipLimiter.mu 持锁下进行，与查找/插入互斥，无并发竞态、无常驻 goroutine。
+const (
+	rateSweepInterval  = 32
+	rateDefaultMaxKeys = 65536
+)
+
 type ipLimiter struct {
-	mu    sync.Mutex
-	store map[string]*rateLimiter
-	rate  float64
-	burst float64
+	mu      sync.Mutex
+	store   map[string]*rateLimiter
+	rate    float64
+	burst   float64
+	idleTTL time.Duration
+	maxKeys int
+	ops     int
 }
 
 func (s *ipLimiter) allow(key string) bool {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	l, ok := s.store[key]
-	if !ok {
-		l = &rateLimiter{tokens: s.burst, last: now, rate: s.rate, burst: s.burst}
-		s.store[key] = l
+	s.ops++
+	if s.ops%rateSweepInterval == 0 {
+		s.sweepLocked(now)
 	}
+	l, ok := s.store[key]
+	if ok && now.Sub(l.lastSeen) > s.idleTTL {
+		delete(s.store, key) // 惰性淘汰空闲过期的 key
+		ok = false
+	}
+	if ok {
+		l.lastSeen = now
+		return l.allow(now)
+	}
+	for len(s.store) >= s.maxKeys {
+		s.sweepLocked(now)
+		if len(s.store) < s.maxKeys {
+			break
+		}
+		s.evictOldestLocked()
+	}
+	l = &rateLimiter{tokens: s.burst, last: now, rate: s.rate, burst: s.burst, lastSeen: now}
+	s.store[key] = l
 	return l.allow(now)
+}
+
+func (s *ipLimiter) sweepLocked(now time.Time) {
+	for k, l := range s.store {
+		if now.Sub(l.lastSeen) > s.idleTTL {
+			delete(s.store, k)
+		}
+	}
+}
+
+func (s *ipLimiter) evictOldestLocked() {
+	oldestKey := ""
+	var oldest time.Time
+	first := true
+	for k, l := range s.store {
+		if first || l.lastSeen.Before(oldest) {
+			oldestKey, oldest, first = k, l.lastSeen, false
+		}
+	}
+	if !first {
+		delete(s.store, oldestKey)
+	}
 }
 
 // RateLimit 按 IP 限流：window 内最多 n 个请求（令牌桶，突发上限 n）。
@@ -67,9 +120,11 @@ func RateLimitKey(n int, window time.Duration, key func(c *risego.Context) strin
 		panic("middleware: RateLimit 参数必须 > 0")
 	}
 	store := &ipLimiter{
-		store: map[string]*rateLimiter{},
-		rate:  float64(n) / window.Seconds(),
-		burst: float64(n),
+		store:   map[string]*rateLimiter{},
+		rate:    float64(n) / window.Seconds(),
+		burst:   float64(n),
+		idleTTL: 2 * window, // SEC-003：空闲过期淘汰
+		maxKeys: rateDefaultMaxKeys,
 	}
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
