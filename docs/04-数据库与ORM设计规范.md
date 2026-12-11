@@ -188,7 +188,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 2. 事务内误用 `db`：Debug 构建 `WithTxGuard` 检测并 panic。
 3. 闭包 error → 回滚；panic → 回滚后重抛（Recover 转 500）。
 4. 提交失败 MUST 返回调用者。
-5. 嵌套：`tx.Transaction` 用 `SAVEPOINT`，默认两层，超三层 Debug 告警。
+5. 嵌套：`tx.Transaction` 用 `SAVEPOINT`，默认两层，超三层 Debug 告警。错误传播契约（v1.3.3 CORE-005 明确）：内层失败执行 `ROLLBACK TO SAVEPOINT` 并将错误**返回给调用方**；调用方捕获错误后继续返回 nil → 外层可提交；调用方透传错误 → 外层整体回滚。panic 一律整体回滚并向上传播。
 6. 隔离级别选项 `database.Isolation(Serializable)`；默认 ReadCommitted。
 7. 序列化冲突（40001）提供 `db.WithRetry(3, fn)` 指数退避，仅幂等操作。
 8. ctx 取消 MUST 回滚并释放连接（测试覆盖）。

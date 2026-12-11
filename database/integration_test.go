@@ -149,34 +149,92 @@ func TestPGQueryBuilderCRUD(t *testing.T) {
 	}()
 }
 
+// CORE-005：嵌套事务错误传播契约（显式 error 传播，文档 04 §7.5）：
+//   - 内层失败 → ROLLBACK TO SAVEPOINT，错误返回调用方；
+//   - 调用方捕获后继续 → 外层可提交；
+//   - 调用方透传 → 外层整体回滚。
+//   （sqlite 侧 TestTxNestedSavepoint 覆盖「丢弃错误继续」分支，语义一致。）
 func TestPGTransactionSavepointAndGuard(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
 	intSchema(t, db)
 
+	// 1) 外层捕获内层错误后继续 → 外层提交成功，仅内层回滚
 	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 		if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "outer", "email": "o@x.com"}); err != nil {
 			return err
 		}
-		// 嵌套：内层失败回滚到 SAVEPOINT，外层继续
-		return tx.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		innerErr := tx.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 			if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "inner", "email": "i@x.com"}); err != nil {
 				return err
 			}
 			return errs.NewError("conflict", "触发内层回滚")
 		})
+		if innerErr == nil {
+			t.Fatal("内层错误应返回给调用方（显式 error 传播）")
+		}
+		return nil // 捕获后继续 → 外层提交
 	})
 	if err != nil {
-		t.Fatalf("嵌套事务不应向上传播内层错误: %v", err)
+		t.Fatalf("捕获内层错误后外层应可提交: %v", err)
 	}
-	n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "inner"), "id")
-	if n != 0 {
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "inner"), "id"); n != 0 {
 		t.Fatalf("SAVEPOINT 回滚后 inner 不应存在: %d", n)
 	}
-	m, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "outer"), "id")
-	if m == 0 {
+	if m, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "outer"), "id"); m == 0 {
 		t.Fatal("外层写入应保留")
 	}
+
+	// 2) 外层透传内层错误 → 整体回滚
+	err = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "outer2", "email": "o2@x.com"}); err != nil {
+			return err
+		}
+		return tx.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+			return errs.NewError("conflict", "内层失败，外层透传")
+		})
+	})
+	if err == nil {
+		t.Fatal("透传内层错误时整体应返回错误")
+	}
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "outer2"), "id"); n != 0 {
+		t.Fatalf("整体回滚后 outer2 不应存在: %d", n)
+	}
+
+	// 3) 多层 SAVEPOINT（depth 3 触发 Warn 日志，属预期）：内层提交合并到外层
+	err = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		return tx.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+			return tx.Transaction(ctx, func(ctx context.Context, inner *database.Tx) error {
+				_, err := inner.Table("user").InsertGetID(ctx, map[string]any{"username": "deep", "email": "d@x.com"})
+				return err
+			})
+		})
+	})
+	if err != nil {
+		t.Fatalf("多层 SAVEPOINT 应正确嵌套: %v", err)
+	}
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "deep"), "id"); n != 1 {
+		t.Fatalf("三层嵌套内层写入应随外层提交保留: %d", n)
+	}
+
+	// 4) panic → 整体回滚
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("事务内 panic 应向外传播")
+			}
+		}()
+		_ = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+			if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "panic-row", "email": "p@x.com"}); err != nil {
+				return err
+			}
+			panic("rollback-me")
+		})
+	}()
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "panic-row"), "id"); n != 0 {
+		t.Fatalf("panic 后应整体回滚: %d", n)
+	}
+
 	// WithTxGuard：事务内误用 db → panic
 	gdb := database.New(db.Pool(), database.WithDebugTxGuard(), database.WithLogger(db.Logger()))
 	defer gdb.Close()
@@ -199,8 +257,7 @@ func TestPGTransactionSavepointAndGuard(t *testing.T) {
 		return nil
 	})
 	time.Sleep(50 * time.Millisecond)
-	n, _ = database.Sum[int64](ctx, db.Table("user").Where("username", "cancelled"), "id")
-	if n != 0 {
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "cancelled"), "id"); n != 0 {
 		t.Fatalf("ctx 取消应回滚: %d", n)
 	}
 }
