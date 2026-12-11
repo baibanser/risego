@@ -11,7 +11,7 @@
 
 ---
 
-## 快速开始
+- 状态：**v1.2.0（v1.2 首轮）**：MySQL 方言(ADR-012)、CursorPaginate UUID composite cursor、关联加载 string 键变体
 
 ```bash
 # 1. 安装脚手架 CLI

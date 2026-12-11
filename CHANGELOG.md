@@ -2,6 +2,37 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.2.0] — v1.2 首轮：MySQL 方言 + UUID 补全
+
+### Added
+- **MySQL 方言**（ADR-012）：`database.Dialect/Dialecter/IDInsertExecer/SingleConnLocker` 接口；
+  toSQL 方言分支（MySQL 保留 ?）、标识符 backtick、`Upsert` ON DUPLICATE KEY 渲染；
+  `database/mysql` 适配器（parseTime DSN + LastInsertId + GET_LOCK 单连接锁）；
+  schema `WithDialect` 三方言类型映射；migrate GET_LOCK 互斥 + 方言版本表；
+  `orm` 五写方法方言化（Create：PG RETURNING / 非 PG LastInsertId / uuidPK 客户端 UUID v4）。
+  **边界**：queue 仍 PG/Redis-only（MySQL 部署用 Redis 队列）；MySQL 版本基线 8.0+。
+- **CursorPaginate UUID 支持**（ADR-011 遗留补全）：composite cursor (created_at, id)，
+  展开 WHERE 形式跨方言一致；模型无 created_at 列时报错。
+- **关联加载 string 键变体**（ADR-011 遗留补全）：`LoadHasManyStr/LoadBelongsToStr/LoadHasOneStr`
+  （UUID 主键关联；内部泛化内核 K comparable，int64 API 不变）。
+- **MySQL 集成测试**：QueryBuilder CRUD 平价 / ORM 生命周期（int64+UUID）/ migrate 流程 +
+  GET_LOCK；CI integration job 增 mysql:8.0 service 容器。
+- `database.QuoteIdent(name, dialect)`、`schema.Builder.WithDialect`（ADR-010 预留 API 落地）。
+
+### Fixed
+
+以下缺陷由「真实本地 PG 首次跑通框架集成测试」暴露（与 v1.0.2 First/Value LIMIT 同源盲区）：
+- **orm.Save 双 updated_at 赋值**（PG 42601）：insertValues 含时间戳列 + 显式 updated 分支
+  重复——SET 列排除 created_at/updated_at（created 不随 Save 更新）。
+- **队列唯一任务 ON CONFLICT 缺谓词**：partial unique index 要求 conflict target 带同款
+  WHERE 谓词——Enqueue 唯一路径改用带谓词直接 SQL。
+- **CursorPaginate 恒语法错误**：Build 安全默认 LIMIT 0 与手工 LIMIT n+1 撞车
+  （"LIMIT 0 LIMIT n"）——cursorQuery 显式 NoLimit（int64 真实 SQL 路径从未被测过的盲区）。
+- **kill -9 测试三处缺陷**：Sum(id) 当计数用（改 Count）、repoRoot 路径错一层、
+  killworker 未同步 v1.1.0 Backend 重构。
+- 集成测试 updated_at 验证段对已软删除行 Find 忽略错误后解引用必 panic——重写。
+- 性能基线重生成（ORMMapRow/MemoryStoreGetRaw 判定机器噪声）。
+
 ## [v1.1.2] — coverage 阈值固化 + 中梯队四件
 
 ### BREAKING

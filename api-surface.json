@@ -95,17 +95,54 @@
   {
     "package": "database",
     "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Destroy",
+      "*Store.Ensure",
+      "*Store.Load",
+      "*Store.Save"
+    ]
+  },
+  {
+    "package": "database",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Delete",
+      "*Store.Ensure",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.Set"
+    ]
+  },
+  {
+    "package": "database",
+    "types": [
       "Conn",
       "DB",
       "DBOption",
+      "Dialect",
+      "Dialecter",
       "Direction",
       "Executor",
+      "IDInsertExecer",
       "IsolationLevel",
       "JoinOn",
       "MetricsHook",
       "Options",
       "QueryBuilder",
       "QueryExecer",
+      "SingleConnLocker",
       "Tx",
       "TxOption"
     ],
@@ -122,6 +159,7 @@
       "On",
       "Open",
       "Quote",
+      "QuoteIdent",
       "Sum",
       "WithDebugTxGuard",
       "WithLogger",
@@ -130,6 +168,9 @@
     "consts": [
       "Asc",
       "Desc",
+      "DialectMySQL",
+      "DialectPostgres",
+      "DialectSQLite",
       "ReadCommitted",
       "RepeatableRead",
       "Serializable"
@@ -139,7 +180,10 @@
       "*Conn.Release",
       "*DB.Acquire",
       "*DB.Close",
+      "*DB.Dialect",
       "*DB.Exec",
+      "*DB.ExecReturningID",
+      "*DB.Lock",
       "*DB.Logger",
       "*DB.Ping",
       "*DB.Pool",
@@ -196,46 +240,16 @@
       "*QueryBuilder.WhereOrNotNull",
       "*QueryBuilder.WhereOrNull",
       "*QueryBuilder.WhereRaw",
+      "*QueryBuilder.WithDialect",
+      "*Tx.Dialect",
       "*Tx.Exec",
+      "*Tx.ExecReturningID",
       "*Tx.OnCommit",
       "*Tx.Query",
       "*Tx.Raw",
       "*Tx.Table",
       "*Tx.Transaction",
       "aggOp.String"
-    ]
-  },
-  {
-    "package": "database",
-    "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.Destroy",
-      "*Store.Ensure",
-      "*Store.Load",
-      "*Store.Save"
-    ]
-  },
-  {
-    "package": "database",
-    "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.Delete",
-      "*Store.Ensure",
-      "*Store.Exists",
-      "*Store.Expire",
-      "*Store.Get",
-      "*Store.Incr",
-      "*Store.Set"
     ]
   },
   {
@@ -354,10 +368,14 @@
       "New"
     ],
     "methods": [
-      "*Store.Destroy",
-      "*Store.Load",
-      "*Store.Save",
-      "*Store.SetTTL"
+      "*Store.AcquireLock",
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.ReleaseLock",
+      "*Store.Set"
     ]
   },
   {
@@ -369,14 +387,10 @@
       "New"
     ],
     "methods": [
-      "*Store.AcquireLock",
-      "*Store.Delete",
-      "*Store.Exists",
-      "*Store.Expire",
-      "*Store.Get",
-      "*Store.Incr",
-      "*Store.ReleaseLock",
-      "*Store.Set"
+      "*Store.Destroy",
+      "*Store.Load",
+      "*Store.Save",
+      "*Store.SetTTL"
     ]
   },
   {
@@ -466,6 +480,30 @@
     ]
   },
   {
+    "package": "mysql",
+    "funcs": [
+      "Open"
+    ],
+    "methods": [
+      "*adapter.Dialect",
+      "*adapter.Exec",
+      "*adapter.ExecReturningID",
+      "*adapter.Query",
+      "*adapter.WithLock",
+      "*sqlRows.Close",
+      "*sqlRows.CommandTag",
+      "*sqlRows.Conn",
+      "*sqlRows.Connection",
+      "*sqlRows.Err",
+      "*sqlRows.FieldDescriptions",
+      "*sqlRows.Next",
+      "*sqlRows.RawValues",
+      "*sqlRows.Scan",
+      "*sqlRows.TypeMap",
+      "*sqlRows.Values"
+    ]
+  },
+  {
     "package": "orm",
     "types": [
       "Builder",
@@ -477,8 +515,11 @@
     ],
     "funcs": [
       "LoadBelongsTo",
+      "LoadBelongsToStr",
       "LoadHasMany",
+      "LoadHasManyStr",
       "LoadHasOne",
+      "LoadHasOneStr",
       "New",
       "WithDeletedAtColumn",
       "WithHooks",
@@ -655,6 +696,7 @@
       "*Builder.DropTable",
       "*Builder.Raw",
       "*Builder.Statements",
+      "*Builder.WithDialect",
       "*Column.Default",
       "*Column.Index",
       "*Column.Nullable",
@@ -718,8 +760,11 @@
       "Open"
     ],
     "methods": [
+      "*rowsAdapter.Dialect",
       "*rowsAdapter.Exec",
+      "*rowsAdapter.ExecReturningID",
       "*rowsAdapter.Query",
+      "*rowsAdapter.WithLock",
       "*sqliteRows.Close",
       "*sqliteRows.CommandTag",
       "*sqliteRows.Conn",

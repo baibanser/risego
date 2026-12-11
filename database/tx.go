@@ -41,7 +41,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "database: 开启事务失败")
 	}
-	t := &Tx{q: tx, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics}
+	t := &Tx{q: tx, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, dialect: db.dialect}
 	if err := t.run(ctx, fn); err != nil {
 		return err
 	}
@@ -88,6 +88,7 @@ func (tx *Tx) fireOnCommit() {
 // Tx 事务句柄。闭包内所有操作 MUST 使用 tx（文档 04 §7）。
 type Tx struct {
 	q         querier
+	dialect   Dialect // ADR-012：转发自父 DB
 	pt        pgx.Tx
 	depth     int // SAVEPOINT 嵌套深度
 	logger    *slog.Logger
@@ -99,8 +100,22 @@ type Tx struct {
 
 func (tx *Tx) Table(name string) *QueryBuilder {
 	b := newQueriedBuilder(tx.q, name)
+	if b.dialect == DialectPostgres && tx.dialect != DialectPostgres {
+		b.dialect = tx.dialect // Tx.q 是 pgx.Tx 时 newQueriedBuilder 断言不到方言，转发
+	}
 	b.metrics = tx.metrics
 	return b
+}
+
+// Dialect 返回方言（ADR-012：*Tx 实现 Dialecter，orm 断言用）。
+func (tx *Tx) Dialect() Dialect { return tx.dialect }
+
+// ExecReturningID 转发（事务内同连接，LastInsertId 可靠）。
+func (tx *Tx) ExecReturningID(ctx context.Context, sql string, args ...any) (string, error) {
+	if ie, ok := tx.q.(IDInsertExecer); ok {
+		return ie.ExecReturningID(ctx, sql, args...)
+	}
+	return "", errs.NewError("internal_error", "database: 当前后端不支持 ExecReturningID")
 }
 
 // Raw 事务内执行原生 SQL（Exec 语义；MUST 参数化，仅限 Repository 内部）。
@@ -150,7 +165,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if _, err := tx.q.Exec(ctx, "SAVEPOINT "+sp); err != nil {
 		return errs.Wrap(err, "internal_error", "database: SAVEPOINT 失败")
 	}
-	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, parent: tx, metrics: tx.metrics}
+	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, parent: tx, metrics: tx.metrics, dialect: tx.dialect}
 	err := inner.run(ctx, fn)
 	if err != nil {
 		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+sp)

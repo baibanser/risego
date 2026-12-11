@@ -34,8 +34,13 @@ func (b *PostgresBackend) Enqueue(ctx context.Context, spec EnqueueSpec) error {
 	}
 	if spec.UniqueKey != "" {
 		insert["unique_key"] = spec.UniqueKey
-		// 唯一任务：同 unique_key 冲突 → DO NOTHING
-		_, err := b.db.Table("rise_jobs").Upsert(ctx, insert, []string{"unique_key"}, nil)
+		// 唯一任务：partial unique index（WHERE unique_key IS NOT NULL）要求
+		// conflict target 带同款谓词（修复：QueryBuilder.Upsert 无谓词导致 PG 报错）
+		_, err := b.db.Raw(ctx, `INSERT INTO "rise_jobs"
+  (name, payload, run_at, max_attempts, priority, unique_key)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (unique_key) WHERE unique_key IS NOT NULL DO NOTHING`,
+			spec.Name, string(spec.Payload), spec.RunAt, spec.MaxAttempts, spec.Priority, spec.UniqueKey)
 		if err != nil {
 			return wrapDB(err)
 		}

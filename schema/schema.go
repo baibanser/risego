@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
 )
 
@@ -21,7 +22,24 @@ func quote(name string) (string, error) {
 
 // Builder 收集一段迁移的 DDL 语句（顺序执行）。
 type Builder struct {
-	stmts []string
+	stmts   []string
+	dialect database.Dialect // ADR-012：默认 PG
+}
+
+// WithDialect 设置方言（ADR-012）：影响类型映射与标识符引号。链式。
+func (b *Builder) WithDialect(d database.Dialect) *Builder {
+	b.dialect = d
+	return b
+}
+
+func (b *Builder) q(name string) (string, error) {
+	if b.dialect == database.DialectMySQL {
+		if !identRe.MatchString(name) {
+			return "", errs.NewError("invalid_argument", fmt.Sprintf("schema: 非法标识符 %q", name))
+		}
+		return "`" + name + "`", nil
+	}
+	return quote(name)
 }
 
 // NewBuilderForTest 测试钩子：构造空 Builder。
@@ -35,7 +53,7 @@ func (b *Builder) Raw(sql string) { b.stmts = append(b.stmts, sql) }
 
 // Create 建表。
 func (b *Builder) Create(table string, fn func(t *Table)) {
-	t := &Table{name: table}
+	t := &Table{name: table, dialect: b.dialect, bq: b}
 	fn(t)
 	sql, err := t.build()
 	if err != nil {
@@ -50,7 +68,7 @@ func (b *Builder) Create(table string, fn func(t *Table)) {
 
 // DropTable 删表（破坏性：调用方迁移文件名须标注 _destructive）。
 func (b *Builder) DropTable(table string) {
-	q, err := quote(table)
+	q, err := b.q(table)
 	if err != nil {
 		panic(err)
 	}
@@ -59,7 +77,7 @@ func (b *Builder) DropTable(table string) {
 
 // HasColumn 增加/修改列（简单子集：ADD COLUMN）。
 func (b *Builder) AddColumn(table, colDDL string) {
-	q, err := quote(table)
+	q, err := b.q(table)
 	if err != nil {
 		panic(err)
 	}
@@ -69,6 +87,8 @@ func (b *Builder) AddColumn(table, colDDL string) {
 // Table 表定义。
 type Table struct {
 	name    string
+	dialect database.Dialect
+	bq      *Builder
 	cols    []string
 	indexes []string
 }
@@ -83,11 +103,11 @@ type colDef struct {
 
 func (t *Table) add(c colDef) *Column {
 	var sb strings.Builder
-	q, err := quote(c.name)
+	q, err := t.bq.q(c.name)
 	if err != nil {
 		panic(err)
 	}
-	sb.WriteString(q + " " + c.sqlType)
+	sb.WriteString(q + " " + mapType(c.sqlType, t.dialect))
 	if !c.nullable {
 		sb.WriteString(" NOT NULL")
 	}
@@ -95,10 +115,55 @@ func (t *Table) add(c colDef) *Column {
 		sb.WriteString(" UNIQUE")
 	}
 	if c.def != "" {
-		sb.WriteString(" DEFAULT " + c.def)
+		if dv := mapDefault(c.def, t.dialect); dv != "" {
+			sb.WriteString(" DEFAULT " + dv)
+		}
 	}
 	t.cols = append(t.cols, sb.String())
 	return &Column{t: t, name: c.name}
+}
+
+// mapType PG 类型字面量 → 方言类型（ADR-012 映射表；PG 原样返回）。
+// 内部白名单字面量间的确定性替换，无用户输入参与。
+func mapType(pg string, d database.Dialect) string {
+	if d == database.DialectPostgres {
+		return pg
+	}
+	s := pg
+	switch d {
+	case database.DialectMySQL:
+		r := strings.NewReplacer(
+			"BIGSERIAL PRIMARY KEY", "BIGINT AUTO_INCREMENT PRIMARY KEY",
+			"SERIAL PRIMARY KEY", "INT AUTO_INCREMENT PRIMARY KEY",
+			"UUID", "CHAR(36)",
+			"BOOLEAN", "TINYINT(1)",
+			"JSONB", "JSON",
+			"TIMESTAMPTZ", "DATETIME(6)",
+			"NUMERIC(", "DECIMAL(",
+		)
+		s = r.Replace(s)
+	case database.DialectSQLite:
+		r := strings.NewReplacer(
+			"BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT",
+			"SERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT",
+			"UUID", "TEXT",
+			"JSONB", "TEXT",
+			"TIMESTAMPTZ", "TEXT",
+		)
+		s = r.Replace(s)
+	}
+	return s
+}
+
+// mapDefault DEFAULT 子句方言映射。
+func mapDefault(def string, d database.Dialect) string {
+	if d == database.DialectPostgres {
+		return def
+	}
+	if d == database.DialectMySQL && strings.Contains(def, "gen_random_uuid()") {
+		return "" // ADR-012 §4：uuidPK 在 MySQL/SQLite 由客户端生成，DDL 不设默认
+	}
+	return def
 }
 
 // Column 列修饰符链。
@@ -126,11 +191,17 @@ func (c *Column) Unique() *Column {
 
 // Index 追加独立索引语句（列级 UNIQUE 用列约束）。
 func (c *Column) Index() *Column {
-	qc, err1 := quote(c.name)
-	qt, err2 := quote(c.t.name)
+	qc, err1 := c.t.bq.q(c.name)
+	qt, err2 := c.t.bq.q(c.t.name)
 	if err1 == nil && err2 == nil {
-		c.t.indexes = append(c.t.indexes,
-			`CREATE INDEX IF NOT EXISTS "idx_`+c.t.name+`_`+c.name+`" ON `+qt+` (`+qc+`)`)
+		idxName := "idx_" + c.t.name + "_" + c.name
+		if c.t.dialect == database.DialectMySQL {
+			c.t.indexes = append(c.t.indexes,
+				"CREATE INDEX `"+idxName+"` ON "+qt+" ("+qc+")") // MySQL 不支持 IF NOT EXISTS（ADR-012）
+		} else {
+			c.t.indexes = append(c.t.indexes,
+				`CREATE INDEX IF NOT EXISTS "idx_`+c.t.name+`_`+c.name+`" ON `+qt+` (`+qc+`)`)
+		}
 	}
 	return c
 }
@@ -245,7 +316,7 @@ func (t *Table) SoftDeletesTZ() {
 }
 
 func (t *Table) build() (string, error) {
-	q, err := quote(t.name)
+	q, err := t.bq.q(t.name)
 	if err != nil {
 		return "", err
 	}

@@ -2,8 +2,10 @@ package orm
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/baibanser/risego/database"
@@ -98,9 +100,10 @@ var (
 
 // Repository 泛型仓储（文档 04 §5）：绑定 Executor，传 tx 即走事务（D10）。
 type Repository[T any] struct {
-	exec  database.Executor
-	meta  *metaData
-	hooks *Hooks[T]
+	exec    database.Executor
+	meta    *metaData
+	hooks   *Hooks[T]
+	dialect database.Dialect // ADR-012：经 exec Dialecter 断言，默认 PG
 }
 
 // New 构造仓储。模型元数据首次解析并缓存（D06：反射仅此处）。
@@ -114,7 +117,11 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 	if err != nil {
 		panic(err)
 	}
-	return &Repository[T]{exec: exec, meta: meta, hooks: o.hooks}
+	d := database.DialectPostgres
+	if dl, ok := exec.(database.Dialecter); ok {
+		d = dl.Dialect()
+	}
+	return &Repository[T]{exec: exec, meta: meta, hooks: o.hooks, dialect: d}
 }
 
 // Table 模型表名（D20）。
@@ -126,6 +133,35 @@ func (r *Repository[T]) Hooks() *Hooks[T] {
 		r.hooks = &Hooks[T]{}
 	}
 	return r.hooks
+}
+
+// qIdent 方言感知标识符引号（ADR-012：PG 双引号、MySQL backtick）。
+func (r *Repository[T]) qIdent(name string) string {
+	q, err := database.QuoteIdent(name, r.dialect)
+	if err != nil {
+		// 白名单校验失败的标识符属程序员错误（表名/列名来自模型定义）
+		panic(err)
+	}
+	return q
+}
+
+// ph 方言感知占位符（PG $n；MySQL/SQLite ?——顺序参数直接用 ?）。
+func (r *Repository[T]) ph(n int) string {
+	if r.dialect == database.DialectPostgres {
+		return "$" + itoa(n)
+	}
+	return "?"
+}
+
+// newUUIDv4 客户端生成 UUID v4（crypto/rand；ADR-012 §4：MySQL/SQLite 无 RETURNING）。
+func newUUIDv4() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(errs.NewError("internal_error", "orm: UUID 生成失败: "+err.Error()))
+	}
+	b[6] = (b[6] & 0x0f) | 0x40 // version 4
+	b[8] = (b[8] & 0x3f) | 0x80 // variant 10
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // Find 主键查询；未命中返回 errs.ErrNotFound（文档 04 §5.2，ADR-001）。
@@ -245,7 +281,9 @@ func (b *Builder[T]) Paginate(ctx context.Context, page, perPage int) (*paginate
 
 // ---- 写路径 ----
 
-// Create 插入并回填自增 ID 与时间戳（文档 04 §5.3）。
+// Create 插入并回填主键与时间戳（文档 04 §5.3）。
+// 主键策略（ADR-012 §4）：PG = INSERT...RETURNING；MySQL/SQLite = IDInsertExecer
+// （int64 经 driver LastInsertId）或客户端生成 UUID v4（uuidPK）。
 func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 	database.CheckGuard(ctx, r.exec)
 	if r.hooks != nil {
@@ -260,12 +298,55 @@ func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 	if r.meta.updated != "" {
 		setTime(rv, r.meta.updatedI, time.Now().UTC())
 	}
+	// uuidPK + 非 PG：客户端生成 UUID v4 随插入写入
+	if r.meta.uuidPK && r.dialect != database.DialectPostgres {
+		pkField := fieldByIndex(rv, r.meta.pkIndex)
+		if pkField.String() == "" {
+			pkField.SetString(newUUIDv4())
+		}
+	}
 	cols, args := r.meta.insertValues(rv)
+
+	if r.dialect != database.DialectPostgres {
+		// MySQL/SQLite：? 占位符 + IDInsertExecer/客户端 UUID
+		ie, ok := r.exec.(database.IDInsertExecer)
+		if !ok {
+			return errs.NewError("internal_error", "orm: 当前方言缺少 IDInsertExecer")
+		}
+		if r.meta.uuidPK {
+			// 主键已客户端生成 → 并入插入列
+			pkField := fieldByIndex(rv, r.meta.pkIndex)
+			cols = append(cols, r.meta.pkCol)
+			args = append(args, pkField.String())
+		}
+		ph := make([]string, len(cols))
+		for i := range ph {
+			ph[i] = "?"
+		}
+		sql := "INSERT INTO " + r.qIdent(r.meta.table) + " (" + joinColsDialect(cols, r.dialect) + ") VALUES (" + joinCols(ph) + ")"
+		idStr, err := ie.ExecReturningID(ctx, sql, args...)
+		if err != nil {
+			return wrapDB(err)
+		}
+		if !r.meta.uuidPK {
+			var id int64
+			if _, err := fmt.Sscan(idStr, &id); err != nil {
+				return wrapDB(err)
+			}
+			fieldByIndex(rv, r.meta.pkIndex).SetInt(id)
+		}
+		if r.hooks != nil {
+			return r.hooks.run(ctx, m, r.hooks.afterCreate)
+		}
+		return nil
+	}
+
+	// PG：? → $n 改写 + RETURNING
 	ph := make([]string, len(cols))
 	for i := range ph {
 		ph[i] = "$" + itoa(i+1)
 	}
-	sql := `INSERT INTO "` + r.meta.table + `" (` + joinCols(cols) + `) VALUES (` + joinCols(ph) + `) RETURNING ` + quoteIdent(r.meta.pkCol)
+	sql := "INSERT INTO " + r.qIdent(r.meta.table) + " (" + joinColsDialect(cols, r.dialect) + ") VALUES (" + joinCols(ph) + ") RETURNING " + r.qIdent(r.meta.pkCol)
 	rows, err := r.exec.Query(ctx, sql, args...)
 	if err != nil {
 		return wrapDB(err)
@@ -321,24 +402,36 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 		setTime(rv, r.meta.updatedI, time.Now().UTC())
 	}
 	cols, args := r.meta.insertValues(rv)
+	// 修复（v1.2.0，真实 PG 环境暴露的 M4 潜伏缺陷）：updated_at 由下方
+	// 统一分支赋值；created_at 不随 Save 更新——从 SET 列排除，避免重复赋值。
+	filtered := make([]string, 0, len(cols))
+	fargs := make([]any, 0, len(args))
+	for i, c := range cols {
+		if c == r.meta.updated || c == r.meta.created {
+			continue
+		}
+		filtered = append(filtered, c)
+		fargs = append(fargs, args[i])
+	}
+	cols, args = filtered, fargs
 	sets := make([]string, 0, len(cols)+1)
 	for i, c := range cols {
-		sets = append(sets, quoteIdent(c)+` = $`+itoa(i+1))
+		sets = append(sets, r.qIdent(c)+" = "+r.ph(i+1))
 	}
 	argN := len(cols)
 	if r.meta.updated != "" {
 		argN++
-		sets = append(sets, quoteIdent(r.meta.updated)+` = $`+itoa(argN))
+		sets = append(sets, r.qIdent(r.meta.updated)+" = "+r.ph(argN))
 		args = append(args, time.Now().UTC())
 	}
-	sql := `UPDATE "` + r.meta.table + `" SET ` + joinCols(sets) + ` WHERE ` + quoteIdent(r.meta.pkCol) + ` = $` + itoa(argN+1)
+	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + joinCols(sets) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(argN+1)
 	if r.meta.uuidPK {
 		args = append(args, pkField.String())
 	} else {
 		args = append(args, pkField.Int())
 	}
 	if r.meta.deleted != "" {
-		sql += ` AND ` + quoteIdent(r.meta.deleted) + ` IS NULL`
+		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
 	}
 	tag, err := r.exec.Exec(ctx, sql, args...)
 	if err != nil {
@@ -371,18 +464,18 @@ func (r *Repository[T]) UpdateByID(ctx context.Context, id any, data map[string]
 			return errs.NewError("invalid_argument", "orm: 禁止更新主键/软删除列")
 		}
 		n++
-		sets = append(sets, quoteIdent(col)+` = $`+itoa(n))
+		sets = append(sets, r.qIdent(col)+" = "+r.ph(n))
 		args = append(args, v)
 	}
 	if r.meta.updated != "" {
 		n++
-		sets = append(sets, quoteIdent(r.meta.updated)+` = $`+itoa(n))
+		sets = append(sets, r.qIdent(r.meta.updated)+" = "+r.ph(n))
 		args = append(args, time.Now().UTC())
 	}
-	sql := `UPDATE "` + r.meta.table + `" SET ` + joinCols(sets) + ` WHERE ` + quoteIdent(r.meta.pkCol) + ` = $` + itoa(n+1)
+	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + joinCols(sets) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(n+1)
 	args = append(args, id)
 	if r.meta.deleted != "" {
-		sql += ` AND ` + quoteIdent(r.meta.deleted) + ` IS NULL`
+		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
 	}
 	tag, err := r.exec.Exec(ctx, sql, args...)
 	if err != nil {
@@ -411,9 +504,9 @@ func (r *Repository[T]) Delete(ctx context.Context, id any) error {
 	}
 	var sql string
 	if r.meta.deleted != "" {
-		sql = `UPDATE "` + r.meta.table + `" SET ` + quoteIdent(r.meta.deleted) + ` = $1 WHERE ` + quoteIdent(r.meta.pkCol) + ` = $2 AND ` + quoteIdent(r.meta.deleted) + ` IS NULL`
+		sql = "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = " + r.ph(1) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(2) + " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
 	} else {
-		sql = `DELETE FROM "` + r.meta.table + `" WHERE ` + quoteIdent(r.meta.pkCol) + ` = $1`
+		sql = "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(1)
 	}
 	args := []any{time.Now().UTC(), id}
 	if r.meta.deleted == "" {
@@ -451,7 +544,7 @@ func (r *Repository[T]) Restore(ctx context.Context, id any) error {
 			return err
 		}
 	}
-	sql := `UPDATE "` + r.meta.table + `" SET ` + quoteIdent(r.meta.deleted) + ` = NULL WHERE ` + quoteIdent(r.meta.pkCol) + ` = $1 AND ` + quoteIdent(r.meta.deleted) + ` IS NOT NULL`
+	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = NULL WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(1) + " AND " + r.qIdent(r.meta.deleted) + " IS NOT NULL"
 	tag, err := r.exec.Exec(ctx, sql, id)
 	if err != nil {
 		return wrapDB(err)
@@ -607,14 +700,20 @@ func quoteIdent(col string) string {
 }
 
 func joinCols(cols []string) string {
-	out := ""
+	return strings.Join(cols, ", ")
+}
+
+// joinColsDialect 方言感知列名拼接（引号包裹）。
+func joinColsDialect(cols []string, d database.Dialect) string {
+	out := make([]string, len(cols))
 	for i, c := range cols {
-		if i > 0 {
-			out += ", "
+		q, err := database.QuoteIdent(c, d)
+		if err != nil {
+			panic(err)
 		}
-		out += c
+		out[i] = q
 	}
-	return out
+	return strings.Join(out, ", ")
 }
 
 func itoa(n int) string {

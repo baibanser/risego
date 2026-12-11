@@ -105,7 +105,10 @@ func TestPGQueueProcessAndComplete(t *testing.T) {
 	if counter.Load() != 1 {
 		t.Fatalf("任务应恰好处理一次: %d", counter.Load())
 	}
-	n, _ := database.Sum[int64](ctx, db.Table("rise_jobs"), "id")
+	n, err := db.Table("rise_jobs").Count(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Fatalf("完成后任务行应删除: %d", n)
 	}
@@ -158,7 +161,11 @@ func TestPGQueueUniqueDedup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n, _ := database.Sum[int64](ctx, db.Table("rise_jobs").Where("name", "unique-job"), "id")
+	// 修复既有测试缺陷：原用 Sum(id) 当计数（单行时返回自增值恒 ≠1）
+	n, err := db.Table("rise_jobs").Where("name", "unique-job").Count(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if n != 1 {
 		t.Fatalf("唯一任务应只投递一次: %d", n)
 	}

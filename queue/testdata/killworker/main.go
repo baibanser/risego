@@ -1,10 +1,11 @@
 // killworker 是 kill -9 崩溃恢复集成测试的辅助程序（-tags integration 下构建）：
 // 构造 Worker 消费 "kill9" 任务；被测试进程 kill -9 模拟真实崩溃。
-// 注意：Phase 2 queue.Backend 重构后此文件需同步改为 Backend 形态。
+// v1.2.0：queue.Backend 重构后同步为 Backend 形态（ADR-008）。
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"time"
 
@@ -18,9 +19,9 @@ type killJob struct {
 	Marker string        `json:"marker"`
 }
 
-func (j killJob) Name() string { return "kill9" }
+func (j *killJob) Name() string { return "kill9" }
 
-func (j killJob) Handle(ctx context.Context) error {
+func (j *killJob) Handle(ctx context.Context) error {
 	// 固定执行时长，保证测试窗口内可观察 running 状态
 	select {
 	case <-time.After(j.Sleep):
@@ -46,11 +47,10 @@ func main() {
 
 	handlers := queue.HandlerRegistry{
 		"kill9": func(payload []byte) (queue.Job, error) {
-			j, err := queue.Decoder[killJob](payload)
-			if err != nil {
+			j := &killJob{db: db}
+			if err := json.Unmarshal(payload, j); err != nil {
 				return nil, err
 			}
-			j.db = db
 			return j, nil
 		},
 	}
@@ -61,7 +61,7 @@ func main() {
 		}
 	}
 	worker := queue.NewWorker(
-		db,
+		queue.NewPostgresBackend(db),
 		handlers,
 		queue.WithPollInterval(100*time.Millisecond),
 		queue.WithLease(lease),

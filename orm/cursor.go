@@ -6,23 +6,26 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/paginate"
 )
 
-// CursorPaginate keyset 分页（文档 04 §6 P1）：基于主键单调递增，
-// WHERE pk > $cursor ORDER BY pk ASC LIMIT n+1 → 探测 has_more。
-// 仅支持 int64 主键模型；cursor 为 base64(lastPk)。
+// CursorPaginate keyset 分页（文档 04 §6 P1）。
+//   - int64 主键：WHERE pk > $cursor ORDER BY pk ASC LIMIT n+1；
+//   - UUID 主键（ADR-011 遗留补全，v1.2.0）：composite cursor (created_at, id)——
+//     UUID 非单调，以 created_at 为主排序键、id 决胜；游标 = base64("<RFC3339Nano>|<id>")。
 func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit int) (*paginate.CursorResult[T], error) {
-	if b.repo.meta.uuidPK {
-		return nil, errs.NewError("invalid_argument",
-			"orm: UUID 主键模型暂不支持 CursorPaginate（UUID 非单调，keyset 语义不同，见 ADR-011）")
-	}
 	if limit <= 0 {
 		return nil, errs.ErrInvalid.WithMeta("reason", "CursorPaginate limit 必须 > 0")
 	}
+	if b.repo.meta.uuidPK {
+		return b.cursorPaginateUUID(ctx, cursor, limit)
+	}
+
 	var lastID int64
 	if cursor != "" {
 		decoded, err := base64.StdEncoding.DecodeString(cursor)
@@ -35,18 +38,83 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 		}
 	}
 
-	// 构建 keyset 查询
-	pkQ, _ := database.Quote(b.repo.meta.pkCol)
+	// 构建 keyset 查询（WhereRaw 用 ?，经 toSQLDialect 按方言转换）
+	pkQ := b.repo.qIdent(b.repo.meta.pkCol)
 	qb := b.repo.exec.Table(b.repo.meta.table)
 	if b.repo.meta.deleted != "" {
-		delQ, _ := database.Quote(b.repo.meta.deleted)
-		qb.WhereNull(delQ)
+		qb.WhereNull(b.repo.meta.deleted) // WhereNull/OrderBy 内部自行引号包裹
 	}
 	if lastID > 0 {
-		qb.WhereRaw(pkQ+" > $1", lastID)
+		qb.WhereRaw(pkQ+" > ?", lastID)
 	}
-	qb.OrderBy(pkQ, database.Asc)
+	qb.OrderBy(b.repo.meta.pkCol, database.Asc)
 
+	return b.cursorQuery(ctx, qb, func(items []T) string {
+		last := items[len(items)-1]
+		lv := deref(reflect.ValueOf(&last))
+		pkField := fieldByIndex(lv, b.repo.meta.pkIndex)
+		if !pkField.IsValid() {
+			return ""
+		}
+		return base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(pkField.Int(), 10)))
+	}, limit)
+}
+
+// cursorPaginateUUID composite keyset：ORDER BY created_at ASC, id ASC。
+func (b *Builder[T]) cursorPaginateUUID(ctx context.Context, cursor string, limit int) (*paginate.CursorResult[T], error) {
+	if b.repo.meta.created == "" {
+		return nil, errs.NewError("invalid_argument",
+			"orm: UUID 主键 CursorPaginate 需要模型含 created_at 列（composite cursor）")
+	}
+	var lastCreated time.Time
+	var lastID string
+	if cursor != "" {
+		decoded, err := base64.StdEncoding.DecodeString(cursor)
+		if err != nil {
+			return nil, errs.NewError("invalid_argument", "cursor: 无效的游标格式")
+		}
+		parts := strings.SplitN(string(decoded), "|", 2)
+		if len(parts) != 2 {
+			return nil, errs.NewError("invalid_argument", "cursor: 无效的游标内容")
+		}
+		lastCreated, err = time.Parse(time.RFC3339Nano, parts[0])
+		if err != nil {
+			return nil, errs.NewError("invalid_argument", "cursor: 无效的时间戳")
+		}
+		lastID = parts[1]
+	}
+
+	createdQ := b.repo.qIdent(b.repo.meta.created)
+	idQ := b.repo.qIdent(b.repo.meta.pkCol)
+	qb := b.repo.exec.Table(b.repo.meta.table)
+	if b.repo.meta.deleted != "" {
+		qb.WhereNull(b.repo.meta.deleted)
+	}
+	if !lastCreated.IsZero() {
+		// 展开形式（跨方言一致，不用 tuple 比较）
+		qb.WhereRaw("("+createdQ+" > ? OR ("+createdQ+" = ? AND "+idQ+" > ?))",
+			lastCreated, lastCreated, lastID)
+	}
+	qb.OrderBy(b.repo.meta.created, database.Asc)
+	qb.OrderBy(b.repo.meta.pkCol, database.Asc)
+
+	return b.cursorQuery(ctx, qb, func(items []T) string {
+		last := items[len(items)-1]
+		lv := deref(reflect.ValueOf(&last))
+		createdField := fieldByIndex(lv, b.repo.meta.createdI)
+		pkField := fieldByIndex(lv, b.repo.meta.pkIndex)
+		if !createdField.IsValid() || !pkField.IsValid() {
+			return ""
+		}
+		ct := createdField.Interface().(time.Time).Format(time.RFC3339Nano)
+		return base64.StdEncoding.EncodeToString([]byte(ct + "|" + pkField.String()))
+	}, limit)
+}
+
+// cursorQuery 执行 limit+1 探测查询并组装结果。
+func (b *Builder[T]) cursorQuery(ctx context.Context, qb *database.QueryBuilder,
+	encodeNext func(items []T) string, limit int) (*paginate.CursorResult[T], error) {
+	qb.NoLimit() // Build 的安全默认 LIMIT 0 会与手工 LIMIT n+1 冲突（"LIMIT 0 LIMIT n"）
 	sqlStr, args, err := qb.SQL()
 	if err != nil {
 		return nil, err
@@ -68,12 +136,7 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 	}
 	var next string
 	if hasMore && len(items) > 0 {
-		last := items[len(items)-1]
-		lv := deref(reflect.ValueOf(&last))
-		pkField := fieldByIndex(lv, b.repo.meta.pkIndex)
-		if pkField.IsValid() {
-			next = base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(pkField.Int(), 10)))
-		}
+		next = encodeNext(items)
 	}
 	return &paginate.CursorResult[T]{Items: items, NextCursor: next, HasMore: hasMore}, nil
 }

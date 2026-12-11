@@ -89,7 +89,7 @@ func aggregate[T any](ctx context.Context, b *QueryBuilder, op aggOp, col string
 		return zero, b.err
 	}
 	c := b.checkIdent("列", col)
-	tbl, err := quote(b.table)
+	tbl, err := b.quoteTable()
 	if err != nil {
 		return zero, err
 	}
@@ -159,7 +159,7 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 	if len(rows) == 0 {
 		return 0, errs.NewError("invalid_argument", "InsertAll 需要至少一行")
 	}
-	tbl, err := quote(b.table)
+	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
 	}
@@ -212,7 +212,7 @@ func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflict
 	if b.err != nil {
 		return 0, b.err
 	}
-	tbl, err := quote(b.table)
+	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
 	}
@@ -239,24 +239,49 @@ func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflict
 	if b.err != nil {
 		return 0, b.err
 	}
-	sql := "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ") ON CONFLICT (" + strings.Join(qconf, ", ") + ")"
-	if len(updateCols) == 0 {
-		sql += " DO NOTHING"
-	} else {
-		sets := make([]string, 0, len(updateCols))
-		for _, c := range updateCols {
-			qc := b.checkIdent("列", c)
-			if b.err != nil {
-				return 0, b.err
+	var sql string
+	if b.dialect == DialectMySQL {
+		// ADR-012：MySQL ON DUPLICATE KEY UPDATE（conflictCols 为唯一键前提）
+		sql = "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ") ON DUPLICATE KEY UPDATE "
+		if len(updateCols) == 0 {
+			// no-op：首列自赋值
+			sql += qcols[0] + " = " + qcols[0]
+		} else {
+			sets := make([]string, 0, len(updateCols))
+			for _, c := range updateCols {
+				qc := b.checkIdent("列", c)
+				if b.err != nil {
+					return 0, b.err
+				}
+				v, ok := data[c]
+				if !ok {
+					return 0, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
+				}
+				sets = append(sets, qc+" = ?")
+				args = append(args, v)
 			}
-			v, ok := data[c]
-			if !ok {
-				return 0, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
-			}
-			sets = append(sets, qc+" = ?")
-			args = append(args, v)
+			sql += strings.Join(sets, ", ")
 		}
-		sql += " DO UPDATE SET " + strings.Join(sets, ", ")
+	} else {
+		sql = "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ") ON CONFLICT (" + strings.Join(qconf, ", ") + ")"
+		if len(updateCols) == 0 {
+			sql += " DO NOTHING"
+		} else {
+			sets := make([]string, 0, len(updateCols))
+			for _, c := range updateCols {
+				qc := b.checkIdent("列", c)
+				if b.err != nil {
+					return 0, b.err
+				}
+				v, ok := data[c]
+				if !ok {
+					return 0, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
+				}
+				sets = append(sets, qc+" = ?")
+				args = append(args, v)
+			}
+			sql += " DO UPDATE SET " + strings.Join(sets, ", ")
+		}
 	}
 	tag, err := b.exec(ctx, sql, args...)
 	if err != nil {
@@ -287,7 +312,7 @@ func (b *QueryBuilder) incr(ctx context.Context, col string, amount int64, sign 
 	if b.err != nil {
 		return 0, b.err
 	}
-	tbl, err := quote(b.table)
+	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
 	}

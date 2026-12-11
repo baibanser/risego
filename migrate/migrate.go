@@ -64,22 +64,34 @@ type StatusRow struct {
 	AppliedAt string
 }
 
-// ensureTable 版本表（幂等）。
+// ensureTable 版本表（幂等；DDL 按方言，ADR-012）。
 func ensureTable(ctx context.Context, db *database.DB) error {
-	_, err := db.Raw(ctx, `CREATE TABLE IF NOT EXISTS "rise_migrations" (
+	ddl := `CREATE TABLE IF NOT EXISTS "rise_migrations" (
   version BIGSERIAL PRIMARY KEY,
   name VARCHAR(255) NOT NULL UNIQUE,
   batch BIGINT NOT NULL,
   applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-)`)
-	if err != nil {
+)`
+	if db.Dialect() == database.DialectMySQL {
+		ddl = "CREATE TABLE IF NOT EXISTS `rise_migrations` (\n" +
+			"  version BIGINT AUTO_INCREMENT PRIMARY KEY,\n" +
+			"  name VARCHAR(255) NOT NULL UNIQUE,\n" +
+			"  batch BIGINT NOT NULL,\n" +
+			"  applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)\n)"
+	}
+	if _, err := db.Raw(ctx, ddl); err != nil {
 		return errs.Wrap(err, "internal_error", "migrate: 创建版本表失败")
 	}
 	return nil
 }
 
-// withLock 持有 advisory lock 执行 fn（连接级锁，池连接归还前解锁）。
+// withLock 持有迁移互斥锁执行 fn：
+// PG = 池专用连接 advisory lock（现状）；MySQL/SQLite = 适配器 SingleConnLocker
+// （MySQL GET_LOCK 专用连接 / SQLite 单写者 no-op），ADR-012 §6。
 func (r *Runner) withLock(ctx context.Context, fn func() error) error {
+	if r.db.Dialect() != database.DialectPostgres {
+		return r.db.Lock(ctx, "risego_migrate", fn)
+	}
 	conn, err := r.db.Acquire(ctx)
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "migrate: 获取连接失败")

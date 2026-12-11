@@ -95,3 +95,83 @@ func fieldIndexByName(v reflect.Value, name string) []int {
 func fieldIndexOfCol(m *metaData, col string) []int {
 	return m.colIndex[col]
 }
+
+// ---- string 键变体（ADR-011 遗留补全，v1.2.0：UUID 关联加载） ----
+// 复用同一泛化内核（键类型 K comparable，键提取经反射 Kind 分支）。
+
+// LoadHasManyStr HasMany 的 string 键变体（UUID 主键关联）。
+func LoadHasManyStr[P, C any](ctx context.Context, childRepo *Repository[C], parents []P, parentField, childFK string) (map[string][]C, error) {
+	return loadMany[P, C, string](ctx, childRepo, parents, parentField, childFK,
+		func(v reflect.Value) string { return v.String() })
+}
+
+// LoadBelongsToStr 反向关联 string 键变体。
+func LoadBelongsToStr[P, C any](ctx context.Context, related *Repository[C], parents []P, parentFKField, relatedKey string) (map[string]*C, error) {
+	many, err := LoadHasManyStr[P, C](ctx, related, parents, parentFKField, relatedKey)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]*C, len(many))
+	for k, list := range many {
+		if len(list) > 0 {
+			c := list[0]
+			out[k] = &c
+		}
+	}
+	return out, nil
+}
+
+// LoadHasOneStr 一对一关联 string 键变体（同 BelongsTo 查询形态，取首条）。
+func LoadHasOneStr[P, C any](ctx context.Context, related *Repository[C], parents []P, parentFKField, relatedKey string) (map[string]*C, error) {
+	return LoadBelongsToStr[P, C](ctx, related, parents, parentFKField, relatedKey)
+}
+
+// loadMany 泛化内核：键类型 K comparable，extract 按反射 Kind 取键。
+func loadMany[P any, C any, K comparable](ctx context.Context, childRepo *Repository[C], parents []P, parentField, childFK string, extract func(reflect.Value) K) (map[K][]C, error) {
+	if len(parents) == 0 {
+		return map[K][]C{}, nil
+	}
+	keys := make([]K, 0, len(parents))
+	seen := make(map[K]bool, len(parents))
+	for i := range parents {
+		pv := deref(reflect.ValueOf(&parents[i]))
+		f := fieldByIndex(pv, fieldIndexByName(pv, parentField))
+		if !f.IsValid() {
+			return nil, errs.NewError("invalid_argument",
+				fmt.Sprintf("orm: 关联加载父字段 %q 不存在", parentField))
+		}
+		k := extract(f)
+		var zero K
+		// 跳过零值键（未关联）
+		if any(k) == any(zero) {
+			continue
+		}
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	out := make(map[K][]C, len(keys))
+	for start := 0; start < len(keys); start += 500 {
+		end := min(start+500, len(keys))
+		chunk := make([]any, 0, end-start)
+		for _, k := range keys[start:end] {
+			chunk = append(chunk, k)
+		}
+		children, err := childRepo.Query(ctx).NoLimit().WhereIn(childFK, chunk...).Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		fkIdx := fieldIndexOfCol(childRepo.meta, childFK)
+		if fkIdx == nil {
+			return nil, errs.NewError("invalid_argument",
+				fmt.Sprintf("orm: 子模型缺少外键列 %q 的字段映射", childFK))
+		}
+		for j := range children {
+			cv := deref(reflect.ValueOf(&children[j]))
+			fk := extract(fieldByIndex(cv, fkIdx))
+			out[fk] = append(out[fk], children[j])
+		}
+	}
+	return out, nil
+}

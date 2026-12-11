@@ -83,17 +83,17 @@ func TestPGQueueKill9CrashRecovery(t *testing.T) {
 	_, _ = db.Raw(ctx, `DELETE FROM "rise_jobs" WHERE name = 'kill9'`)
 	_, _ = db.Raw(ctx, `DELETE FROM "rise_failed_jobs" WHERE name = 'kill9'`)
 	markerCount := func() int64 {
-		n, _ := database.Sum[int64](context.Background(), db.Table("kill9_marker").Where("marker", "m1"), "id")
+		n, _ := db.Table("kill9_marker").Where("marker", "m1").Count(ctx)
 		return n
 	}
 
 	// 构建 killworker 子进程（显式路径构建 testdata 辅助程序）
-	repoRoot, err := filepath.Abs("../..")
+	repoRoot, err := filepath.Abs("..") // queue/ 的上一级 = 仓库根
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "killworker")
-	build := exec.Command("go", "build", "-o", bin, "./testdata/killworker")
+	build := exec.Command("go", "build", "-o", bin, "./queue/testdata/killworker")
 	build.Dir = repoRoot
 	build.Env = append(os.Environ(), "RISEGO_TEST_PG_DSN="+k9DSN, "KILL9_LEASE=2s")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -124,7 +124,7 @@ func TestPGQueueKill9CrashRecovery(t *testing.T) {
 		t.Fatalf("超时：%s", what)
 	}
 	running := func() bool {
-		n, _ := database.Sum[int64](ctx, db.Table("rise_jobs").Where("status", "running"), "id")
+		n, _ := db.Table("rise_jobs").Where("status", "running").Count(ctx)
 		return n > 0
 	}
 	waitFor(running, 10*time.Second, "任务应被认领为 running")
@@ -154,7 +154,10 @@ func TestPGQueueKill9CrashRecovery(t *testing.T) {
 	cancel()
 
 	waitFor(func() bool { return markerCount() == 1 }, 5*time.Second, "标记应恰 1 条")
-	n, _ := database.Sum[int64](ctx, db.Table("rise_jobs"), "id")
+	n, err := db.Table("rise_jobs").Count(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Fatalf("完成后任务行应删除: %d", n)
 	}

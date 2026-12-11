@@ -25,6 +25,35 @@ type Options struct {
 	AfterConnect func(ctx context.Context, conn *pgx.Conn) error
 }
 
+// Dialect SQL 方言（ADR-012，v1.2.0）：影响占位符（$n vs ?）、标识符引号
+// （" vs backtick）、schema 类型映射、migrate 锁语句。
+type Dialect int
+
+const (
+	DialectPostgres Dialect = iota // 默认（零值 = 现状行为）
+	DialectMySQL
+	DialectSQLite
+)
+
+// Dialecter 可选接口：非 pgx 后端（adapters）声明方言。
+// QueryBuilder/orm/migrate 从 exec 断言获取；缺省 DialectPostgres（PG 路径零改动）。
+type Dialecter interface {
+	Dialect() Dialect
+}
+
+// IDInsertExecer 可选接口（ADR-012 §4）：由 database/sql 驱动适配器实现——
+// INSERT 后经 Result.LastInsertId() 取回自增主键（同连接内由 driver 返回）。
+// 返回值统一字符串（调用方按模型主键类型转换）。
+type IDInsertExecer interface {
+	ExecReturningID(ctx context.Context, sql string, args ...any) (string, error)
+}
+
+// SingleConnLocker 可选接口（ADR-012 §6）：非 PG 后端的迁移互斥锁——
+// 由适配器在专用连接上持锁执行 fn（连接归还前释放）。SQLite 单写者 no-op。
+type SingleConnLocker interface {
+	WithLock(ctx context.Context, name string, fn func() error) error
+}
+
 // querier 是 DB 与 Tx 共同的最小查询能力。
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -51,6 +80,7 @@ type MetricsHook interface {
 type DB struct {
 	pool    *pgxpool.Pool
 	q       querier // 非 pgx 后端（SQLite 等）；Table/Query/Exec 优先走此
+	dialect Dialect // ADR-012：从 q/pool 的 Dialecter 断言获取，默认 PG
 	logger  *slog.Logger
 	guard   bool
 	metrics MetricsHook
@@ -78,12 +108,37 @@ type QueryExecer interface {
 
 // NewFromQueryExecer 从非 pgx 后端构造 DB（ADR-010：SQLite 等测试驱动）。
 // Ping/Pool/Acquire 不可用（仅 Table/Query/Exec/Raw 路径可用）。
+// 方言经 q 的 Dialecter 断言获取（adapters 实现），缺省 PG。
 func NewFromQueryExecer(q QueryExecer, opts ...DBOption) *DB {
 	d := &DB{q: q, logger: slog.Default()}
+	if dl, ok := q.(Dialecter); ok {
+		d.dialect = dl.Dialect()
+	}
 	for _, f := range opts {
 		f(d)
 	}
 	return d
+}
+
+// Dialect 返回方言（ADR-012：*DB 实现 Dialecter，orm/migrate 断言用）。
+func (db *DB) Dialect() Dialect { return db.dialect }
+
+// ExecReturningID 转发到后端适配器（ADR-012 §3：driver 同连接 LastInsertId）。
+// 后端不支持时返回错误（PG 走 RETURNING 路径，不经此方法）。
+func (db *DB) ExecReturningID(ctx context.Context, sql string, args ...any) (string, error) {
+	if ie, ok := db.q.(IDInsertExecer); ok {
+		return ie.ExecReturningID(ctx, sql, args...)
+	}
+	return "", errs.NewError("internal_error", "database: 当前后端不支持 ExecReturningID")
+}
+
+// Lock 转发到后端适配器的单连接锁（ADR-012 §6：MySQL GET_LOCK/SQLite no-op）。
+// PG 后端不支持（migrate 走 advisory lock 路径）。
+func (db *DB) Lock(ctx context.Context, name string, fn func() error) error {
+	if l, ok := db.q.(SingleConnLocker); ok {
+		return l.WithLock(ctx, name, fn)
+	}
+	return errs.NewError("internal_error", "database: 当前后端不支持 Lock")
 }
 
 // Open 建立连接池。启动期失败直接返回错误（运行期不静默重试）。

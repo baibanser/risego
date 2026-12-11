@@ -53,6 +53,7 @@ type QueryBuilder struct {
 	q        querier // nil = 仅构建模式（Build/测试用）
 	db       *DB     // 来源 DB（Tx 构造的 builder 为 nil）；WithTxGuard 检测用
 	metrics  MetricsHook
+	dialect  Dialect // ADR-012：影响 toSQL 改写与标识符引号；默认 PG
 	table    string
 	alias    string
 	joins    []string
@@ -85,15 +86,44 @@ func (b *QueryBuilder) SetQuerierForTest(q querier) { b.q = q }
 func newQueriedBuilder(q querier, table string) *QueryBuilder {
 	b := NewQueryBuilder(table)
 	b.q = q
+	if d, ok := q.(Dialecter); ok {
+		b.dialect = d.Dialect()
+	}
 	return b
 }
 
 // quoteCache 标识符引号缓存：同一标识符只校验/包裹一次（热路径零分配）。
 var quoteCache sync.Map
 
-// Quote 导出标识符引号包裹（白名单校验），供 orm 等上层使用。
+// Quote 导出标识符引号包裹（白名单校验），供 orm 等上层使用（PG/SQLite 双引号）。
 func Quote(name string) (string, error) {
 	return quote(name)
+}
+
+// QuoteIdent 按方言引号包裹标识符（ADR-012）：PG/SQLite 双引号、MySQL backtick。
+// 支持限定名（alias.column 逐段包裹）；白名单校验拒绝注入；orm/migrate 复用。
+func QuoteIdent(name string, d Dialect) (string, error) {
+	if d == DialectMySQL {
+		if !strings.Contains(name, ".") {
+			if !identRe.MatchString(name) {
+				return "", errIdentifier(name)
+			}
+			return "`" + name + "`", nil
+		}
+		parts := strings.Split(name, ".")
+		if len(parts) < 1 || len(parts) > 3 {
+			return "", errIdentifier(name)
+		}
+		var q []string
+		for _, p := range parts {
+			if !identRe.MatchString(p) {
+				return "", errIdentifier(name)
+			}
+			q = append(q, "`"+p+"`")
+		}
+		return strings.Join(q, "."), nil
+	}
+	return quoteQualified(name)
 }
 
 // quote 标识符白名单校验 + 双引号包裹（覆盖 PG 保留字，如 "user"）。
@@ -112,6 +142,29 @@ func quote(name string) (string, error) {
 // quoteQualified 限定标识符（alias.column / schema.table.column）：
 // 逐段校验并引号包裹，拒绝注入。单段走 quote 缓存快路径（零分配）。
 func quoteQualified(name string) (string, error) {
+	return quoteQualifiedDialect(name, DialectPostgres)
+}
+
+// quoteQualifiedDialect 方言感知限定标识符（ADR-012）：MySQL backtick，其余双引号。
+func quoteQualifiedDialect(name string, d Dialect) (string, error) {
+	if d == DialectMySQL {
+		if !strings.Contains(name, ".") {
+			return QuoteIdent(name, d)
+		}
+		parts := strings.Split(name, ".")
+		if len(parts) < 1 || len(parts) > 3 {
+			return "", errIdentifier(name)
+		}
+		var q []string
+		for _, p := range parts {
+			pq, err := QuoteIdent(p, d)
+			if err != nil {
+				return "", err
+			}
+			q = append(q, pq)
+		}
+		return strings.Join(q, "."), nil
+	}
 	if !strings.Contains(name, ".") {
 		return quote(name)
 	}
@@ -138,12 +191,17 @@ func (b *QueryBuilder) fail(err error) *QueryBuilder {
 }
 
 func (b *QueryBuilder) checkIdent(kind, name string) string {
-	q, err := quoteQualified(name)
+	q, err := quoteQualifiedDialect(name, b.dialect)
 	if err != nil {
 		b.fail(err)
 		return name
 	}
 	return q
+}
+
+// quoteTable 方言感知的表名引号包裹（ADR-012：MySQL backtick）。
+func (b *QueryBuilder) quoteTable() (string, error) {
+	return quoteQualifiedDialect(b.table, b.dialect)
 }
 
 // ---- 条件 ----
@@ -379,7 +437,7 @@ func (b *QueryBuilder) Build() (string, []any, error) {
 	if b.err != nil {
 		return "", nil, b.err
 	}
-	tbl, err := quote(b.table)
+	tbl, err := b.quoteTable()
 	if err != nil {
 		return "", nil, err
 	}
@@ -506,6 +564,15 @@ func (b *QueryBuilder) buildWhere() (string, []any, bool) {
 }
 
 // toSQL 将 ? 占位符改写为 PostgreSQL $n 并做注入防护（值不拼接，仅占位替换）。
+// ADR-012：MySQL/SQLite 方言保留原生 ?（不改写）。
+func toSQLDialect(sql string, d Dialect) string {
+	if d == DialectMySQL || d == DialectSQLite {
+		return sql
+	}
+	return toSQL(sql)
+}
+
+// toSQL 将 ? 占位符改写为 PostgreSQL $n 并做注入防护（值不拼接，仅占位替换）。
 func toSQL(sql string) string {
 	var sb strings.Builder
 	n := 0
@@ -522,13 +589,19 @@ func toSQL(sql string) string {
 
 // ---- 执行 ----
 
-// SQL 返回可直接执行的 SQL（占位符已转换为 $n）与参数。
+// SQL 返回可直接执行的 SQL（PG 占位符已转换为 $n；MySQL/SQLite 保留 ?）与参数。
 func (b *QueryBuilder) SQL() (string, []any, error) {
 	sql, args, err := b.Build()
 	if err != nil {
 		return "", nil, err
 	}
-	return toSQL(sql), args, nil
+	return toSQLDialect(sql, b.dialect), args, nil
+}
+
+// WithDialect 显式设置方言（直建 builder 用；DB.Table 路径自动从 exec 断言获取，ADR-012）。
+func (b *QueryBuilder) WithDialect(d Dialect) *QueryBuilder {
+	b.dialect = d
+	return b
 }
 
 // DropNullCond 移除「col IS NULL」形态的条件（orm Unscoped 用：
@@ -564,7 +637,7 @@ func (b *QueryBuilder) exec(ctx context.Context, sql string, args ...any) (pgcon
 		return pgconn.CommandTag{}, errNoExecutor()
 	}
 	start := time.Now()
-	tag, err := b.q.Exec(ctx, toSQL(sql), args...)
+	tag, err := b.q.Exec(ctx, toSQLDialect(sql, b.dialect), args...)
 	b.observe(sql, time.Since(start))
 	return tag, err
 }
@@ -575,7 +648,7 @@ func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (pgx.Ro
 		return nil, errNoExecutor()
 	}
 	start := time.Now()
-	r, err := b.q.Query(ctx, toSQL(sql), args...)
+	r, err := b.q.Query(ctx, toSQLDialect(sql, b.dialect), args...)
 	b.observe(sql, time.Since(start))
 	return r, err
 }
@@ -688,7 +761,7 @@ func (b *QueryBuilder) Count(ctx context.Context) (int64, error) {
 	if b.err != nil {
 		return 0, b.err
 	}
-	tbl, err := quote(b.table)
+	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
 	}
@@ -718,7 +791,7 @@ func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, 
 	if b.err != nil {
 		return 0, b.err
 	}
-	tbl, err := quote(b.table)
+	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
 	}
@@ -745,7 +818,7 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 	if b.err != nil {
 		return 0, b.err
 	}
-	tbl, err := quote(b.table)
+	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
 	}
@@ -760,16 +833,34 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 	if b.err != nil {
 		return 0, b.err
 	}
-	rows, err := b.q.Query(ctx, toSQL("INSERT INTO "+tbl+" ("+strings.Join(cols, ", ")+") VALUES ("+strings.Join(ph, ", ")+") RETURNING id"), args...)
+	insertSQL := "INSERT INTO " + tbl + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ")"
+	if b.dialect == DialectPostgres {
+		// ADR-005：PG 走 RETURNING（连接池下 lastval 不可靠）
+		rows, err := b.q.Query(ctx, toSQLDialect(insertSQL+" RETURNING id", b.dialect), args...)
+		if err != nil {
+			return 0, wrapDB(err)
+		}
+		defer rows.Close()
+		if !rows.Next() {
+			return 0, wrapDB(rows.Err())
+		}
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return 0, wrapDB(err)
+		}
+		return id, nil
+	}
+	// ADR-012：MySQL/SQLite 经 IDInsertExecer（driver 同连接 LastInsertId）
+	ie, ok := b.q.(IDInsertExecer)
+	if !ok {
+		return 0, errs.NewError("internal_error", "database: 当前方言不支持 InsertGetID（缺少 IDInsertExecer）")
+	}
+	idStr, err := ie.ExecReturningID(ctx, insertSQL, args...)
 	if err != nil {
 		return 0, wrapDB(err)
 	}
-	defer rows.Close()
-	if !rows.Next() {
-		return 0, wrapDB(rows.Err())
-	}
 	var id int64
-	if err := rows.Scan(&id); err != nil {
+	if _, err := fmt.Sscan(idStr, &id); err != nil {
 		return 0, wrapDB(err)
 	}
 	return id, nil
@@ -784,7 +875,7 @@ func (b *QueryBuilder) Update(ctx context.Context, data map[string]any) (int64, 
 	if b.err != nil {
 		return 0, b.err
 	}
-	tbl, err := quote(b.table)
+	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
 	}
@@ -818,7 +909,7 @@ func (b *QueryBuilder) Delete(ctx context.Context) (int64, error) {
 	if b.err != nil {
 		return 0, b.err
 	}
-	tbl, err := quote(b.table)
+	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
 	}

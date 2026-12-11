@@ -30,8 +30,10 @@ func Open(path string, opts ...database.DBOption) (*database.DB, error) {
 	return database.NewFromQueryExecer(&rowsAdapter{db: raw}, opts...), nil
 }
 
-// rowsAdapter 包装 *sql.DB 实现 database.QueryExecer。
+// rowsAdapter 包装 *sql.DB：QueryExecer + Dialecter + IDInsertExecer（ADR-012）。
 type rowsAdapter struct{ db *sql.DB }
+
+func (a *rowsAdapter) Dialect() database.Dialect { return database.DialectSQLite }
 
 func (a *rowsAdapter) Query(ctx context.Context, sqlStr string, args ...any) (pgx.Rows, error) {
 	rows, err := a.db.QueryContext(ctx, sqlStr, args...)
@@ -46,6 +48,29 @@ func (a *rowsAdapter) Exec(ctx context.Context, sqlStr string, args ...any) (pgc
 	if err != nil {
 		return pgconn.CommandTag{}, err
 	}
+	return commandTag(sqlStr, res)
+}
+
+// ExecReturningID INSERT 后经 driver 同连接 LastInsertId()（ADR-012 §3）。
+func (a *rowsAdapter) ExecReturningID(ctx context.Context, sqlStr string, args ...any) (string, error) {
+	res, err := a.db.ExecContext(ctx, sqlStr, args...)
+	if err != nil {
+		return "", err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprint(id), nil
+}
+
+// WithLock SQLite 单写者：迁移互斥由引擎保证，no-op（ADR-012 §6）。
+func (a *rowsAdapter) WithLock(ctx context.Context, name string, fn func() error) error {
+	return fn()
+}
+
+// commandTag 由 SQL 前缀合成 pgconn.CommandTag。
+func commandTag(sqlStr string, res sql.Result) (pgconn.CommandTag, error) {
 	n, _ := res.RowsAffected()
 	var op string
 	switch {

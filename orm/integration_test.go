@@ -203,23 +203,27 @@ func TestPGORMLifecycle(t *testing.T) {
 		t.Fatalf("LoadHasMany: %v %d", err, len(grouped[found.ID]))
 	}
 
-	// 时间戳 update_at 自动维护验证：sleep 后 Save 观察变化
+	// 时间戳 updated_at 自动维护验证（修复既有测试缺陷：原 L208 对已软删除行
+	// Find 忽略错误后解引用必 panic——本地真实 PG 才暴露）
 	time.Sleep(10 * time.Millisecond)
-	before, _ := users.Find(ctx, found.ID)
-	after := *before
-	after.Username = "tom2"
-	// username 唯一，另建一行更新
-	nu := &OUser{Username: "tom3"}
-	_ = users.Create(ctx, nu)
-	time.Sleep(10 * time.Millisecond)
-	if err := users.Save(ctx, nu); err != nil {
+	u4 := &OUser{Username: "tom4"}
+	if err := users.Create(ctx, u4); err != nil {
 		t.Fatal(err)
 	}
-	renamed, _ := users.Find(ctx, nu.ID)
-	if !renamed.UpdatedAt.After(before.UpdatedAt) && renamed.ID == before.ID {
-		// 不同行无比较意义；此处仅验证 updated_at 非零
-		if renamed.UpdatedAt.IsZero() {
-			t.Fatal("updated_at 应非零")
-		}
+	before, err := users.Find(ctx, u4.ID)
+	if err != nil {
+		t.Fatalf("Find before: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	before.Status = 9
+	if err := users.Save(ctx, before); err != nil {
+		t.Fatal(err)
+	}
+	renamed, err := users.Find(ctx, u4.ID)
+	if err != nil {
+		t.Fatalf("Find after: %v", err)
+	}
+	if !renamed.UpdatedAt.After(before.UpdatedAt) {
+		t.Fatalf("Save 后 updated_at 应前进: before=%v after=%v", before.UpdatedAt, renamed.UpdatedAt)
 	}
 }
