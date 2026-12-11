@@ -102,7 +102,7 @@ func TestPGQueryBuilderCRUD(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InsertAll: %v", err)
 	}
-	rows, err := db.Table("user").Field("username").Where("status", 1).OrderBy("id", database.Asc).Get(ctx)
+	rows, err := db.Table("user").Field("username").Where("status", 1).OrderBy("id", database.Asc).NoLimit().Get(ctx)
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("Get: %v rows=%d", err, len(rows))
 	}
@@ -119,7 +119,7 @@ func TestPGQueryBuilderCRUD(t *testing.T) {
 		[]string{"username"}, []string{"email"}); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
-	v, _ := db.Table("user").Value(ctx, "email")
+	v, _ := db.Table("user").Where("username", "tom").Value(ctx, "email")
 	if v != "tom@new.com" {
 		t.Fatalf("Upsert 后 email 应更新: %v", v)
 	}
@@ -214,8 +214,8 @@ func TestPGTransactionSavepointAndGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("多层 SAVEPOINT 应正确嵌套: %v", err)
 	}
-	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "deep"), "id"); n != 1 {
-		t.Fatalf("三层嵌套内层写入应随外层提交保留: %d", n)
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "deep"), "id"); n == 0 {
+		t.Fatalf("三层嵌套内层写入应随外层提交保留（Sum=%d，存在性判断：Sum 为该行 id）", n)
 	}
 
 	// 4) panic → 整体回滚
@@ -238,7 +238,7 @@ func TestPGTransactionSavepointAndGuard(t *testing.T) {
 
 	// WithTxGuard：事务内误用 db → panic
 	gdb := database.New(db.Pool(), database.WithDebugTxGuard(), database.WithLogger(db.Logger()))
-	defer gdb.Close()
+	// 注意：gdb 与 testDB 共享底层 pgxpool，绝不 Close（Close 会挂死后续用例）
 	_ = gdb.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 		defer func() {
 			if recover() == nil {
@@ -281,12 +281,13 @@ func TestPGJSONPathQuery(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("普通路径查询: %v rows=%d", err, len(rows))
 	}
-	rows, err = db.Table("json_doc").WhereJSONPath("meta", "$.level.tier", "=", 1).NoLimit().Get(ctx)
+	// #>> 返回 text（与旧 ->> 一致），比较值按文本传递
+	rows, err = db.Table("json_doc").WhereJSONPath("meta", "$.level.tier", "=", "1").NoLimit().Get(ctx)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("嵌套路径查询: %v rows=%d", err, len(rows))
 	}
 	rows, err = db.Table("json_doc").WhereJSONPath("meta", "$.status", "=", "active").
-		OrJSONPath("meta", "$.level.tier", "=", 2).NoLimit().Get(ctx)
+		OrJSONPath("meta", "$.level.tier", "=", "2").NoLimit().Get(ctx)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("OrJSONPath 组合查询: %v rows=%d", err, len(rows))
 	}
@@ -404,17 +405,20 @@ func TestPGMigrationLockCancel(t *testing.T) {
 		_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "posts"`)
 	})
 
-	// 外部直接占用 advisory lock（与 migrate 相同的键 0x72697365）
+	// 外部直接占用 advisory lock（与 migrate 相同的键 0x72697365）。
+	// unlock 与 Release 必须在同一个 Cleanup 中按序执行：defer Release 先于
+	// t.Cleanup 运行，分离写法会对已归还连接 Exec 触发 pgxpool panic（v1.3.3 修复）。
 	conn, err := db.Pool().Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Release()
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", int64(0x72697365)); err != nil {
+		conn.Release()
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		_, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", int64(0x72697365))
+		conn.Release()
 	})
 
 	// 等待者在 300ms 后取消：Migrate 必须 promptly 返回错误（明确超时边界）
