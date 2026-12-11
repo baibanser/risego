@@ -20,6 +20,9 @@ type Options struct {
 	MaxConns        int32         // 默认 20
 	MinConns        int32         // 默认 2
 	ConnMaxLifetime time.Duration // 默认 30m
+	// AfterConnect 连接建立回调（v1.1.2）：注册 pgx codec 等。
+	// 第三方依赖隔离：如 decimal codec 经 database/decimal.Register 注入，核心包不引依赖。
+	AfterConnect func(ctx context.Context, conn *pgx.Conn) error
 }
 
 // querier 是 DB 与 Tx 共同的最小查询能力。
@@ -100,6 +103,13 @@ func Open(ctx context.Context, opts Options) (*pgxpool.Pool, error) {
 	}
 	if opts.ConnMaxLifetime > 0 {
 		cfg.MaxConnLifetime = opts.ConnMaxLifetime
+	}
+	// v1.1.2：AfterConnect 透传（codec 注册等；如 database/decimal.Register）
+	if opts.AfterConnect != nil {
+		userAfterConnect := opts.AfterConnect
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			return userAfterConnect(ctx, conn)
+		}
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

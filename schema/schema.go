@@ -152,6 +152,11 @@ func (t *Table) String(name string, n int) *Column {
 	return t.add(colDef{name: name, sqlType: fmt.Sprintf("VARCHAR(%d)", n)})
 }
 
+// UUID UUID 主键列（ADR-011，v1.1.2）：链式 Default("gen_random_uuid()") 完成生成。
+func (t *Table) UUID(name string) *Column {
+	return t.add(colDef{name: name, sqlType: "UUID"})
+}
+
 // Text 长文本。
 func (t *Table) Text(name string) *Column {
 	return t.add(colDef{name: name, sqlType: "TEXT"})

@@ -95,39 +95,6 @@
   {
     "package": "database",
     "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.Delete",
-      "*Store.Ensure",
-      "*Store.Exists",
-      "*Store.Expire",
-      "*Store.Get",
-      "*Store.Incr",
-      "*Store.Set"
-    ]
-  },
-  {
-    "package": "database",
-    "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.Destroy",
-      "*Store.Ensure",
-      "*Store.Load",
-      "*Store.Save"
-    ]
-  },
-  {
-    "package": "database",
-    "types": [
       "Conn",
       "DB",
       "DBOption",
@@ -236,6 +203,45 @@
       "*Tx.Table",
       "*Tx.Transaction",
       "aggOp.String"
+    ]
+  },
+  {
+    "package": "database",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Destroy",
+      "*Store.Ensure",
+      "*Store.Load",
+      "*Store.Save"
+    ]
+  },
+  {
+    "package": "database",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Delete",
+      "*Store.Ensure",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.Set"
+    ]
+  },
+  {
+    "package": "decimal",
+    "funcs": [
+      "Register"
     ]
   },
   {
@@ -466,7 +472,8 @@
       "Hooks",
       "Model",
       "Repository",
-      "RepositoryOption"
+      "RepositoryOption",
+      "UUIDModel"
     ],
     "funcs": [
       "LoadBelongsTo",
@@ -475,7 +482,8 @@
       "New",
       "WithDeletedAtColumn",
       "WithHooks",
-      "WithTimestampColumns"
+      "WithTimestampColumns",
+      "WithUUIDPK"
     ],
     "vars": [
       "Asc",
@@ -662,7 +670,8 @@
       "*Table.String",
       "*Table.Text",
       "*Table.TimestampTZ",
-      "*Table.TimestampsTZ"
+      "*Table.TimestampsTZ",
+      "*Table.UUID"
     ]
   },
   {

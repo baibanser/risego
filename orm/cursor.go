@@ -16,6 +16,10 @@ import (
 // WHERE pk > $cursor ORDER BY pk ASC LIMIT n+1 → 探测 has_more。
 // 仅支持 int64 主键模型；cursor 为 base64(lastPk)。
 func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit int) (*paginate.CursorResult[T], error) {
+	if b.repo.meta.uuidPK {
+		return nil, errs.NewError("invalid_argument",
+			"orm: UUID 主键模型暂不支持 CursorPaginate（UUID 非单调，keyset 语义不同，见 ADR-011）")
+	}
 	if limit <= 0 {
 		return nil, errs.ErrInvalid.WithMeta("reason", "CursorPaginate limit 必须 > 0")
 	}

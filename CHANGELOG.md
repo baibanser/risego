@@ -2,6 +2,27 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.1.2] — coverage 阈值固化 + 中梯队四件
+
+### BREAKING
+- ORM `Find/UpdateByID/Delete/Restore` 签名 `id int64` → `id any`（ADR-011 UUID 主键支持；
+  int64 调用方源码兼容，仅方法值显式引用签名处受影响）。
+
+### Added
+- **coverage 阈值固化**（棘轮）：`scripts/coverage-check.sh`（total ≥ 53%）入 CI。
+- **zstd 压缩**：Compress 中间件 zstd 优先回退 gzip；Accept-Encoding 解析升级（q=0 拒绝）；
+  writer sync.Pool；**Vary: Accept-Encoding 对所有可压缩响应设置**（修缓存一致性隐患）。
+- **UUID 主键**（ADR-011）：`orm.WithUUIDPK[T]()` + `orm.UUIDModel`；
+  Create 经 RETURNING 回填 DB 生成 UUID；`Table.UUID(name).Default(...)`；
+  CursorPaginate 对 uuidPK 模型显式拒绝（UUID 非单调，v1.2 评估）。
+- **decimal pgx codec**：`database.Options.AfterConnect` 透传 + `database/decimal.Register`
+  （shopspring/decimal 依赖隔离于子包）；NUMERIC ↔ decimal.Decimal round-trip（真实 PG 验证）。
+- **i18n 深化**：422 validate 字段消息经 translator 翻译（key=validate.<rule>，D08 落地）；
+  `middleware.Locale` 会话优先 Accept-Language 兜底。
+
+### Fixed
+- myapp go.sum 补齐 yaml.v3 条目（risego/config 引入，go mod tidy）。
+
 ## [v1.1.1] — v1.1.x 第二梯队
 
 ### Added

@@ -83,6 +83,13 @@ func WithHooks[T any](h *Hooks[T]) RepositoryOption[T] {
 	return func(o *modelOpts[T]) { o.hooks = h }
 }
 
+// WithUUIDPK 声明模型主键为 UUID 字符串（ADR-011，v1.1.2）：
+// 模型须内嵌 orm.UUIDModel（ID string）；DB 端 DEFAULT gen_random_uuid() 生成。
+// CursorPaginate 与关联加载暂不支持（见 ADR-011）。
+func WithUUIDPK[T any]() RepositoryOption[T] {
+	return func(o *modelOpts[T]) { o.meta.uuidPK = true }
+}
+
 // Asc/Desc 排序方向（委托 database 枚举，禁止字符串拼接）。
 var (
 	Asc  = database.Asc
@@ -122,7 +129,7 @@ func (r *Repository[T]) Hooks() *Hooks[T] {
 }
 
 // Find 主键查询；未命中返回 errs.ErrNotFound（文档 04 §5.2，ADR-001）。
-func (r *Repository[T]) Find(ctx context.Context, id int64) (*T, error) {
+func (r *Repository[T]) Find(ctx context.Context, id any) (*T, error) {
 	return r.Query(ctx).Where(r.meta.pkCol, id).First(ctx)
 }
 
@@ -270,11 +277,20 @@ func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 		}
 		return errs.NewError("internal_error", "orm: INSERT RETURNING 未返回主键")
 	}
-	var id int64
-	if err := rows.Scan(&id); err != nil {
-		return wrapDB(err)
+	if r.meta.uuidPK {
+		// ADR-011：UUID 主键（DB 端 gen_random_uuid() 生成，RETURNING 回填 string）
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return wrapDB(err)
+		}
+		fieldByIndex(rv, r.meta.pkIndex).SetString(id)
+	} else {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return wrapDB(err)
+		}
+		fieldByIndex(rv, r.meta.pkIndex).SetInt(id)
 	}
-	fieldByIndex(rv, r.meta.pkIndex).SetInt(id)
 	if r.hooks != nil {
 		return r.hooks.run(ctx, m, r.hooks.afterCreate)
 	}
@@ -285,8 +301,14 @@ func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 // + updated_at 自动维护（文档 04 §5.3，语义必须在使用文档写明）。
 // 更新 0 行视为资源不存在 → errs.ErrNotFound。
 func (r *Repository[T]) Save(ctx context.Context, m *T) error {
-	pk := fieldByIndex(deref(reflect.ValueOf(m)), r.meta.pkIndex).Int()
-	if pk == 0 {
+	pkField := fieldByIndex(deref(reflect.ValueOf(m)), r.meta.pkIndex)
+	var pkZero bool
+	if r.meta.uuidPK {
+		pkZero = pkField.String() == ""
+	} else {
+		pkZero = pkField.Int() == 0
+	}
+	if pkZero {
 		return r.Create(ctx, m)
 	}
 	if r.hooks != nil {
@@ -310,7 +332,11 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 		args = append(args, time.Now().UTC())
 	}
 	sql := `UPDATE "` + r.meta.table + `" SET ` + joinCols(sets) + ` WHERE ` + quoteIdent(r.meta.pkCol) + ` = $` + itoa(argN+1)
-	args = append(args, pk)
+	if r.meta.uuidPK {
+		args = append(args, pkField.String())
+	} else {
+		args = append(args, pkField.Int())
+	}
 	if r.meta.deleted != "" {
 		sql += ` AND ` + quoteIdent(r.meta.deleted) + ` IS NULL`
 	}
@@ -329,7 +355,7 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 
 // UpdateByID 按主键更新指定列 + updated_at 自动维护（批量更新也更新时间戳，
 // 文档 04 §2.6）；0 行 → errs.ErrNotFound。
-func (r *Repository[T]) UpdateByID(ctx context.Context, id int64, data map[string]any) error {
+func (r *Repository[T]) UpdateByID(ctx context.Context, id any, data map[string]any) error {
 	database.CheckGuard(ctx, r.exec)
 	if len(data) == 0 {
 		return errs.NewError("invalid_argument", "UpdateByID 数据不能为空")
@@ -370,7 +396,7 @@ func (r *Repository[T]) UpdateByID(ctx context.Context, id int64, data map[strin
 
 // Delete 删除：有软删除列 → UPDATE deleted_at（软删除）；否则物理 DELETE。
 // 含 Before/AfterDelete 钩子；0 行 → errs.ErrNotFound。
-func (r *Repository[T]) Delete(ctx context.Context, id int64) error {
+func (r *Repository[T]) Delete(ctx context.Context, id any) error {
 	database.CheckGuard(ctx, r.exec)
 	var hookTarget *T
 	if r.hooks != nil {
@@ -409,7 +435,7 @@ func (r *Repository[T]) Delete(ctx context.Context, id int64) error {
 // Restore 恢复软删除行（文档 04 §5.5，v1.1）：deleted_at 置 NULL。
 // 仅在模型有软删除列时可用；0 行 → errs.ErrNotFound。
 // 含 Before/AfterRestore 钩子。
-func (r *Repository[T]) Restore(ctx context.Context, id int64) error {
+func (r *Repository[T]) Restore(ctx context.Context, id any) error {
 	database.CheckGuard(ctx, r.exec)
 	if r.meta.deleted == "" {
 		return errs.NewError("invalid_argument", "orm: 模型无软删除列，Restore 不可用")

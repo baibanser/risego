@@ -24,6 +24,16 @@ type Model struct {
 	DeletedAt *time.Time `db:"deleted_at"`
 }
 
+// UUIDModel UUID 主键模型推荐嵌入结构（ADR-011，v1.1.2）：
+// ID 为 UUID 字符串（DB 端 gen_random_uuid() 生成；Create 回填）。
+// 配合 orm.WithUUIDPK[T]() 使用；CursorPaginate 与关联加载暂不支持（见 ADR-011）。
+type UUIDModel struct {
+	ID        string     `db:"id"`
+	CreatedAt time.Time  `db:"created_at"`
+	UpdatedAt time.Time  `db:"updated_at"`
+	DeletedAt *time.Time `db:"deleted_at"`
+}
+
 var metaCache sync.Map // reflect.Type → *metaData
 
 type metaData struct {
@@ -31,6 +41,7 @@ type metaData struct {
 	table    string
 	pkCol    string
 	pkIndex  []int
+	uuidPK   bool             // ADR-011：UUID 字符串主键
 	cols     []string         // 插入/全量更新列（按声明序；不含 pk 与软删除列）
 	colIndex map[string][]int // 列名 → 字段索引路径（映射用）
 	created  string           // created_at 列名（"" = 无时间戳）
@@ -62,6 +73,7 @@ type metaOptions struct {
 	createdCol string // 覆盖 created_at（ADR-004）
 	updatedCol string
 	deletedCol string
+	uuidPK     bool // ADR-011：主键为 UUID 字符串
 }
 
 func parseMeta[T any](o metaOptions) (*metaData, error) {
@@ -75,7 +87,7 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 	if v, ok := metaCache.Load(cacheKey(typ, o)); ok {
 		return v.(*metaData), nil
 	}
-	m := &metaData{typ: typ, colIndex: map[string][]int{}}
+	m := &metaData{typ: typ, colIndex: map[string][]int{}, uuidPK: o.uuidPK}
 	if tn, ok := any(new(T)).(interface{ TableName() string }); ok {
 		m.table = tn.TableName()
 	} else {
@@ -109,12 +121,13 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 }
 
 func cacheKey(t reflect.Type, o metaOptions) cacheKeyStruct {
-	return cacheKeyStruct{t: t, c: o.createdCol, u: o.updatedCol, d: o.deletedCol}
+	return cacheKeyStruct{t: t, c: o.createdCol, u: o.updatedCol, d: o.deletedCol, up: o.uuidPK}
 }
 
 type cacheKeyStruct struct {
 	t       reflect.Type
 	c, u, d string
+	up      bool
 }
 
 // walk 递归展平字段（嵌入深度 ≤2），收集列映射与特殊列。
@@ -168,10 +181,12 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 		case m.deleted:
 			m.deletedI = idx
 		}
-		// 主键：列 id 且整型
-		if col == "id" && isIntKind(f.Type.Kind()) && m.pkCol == "" {
-			m.pkCol = col
-			m.pkIndex = idx
+		// 主键：列 id 且整型；uuidPK 选项放行 String Kind（ADR-011）
+		if col == "id" && m.pkCol == "" {
+			if isIntKind(f.Type.Kind()) || (m.uuidPK && f.Type.Kind() == reflect.String) {
+				m.pkCol = col
+				m.pkIndex = idx
+			}
 		}
 		// 软删除：覆盖列或默认 deleted_at，类型 *time.Time
 		if col == m.deleted && f.Type == reflect.TypeOf((*time.Time)(nil)) {

@@ -113,9 +113,15 @@ func (DefaultErrorHandler) Handle(c *Context, err error) {
 	var ve *validate.Errors
 	if errors.As(err, &ve) {
 		// *validate.Errors → 422，data 携带字段明细（文档 06 §5）
+		// i18n 深化（v1.1.2）：字段消息经 translator 翻译（key = validate.<rule>，
+		// fallback = M1 内嵌中文模板——D08 两套验证共用机制落地）。
 		fields := make([]map[string]string, 0, len(ve.Fields))
 		for _, f := range ve.Fields {
-			fields = append(fields, map[string]string{"field": f.Field, "rule": f.Rule, "message": f.Message})
+			msg := f.Message
+			if c.app.translator != nil {
+				msg = c.app.translator.T(c, "validate."+f.Rule, f.Message)
+			}
+			fields = append(fields, map[string]string{"field": f.Field, "rule": f.Rule, "message": msg})
 		}
 		e := errs.ErrInvalid.WithMeta("fields", fields)
 		c.writeErrorEnvelope(e)
