@@ -1,0 +1,230 @@
+// rise 是全局脚手架 CLI（总纲 §12.1）：
+// rise new / make:* / version / doctor / docs。
+// 应用二进制的内置子命令（serve/migrate/queue:work 等）在 cli 包。
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/baibanser/risego/internal/scaffold"
+	"github.com/spf13/cobra"
+)
+
+// Version CLI 版本；模板版本与之绑定（.risego-version 校验，总纲 §7.5）。
+const Version = "v1.0.0"
+
+func main() {
+	root := &cobra.Command{
+		Use:   "rise",
+		Short: "RiseGo Framework 全局脚手架",
+	}
+	root.AddCommand(versionCmd(), newCmd(), doctorCmd(), docsCmd())
+	for _, c := range makeCommands() {
+		// make:* 通用旗标
+		c.Flags().StringVar(&moduleFlag, "module", "", "Go 模块路径（默认读 go.mod）")
+		c.Flags().StringVar(&moduleDirFlag, "dir", "api", "模块目录（app/<dir>）")
+		root.AddCommand(c)
+	}
+	if err := root.Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+
+var (
+	moduleFlag    string
+	moduleDirFlag string
+)
+
+func versionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "显示 CLI 版本",
+		Run: func(cmd *cobra.Command, args []string) {
+			fmt.Println(Version)
+		},
+	}
+}
+
+func newCmd() *cobra.Command {
+	var module string
+	cmd := &cobra.Command{
+		Use:   "new <目录>",
+		Short: "生成 API Starter 项目",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if module == "" {
+				module = defaultModuleName(args[0]) // 帮助文本承诺：默认目录名
+			}
+			return scaffold.NewProject(args[0], module, Version)
+		},
+	}
+	cmd.Flags().StringVar(&module, "module", "", "Go 模块路径（如 github.com/you/myapp；默认取目录名）")
+	return cmd
+}
+
+// defaultModuleName 从目标目录名推导 Go 模块路径（--module 缺省时）：
+// 小写化，非法字符替换为 -（Go 模块路径段字符集）。
+func defaultModuleName(dir string) string {
+	base := strings.ToLower(filepath.Base(strings.TrimRight(dir, "/\\")))
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			return r
+		default:
+			return '-'
+		}
+	}, strings.Trim(base, "-"))
+}
+
+func makeCommands() []*cobra.Command {
+	findRoot := func() (string, error) {
+		dir, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		for {
+			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+				return dir, nil
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				return "", fmt.Errorf("未找到 go.mod：请在应用项目内执行 make:*")
+			}
+			dir = parent
+		}
+	}
+	resolveModule := func(root string) {
+		if moduleFlag == "" {
+			moduleFlag = readModulePath(root)
+		}
+	}
+	simple := func(use, tmplName string) *cobra.Command {
+		return &cobra.Command{
+			Use:   use,
+			Short: "生成单项骨架（make:" + use + "）",
+			Args:  cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				root, err := findRoot()
+				if err != nil {
+					return err
+				}
+				resolveModule(root)
+				return scaffold.MakeSimple(root, moduleFlag, moduleDirFlag, args[0], tmplName)
+			},
+		}
+	}
+
+	cmds := []*cobra.Command{
+		simple("make:model", "crud/model.go.tmpl"),
+		simple("make:service", "crud/service.go.tmpl"),
+		simple("make:controller", "crud/controller.go.tmpl"),
+		simple("make:validate", "crud/validate.go.tmpl"),
+	}
+	mig := &cobra.Command{
+		Use:   "make:migration",
+		Short: "生成迁移骨架",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root, err := findRoot()
+			if err != nil {
+				return err
+			}
+			target, err := scaffold.MakeMigration(root, args[0])
+			if err != nil {
+				return err
+			}
+			fmt.Println("已生成", target)
+			return nil
+		},
+	}
+	cmds = append(cmds, mig)
+	cmds = append(cmds, &cobra.Command{
+		Use:   "make:crud",
+		Short: "一次生成 controller/service/model/validate/migration/测试",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root, err := findRoot()
+			if err != nil {
+				return err
+			}
+			resolveModule(root)
+			return scaffold.MakeCRUD(root, moduleFlag, moduleDirFlag, args[0])
+		},
+	})
+	return cmds
+}
+
+func readModulePath(root string) string {
+	raw, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return "myapp"
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "module ") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "module "))
+		}
+	}
+	return "myapp"
+}
+
+func doctorCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "doctor",
+		Short: "环境体检：Go 版本/模板版本/DB/Redis 连通性",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			failed := 0
+			check := func(name string, err error) {
+				if err != nil {
+					failed++
+					fmt.Printf("✗ %s: %v\n", name, err)
+					return
+				}
+				fmt.Printf("✓ %s\n", name)
+			}
+			// Go 版本 ≥1.24
+			if out, err := exec.Command("go", "version").Output(); err != nil {
+				check("go version", err)
+			} else {
+				v := strings.Fields(string(out))
+				vv := ""
+				if len(v) >= 3 {
+					vv = strings.TrimPrefix(v[2], "go")
+				}
+				check("go >= 1.24 ("+vv+")", versionAtLeast(vv, "1.24"))
+			}
+			// 模板版本绑定
+			ver, _ := os.ReadFile(".risego-version")
+			check("模板版本 .risego-version", cmpVersion(strings.TrimSpace(string(ver)), Version))
+			// DB 连通性（可选：配置了 DSN 才检查）
+			if dsn := os.Getenv("RISEGO_DSN"); dsn != "" {
+				check("PostgreSQL", pingDB(dsn))
+			} else {
+				fmt.Println("· PostgreSQL 未配置 RISEGO_DSN，跳过")
+			}
+			if addr := os.Getenv("REDIS_ADDR"); addr != "" {
+				check("Redis", pingRedis(addr))
+			} else {
+				fmt.Println("· Redis 未配置 REDIS_ADDR，跳过")
+			}
+			if failed > 0 {
+				return fmt.Errorf("doctor: %d 项未通过", failed)
+			}
+			return nil
+		},
+	}
+}
+
+func docsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "docs",
+		Short: "打开文档索引",
+		Run: func(cmd *cobra.Command, args []string) {
+			fmt.Println("文档仓库：risego/docs（01–06 + ADR）")
+			fmt.Println("在线：https://pkg.go.dev/github.com/baibanser/risego")
+		},
+	}
+}

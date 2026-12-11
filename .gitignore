@@ -1,6 +1,6 @@
-# Binaries
-app
-rise
+# Binaries（仅根路径，避免误伤 cmd/rise 源码目录）
+/rise
+/app
 *.exe
 *.test
 *.out
