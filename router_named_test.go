@@ -3,6 +3,7 @@ package risego_test
 import (
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/baibanser/risego"
@@ -38,6 +39,29 @@ func TestNamedRouteAndURLReverse(t *testing.T) {
 	// 缺参数
 	if _, err := app.RouteURL("user.show", nil); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("缺参数应报错: %v", err)
+	}
+	// 多余参数
+	if _, err := app.RouteURL("user.show", map[string]string{"id": "1", "junk": "x"}); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("多余参数应报错: %v", err)
+	}
+	// CORE-001：特殊字符按路径段转义，不破坏 URL 结构；中文百分号编码
+	url, err = app.RouteURL("user.show", map[string]string{"id": "a/b?c#d e"})
+	if err != nil || url != `/api/v1/users/a%2Fb%3Fc%23d%20e` {
+		t.Fatalf("特殊字符应转义: url=%q err=%v", url, err)
+	}
+	url, err = app.RouteURL("user.show", map[string]string{"id": "中文"})
+	if err != nil || url != "/api/v1/users/%E4%B8%AD%E6%96%87" {
+		t.Fatalf("中文应百分号编码: url=%q err=%v", url, err)
+	}
+	// 参数值内嵌占位符形态文本应被编码，不能残留或伪造占位符
+	url, err = app.RouteURL("user.show", map[string]string{"id": "1{junk}"})
+	if err != nil || !strings.Contains(url, "%7Bjunk%7D") {
+		t.Fatalf("占位符形态文本应被编码: url=%q err=%v", url, err)
+	}
+	// 空参数值允许，生成空段
+	url, err = app.RouteURL("user.show", map[string]string{"id": ""})
+	if err != nil || url != "/api/v1/users/" {
+		t.Fatalf("空参数值应生成空段: url=%q err=%v", url, err)
 	}
 	// 重复注册应 panic
 	defer func() {

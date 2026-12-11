@@ -3,6 +3,8 @@ package risego
 import (
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/baibanser/risego/errs"
@@ -124,21 +126,46 @@ func (r *Router) Named(name string) *NamedRouteBuilder {
 	return &NamedRouteBuilder{router: r, name: name}
 }
 
+// urlParamRe 路由占位符（normalizePattern 生成的 {name} 形式，CORE-001）。
+var urlParamRe = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
 // URL 路由反向生成（文档 03 §7.2.5 P1）：按名称替换 {param} 占位符。
 // params key 为路由参数名；未知名 → errs.ErrInvalid。
+// v1.3.3（CORE-001）：
+//   - 参数值按路径段转义（url.PathEscape）：/ ? # 空格等不再破坏 URL 结构；
+//     中文等非 ASCII 按 URL 标准百分号编码（路由侧解码后还原）；
+//   - 缺失参数在替换前检查（占位符形态的参数值无法绕过检查）；
+//   - 空参数值允许，生成空段；
+//   - 查询参数由调用方以 url.Values 自行拼接（本方法只生成路径部分）。
 func (r *Router) URL(name string, params map[string]string) (string, error) {
 	nr, ok := r.namedRoutes[name]
 	if !ok {
 		return "", errs.NewError("invalid_argument", fmt.Sprintf("router: 未知名路由 %q", name))
 	}
-	u := nr.Pattern
-	for k, v := range params {
-		u = strings.ReplaceAll(u, "{"+k+"}", v)
-	}
-	// 检查未替换的占位符
-	if strings.Contains(u, "{") && strings.Contains(u, "}") {
+	var missing, extra []string
+	used := map[string]bool{}
+	u := urlParamRe.ReplaceAllStringFunc(nr.Pattern, func(m string) string {
+		k := m[1 : len(m)-1]
+		v, ok := params[k]
+		if !ok {
+			missing = append(missing, k)
+			return m
+		}
+		used[k] = true
+		return url.PathEscape(v)
+	})
+	if len(missing) > 0 {
 		return "", errs.NewError("invalid_argument",
-			fmt.Sprintf("router: URL %q 缺少参数（路由 %q 需要更多占位符值）", u, name))
+			fmt.Sprintf("router: URL %q 缺少参数 %v（路由 %q）", nr.Pattern, missing, name))
+	}
+	for k := range params {
+		if !used[k] {
+			extra = append(extra, k)
+		}
+	}
+	if len(extra) > 0 {
+		return "", errs.NewError("invalid_argument",
+			fmt.Sprintf("router: URL %q 存在路由未声明的多余参数 %v（路由 %q）", u, extra, name))
 	}
 	return u, nil
 }
