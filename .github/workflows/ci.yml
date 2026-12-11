@@ -18,6 +18,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go }}
+          check-latest: true # govulncheck 门禁要求最新补丁工具链（默认用 runner 缓存会停在旧 patch，v1.3.3 CI 失败根因）
       - name: Format check（只报错不改写，文档 05 §3）
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Vet
@@ -81,6 +82,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.x" # DEV-001：与 quality job 一致
+          check-latest: true
       - name: PG 集成测试（CRUD/事务/迁移锁）
         env:
           RISEGO_TEST_PG_DSN: postgres://risego:risego@localhost:5432/risego?sslmode=disable
