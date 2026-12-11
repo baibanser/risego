@@ -1,42 +1,38 @@
-# examples/blog-api — M1 垂直切片
+# blog-api 示例（M1 垂直切片 + RBAC）
 
-`route → controller → bind/validate → QueryBuilder → response/error` 端到端示例，暴露 `/api/v1/users` 三条路由：
-
-| 方法 | 路径 | 行为 |
-| --- | --- | --- |
-| GET | `/api/v1/users?page=1&per_page=15` | 分页列表 |
-| GET | `/api/v1/users/{id}` | 详情（未命中 → 404 `not_found` 包络） |
-| POST | `/api/v1/users` | 创建（`*validate.Errors` → 422 + 字段明细） |
+route → controller → bind/validate → QueryBuilder → response/error 端到端；
+v1.3.0 起 RBAC 用法（ADR-013）。
 
 ## 运行
 
 ```bash
-# 1. 启动 PostgreSQL（示例用本地占位密码，生产请使用密钥管理）
 docker run -d --name risego-pg -p 5432:5432 -e POSTGRES_PASSWORD=risego postgres:16
-
-# 2. 建表
 psql "postgres://postgres:risego@localhost:5432/postgres" -f schema.sql
 
-# 3. 启动（DSN 经环境变量注入，不写入代码）
-RISEGO_DSN="postgres://postgres:risego@localhost:5432/postgres" \
-APP_ADDR=":8080" \
-go run ./examples/blog-api
+export RISEGO_DSN="postgres://postgres:risego@localhost:5432/postgres"
+export RISEGO_JWT_SECRET="0123456789abcdef0123456789abcdef"   # ≥32 字节
+
+go run ./examples/blog-api db:seed   # 幂等种子：admin:{*}、editor:{post.create,post.update}
+go run ./examples/blog-api serve
 ```
 
-## 验证
+## RBAC 演示
+
+1. 给 user_roles 手工关联（示例用户 ID=1 赋 editor 角色）：
 
 ```bash
-curl -s 'http://localhost:8080/api/v1/users?page=1'         # {"code":"ok",...}
-curl -s 'http://localhost:8080/api/v1/users/1'              # 未命中 → {"code":"not_found",...}
-curl -s -X POST http://localhost:8080/api/v1/users \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"tom","email":"tom@example.com"}'          # 201 + Location
-curl -s -X POST http://localhost:8080/api/v1/users \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"a","email":"bad"}'                        # 422 + data.fields
+psql "$RISEGO_DSN" -c 'INSERT INTO user_roles (user_id, role_id) VALUES (1, (SELECT id FROM roles WHERE name='"'"'editor'"'"'))'
 ```
 
-## 代码结构
+2. 签发测试 token（sub = 用户 ID）——用框架 auth 包或任意 JWT HS256 工具：
 
-- `main.go`：bootstrap 装配（D03：构造函数注入，无全局容器）、优雅停机
-- `user.go`：Controller / Service 分层（Service 首参 `context.Context`，D11/D10）
+```bash
+go run ./examples/jwt-issue 1   # 若无该示例，用任一 HS256 工具签 {"sub":"1","aud":"blog-api","exp":...}
+```
+
+3. 验证：editor 有 `post.create` → 201；无角色 → 403；收权即时生效（实时查 DB）。
+
+```bash
+curl -s -X POST localhost:8080/api/v1/posts -H "Authorization: Bearer <token>" -o /dev/null -w "%{http_code}\n"
+# editor → 201；无角色 → 403
+```

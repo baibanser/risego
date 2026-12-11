@@ -4,6 +4,7 @@ package rbac
 
 import (
 	"context"
+	"time"
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
@@ -12,13 +13,15 @@ import (
 
 // Store RBAC 存储。
 type Store struct {
-	db   *database.DB
-	d    database.Dialect
-	role *orm.Repository[Role]
-	perm *orm.Repository[Permission]
+	db    *database.DB
+	d     database.Dialect
+	role  *orm.Repository[Role]
+	perm  *orm.Repository[Permission]
+	cache *permCache // 可选 TTL 缓存（NewStoreWithCache 启用；nil = 实时查 DB）
 }
 
 // NewStore 构造（不自动建表；bootstrap 先行 EnsureTables 或经 migrate 管理）。
+// 权限实时查 DB（默认，ADR-013 §3）。
 func NewStore(db *database.DB) *Store {
 	return &Store{
 		db:   db,
@@ -26,6 +29,15 @@ func NewStore(db *database.DB) *Store {
 		role: orm.New[Role](db),
 		perm: orm.New[Permission](db),
 	}
+}
+
+// NewStoreWithCache 构造并启用权限 TTL 缓存（v1.3.1，ADR-013 预留的性能优化）：
+// PermissionsForUser 命中未过期直接返回；任一写方法清空整个缓存
+// （保守正确——角色→多用户扩散；后续可细化按角色反向索引）。
+func NewStoreWithCache(db *database.DB, ttl time.Duration) *Store {
+	s := NewStore(db)
+	s.cache = &permCache{ttl: ttl, entries: map[int64]cacheEntry{}}
+	return s
 }
 
 // Roles 角色仓储（CRUD/软删除/钩子全量可用）。
@@ -71,7 +83,25 @@ func (s *Store) ignoreConflict(col string) string {
 }
 
 // PermissionsForUser 查用户全部权限（多角色聚合；软删除角色排除）。
+// 启用 TTL 缓存时（NewStoreWithCache）命中未过期直接返回。
 func (s *Store) PermissionsForUser(ctx context.Context, userID int64) ([]string, error) {
+	if s.cache != nil {
+		if perms, ok := s.cache.get(userID); ok {
+			return perms, nil
+		}
+	}
+	perms, err := s.queryPermissions(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if s.cache != nil {
+		s.cache.put(userID, perms)
+	}
+	return perms, nil
+}
+
+// queryPermissions 实时查库（4 表 JOIN）。
+func (s *Store) queryPermissions(ctx context.Context, userID int64) ([]string, error) {
 	rows, err := s.db.QueryRaw(ctx,
 		"SELECT DISTINCT p."+s.q("name")+" AS perm FROM "+s.q("permissions")+" p"+
 			" JOIN "+s.q("role_permissions")+" rp ON rp."+s.q("permission_id")+" = p."+s.q("id")+
@@ -112,6 +142,7 @@ func (s *Store) RoleNamesForUser(ctx context.Context, userID int64) ([]string, e
 
 // GrantPermission 为角色授权（幂等；角色/权限不存在则先创建）。
 func (s *Store) GrantPermission(ctx context.Context, roleName string, permNames ...string) error {
+	defer s.invalidate()
 	roleID, err := s.ensureRole(ctx, roleName)
 	if err != nil {
 		return err
@@ -133,6 +164,7 @@ func (s *Store) GrantPermission(ctx context.Context, roleName string, permNames 
 
 // RevokePermission 收回角色的权限。
 func (s *Store) RevokePermission(ctx context.Context, roleName, permName string) error {
+	defer s.invalidate()
 	_, err := s.db.Raw(ctx, "DELETE FROM "+s.q("role_permissions")+
 		" WHERE "+s.q("role_id")+" = (SELECT "+s.q("id")+" FROM "+s.q("roles")+
 		" WHERE "+s.q("name")+" = "+s.ph(1)+") AND "+s.q("permission_id")+
@@ -146,6 +178,7 @@ func (s *Store) RevokePermission(ctx context.Context, roleName, permName string)
 
 // AssignRole 给用户分配角色（幂等）。
 func (s *Store) AssignRole(ctx context.Context, userID int64, roleName string) error {
+	defer s.invalidate()
 	roleID, err := s.ensureRole(ctx, roleName)
 	if err != nil {
 		return err
@@ -161,6 +194,7 @@ func (s *Store) AssignRole(ctx context.Context, userID int64, roleName string) e
 
 // RevokeRole 收回用户角色。
 func (s *Store) RevokeRole(ctx context.Context, userID int64, roleName string) error {
+	defer s.invalidate()
 	_, err := s.db.Raw(ctx, "DELETE FROM "+s.q("user_roles")+
 		" WHERE "+s.q("user_id")+" = "+s.ph(1)+" AND "+s.q("role_id")+
 		" = (SELECT "+s.q("id")+" FROM "+s.q("roles")+" WHERE "+s.q("name")+" = "+s.ph(2)+")",
@@ -169,6 +203,13 @@ func (s *Store) RevokeRole(ctx context.Context, userID int64, roleName string) e
 		return errs.Wrap(err, "internal_error", "rbac: 收回角色失败")
 	}
 	return nil
+}
+
+// invalidate 写操作后清空权限缓存（保守策略：角色→多用户扩散，ADR-013 预留）。
+func (s *Store) invalidate() {
+	if s.cache != nil {
+		s.cache.clear()
+	}
 }
 
 // ensureRole 幂等取角色 ID（存在取 ID；不存在建行）。
