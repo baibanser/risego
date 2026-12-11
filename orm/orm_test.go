@@ -3,6 +3,7 @@ package orm_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -254,6 +255,51 @@ func TestFindNotFoundUnified(t *testing.T) {
 	repo := orm.New[User](&fakeExec{}) // 空行集
 	if _, err := repo.Find(context.Background(), 999); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("Find 未命中应返回 errs.ErrNotFound（ADR-001）: %v", err)
+	}
+}
+
+// CORE-004：ORM 读路径契约——未声明 Limit/Page/NoLimit 的 Get 默认生成
+// LIMIT 0（安全空集），必须显式选择读取范围；First 始终单条 LIMIT 1；
+// NoLimit 显式全量。三者均不得产生重复 LIMIT 子句。
+func TestORMDefaultLimitZeroContract(t *testing.T) {
+	nonEmpty := rowsOf(
+		[]pgconn.FieldDescription{{Name: "id"}, {Name: "username"}},
+		[][]any{{int64(1), "tom"}},
+	)
+	fe := &fakeExec{queryFn: func(sql string, args []any) (pgx.Rows, error) {
+		if contains(sql, "LIMIT 0") {
+			return emptyPGRows{}, nil
+		}
+		return nonEmpty, nil
+	}}
+	repo := orm.New[User](fe)
+	ctx := context.Background()
+
+	// 未声明范围：LIMIT 0 → 空集
+	items, err := repo.Query(ctx).Where("status", 1).Get(ctx)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("未声明范围应返回空集: %v items=%d", err, len(items))
+	}
+	if !contains(fe.querySQL[0], "LIMIT 0") || strings.Count(fe.querySQL[0], "LIMIT") != 1 {
+		t.Fatalf("默认契约应生成且仅生成一个 LIMIT 0: %s", fe.querySQL[0])
+	}
+
+	// NoLimit：无 LIMIT 子句，正常读取
+	items, err = repo.Query(ctx).Where("status", 1).NoLimit().Get(ctx)
+	if err != nil || len(items) != 1 || items[0].Username != "tom" {
+		t.Fatalf("NoLimit 应正常读取: %v items=%d", err, len(items))
+	}
+	if strings.Contains(fe.querySQL[1], "LIMIT") {
+		t.Fatalf("NoLimit 不应生成 LIMIT 子句: %s", fe.querySQL[1])
+	}
+
+	// First / Find：始终 LIMIT 1
+	u, err := repo.Find(ctx, 1)
+	if err != nil || u.Username != "tom" {
+		t.Fatalf("Find 应正常读取: %v %v", err, u)
+	}
+	if !contains(fe.querySQL[2], "LIMIT 1") || strings.Count(fe.querySQL[2], "LIMIT") != 1 {
+		t.Fatalf("First 应生成且仅生成一个 LIMIT 1: %s", fe.querySQL[2])
 	}
 }
 

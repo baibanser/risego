@@ -21,3 +21,7 @@
 
 - 文档 04 §4.2 边界表更新；doctest 增加负值/零值报错用例。
 - 总纲附录 B 的对应行以本 ADR 为准（总纲属历史输入，按其文档信息「以 ADR 留痕变更」处理）。
+
+## 补充（v1.3.3 CORE-004：默认安全空集契约）
+
+读查询未声明 `Limit`/`Page`/`NoLimit` 时默认生成 `LIMIT 0`（安全空集）。这是框架主动的安全策略而非缺陷：调用方必须显式选择读取范围——单条用 `First`/`Find`（始终 `LIMIT 1`）、分页用 `Page`/`Paginate`、确认需要全量时用 `NoLimit()`。任何读路径均不产生重复 `LIMIT` 子句。框架内部（ORM `Find`/`Paginate`/`Load`、Migration `appliedDetail`/`Rollback`/`Fresh`）均已显式声明范围。
