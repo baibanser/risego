@@ -98,6 +98,27 @@ func TestScaffoldEndToEnd(t *testing.T) {
 		"bootstrap/app.go",
 		"main.go",
 		".risego-version",
+		// 文档 02 §8 约定树（M9 后：生成树 ⊇ 约定树）
+		"routes/web.go",
+		"config/app.yaml",
+		"config/database.yaml",
+		"config/cache.yaml",
+		"config/queue.yaml",
+		"config/log.yaml",
+		"config/session.yaml",
+		"config/auth.yaml",
+		".gitignore",
+		"app/common/model/.gitkeep",
+		"app/common/service/.gitkeep",
+		"app/common/support/.gitkeep",
+		"app/admin/controller/.gitkeep",
+		"database/seeders/.gitkeep",
+		"database/factories/.gitkeep",
+		"public/.gitkeep",
+		"resources/view/.gitkeep",
+		"storage/app/.gitkeep",
+		"storage/logs/.gitkeep",
+		"tests/.gitkeep",
 	} {
 		if _, err := os.Stat(filepath.Join(project, rel)); err != nil {
 			t.Fatalf("缺少生成文件 %s: %v", rel, err)
@@ -123,7 +144,8 @@ func TestScaffoldRunnable(t *testing.T) {
 
 	env := os.Environ()
 	env = append(env, "GOFLAGS=-mod=mod", "GOPROXY=off")
-	build := exec.Command("go", "build", "-o", filepath.Join(project, "app"), ".")
+	appBin := filepath.Join(project, "myapp-server") // 避免与约定的 app/ 目录同名
+	build := exec.Command("go", "build", "-o", appBin, ".")
 	build.Dir = project
 	build.Env = env
 	if out, err := build.CombinedOutput(); err != nil {
@@ -131,7 +153,7 @@ func TestScaffoldRunnable(t *testing.T) {
 	}
 
 	// route:list：内置子命令无需启动服务
-	list := exec.Command(filepath.Join(project, "app"), "route:list")
+	list := exec.Command(appBin, "route:list")
 	list.Dir = project
 	out, err := list.CombinedOutput()
 	if err != nil || !contains(string(out), "/api/v1/healthz") {
@@ -139,7 +161,7 @@ func TestScaffoldRunnable(t *testing.T) {
 	}
 
 	// serve 冒烟：启动后请求 healthz
-	srv := exec.Command(filepath.Join(project, "app"), "serve")
+	srv := exec.Command(appBin, "serve")
 	srv.Dir = project
 	srv.Env = append(os.Environ(), "APP_ADDR=:18099")
 	if err := srv.Start(); err != nil {

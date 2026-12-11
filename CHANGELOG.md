@@ -2,6 +2,22 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.0.1] — `rise new` 生成完整约定目录树
+
+### Fixed
+- `rise new` 生成物对齐文档 02 §8「应用目录约定」：新增占位目录
+  `app/common/{model,service,support}`、`app/{api,admin}/{controller,service,model,validate}`、
+  `database/{seeders,factories}`、`public`、`resources/view`、`storage/{app,logs}`、`tests`
+  （`.gitkeep` 占位入库）；新增 `routes/web.go` 骨架、`config/*.yaml` 七件占位
+  （标注 config 包实装后生效）、生成项目 `.gitignore`。
+- 修复 `rise new --module` 缺省时未按帮助文本从目录名推导（小写化+非法字符净化）。
+- 修复 `.gitignore` 误伤 `cmd/rise` 源码目录（`rise`/`app` 模式限定为根路径）并补交 CLI 源码。
+- e2e 断言升级：生成树 ⊇ 约定树（30 项文件/目录断言），防回归。
+
+### Note
+- 若 `rise new` 后执行 `go build -o app .`，会与约定的 `app/` 目录冲突——
+  应用二进制建议输出为 `./bin/<name>` 或其他非 `app` 名称。
+
 ## [v1.0.0] — M10 RC → 正式版（2026-12-11）
 
 v1.0.0 = v1.0.0-rc.1（M9 全部内容）+ M10 发布收口：

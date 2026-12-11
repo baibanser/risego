@@ -1,0 +1,11 @@
+// Package routes — Web/页面类路由（API 项目可留空）。
+// 在 bootstrap 的 routes.Register 中调用：routes.RegisterWeb(r)。
+package routes
+
+import "github.com/baibanser/risego"
+
+// RegisterWeb 注册 Web 路由。
+func RegisterWeb(r *risego.Router) {
+	// 示例（启用 ctx.View 前需在 bootstrap 注册模板：risego.WithTemplates）：
+	// r.Get("/", func(c *risego.Context) error { return c.View("home", nil) })
+}

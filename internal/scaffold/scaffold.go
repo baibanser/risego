@@ -97,7 +97,39 @@ func NewProject(root, module, version string) error {
 	if err != nil {
 		return err
 	}
+	if err := createPlaceholderDirs(root); err != nil {
+		return err
+	}
 	fmt.Printf("已生成 %s（模块 %s，版本 %s）\n下一步：\n  cd %s\n  go mod tidy\n  go run . serve\n", root, module, version, root)
+	return nil
+}
+
+// placeholderDirs 文档 02 §8 应用目录约定树中「暂无文件」的目录：
+// 以 .gitkeep 占位入库，保证生成树完整（空目录 git 不追踪）。
+var placeholderDirs = []string{
+	"app/common/model", "app/common/service", "app/common/support",
+	"app/api/controller", "app/api/service", "app/api/model", "app/api/validate",
+	"app/admin/controller", "app/admin/service", "app/admin/model", "app/admin/validate",
+	"database/seeders", "database/factories",
+	"public", "resources/view",
+	"storage/app", "storage/logs",
+	"tests",
+}
+
+// createPlaceholderDirs 创建约定占位目录（幂等）。
+func createPlaceholderDirs(root string) error {
+	for _, d := range placeholderDirs {
+		p := filepath.Join(root, filepath.FromSlash(d))
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			return errs.Wrap(err, "internal_error", "rise new: 创建占位目录失败")
+		}
+		gitkeep := filepath.Join(p, ".gitkeep")
+		if _, err := os.Stat(gitkeep); os.IsNotExist(err) {
+			if err := os.WriteFile(gitkeep, []byte(""), 0o644); err != nil {
+				return errs.Wrap(err, "internal_error", "rise new: 写入 .gitkeep 失败")
+			}
+		}
+	}
 	return nil
 }
 
