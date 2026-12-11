@@ -70,8 +70,12 @@ func TestScaffoldEndToEnd(t *testing.T) {
 		"-replace", "github.com/baibanser/risego="+repo)
 	runCmd(t, project, bin, "make:crud", "User")
 
+	// DEV-003：显式依赖准备阶段——go mod tidy（允许网络/模块缓存）生成
+	// go.sum 并预热缓存，后续构建在 GOPROXY=off 下验证可独立构建。
+	runCmd(t, project, "go", "mod", "tidy")
+
 	env := os.Environ()
-	env = append(env, "GOFLAGS=-mod=mod", "GOPROXY=off")
+	env = append(env, "GOFLAGS=-mod=readonly", "GOPROXY=off")
 	build := exec.Command("go", "build", "./...")
 	build.Dir = project
 	build.Env = env
@@ -141,9 +145,10 @@ func TestScaffoldRunnable(t *testing.T) {
 	project := filepath.Join(work, "myapp")
 	runCmd(t, work, bin, "new", project, "--module", "myapp")
 	runCmd(t, project, "go", "mod", "edit", "-replace", "github.com/baibanser/risego="+repo)
+	runCmd(t, project, "go", "mod", "tidy") // DEV-003：依赖准备，见 TestScaffoldEndToEnd
 
 	env := os.Environ()
-	env = append(env, "GOFLAGS=-mod=mod", "GOPROXY=off")
+	env = append(env, "GOFLAGS=-mod=readonly", "GOPROXY=off")
 	appBin := filepath.Join(project, "myapp-server") // 避免与约定的 app/ 目录同名
 	build := exec.Command("go", "build", "-o", appBin, ".")
 	build.Dir = project
