@@ -109,9 +109,11 @@
       "Options",
       "QueryBuilder",
       "QueryExecer",
+      "SQLTx",
       "SingleConnLocker",
       "Tx",
-      "TxOption"
+      "TxOption",
+      "TxStarter"
     ],
     "funcs": [
       "Avg",
@@ -486,11 +488,18 @@
       "Open"
     ],
     "methods": [
+      "*adapter.BeginSQL",
       "*adapter.Dialect",
       "*adapter.Exec",
       "*adapter.ExecReturningID",
       "*adapter.Query",
       "*adapter.WithLock",
+      "*mysqlTxer.Commit",
+      "*mysqlTxer.Dialect",
+      "*mysqlTxer.Exec",
+      "*mysqlTxer.ExecReturningID",
+      "*mysqlTxer.Query",
+      "*mysqlTxer.Rollback",
       "*sqlRows.Close",
       "*sqlRows.CommandTag",
       "*sqlRows.Conn",
@@ -788,11 +797,18 @@
       "Open"
     ],
     "methods": [
+      "*rowsAdapter.BeginSQL",
       "*rowsAdapter.Dialect",
       "*rowsAdapter.Exec",
       "*rowsAdapter.ExecReturningID",
       "*rowsAdapter.Query",
       "*rowsAdapter.WithLock",
+      "*sqlTxer.Commit",
+      "*sqlTxer.Dialect",
+      "*sqlTxer.Exec",
+      "*sqlTxer.ExecReturningID",
+      "*sqlTxer.Query",
+      "*sqlTxer.Rollback",
       "*sqliteRows.Close",
       "*sqliteRows.CommandTag",
       "*sqliteRows.Conn",

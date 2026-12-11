@@ -136,3 +136,51 @@ func (r *sqliteRows) Err() error                    { return r.rows.Err() }
 func (r *sqliteRows) Close()                        { _ = r.rows.Close() }
 func (r *sqliteRows) Conn() *pgx.Conn               { return nil }
 func (r *sqliteRows) TypeMap() *pgtype.Map          { return nil }
+
+// BeginSQL 开启适配器事务（ADR-014 §2）：SQLite 忽略隔离级别（LevelDefault）。
+func (a *rowsAdapter) BeginSQL(ctx context.Context, _ string) (database.SQLTx, error) {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &sqlTxer{tx: tx, d: database.DialectSQLite}, nil
+}
+
+// sqlTxer 包装 *sql.Tx 实现 database.SQLTx（Query/Exec/Commit/Rollback + IDInsertExecer）。
+type sqlTxer struct {
+	tx *sql.Tx
+	d  database.Dialect
+}
+
+func (t *sqlTxer) Dialect() database.Dialect { return t.d }
+
+func (t *sqlTxer) Query(ctx context.Context, sqlStr string, args ...any) (pgx.Rows, error) {
+	rows, err := t.tx.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	return &sqliteRows{rows: rows}, nil
+}
+
+func (t *sqlTxer) Exec(ctx context.Context, sqlStr string, args ...any) (pgconn.CommandTag, error) {
+	res, err := t.tx.ExecContext(ctx, sqlStr, args...)
+	if err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	return commandTag(sqlStr, res)
+}
+
+func (t *sqlTxer) ExecReturningID(ctx context.Context, sqlStr string, args ...any) (string, error) {
+	res, err := t.tx.ExecContext(ctx, sqlStr, args...)
+	if err != nil {
+		return "", err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprint(id), nil
+}
+
+func (t *sqlTxer) Commit() error   { return t.tx.Commit() }
+func (t *sqlTxer) Rollback() error { return t.tx.Rollback() }

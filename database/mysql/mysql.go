@@ -160,3 +160,62 @@ func (r *sqlRows) FieldDescriptions() []pgconn.FieldDescription {
 	}
 	return fds
 }
+
+// BeginSQL 开启适配器事务（ADR-014 §2）：隔离级别映射 sql.Level*。
+func (a *adapter) BeginSQL(ctx context.Context, isoLevel string) (database.SQLTx, error) {
+	var level sql.IsolationLevel
+	switch isoLevel {
+	case "READ COMMITTED":
+		level = sql.LevelReadCommitted
+	case "REPEATABLE READ":
+		level = sql.LevelRepeatableRead
+	case "SERIALIZABLE":
+		level = sql.LevelSerializable
+	default:
+		level = sql.LevelDefault
+	}
+	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{Isolation: level})
+	if err != nil {
+		return nil, err
+	}
+	return &mysqlTxer{tx: tx, d: database.DialectMySQL}, nil
+}
+
+// mysqlTxer 包装 *sql.Tx 实现 database.SQLTx。
+type mysqlTxer struct {
+	tx *sql.Tx
+	d  database.Dialect
+}
+
+func (t *mysqlTxer) Dialect() database.Dialect { return t.d }
+
+func (t *mysqlTxer) Query(ctx context.Context, sqlStr string, args ...any) (pgx.Rows, error) {
+	rows, err := t.tx.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	return &sqlRows{rows: rows}, nil
+}
+
+func (t *mysqlTxer) Exec(ctx context.Context, sqlStr string, args ...any) (pgconn.CommandTag, error) {
+	res, err := t.tx.ExecContext(ctx, sqlStr, args...)
+	if err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	return commandTag(sqlStr, res)
+}
+
+func (t *mysqlTxer) ExecReturningID(ctx context.Context, sqlStr string, args ...any) (string, error) {
+	res, err := t.tx.ExecContext(ctx, sqlStr, args...)
+	if err != nil {
+		return "", err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprint(id), nil
+}
+
+func (t *mysqlTxer) Commit() error   { return t.tx.Commit() }
+func (t *mysqlTxer) Rollback() error { return t.tx.Rollback() }

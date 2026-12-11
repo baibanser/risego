@@ -64,7 +64,7 @@ type StatusRow struct {
 	AppliedAt string
 }
 
-// ensureTable 版本表（幂等；DDL 按方言，ADR-012）。
+// ensureTable 版本表（幂等；DDL 按方言，ADR-012/ADR-014）。
 func ensureTable(ctx context.Context, db *database.DB) error {
 	ddl := `CREATE TABLE IF NOT EXISTS "rise_migrations" (
   version BIGSERIAL PRIMARY KEY,
@@ -78,6 +78,15 @@ func ensureTable(ctx context.Context, db *database.DB) error {
 			"  name VARCHAR(255) NOT NULL UNIQUE,\n" +
 			"  batch BIGINT NOT NULL,\n" +
 			"  applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)\n)"
+	}
+	if db.Dialect() == database.DialectSQLite {
+		// ADR-014：runOne 仅插 name/batch；version/applied_at 靠 DDL 默认值
+		ddl = `CREATE TABLE IF NOT EXISTS "rise_migrations" (
+  version INTEGER PRIMARY KEY AUTOINCREMENT,
+  name VARCHAR(255) NOT NULL UNIQUE,
+  batch BIGINT NOT NULL,
+  applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`
 	}
 	if _, err := db.Raw(ctx, ddl); err != nil {
 		return errs.Wrap(err, "internal_error", "migrate: 创建版本表失败")
@@ -220,7 +229,9 @@ func (r *Runner) appliedNames(ctx context.Context) (map[string]bool, error) {
 }
 
 func (r *Runner) appliedDetail(ctx context.Context) (map[string]appliedInfo, error) {
-	rows, err := r.db.Table(migrationsTable).Field("name", "batch", "applied_at").Get(ctx)
+	// 修复（v1.3.2，safe-LIMIT-0 家族）：无界 Get 受默认 LIMIT 0 影响 →
+	// appliedNames 恒空集 → 幂等重跑必然重复应用（UNIQUE 冲突）。显式 NoLimit。
+	rows, err := r.db.Table(migrationsTable).Field("name", "batch", "applied_at").NoLimit().Get(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +253,27 @@ func (r *Runner) appliedDetail(ctx context.Context) (map[string]appliedInfo, err
 }
 
 func (r *Runner) currentBatch(ctx context.Context) (int64, error) {
-	return database.Sum[int64](ctx, r.db.Table(migrationsTable), "batch")
+	// 修复（v1.3.2）：原实现用 SUM(batch) 当批次号——Rollback/Fresh 定位错批次
+	// （batch>1 时静默 no-op）、Migrate 批次号错乱。MAX 才是「当前批次」语义。
+	rows, err := r.db.QueryRaw(ctx, `SELECT COALESCE(MAX(batch), 0) AS b FROM "rise_migrations"`)
+	if err != nil {
+		return 0, errs.Wrap(err, "internal_error", "migrate: 批次查询失败")
+	}
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	if n, ok := rows[0]["b"].(int64); ok {
+		return n, nil
+	}
+	for _, v := range rows[0] {
+		switch x := v.(type) {
+		case int64:
+			return x, nil
+		case float64:
+			return int64(x), nil
+		}
+	}
+	return 0, nil
 }
 
 // Rollback 回滚最近 batch 的 step 批迁移（倒序执行 Down，文档 04 §8.3）。
@@ -268,7 +299,7 @@ func (r *Runner) Rollback(ctx context.Context, ms []Migration, step int) error {
 				Where("batch", batch).
 				Field("name").
 				OrderBy("version", database.Desc).
-				Get(ctx)
+				NoLimit().Get(ctx)
 			if err != nil {
 				return err
 			}
@@ -313,7 +344,7 @@ func (r *Runner) Fresh(ctx context.Context, ms []Migration) error {
 				Where("batch", batch).
 				Field("name").
 				OrderBy("version", database.Desc).
-				Get(ctx)
+				NoLimit().Get(ctx)
 			if err != nil {
 				return err
 			}

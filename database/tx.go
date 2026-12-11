@@ -32,10 +32,32 @@ type txKey struct{}
 
 // Transaction 执行事务闭包（D10：tx 显式传参）。
 // 闭包返回 error → 回滚；panic → 回滚后重抛；提交失败返回给调用者。
+// 后端路由（ADR-014）：pgx 池 → BeginTx（现状）；适配器（SQLite/MySQL）→
+// TxStarter.BeginSQL。pgx 路径零改动。
 func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *Tx) error, opts ...TxOption) error {
 	var to pgx.TxOptions
 	for _, f := range opts {
 		f(&to)
+	}
+	if db.pool == nil {
+		// ADR-014：适配器事务路径
+		starter, ok := db.q.(TxStarter)
+		if !ok {
+			return errs.NewError("internal_error", "database: 当前后端不支持事务")
+		}
+		stx, err := starter.BeginSQL(ctx, string(to.IsoLevel))
+		if err != nil {
+			return errs.Wrap(err, "internal_error", "database: 开启事务失败")
+		}
+		t := &Tx{q: stx, stx: stx, depth: 1, logger: db.logger, metrics: db.metrics, dialect: db.dialect}
+		if err := t.run(ctx, fn); err != nil {
+			return err
+		}
+		if err := stx.Commit(); err != nil {
+			return errs.Wrap(err, "internal_error", "database: 提交事务失败")
+		}
+		t.fireOnCommit()
+		return nil
 	}
 	tx, err := db.pool.BeginTx(ctx, to)
 	if err != nil {
@@ -88,6 +110,7 @@ func (tx *Tx) fireOnCommit() {
 // Tx 事务句柄。闭包内所有操作 MUST 使用 tx（文档 04 §7）。
 type Tx struct {
 	q         querier
+	stx       SQLTx   // ADR-014：适配器事务句柄（pgx 路径为 nil）
 	dialect   Dialect // ADR-012：转发自父 DB
 	pt        pgx.Tx
 	depth     int // SAVEPOINT 嵌套深度
@@ -140,7 +163,7 @@ func (tx *Tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.Command
 func (tx *Tx) run(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK")
+			tx.abort(ctx)
 			panic(r)
 		}
 	}()
@@ -148,10 +171,27 @@ func (tx *Tx) run(ctx context.Context, fn func(ctx context.Context, tx *Tx) erro
 	// 构成 D10 显式传参的辅助诊断，不改变事务显式传递语义。
 	txCtx := context.WithValue(ctx, txKey{}, tx)
 	if err := fn(txCtx, tx); err != nil {
-		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK")
+		tx.abort(ctx)
 		return err
 	}
 	return nil
+}
+
+// abort 失败回滚（ADR-014 §1 + 修复嵌套语义）：
+//   - 适配器根事务 → stx.Rollback()；
+//   - pgx 根事务 → 裸 SQL ROLLBACK（现状）；
+//   - 嵌套事务（depth>1）→ 不做全量回滚，由外层 Transaction 的
+//     ROLLBACK TO SAVEPOINT 处理（修复：原实现内层裸 ROLLBACK 会回滚整个事务，
+//     外层 savepoint 语句静默失败——与文档 04 §7.5「回滚内层」语义相悖）。
+func (tx *Tx) abort(ctx context.Context) {
+	if tx.stx != nil {
+		_ = tx.stx.Rollback()
+		return
+	}
+	if tx.depth > 1 {
+		return
+	}
+	_, _ = tx.q.Exec(ctx, "ROLLBACK")
 }
 
 // Transaction 嵌套事务：SAVEPOINT 实现（文档 04 §7.5）。

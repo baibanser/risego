@@ -5,7 +5,7 @@
 set -euo pipefail
 
 COV_FILE="${COV_FILE:-coverage.txt}"
-MIN_COVERAGE="${MIN_COVERAGE:-58}"
+MIN_COVERAGE="${MIN_COVERAGE:-61}"
 
 if [[ ! -f "$COV_FILE" ]]; then
   echo "coverage-check: 缺少 $COV_FILE（先运行 go test -coverpkg=./... -coverprofile=$COV_FILE ./...）" >&2

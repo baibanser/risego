@@ -160,8 +160,12 @@ func mapDefault(def string, d database.Dialect) string {
 	if d == database.DialectPostgres {
 		return def
 	}
-	if d == database.DialectMySQL && strings.Contains(def, "gen_random_uuid()") {
+	if strings.Contains(def, "gen_random_uuid()") {
 		return "" // ADR-012 §4：uuidPK 在 MySQL/SQLite 由客户端生成，DDL 不设默认
+	}
+	if d == database.DialectSQLite && strings.Contains(def, "now()") {
+		// SQLite：DEFAULT 必须常量或括号表达式（修复：DEFAULT now() 语法错误）
+		return "(datetime('now'))"
 	}
 	return def
 }

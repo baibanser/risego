@@ -2,6 +2,33 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.3.2] — 非 pgx 事务支持（ADR-014）+ migrate/tx SQLite 化
+
+### Added
+- **SQLTx / TxStarter 接口**（ADR-014）：非 pgx 后端事务——适配器 `*sql.Tx` 包装
+  （Query/Exec/Commit/Rollback + IDInsertExecer + Dialecter）；`Transaction` 按后端
+  路由（pgx 路径零改动；MySQL 隔离级别映射 sql.Level*，SQLite 忽略）。
+- **migrate SQLite 化**：ensureTable SQLite 分支（INTEGER AUTOINCREMENT +
+  datetime('now') 默认值）；migrate 全流程（Migrate/Status/Rollback）跑在 SQLite 上
+  （无需 Docker/PG）。
+- **tx 单测组**（sqlite）：生命周期提交可见/回滚不可见/panic 回滚、嵌套 SAVEPOINT
+  语义验证、OnCommit 钩子（原子计数防竞争）、TxGuard 适配器路径、隔离级别忽略。
+
+### Fixed（migrate SQLite 化暴露的 safe-LIMIT-0/语义缺陷家族）
+- **migrate.currentBatch 用 SUM(batch) 当批次号**（M3 起）：Rollback/Fresh 定位错
+  批次（batch>1 时静默 no-op）、Migrate 批次号错乱——改 MAX(batch)。
+- **Rollback/Fresh 批次查询无界 Get**：safe-LIMIT-0 → 恒空集 → Rollback 自 M3 起静默
+  no-op——显式 NoLimit（Rollback/Fresh 两处 + appliedDetail 共三处）。
+- **schema mapDefault SQLite 缺 now() 映射**：`DEFAULT now()` SQLite 语法错误——
+  映射为 `(datetime('now'))`。
+- **嵌套事务回滚语义修复**（ADR-014 伴随修正）：内层 run 失败不再全量 ROLLBACK
+  （原实现外层 ROLLBACK TO SAVEPOINT 静默失败、整个事务被中止）——按文档 04 §7.5
+  语义仅回滚内层 SAVEPOINT。
+
+### Misc
+- coverage 棘轮 58% → **61%**（实测 61.6%，**60% 目标达成**；ADR-014 解锁
+  migrate/tx 补测）。docs/coverage.md 更新。
+
 ## [v1.3.1] — 收尾轮：coverage + TTL 缓存 + 示例 + docs 站点
 
 ### Added

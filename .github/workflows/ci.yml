@@ -32,7 +32,7 @@ jobs:
         run: |
           go test -coverpkg=./... -coverprofile=coverage.txt ./... > /dev/null
           go tool cover -func=coverage.txt | tail -1
-          MIN_COVERAGE=58 bash scripts/coverage-check.sh
+          MIN_COVERAGE=61 bash scripts/coverage-check.sh
       - name: Bench regression check（总纲 §13.3）
         run: bash scripts/bench-check.sh
       - name: Govulncheck（S19）

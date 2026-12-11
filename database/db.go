@@ -54,6 +54,22 @@ type SingleConnLocker interface {
 	WithLock(ctx context.Context, name string, fn func() error) error
 }
 
+// SQLTx 非 pgx 后端的事务句柄（ADR-014 §1）：适配器的 *sql.Tx 包装实现。
+// Query/Exec 形态与 QueryExecer 一致（pgx.Rows/CommandTag 复用既有 rows 包装）。
+type SQLTx interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Commit() error
+	Rollback() error
+}
+
+// TxStarter 可选接口（ADR-014 §2）：非 pgx 后端开启事务。
+// isoLevel 为 IsolationLevel 字符串（如 "READ COMMITTED"）；空串 = 后端默认。
+// MySQL 映射 sql.Level*；SQLite 忽略隔离级别。
+type TxStarter interface {
+	BeginSQL(ctx context.Context, isoLevel string) (SQLTx, error)
+}
+
 // querier 是 DB 与 Tx 共同的最小查询能力。
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
