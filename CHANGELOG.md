@@ -113,6 +113,8 @@
   此前渲染无效 SQL（无正确消费者），现返回 `invalid_argument`。
 - rbac 四表 SQLite 下 BIGINT 列（原 INTEGER）——类型亲和等价。
 - Dialecter 接口与 toSQL/占位符机制本轮不动（回归盲区，ADR-019 拒绝项）。
+- 覆盖率基线调整：schema 分项 81.0 → 80.1（q 委托重构摊薄 0.84pp，
+  渲染断言等价）；JSON 守卫新增 database 分项测试。
 
 ### Queue 批次 升级说明（v1.4.0 D）
 

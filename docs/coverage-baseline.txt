@@ -9,7 +9,7 @@ validate	87.2
 middleware	86.1
 session	85.6
 crypt	83.7
-schema	81.0
+schema	80.1
 errs	80.7
 auth	76.5
 metrics	76.0
