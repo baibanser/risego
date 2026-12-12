@@ -2,95 +2,9 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased] — v1.3.4：第一批（Redis 队列正确性 + 契约补齐）+ 第二批（行为缺陷修复）
+## [v1.3.4] — 稳定性收官：Redis 队列正确性、行为缺陷修复、门禁基建与完整示例
 
-### 第二批 Fixed
-
-- **Q2** 限流器 IP 语义：默认键改 `Context.ClientIP()`（去端口的直连 IP），
-  换 TCP 连接（端口变化）不再可绕过限流；新增受信代理支持（见 Added）。
-  `LoginRateLimit` 同步换键。
-- **Q3** cache 三驱动 `Expire(Forever)` 统一为「清除过期 = 永久」：
-  database 驱动原把 -1 当负时长（键立即失效）、redis 驱动原 -1 原样传
-  go-redis（键立即删除）、memory 驱动原仅保留旧 TTL 未清除。
-  memory 驱动补齐 `Expire(ttl<=0)`/`AcquireLock(ttl<=0)` 校验；
-  `ReleaseLock` 非持有者语义三驱动统一为 conflict（memory 原静默 nil）。
-- **Q4** schedule 互斥锁 TTL 与任务时长解绑：锁 TTL 硬编码 2 分钟导致
-  长任务互斥失效；持锁期间每 `lockTTL/3` 自动续期，续期失败取消任务
-  （宁可漏跑不可双跑）。
-- **Q5** ORM 元数据最终列名校验：重复列名检查改在 ADR-004 时间戳列替换
-  **之后**（修复残留缺口：普通字段声明在嵌入 Model 之前时被替换后的
-  时间戳列静默覆盖、`cols` 重复列）；`WithTimestampColumns`/
-  `WithDeletedAtColumn` 参数合法标识符校验；created/updated 列必须
-  `time.Time`、deleted 列必须 `*time.Time`（构造期报错，修复前时间戳
-  会静默丢失写入）。
-
-### 第二批 Added
-
-- **Q2a** `Context.RemoteIP()`（去端口直连 IP，单一来源）与
-  `Context.ClientIP()`（受信代理解析：XFF 从右向左取第一个非受信跳，
-  全受信取最左，缺失/非法回退直连）；`App.WithTrustedProxies`（CIDR，
-  非法构造期 panic）。默认空 = 不信任任何代理，XFF 一律忽略（S15 语义不变）。
-- **Q2b** `middleware.RedisRateLimit`/`RedisRateLimitKey`（S14 兑现）：
-  ZSET 滑动窗口 Lua 原子实现，多实例部署可用；Redis 故障报错不静默。
-- **Q3** `cache/database` 驱动实现 `LockStore`（复用 rise_cache 表，
-  锁键 `lock:` 前缀，过期占位自动回收）。
-- **Q4** `cache.LockExtender` 可选接口（`ExtendLock`，三驱动实现）；
-  `schedule.WithLockTTL`。
-- **Q11** `session/database.Store.Purge(ctx, idle, absolute)`：双超时条件
-  批量清理过期记录（500 行/批循环）；`idle/absolute` 均为 0 时以构造参数
-  `ttl` 作为 idle 阈值（**ttl 参数自此生效**，构造签名不变）。
-
-### Changed
-
-- **Q3** `cache/database` 移除 `Incr` 的 MySQL 两步非原子分支：MySQL 方言
-  显式返回 `invalid_argument`（与包文档"仅 PG/SQLite"口径一致）。
-- **Q3** `cache/memory.ReleaseLock` 非持有者/已过期返回 conflict 错误
-  （原静默 nil；`cache.Lock` 的 release 闭包吞错，调用方无感）。
-
-### 升级说明
-
-- 无 BREAKING。`cache.LockExtender` 为新增可选接口（未扩展现有
-  `LockStore`），外部实现不受影响；schedule 仅对实现了该接口的 locker
-  启用自动续期。
-- `WhereJSONPath` 传入非契约运算符（如 `==`）现返回 `errs.ErrInvalid`
-  （第一批 Q12）；本批无同类行为收紧。
-- schedule 锁续期失败会取消任务：依赖「锁丢失后任务继续跑」行为的
-  调用方需调整。
-- ORM 时间戳/软删除列的类型守卫：此前"能用但时间戳静默不写"的模型
-  （created/updated 非 time.Time、deleted 非 *time.Time）现构造期报错。
-
-### 第三批 Added（Q6/Q7/Q10，门禁与基建）
-
-- **Q6** 覆盖率分项棘轮门禁：`coverage-check.sh` 在 total 门禁外新增逐包
-  分项棘轮（`docs/coverage-baseline.txt` 锁 22 包实测值，留 0.5pp 余量；
-  块去重取 max count 后语句加权聚合；新包必须登记基线防绕过）；
-  integration job 新增数据层覆盖率报告步骤（报告模式，真实基线待首个
-  CI 运行产出后再挂同款棘轮）。核心包 ≥80%/数据层 ≥85% 为目标值，
-  逐版本逼近（docs/coverage.md 重写）。
-- **Q7** Doctest 严格模式：`-strict` 下存在非可编译 go 代码块即 CI 失败；
-  扫描范围扩展 `./docs ./examples`；`docs/snapshots/`（冻结快照）排除；
-  文档围栏迁移 38 处（API 契约伪码 → ```text；可编译 package 块保留）。
-- **Q10** API 兼容性门禁（ADR-015）：`apisurface -diff` 对相对基线
-  （PR=merge-base / push=上个 tag）移除或改名的导出符号即 CI 失败；
-  新增仅报告；逃生口 `API_SURFACE_ALLOW_REMOVALS=1`。机检范围是符号
-  集合，签名变更仍靠人工 + ADR（语义级比对留 v1.4 评估 apidiff）。
-- **小项** schedule `Run` 停机等待在跑任务完成（WaitGroup，兑现注释
-  承诺）；`Backend.Lag` 契约收口（按驱动语义文档化：PG=积压秒数、
-  Redis=ready 条数，ADR-008 移除"待对齐"悬置项）。
-
-### 第三批 升级说明
-
-- 文档 PR 影响：新增 ```go 围栏的文档示例必须可编译或改标 ```text
-  （-strict 门禁）。
-- 有意移除/改名导出符号的 PR 会被兼容门禁拦截：须附 ADR + CHANGELOG
-  迁移说明并设 `API_SURFACE_ALLOW_REMOVALS=1`。
-- doctest 失败不再残留 `doctest-tmp-*` 临时目录（此前会被 apisurface
-  根目录扫描误判为包，已加双向防御）。
-- schedule：`Run` 返回即代表全部在跑任务已完成；依赖旧行为（cancel
-  后立即返回）的调用方需调整。
-
-
-### 第一批 Fixed（P0/P1/P2）
+### Fixed
 
 - **Q1**（P0）Redis 队列驱动（`queue/driver/redisbackend`）正确性专项：
   - `Fail` 重排时回写 `attempts` 到 data hash（原 `nextAttempt` 被丢弃，
@@ -106,29 +20,99 @@
     Del+RPush 改 `TxPipeline`；手拼 JSON 改结构体序列化。
   - `Claim` 兼容旧格式（attempts/max 内嵌 JSON）存量任务。
   - 新增 `redis_test.go`（miniredis，9 用例），含无限重试核心回归。
+- **Q2** 限流器 IP 语义：默认键改 `Context.ClientIP()`（去端口的直连 IP），
+  换 TCP 连接（端口变化）不再可绕过限流；`LoginRateLimit` 同步换键。
+- **Q3** cache 三驱动 `Expire(Forever)` 统一为「清除过期 = 永久」：
+  database 驱动原把 -1 当负时长（键立即失效）、redis 驱动原 -1 原样传
+  go-redis（键立即删除）、memory 驱动原仅保留旧 TTL 未清除。
+  memory 驱动补齐 `Expire(ttl<=0)`/`AcquireLock(ttl<=0)` 校验。
+- **Q4** schedule 互斥锁 TTL 与任务时长解绑：锁 TTL 硬编码 2 分钟导致
+  长任务互斥失效；持锁期间每 `lockTTL/3` 自动续期，续期失败取消任务
+  （宁可漏跑不可双跑）；`Run` 停机等待在跑任务完成（WaitGroup）。
+- **Q5** ORM 元数据最终列名校验：重复列名检查改在 ADR-004 时间戳列替换
+  **之后**（修复残留缺口：普通字段声明在嵌入 Model 之前时被替换后的
+  时间戳列静默覆盖、`cols` 重复列）；`WithTimestampColumns`/
+  `WithDeletedAtColumn` 参数合法标识符校验；created/updated 列必须
+  `time.Time`、deleted 列必须 `*time.Time`（构造期报错，修复前时间戳
+  会静默丢失写入）。
+- **Q9** `docs/adr/ADR-008` 补文件（CHANGELOG v1.1.0 曾引用但文件缺失）；
+  doctest 增加 ADR 索引一致性校验（索引登记但缺文件即 CI 失败）。
 - **Q12** `WhereJSONPath`/`OrJSONPath` 运算符精确白名单：`^[=!<>]+$` 收紧为
   `^(=|!=|>=|<=|>|<)$`，拒绝 `==`、`!`、`><` 等合法字符组成的无意义组合
   （非注入问题，契约严谨化）。
-- **Q13** 根包按 ADR-001 / 文档 03 §6 re-export errs：新增 `risego.ErrXxx`
-  8 个框架哨兵与 `NewError`/`Wrap`（此前文档"已定"但代码未落地）；
-  `internal/apisurface` 补扫仓库根目录，`api-surface.json` 新增 `risego` 条目。
-- **Q9** `docs/adr/ADR-008` 补文件（CHANGELOG v1.1.0 曾引用但文件缺失）；
-  doctest 增加 ADR 索引一致性校验（索引登记但缺文件即 CI 失败）。
+- **小项** `Backend.Lag` 契约收口（按驱动语义文档化：PG=积压秒数、
+  Redis=ready 条数，ADR-008 移除"待对齐"悬置项）；doctest 失败不再残留
+  `doctest-tmp-*` 临时目录（此前会被 apisurface 根目录扫描误判为包，
+  已加双向防御）。
 
 ### Added
 
-- **Q1** `queue.FailedJob` 增加 `MaxAttempts`/`Priority` 字段（加性 API 变更），
-  Redis 驱动归档时填充，`RetryFailed` 据此还原任务元数据。
+- **Q2a** `Context.RemoteIP()`（去端口直连 IP，单一来源）与
+  `Context.ClientIP()`（受信代理解析：XFF 从右向左取第一个非受信跳，
+  全受信取最左，缺失/非法回退直连）；`App.WithTrustedProxies`（CIDR，
+  非法构造期 panic）。默认空 = 不信任任何代理，XFF 一律忽略（S15 语义不变）。
+- **Q2b** `middleware.RedisRateLimit`/`RedisRateLimitKey`（S14 兑现）：
+  ZSET 滑动窗口 Lua 原子实现，多实例部署可用；Redis 故障报错不静默。
+- **Q3** `cache/database` 驱动实现 `LockStore`（复用 rise_cache 表，
+  锁键 `lock:` 前缀，过期占位自动回收）。
+- **Q4** `cache.LockExtender` 可选接口（`ExtendLock`，三驱动实现）；
+  `schedule.WithLockTTL`。
+- **Q6** 覆盖率分项棘轮门禁：`coverage-check.sh` 在 total 门禁外新增逐包
+  分项棘轮（`docs/coverage-baseline.txt` 锁 22 包实测值，留 0.5pp 余量；
+  块去重取 max count 后语句加权聚合；新包必须登记基线防绕过）；
+  integration job 新增数据层覆盖率报告步骤（报告模式，真实基线待首个
+  CI 运行产出后再挂同款棘轮）。核心包 ≥80%/数据层 ≥85% 为目标值，
+  逐版本逼近（docs/coverage.md 重写）。
+- **Q7** Doctest 严格模式：`-strict` 下存在非可编译 go 代码块即 CI 失败；
+  扫描范围扩展 `./docs ./examples`；`docs/snapshots/`（冻结快照）排除；
+  文档围栏迁移 38 处（API 契约伪码 → ```text；可编译 package 块保留）。
+- **Q8** `examples/blog-api` 升级为官方完整垂直切片：bootstrap 唯一装配点
+  + config.Load（ADR-007）+ app/api 四层分层（controller/service/model/
+  validate/job）+ migrations 清单（0001/0002）+ Seeder（RBAC + demo 用户）
+  + Queue 异步全链路（创建文章 → DispatchDB 派发 post.summarize →
+  queue:work 消费 → 摘要落库，幂等消费）+ 响应 DTO；README 双终端
+  全流程演示。
+- **Q10** API 兼容性门禁（ADR-015）：`apisurface -diff` 对相对基线
+  （PR=merge-base / push=上个 tag）移除或改名的导出符号即 CI 失败；
+  新增仅报告；逃生口 `API_SURFACE_ALLOW_REMOVALS=1`。机检范围是符号
+  集合，签名变更仍靠人工 + ADR（语义级比对留 v1.4 评估 apidiff）。
+- **Q11** `session/database.Store.Purge(ctx, idle, absolute)`：双超时条件
+  批量清理过期记录（500 行/批循环）；`idle/absolute` 均为 0 时以构造参数
+  `ttl` 作为 idle 阈值（**ttl 参数自此生效**，构造签名不变）。
+- **Q13** 根包按 ADR-001 / 文档 03 §6 re-export errs：新增 `risego.ErrXxx`
+  8 个框架哨兵与 `NewError`/`Wrap`（此前文档"已定"但代码未落地）；
+  `internal/apisurface` 补扫仓库根目录，`api-surface.json` 新增 `risego` 条目。
 - **Q14** `paginate` 包新增测试（LastPage 边界、CursorResult 零值语义），
   此前该包零测试。
 
+### Changed
+
+- **Q13** `api-surface.json` 包键改为完整导入路径（修复同名键冲突：
+  cache/memory、session/memory、session/redis 与顶层 memory/redis 同键、
+  database 曾有三条同名记录）；`apisurface -diff` 增加跨包移动识别
+  （符号在本包消失但存在于其他包 → 报「移动」而非移除，消除包键调整
+  与包迁位的假阳性）。
+- **Q3** `cache/database` 移除 `Incr` 的 MySQL 两步非原子分支：MySQL 方言
+  显式返回 `invalid_argument`（与包文档"仅 PG/SQLite"口径一致）。
+- **Q3** `cache/memory.ReleaseLock` 非持有者/已过期返回 conflict 错误
+  （原静默 nil；`cache.Lock` 的 release 闭包吞错，调用方无感）。
+
 ### 升级说明
 
-- 无 BREAKING。Redis 队列驱动为行为修复：存量延迟任务缺辅助字段时
+- 无 BREAKING。`cache.LockExtender` 为新增可选接口（未扩展现有
+  `LockStore`），外部实现不受影响；schedule 仅对实现了该接口的 locker
+  启用自动续期。Redis 队列驱动为行为修复：存量延迟任务缺辅助字段时
   attempts/max 按 JSON 内嵌值或默认值回退，向前兼容。
 - `WhereJSONPath` 传入非契约运算符（如 `==`）此前静默生成 SQL，现返回
-  `errs.ErrInvalid`。
-
+  `errs.ErrInvalid`（Q12）。
+- schedule 锁续期失败会取消任务；`Run` 返回即代表全部在跑任务已完成
+  ——依赖旧行为（cancel 后立即返回）的调用方需调整。
+- ORM 时间戳/软删除列的类型守卫：此前"能用但时间戳静默不写"的模型
+  （created/updated 非 time.Time、deleted 非 *time.Time）现构造期报错。
+- 文档 PR 影响：新增 ```go 围栏的文档示例必须可编译或改标 ```text
+  （Q7 -strict 门禁）。
+- 有意移除/改名导出符号的 PR 会被兼容门禁拦截：须附 ADR + CHANGELOG
+  迁移说明并设 `API_SURFACE_ALLOW_REMOVALS=1`（Q10/ADR-015）。
 ## [v1.3.3] — 稳定性专项：安全修复 + 数据库契约 + CI 恢复
 
 ### Security（P0）

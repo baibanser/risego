@@ -7,14 +7,18 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.3.3（稳定性专项）**：JSON path 参数化（SEC-001）、Session Cookie 强制校验（SEC-002）、
-  RateLimit 内存淘汰（SEC-003）、Context 取消池化（SEC-004）、迁移方言/锁修复（CORE-002/006）、
-  Value 类型契约（CORE-003）、Router 参数转义（CORE-001）、ORM 元数据校验（CORE-007）；
-  v1.2.0：MySQL 方言(ADR-012)、CursorPaginate、关联加载；v1.1.0：config 包(D16)、queue.Backend 抽象
+- 当前版本：**v1.3.4（稳定性收官）**：Redis 队列驱动正确性专项（attempts 持久化/
+  unique 生命周期/promote 优先级，Q1）、限流器 IP 语义与受信代理 + Redis 滑动窗口
+  限流（Q2）、cache 三驱动 Expire(Forever) 统一与 database LockStore（Q3）、
+  schedule 锁自动续期（Q4）、ORM 最终列名校验（Q5）、覆盖率分项棘轮/doctest 严格
+  模式/API 兼容门禁三大门禁（Q6/Q7/Q10，ADR-015）、session/database 过期清理
+  （Q11）、官方完整示例 blog-api（Q8）；
+  v1.3.3：SEC-001~004 稳定性专项；v1.2.0：MySQL 方言(ADR-012)、CursorPaginate、
+  关联加载；v1.1.0：config 包(D16)、queue.Backend 抽象
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.3.3
+go install github.com/baibanser/risego/cmd/rise@v1.3.4
 
 # 2. 生成项目（API Starter）
 rise new myapp --module github.com/you/myapp

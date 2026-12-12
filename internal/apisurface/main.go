@@ -75,11 +75,15 @@ func scanAll(root string) []packageSurface {
 			strings.HasPrefix(e.Name(), "doctest-tmp-") { // doctest 失败残留的临时目录（防御）
 			continue
 		}
-		// 嵌套驱动包（如 queue/driver）也纳入
+		// 嵌套驱动包（如 queue/driver）也纳入；Package 用完整导入路径——
+		// 修复 v1.3.3 起的同名键冲突（cache/memory 与 session/memory 均
+		// 短名 "memory"，database 三条同名，diff 按包名合并会产生假移除）
 		if sub, err := os.ReadDir(e.Name()); err == nil {
 			for _, se := range sub {
 				if se.IsDir() && dirHasGo(e.Name()+"/"+se.Name()) {
-					pkgs = append(pkgs, scan(e.Name()+"/"+se.Name()))
+					p := scan(e.Name() + "/" + se.Name())
+					p.Package = e.Name() + "/" + se.Name()
+					pkgs = append(pkgs, p)
 				}
 			}
 		}
@@ -147,16 +151,31 @@ func runDiff(args []string) {
 	for _, bp := range basePkgs {
 		baseByPkg[bp.Package] = symbolSet(bp)
 	}
+	// 跨包全局索引：符号在本包消失但存在于其他包 → 报「移动」而非移除
+	// （兼容包键重命名/嵌套包归位；真正的删除仍会被拦截）
+	curGlobal := map[string]string{}
+	for pkg, c := range cur {
+		for k := range c {
+			if _, exists := curGlobal[k]; !exists {
+				curGlobal[k] = pkg
+			}
+		}
+	}
 	for pkg, b := range baseByPkg {
 		c, ok := cur[pkg]
 		if !ok {
 			c = map[string]string{}
 		}
 		for k := range b {
-			if _, still := c[k]; !still {
-				removed++
-				fmt.Printf("✗ %s: 移除 %s\n", pkg, k)
+			if _, still := c[k]; still {
+				continue
 			}
+			if newPkg, moved := curGlobal[k]; moved {
+				fmt.Printf("~ %s: 移动 %s（现位于 %s）\n", pkg, k, newPkg)
+				continue
+			}
+			removed++
+			fmt.Printf("✗ %s: 移除 %s\n", pkg, k)
 		}
 	}
 	for pkg, c := range cur {

@@ -26,6 +26,33 @@
     ]
   },
   {
+    "package": "auth/rbac",
+    "types": [
+      "Permission",
+      "Role",
+      "Store"
+    ],
+    "funcs": [
+      "EnsureTables",
+      "Middleware",
+      "NewStore",
+      "NewStoreWithCache",
+      "SeedDefaults"
+    ],
+    "methods": [
+      "*Store.AssignRole",
+      "*Store.GrantPermission",
+      "*Store.Permissions",
+      "*Store.PermissionsForUser",
+      "*Store.RevokePermission",
+      "*Store.RevokeRole",
+      "*Store.RoleNamesForUser",
+      "*Store.Roles",
+      "Permission.TableName",
+      "Role.TableName"
+    ]
+  },
+  {
     "package": "cache",
     "types": [
       "Codec",
@@ -50,6 +77,67 @@
     "methods": [
       "JSONCodec.Decode",
       "JSONCodec.Encode"
+    ]
+  },
+  {
+    "package": "cache/database",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.AcquireLock",
+      "*Store.Delete",
+      "*Store.Ensure",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.ExtendLock",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.ReleaseLock",
+      "*Store.Set"
+    ]
+  },
+  {
+    "package": "cache/memory",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.AcquireLock",
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.ExtendLock",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.ReleaseLock",
+      "*Store.Set"
+    ]
+  },
+  {
+    "package": "cache/redis",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.AcquireLock",
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Expire",
+      "*Store.ExtendLock",
+      "*Store.Get",
+      "*Store.Incr",
+      "*Store.ReleaseLock",
+      "*Store.Set"
     ]
   },
   {
@@ -223,46 +311,71 @@
     ]
   },
   {
-    "package": "database",
-    "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.Destroy",
-      "*Store.Ensure",
-      "*Store.Load",
-      "*Store.Purge",
-      "*Store.Save"
-    ]
-  },
-  {
-    "package": "database",
-    "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.AcquireLock",
-      "*Store.Delete",
-      "*Store.Ensure",
-      "*Store.Exists",
-      "*Store.Expire",
-      "*Store.ExtendLock",
-      "*Store.Get",
-      "*Store.Incr",
-      "*Store.ReleaseLock",
-      "*Store.Set"
-    ]
-  },
-  {
-    "package": "decimal",
+    "package": "database/decimal",
     "funcs": [
       "Register"
+    ]
+  },
+  {
+    "package": "database/mysql",
+    "funcs": [
+      "Open"
+    ],
+    "methods": [
+      "*adapter.BeginSQL",
+      "*adapter.Dialect",
+      "*adapter.Exec",
+      "*adapter.ExecReturningID",
+      "*adapter.Query",
+      "*adapter.WithLock",
+      "*mysqlTxer.Commit",
+      "*mysqlTxer.Dialect",
+      "*mysqlTxer.Exec",
+      "*mysqlTxer.ExecReturningID",
+      "*mysqlTxer.Query",
+      "*mysqlTxer.Rollback",
+      "*sqlRows.Close",
+      "*sqlRows.CommandTag",
+      "*sqlRows.Conn",
+      "*sqlRows.Connection",
+      "*sqlRows.Err",
+      "*sqlRows.FieldDescriptions",
+      "*sqlRows.Next",
+      "*sqlRows.RawValues",
+      "*sqlRows.Scan",
+      "*sqlRows.TypeMap",
+      "*sqlRows.Values"
+    ]
+  },
+  {
+    "package": "database/sqlite",
+    "funcs": [
+      "Open"
+    ],
+    "methods": [
+      "*rowsAdapter.BeginSQL",
+      "*rowsAdapter.Dialect",
+      "*rowsAdapter.Exec",
+      "*rowsAdapter.ExecReturningID",
+      "*rowsAdapter.Query",
+      "*rowsAdapter.WithLock",
+      "*sqlTxer.Commit",
+      "*sqlTxer.Dialect",
+      "*sqlTxer.Exec",
+      "*sqlTxer.ExecReturningID",
+      "*sqlTxer.Query",
+      "*sqlTxer.Rollback",
+      "*sqliteRows.Close",
+      "*sqliteRows.CommandTag",
+      "*sqliteRows.Conn",
+      "*sqliteRows.Connection",
+      "*sqliteRows.Err",
+      "*sqliteRows.FieldDescriptions",
+      "*sqliteRows.Next",
+      "*sqliteRows.RawValues",
+      "*sqliteRows.Scan",
+      "*sqliteRows.TypeMap",
+      "*sqliteRows.Values"
     ]
   },
   {
@@ -335,22 +448,6 @@
     ]
   },
   {
-    "package": "local",
-    "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.Delete",
-      "*Store.Exists",
-      "*Store.Get",
-      "*Store.Put",
-      "*Store.URL"
-    ]
-  },
-  {
     "package": "mail",
     "types": [
       "Attachment",
@@ -367,38 +464,15 @@
     ]
   },
   {
-    "package": "memory",
+    "package": "mail/smtp",
     "types": [
-      "Store"
+      "Mailer"
     ],
     "funcs": [
       "New"
     ],
     "methods": [
-      "*Store.Destroy",
-      "*Store.Load",
-      "*Store.Save",
-      "*Store.SetTTL"
-    ]
-  },
-  {
-    "package": "memory",
-    "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.AcquireLock",
-      "*Store.Delete",
-      "*Store.Exists",
-      "*Store.Expire",
-      "*Store.ExtendLock",
-      "*Store.Get",
-      "*Store.Incr",
-      "*Store.ReleaseLock",
-      "*Store.Set"
+      "*Mailer.Send"
     ]
   },
   {
@@ -488,37 +562,6 @@
       "*Runner.Migrate",
       "*Runner.Rollback",
       "*Runner.Status"
-    ]
-  },
-  {
-    "package": "mysql",
-    "funcs": [
-      "Open"
-    ],
-    "methods": [
-      "*adapter.BeginSQL",
-      "*adapter.Dialect",
-      "*adapter.Exec",
-      "*adapter.ExecReturningID",
-      "*adapter.Query",
-      "*adapter.WithLock",
-      "*mysqlTxer.Commit",
-      "*mysqlTxer.Dialect",
-      "*mysqlTxer.Exec",
-      "*mysqlTxer.ExecReturningID",
-      "*mysqlTxer.Query",
-      "*mysqlTxer.Rollback",
-      "*sqlRows.Close",
-      "*sqlRows.CommandTag",
-      "*sqlRows.Conn",
-      "*sqlRows.Connection",
-      "*sqlRows.Err",
-      "*sqlRows.FieldDescriptions",
-      "*sqlRows.Next",
-      "*sqlRows.RawValues",
-      "*sqlRows.Scan",
-      "*sqlRows.TypeMap",
-      "*sqlRows.Values"
     ]
   },
   {
@@ -640,67 +683,6 @@
       "*Worker.Failed",
       "*Worker.RetryFailed",
       "*Worker.Run"
-    ]
-  },
-  {
-    "package": "rbac",
-    "types": [
-      "Permission",
-      "Role",
-      "Store"
-    ],
-    "funcs": [
-      "EnsureTables",
-      "Middleware",
-      "NewStore",
-      "NewStoreWithCache",
-      "SeedDefaults"
-    ],
-    "methods": [
-      "*Store.AssignRole",
-      "*Store.GrantPermission",
-      "*Store.Permissions",
-      "*Store.PermissionsForUser",
-      "*Store.RevokePermission",
-      "*Store.RevokeRole",
-      "*Store.RoleNamesForUser",
-      "*Store.Roles",
-      "Permission.TableName",
-      "Role.TableName"
-    ]
-  },
-  {
-    "package": "redis",
-    "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.AcquireLock",
-      "*Store.Delete",
-      "*Store.Exists",
-      "*Store.Expire",
-      "*Store.ExtendLock",
-      "*Store.Get",
-      "*Store.Incr",
-      "*Store.ReleaseLock",
-      "*Store.Set"
-    ]
-  },
-  {
-    "package": "redis",
-    "types": [
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.Destroy",
-      "*Store.Load",
-      "*Store.Save"
     ]
   },
   {
@@ -949,46 +931,48 @@
     ]
   },
   {
-    "package": "smtp",
+    "package": "session/database",
     "types": [
-      "Mailer"
+      "Store"
     ],
     "funcs": [
       "New"
     ],
     "methods": [
-      "*Mailer.Send"
+      "*Store.Destroy",
+      "*Store.Ensure",
+      "*Store.Load",
+      "*Store.Purge",
+      "*Store.Save"
     ]
   },
   {
-    "package": "sqlite",
+    "package": "session/memory",
+    "types": [
+      "Store"
+    ],
     "funcs": [
-      "Open"
+      "New"
     ],
     "methods": [
-      "*rowsAdapter.BeginSQL",
-      "*rowsAdapter.Dialect",
-      "*rowsAdapter.Exec",
-      "*rowsAdapter.ExecReturningID",
-      "*rowsAdapter.Query",
-      "*rowsAdapter.WithLock",
-      "*sqlTxer.Commit",
-      "*sqlTxer.Dialect",
-      "*sqlTxer.Exec",
-      "*sqlTxer.ExecReturningID",
-      "*sqlTxer.Query",
-      "*sqlTxer.Rollback",
-      "*sqliteRows.Close",
-      "*sqliteRows.CommandTag",
-      "*sqliteRows.Conn",
-      "*sqliteRows.Connection",
-      "*sqliteRows.Err",
-      "*sqliteRows.FieldDescriptions",
-      "*sqliteRows.Next",
-      "*sqliteRows.RawValues",
-      "*sqliteRows.Scan",
-      "*sqliteRows.TypeMap",
-      "*sqliteRows.Values"
+      "*Store.Destroy",
+      "*Store.Load",
+      "*Store.Save",
+      "*Store.SetTTL"
+    ]
+  },
+  {
+    "package": "session/redis",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Destroy",
+      "*Store.Load",
+      "*Store.Save"
     ]
   },
   {
@@ -1003,6 +987,22 @@
       "ValidateKey",
       "WithBaseURL",
       "WithContentType"
+    ]
+  },
+  {
+    "package": "storage/local",
+    "types": [
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Get",
+      "*Store.Put",
+      "*Store.URL"
     ]
   },
   {
