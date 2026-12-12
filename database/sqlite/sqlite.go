@@ -8,7 +8,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
@@ -48,7 +47,7 @@ func (a *rowsAdapter) Exec(ctx context.Context, sqlStr string, args ...any) (pgc
 	if err != nil {
 		return pgconn.CommandTag{}, err
 	}
-	return commandTag(sqlStr, res)
+	return database.CommandTagFromSQL(sqlStr, res)
 }
 
 // ExecReturningID INSERT 后经 driver 同连接 LastInsertId()（ADR-012 §3）。
@@ -69,48 +68,11 @@ func (a *rowsAdapter) WithLock(ctx context.Context, name string, fn func() error
 	return fn()
 }
 
-// commandTag 由 SQL 前缀合成 pgconn.CommandTag。
-func commandTag(sqlStr string, res sql.Result) (pgconn.CommandTag, error) {
-	n, _ := res.RowsAffected()
-	var op string
-	switch {
-	case strings.HasPrefix(strings.TrimSpace(sqlStr), "INSERT"):
-		op = "INSERT"
-	case strings.HasPrefix(strings.TrimSpace(sqlStr), "UPDATE"):
-		op = "UPDATE"
-	case strings.HasPrefix(strings.TrimSpace(sqlStr), "DELETE"):
-		op = "DELETE"
-	default:
-		op = "EXEC"
-	}
-	return pgconn.NewCommandTag(fmt.Sprintf("%s 0 %d", op, n)), nil
-}
-
 // sqliteRows 包装 *sql.Rows 实现 pgx.Rows。
 type sqliteRows struct {
 	rows  *sql.Rows
 	cols  []string
 	types []*sql.ColumnType
-}
-
-// normalizeDriverValue CORE-003：database/sql 文本协议对 VARCHAR/TEXT 等
-// 文本类列返回 []byte；按列声明类型统一转换为 string，与 pgx（PG 原生
-// string）行为一致。BLOB 系列保持 []byte（不破坏二进制字段语义）；NULL 保持 nil。
-func normalizeDriverValue(v any, ct *sql.ColumnType) any {
-	b, ok := v.([]byte)
-	if !ok || ct == nil {
-		return v
-	}
-	name := strings.ToUpper(ct.DatabaseTypeName())
-	if i := strings.IndexByte(name, '('); i >= 0 {
-		name = name[:i]
-	}
-	switch name {
-	case "VARCHAR", "CHAR", "NVARCHAR", "NCHAR", "TEXT", "TINYTEXT",
-		"MEDIUMTEXT", "LONGTEXT", "ENUM", "SET", "CLOB", "JSON":
-		return string(b)
-	}
-	return v
 }
 
 func (r *sqliteRows) Next() bool { return r.rows.Next() }
@@ -144,7 +106,7 @@ func (r *sqliteRows) Values() ([]any, error) {
 		if i < len(r.types) {
 			ct = r.types[i]
 		}
-		out[i] = normalizeDriverValue(*p.(*any), ct)
+		out[i] = database.NormalizeDriverValue(*p.(*any), ct)
 	}
 	return out, nil
 }
@@ -197,7 +159,7 @@ func (t *sqlTxer) Exec(ctx context.Context, sqlStr string, args ...any) (pgconn.
 	if err != nil {
 		return pgconn.CommandTag{}, err
 	}
-	return commandTag(sqlStr, res)
+	return database.CommandTagFromSQL(sqlStr, res)
 }
 
 func (t *sqlTxer) ExecReturningID(ctx context.Context, sqlStr string, args ...any) (string, error) {
