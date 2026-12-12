@@ -23,6 +23,7 @@ func TestMetricNamesFrozen(t *testing.T) {
 		metrics.MetricCacheOps != "risego_cache_ops_total" ||
 		metrics.MetricQueueJobs != "risego_queue_jobs_total" ||
 		metrics.MetricQueueLag != "risego_queue_lag_seconds" ||
+		metrics.MetricQueueJobDuration != "risego_queue_job_duration_seconds" ||
 		metrics.MetricScheduleRuns != "risego_schedule_runs_total" {
 		t.Fatal("§11.2 指标名被修改：需同步文档与采集配置并评审")
 	}

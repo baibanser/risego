@@ -127,6 +127,7 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 	}
 	runCtx, cancel := context.WithTimeout(WithTraceIDValue(ctx, c.TraceID), w.lease)
 	defer cancel()
+	started := time.Now()
 	runErr := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -136,16 +137,19 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 		}()
 		return job.Handle(runCtx)
 	}()
+	duration := time.Since(started)
 	if runErr != nil {
 		if ctx.Err() != nil {
 			logger.Warn("shutdown: 任务将由租约重投", "name", c.Name, "id", c.ID)
 			return nil
 		}
+		w.metrics.ObserveQueueJobDuration(c.Name, "retry", duration)
 		w.metrics.IncQueueJob(c.Name, "retry")
 		next := c.Attempts + 1
 		logger.Warn("job failed", "name", c.Name, "id", c.ID, "error", runErr.Error())
 		return w.backend.Fail(ctx, c, next, time.Now().UTC().Add(backoff(next)), runErr.Error())
 	}
+	w.metrics.ObserveQueueJobDuration(c.Name, "done", duration)
 	w.metrics.IncQueueJob(c.Name, "done")
 	return w.backend.Complete(ctx, c.ID)
 }

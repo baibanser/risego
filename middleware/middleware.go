@@ -3,6 +3,7 @@
 package middleware
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"runtime"
@@ -74,6 +75,11 @@ func AccessLog(logger *slog.Logger) risego.Middleware {
 			)
 			if tid := c.TraceID(); tid != "" {
 				l = l.With("trace_id", tid)
+			}
+			// error_code（总纲 §11.1，v1.4.0 E4）：next 返回 *errs.Error 时记录业务码
+			var ee *errs.Error
+			if errors.As(err, &ee) {
+				l = l.With("error_code", ee.Code)
 			}
 			if p, ok := c.User().(*auth.Principal); ok && p != nil {
 				l = l.With("user_id", p.ID)

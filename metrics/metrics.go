@@ -12,18 +12,20 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// 冻结的指标名（总纲 §11.2）。
+// 冻结的指标名（总纲 §11.2；v1.4.0 E3 增补 queue_job_duration——规划文档
+// §三.E「Worker 执行时间已有指标」此前与实际不符，本轮补齐）。
 const (
-	MetricHTTPRequests    = "risego_http_requests_total"
-	MetricHTTPDuration    = "risego_http_request_duration_seconds"
-	MetricHTTPInflight    = "risego_http_inflight_requests"
-	MetricDBQueryDuration = "risego_db_query_duration_seconds"
-	MetricDBSlow          = "risego_db_slow_queries_total"
-	MetricDBPoolConns     = "risego_db_pool_conns"
-	MetricCacheOps        = "risego_cache_ops_total"
-	MetricQueueJobs       = "risego_queue_jobs_total"
-	MetricQueueLag        = "risego_queue_lag_seconds"
-	MetricScheduleRuns    = "risego_schedule_runs_total"
+	MetricHTTPRequests     = "risego_http_requests_total"
+	MetricHTTPDuration     = "risego_http_request_duration_seconds"
+	MetricHTTPInflight     = "risego_http_inflight_requests"
+	MetricDBQueryDuration  = "risego_db_query_duration_seconds"
+	MetricDBSlow           = "risego_db_slow_queries_total"
+	MetricDBPoolConns      = "risego_db_pool_conns"
+	MetricCacheOps         = "risego_cache_ops_total"
+	MetricQueueJobs        = "risego_queue_jobs_total"
+	MetricQueueLag         = "risego_queue_lag_seconds"
+	MetricQueueJobDuration = "risego_queue_job_duration_seconds"
+	MetricScheduleRuns     = "risego_schedule_runs_total"
 )
 
 // Metrics 指标集合（单实例一份）。
@@ -39,6 +41,7 @@ type Metrics struct {
 	cacheOps        *prometheus.CounterVec
 	queueJobs       *prometheus.CounterVec
 	queueLag        *prometheus.GaugeVec
+	queueJobDur     *prometheus.HistogramVec
 	scheduleRuns    *prometheus.CounterVec
 }
 
@@ -75,12 +78,16 @@ func New() *Metrics {
 	m.queueLag = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: MetricQueueLag, Help: "队列积压秒数",
 	}, []string{"queue"})
+	m.queueJobDur = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name: MetricQueueJobDuration, Help: "任务执行耗时（Handle 端到端）",
+		Buckets: []float64{.01, .05, .1, .25, .5, 1, 2.5, 5, 10, 30},
+	}, []string{"queue", "result"})
 	m.scheduleRuns = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: MetricScheduleRuns, Help: "调度任务执行计数",
 	}, []string{"task", "result"})
 	reg.MustRegister(m.httpRequests, m.httpDuration, m.httpInflight,
 		m.dbQueryDuration, m.dbSlow, m.dbPoolConns,
-		m.cacheOps, m.queueJobs, m.queueLag, m.scheduleRuns)
+		m.cacheOps, m.queueJobs, m.queueLag, m.queueJobDur, m.scheduleRuns)
 	return m
 }
 
@@ -159,6 +166,14 @@ func (m *Metrics) IncCacheOp(driver, op, result string) {
 func (m *Metrics) IncQueueJob(queueName, result string) {
 	if m != nil {
 		m.queueJobs.WithLabelValues(queueName, result).Inc()
+	}
+}
+
+// ObserveQueueJobDuration 记录任务执行耗时（v1.4.0 E3；result:
+// done/retry/failed——与 IncQueueJob 的 result 维度对齐）。
+func (m *Metrics) ObserveQueueJobDuration(queueName, result string, d time.Duration) {
+	if m != nil {
+		m.queueJobDur.WithLabelValues(queueName, result).Observe(d.Seconds())
 	}
 }
 

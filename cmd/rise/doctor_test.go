@@ -185,3 +185,22 @@ func TestFirstProblem(t *testing.T) {
 	// errors 引用保持包内一致性（占位使用）
 	_ = errors.New
 }
+
+// ---- v1.4.0 E5：doctor --migrate ----
+
+func TestDoctorMigrateFlag(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeRisegoVersion(t)
+	// 无 DSN → 失败（失败详情在 out——cobra RunE 错误只有汇总行）
+	t.Setenv("RISEGO_DSN", "")
+	out, err := runDoctor(t, "doctor", "--migrate")
+	if err == nil || !strings.Contains(out, "RISEGO_DSN 未设置") {
+		t.Fatalf("无 DSN 应失败: %v\n%s", err, out)
+	}
+	// 有 DSN 但连不上 → 失败（本地无 PG）
+	t.Setenv("RISEGO_DSN", "postgres://nobody:nothing@127.0.0.1:1/none?sslmode=disable")
+	_, err = runDoctor(t, "doctor", "--migrate")
+	if err == nil {
+		t.Fatal("不可达 DSN 应失败")
+	}
+}

@@ -179,6 +179,7 @@ func doctorCmd() *cobra.Command {
 		wantRedis    bool
 		wantConfig   bool
 		wantSecurity bool
+		wantMigrate  bool
 		wantEnv      bool
 	)
 	cmd := &cobra.Command{
@@ -251,6 +252,11 @@ func doctorCmd() *cobra.Command {
 			if wantSecurity {
 				check("security (--security)", checkSecurity())
 			}
+			// --migrate：版本表健康检查（表存在 + 已应用行数/最近 batch——
+			// 完整 per-migration 状态由应用侧 migrate:status 提供，ADR-020）
+			if wantMigrate {
+				check("migrations (--migrate)", checkMigrations(out))
+			}
 			// --environment：信息输出（不作为失败项）
 			if wantEnv {
 				printEnvironment(out)
@@ -265,6 +271,7 @@ func doctorCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&wantRedis, "redis", false, "强制检查 Redis 连通性（REDIS_ADDR，缺失即失败）")
 	cmd.Flags().BoolVar(&wantConfig, "config", false, "检查 config/*.yaml 七件套与 .env 提示")
 	cmd.Flags().BoolVar(&wantSecurity, "security", false, "检查 .env 权限与常见密钥长度（值不打印）")
+	cmd.Flags().BoolVar(&wantMigrate, "migrate", false, "检查迁移版本表健康（需 RISEGO_DSN）")
 	cmd.Flags().BoolVar(&wantEnv, "environment", false, "输出 Go/OS/arch 与 .env 键清单（信息项）")
 	return cmd
 }

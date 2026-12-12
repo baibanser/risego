@@ -156,3 +156,48 @@ func sortStringsDoctor(s []string) {
 		}
 	}
 }
+
+// checkMigrations 迁移版本表健康检查（v1.4.0 E5，doctor --migrate）：
+// rise_migrations 表存在 + 已应用行数/最近 batch 输出。
+// 完整 per-migration 状态由应用侧 migrate:status 提供（doctor 拿不到
+// 应用注入的 Migrations 清单，ADR-020 说明定位）。
+func checkMigrations(w interface{ Write([]byte) (int, error) }) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	dsn := os.Getenv("RISEGO_DSN")
+	if dsn == "" {
+		return errors.New("RISEGO_DSN 未设置")
+	}
+	pool, err := database.Open(ctx, database.Options{DSN: dsn})
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	db := database.New(pool)
+	rows, err := db.QueryRaw(ctx, `SELECT COUNT(*) AS n, COALESCE(MAX(batch), 0) AS last_batch FROM "rise_migrations"`)
+	if err != nil {
+		return fmt.Errorf("版本表不存在或不可读（先运行 migrate）: %w", err)
+	}
+	if len(rows) == 0 {
+		return errors.New("版本表查询无结果")
+	}
+	var n, lastBatch int64
+	for _, v := range rows[0] {
+		switch x := v.(type) {
+		case int64:
+			if n == 0 {
+				n = x
+			} else {
+				lastBatch = x
+			}
+		case float64:
+			if n == 0 {
+				n = int64(x)
+			} else {
+				lastBatch = int64(x)
+			}
+		}
+	}
+	_, _ = fmt.Fprintf(w, "已应用迁移 %d 条（最近 batch %d）\n", n, lastBatch)
+	return nil
+}
