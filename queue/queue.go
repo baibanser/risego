@@ -11,6 +11,7 @@ import (
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/metrics"
 )
 
 // Job 任务接口：Name 用于 payload 还原与观测；Handle 携带业务逻辑。
@@ -27,6 +28,7 @@ type dispatchOpts struct {
 	maxAttempt int
 	uniqueKey  string
 	priority   int
+	metrics    *metrics.Metrics
 }
 
 // Delay 延迟投递。
@@ -40,6 +42,14 @@ func Unique(key string) DispatchOption { return func(o *dispatchOpts) { o.unique
 
 // Priority 优先级（大者先出队）。
 func Priority(p int) DispatchOption { return func(o *dispatchOpts) { o.priority = p } }
+
+// WithDispatchMetrics 投递侧指标注入（v1.4.0 D）：DispatchTx 成功/失败分别计入
+// risego_queue_jobs_total{result="enqueued"/"enqueue_failed"}。
+// metrics 经注入传递（D03；metrics.New 会注册全局 Prometheus collector，
+// 不能包级自建第二实例）。
+func WithDispatchMetrics(m *metrics.Metrics) DispatchOption {
+	return func(o *dispatchOpts) { o.metrics = m }
+}
 
 // EnsureTables 建任务表与失败表（幂等；也可经 migrate 管理）。
 func EnsureTables(ctx context.Context, db *database.DB) error {
@@ -105,6 +115,59 @@ func Dispatch(ctx context.Context, backend Backend, job Job, opts ...DispatchOpt
 // DispatchDB 兼容 helper：从 *database.DB 构造 PG 后端并投递。
 func DispatchDB(ctx context.Context, db *database.DB, job Job, opts ...DispatchOption) error {
 	return Dispatch(ctx, NewPostgresBackend(db), job, opts...)
+}
+
+// DispatchTx 事务内投递（v1.4.0 D，ADR-018）：Transactional Outbox——
+// job 与业务写**同事务原子提交**（rise_jobs 即队列存储，业务回滚则任务
+// 回滚，无 relay 进程、无投递丢失窗口）；worker 的 Claim 天然扫描已提交
+// 的 pending 行。仅支持 PostgreSQL 事务（方言守卫；SQLite 无队列场景
+// ADR-010、Redis 非事务存储 ADR-008）。显式传 tx（docs/04 §7 第 9 条，
+// 与 ADR-003 event.DispatchAfterCommit 同风格，不经 ctx 探测）。
+// 幂等消费责任边界见 docs/queue-contract.md。
+func DispatchTx(ctx context.Context, tx *database.Tx, job Job, opts ...DispatchOption) error {
+	if tx == nil {
+		return errs.NewError("invalid_argument", "queue: DispatchTx tx 不能为 nil")
+	}
+	if tx.Dialect() != database.DialectPostgres {
+		return errs.NewError("invalid_argument",
+			"queue: DispatchTx 仅支持 PostgreSQL 事务（ADR-018；SQLite 无队列场景 ADR-010、Redis 非事务存储 ADR-008）")
+	}
+	if job == nil {
+		return errs.NewError("invalid_argument", "queue: DispatchTx job 不能为 nil")
+	}
+	o := dispatchOpts{maxAttempt: 5}
+	for _, f := range opts {
+		f(&o)
+	}
+	payload, err := json.Marshal(job)
+	if err != nil {
+		return errs.Wrap(err, "invalid_argument", "queue: 任务序列化失败")
+	}
+	runAt := time.Now().UTC()
+	if o.delay > 0 {
+		runAt = runAt.Add(o.delay)
+	}
+	spec := EnqueueSpec{
+		Name:        job.Name(),
+		Payload:     payload,
+		RunAt:       runAt,
+		MaxAttempts: o.maxAttempt,
+		Priority:    o.priority,
+		UniqueKey:   o.uniqueKey,
+	}
+	b := &PostgresBackend{}
+	err = b.EnqueueTx(ctx, tx, spec)
+	if o.metrics != nil {
+		result := "enqueued"
+		if err != nil {
+			result = "enqueue_failed"
+		}
+		o.metrics.IncQueueJob(spec.Name, result)
+	}
+	if err != nil {
+		return err
+	}
+	return nil
 }
 
 // backoff 指数退避：5s 起步 ×2，封顶 10 分钟。

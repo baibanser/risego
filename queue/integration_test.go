@@ -293,3 +293,92 @@ func TestPGDispatchAfterCommit(t *testing.T) {
 }
 
 type txEvent struct{ OK bool }
+
+// ---- v1.4.0 D：DispatchTx 事务内投递（ADR-018）----
+
+// TestPGDispatchTxCommit 事务内 DispatchTx 与业务写同事务原子提交：
+// 提交后 worker 能 Claim 并处理（至少一次闭环）。
+func TestPGDispatchTxCommit(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	ctx := context.Background()
+
+	var counter atomic.Int64
+	if err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		// 模拟业务写（与任务同事务）
+		if _, err := tx.Raw(ctx, `CREATE TABLE IF NOT EXISTS "rise_jobs_probe" (id INTEGER)`); err != nil {
+			return err
+		}
+		if _, err := tx.Table("rise_jobs_probe").Insert(ctx, map[string]any{"id": 1}); err != nil {
+			return err
+		}
+		return queue.DispatchTx(ctx, tx, &countedJob{Name_: "tx-counted", Counter: &counter})
+	}); err != nil {
+		t.Fatalf("事务提交: %v", err)
+	}
+
+	handlers := queue.HandlerRegistry{
+		"tx-counted": func(payload []byte) (queue.Job, error) {
+			return &countedJob{Counter: &counter}, nil
+		},
+	}
+	w := queue.NewWorker(queue.NewPostgresBackend(db), handlers, queue.WithPollInterval(50*time.Millisecond))
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	_ = w.Run(runCtx)
+	cancel()
+	if counter.Load() != 1 {
+		t.Fatalf("提交后任务应被 worker 处理一次: %d", counter.Load())
+	}
+	// 同事务的业务写也应已提交
+	n, err := db.Table("rise_jobs_probe").Count(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("业务写应随事务提交: %d %v", n, err)
+	}
+}
+
+// TestPGDispatchTxRollback 业务回滚 → 任务回滚（Transactional Outbox 核心）。
+func TestPGDispatchTxRollback(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	ctx := context.Background()
+
+	rollbackErr := errs.NewError("conflict", "触发回滚")
+	_ = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		if err := queue.DispatchTx(ctx, tx, noopJob{}); err != nil {
+			return err
+		}
+		return rollbackErr // 回滚 → 任务行一并回滚
+	})
+	n, err := db.Table("rise_jobs").Count(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("回滚后任务行应不存在: %d", n)
+	}
+}
+
+// TestPGDispatchTxUniqueConflict 唯一任务：事务内同 key 两次 → DO NOTHING
+// 不报错，提交后仅一行。
+func TestPGDispatchTxUniqueConflict(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	ctx := context.Background()
+
+	if err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		if err := queue.DispatchTx(ctx, tx, noopJob{}, queue.Unique("tx-uniq")); err != nil {
+			return err
+		}
+		// 同 key 二次投递：ON CONFLICT DO NOTHING → 不报错
+		return queue.DispatchTx(ctx, tx, noopJob{}, queue.Unique("tx-uniq"))
+	}); err != nil {
+		t.Fatalf("唯一冲突应静默: %v", err)
+	}
+	n, err := db.Table("rise_jobs").Count(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("唯一冲突后应仅一行: %d", n)
+	}
+}
