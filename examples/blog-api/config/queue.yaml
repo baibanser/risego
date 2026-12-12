@@ -1,0 +1,3 @@
+# 队列（D13）：v1 仅 PostgreSQL 后端，队列键/表由框架管理
+# （queue.EnsureTables 幂等建 rise_jobs / rise_failed_jobs）。
+# Redis 后端（queue/driver/redisbackend）见 ADR-008 能力差异。

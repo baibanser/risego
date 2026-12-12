@@ -1,0 +1,2 @@
+# DSN 必填：yaml 占位，env RISEGO_DATABASE_DSN 覆盖优先（ADR-007）。
+# dsn: "postgres://postgres:risego@localhost:5432/blog?sslmode=disable"

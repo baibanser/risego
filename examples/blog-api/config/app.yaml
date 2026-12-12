@@ -1,0 +1,2 @@
+# 监听地址；env RISEGO_APP_ADDR 覆盖优先。缺省 :8080。
+# addr: ":8080"

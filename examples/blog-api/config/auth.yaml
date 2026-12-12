@@ -1,0 +1,2 @@
+# JWT 密钥必填（≥32 字节，S07）：yaml 占位，env RISEGO_AUTH_SECRET 覆盖优先。
+# secret: "0123456789abcdef0123456789abcdef"
