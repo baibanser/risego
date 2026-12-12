@@ -146,6 +146,7 @@
       "Options"
     ],
     "funcs": [
+      "CheckEnv",
       "Execute",
       "NewRootCommand"
     ]

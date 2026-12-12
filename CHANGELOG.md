@@ -2,6 +2,46 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [Unreleased] — v1.4.0：开发体验（DX 批次一，ADR-016）
+
+### Added
+
+- **A1** form 绑定复杂类型矩阵（docs/03 §8.1 第 4 条）：`time.Time`/
+  `*time.Time`（RFC3339，与 JSON 路径语义对齐）、嵌套 struct 展平递归
+  （自带标签 fail-fast 报错）、切片重复键（替换此前只取首值）、数组精确
+  长度；map/func/chan 等不支持 → 报错（**修复静默丢弃**）。
+- **A2** 路由承诺落地（docs/03 §7/§8.2）：**405 包络**（路径命中 pattern
+  但方法不符 → `method_not_allowed` + Allow 头，修复前一律 404）；
+  `Resource` 子集注册（仅注册实现存在的方法，零方法集注册期 panic；
+  参数放宽为 `any`，调用形式不变）；`GroupOption.Name` 落地
+  （route:list 展示分组名，修复 no-op）；`Context.ParamUUID`（审计 F-10）；
+  `App.WithTrailingSlashRedirect`（默认关闭，审计 F-12）。
+- **A3** `rise doctor` 五旗标：`--database`/`--redis`（强制执行，缺失即
+  失败）、`--config`（config.Check 七件套 + .env 提示）、`--security`
+  （.env 权限 0600 + 常见密钥长度，值不打印）、`--environment`（Go/OS/
+  arch 与 .env 键清单，信息输出）；`cli.CheckEnv` 导出（config:check 与
+  doctor 共用，行为不变）；cmd/rise 测试从零补齐。
+
+### Changed
+
+- **A1** Bind 解析/绑定错误状态 **500 → 422**：对齐 docs/06 §4
+  invalid_argument 契约（此前 `errs.Wrap` 默认 Status=500 属契约违背）；
+  错误消息由类型名改为字段路径（嵌套用 A.B 形式）。
+- **A2** 未注册的 Resource 方法与「路径命中但方法不符」请求由 404 改为
+  **405 包络**；`ParamUUID` 签名由文档冻结的 `(string)` 修订为
+  `(string, error)`（string-only 无法走错误包络）。
+- **A2** `ToHTTPHandler` 从 docs/03 §10.4/§12 移除（冻结签名无法正确
+  实现，ADR-016；`WrapHTTP` 保留）。
+
+### 升级说明
+
+- 无 BREAKING（v1.4.0 minor 允许的行为收紧均在此登记）：
+  - form/query 绑定遇到不支持类型（map 等）不再静默丢弃，改为 422；
+  - JSON 解析错误 500 → 422（对齐 docs/06 既有承诺）；
+  - Resource 未实现的方法 → 405（此前 404 或要求 501 占位）；
+  - `ParamUUID` 调用方式从假想的 string 返回改为 `(string, error)`。
+- doctest/api-surface 门禁不受影响（A2 新增符号已登记 surface）。
+
 ## [v1.3.4] — 稳定性收官：Redis 队列正确性、行为缺陷修复、门禁基建与完整示例
 
 ### Fixed
