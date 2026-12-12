@@ -245,12 +245,14 @@
       "New"
     ],
     "methods": [
+      "*Store.AcquireLock",
       "*Store.Delete",
       "*Store.Ensure",
       "*Store.Exists",
       "*Store.Expire",
       "*Store.Get",
       "*Store.Incr",
+      "*Store.ReleaseLock",
       "*Store.Set"
     ]
   },

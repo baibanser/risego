@@ -70,7 +70,16 @@ func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error
 }
 
 func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool, error) {
-	if ttl != cache.Forever && ttl <= 0 {
+	if ttl == cache.Forever {
+		// Forever → PERSIST 清除过期 = 永久（三驱动统一语义；原实现把 -1
+		// 传给 go-redis 导致键立即删除，Q3 修复）
+		ok, err := s.client.Persist(ctx, key).Result()
+		if err != nil {
+			return false, errs.Wrap(err, "internal_error", "cache: Redis Expire 失败")
+		}
+		return ok, nil
+	}
+	if ttl <= 0 {
 		return false, errs.NewError("invalid_argument", "cache: TTL 非法")
 	}
 	ok, err := s.client.Expire(ctx, key, ttl).Result()

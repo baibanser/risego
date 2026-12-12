@@ -1,0 +1,123 @@
+package database_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/baibanser/risego/cache"
+	cachedatabase "github.com/baibanser/risego/cache/database"
+	"github.com/baibanser/risego/database/sqlite"
+	"github.com/baibanser/risego/errs"
+)
+
+func newCacheStore(t *testing.T) (context.Context, *cachedatabase.Store) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := sqlite.Open(t.TempDir() + "/cache.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	s := cachedatabase.New(db)
+	if err := s.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return ctx, s
+}
+
+// TestCacheDatabaseExpireForeverForever Q3 回归：Expire(Forever) 必须使键永久，
+// 修复前 -1 被当负时长 → expires_at = now-1ns，键立即失效。
+func TestCacheDatabaseExpireForever(t *testing.T) {
+	ctx, s := newCacheStore(t)
+	if err := s.Set(ctx, "k", []byte("v"), 50*time.Millisecond); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	ok, err := s.Expire(ctx, "k", cache.Forever)
+	if err != nil || !ok {
+		t.Fatalf("Expire(Forever): %v %v", err, ok)
+	}
+	time.Sleep(100 * time.Millisecond) // 原始 TTL 已过
+	v, err := s.Get(ctx, "k")
+	if err != nil {
+		t.Fatalf("Expire(Forever) 后键应存活: %v", err)
+	}
+	if string(v) != "v" {
+		t.Fatalf("值不符: %q", v)
+	}
+}
+
+// TestCacheDatabaseExpireInvalid 非法 TTL 报 invalid_argument。
+func TestCacheDatabaseExpireInvalid(t *testing.T) {
+	ctx, s := newCacheStore(t)
+	if err := s.Set(ctx, "k", []byte("v"), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Expire(ctx, "k", -time.Hour); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("负 TTL 应报 ErrInvalid: %v", err)
+	}
+	if _, err := s.Expire(ctx, "k", 0); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("零 TTL 应报 ErrInvalid: %v", err)
+	}
+}
+
+// TestCacheDatabaseIncrUnsupportedMySQL 口径收敛：MySQL 显式报错（无法在
+// sqlite 上触发该分支，语义由代码路径保证）。
+func TestCacheDatabaseIncrSupported(t *testing.T) {
+	ctx, s := newCacheStore(t)
+	n, err := s.Incr(ctx, "counter", 5)
+	if err != nil {
+		t.Fatalf("Incr: %v", err)
+	}
+	if n != 5 {
+		t.Fatalf("Incr=%d, want 5", n)
+	}
+}
+
+// TestCacheDatabaseLockStore Q3：database 驱动 LockStore 全生命周期。
+func TestCacheDatabaseLockStore(t *testing.T) {
+	ctx, s := newCacheStore(t)
+	token, ok, err := s.AcquireLock(ctx, "schedule:task", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("首次加锁: %v %v", err, ok)
+	}
+	if token == "" {
+		t.Fatal("token 不能为空")
+	}
+	// 被占用
+	if _, ok2, _ := s.AcquireLock(ctx, "schedule:task", time.Minute); ok2 {
+		t.Fatal("持有中再次加锁不应成功")
+	}
+	// 错误 token 释放 → conflict
+	if err := s.ReleaseLock(ctx, "schedule:task", "wrong-token"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("错误 token 应 conflict: %v", err)
+	}
+	// 正确 token 释放 → nil，可再次获取
+	if err := s.ReleaseLock(ctx, "schedule:task", token); err != nil {
+		t.Fatalf("ReleaseLock: %v", err)
+	}
+	if _, ok3, _ := s.AcquireLock(ctx, "schedule:task", time.Minute); !ok3 {
+		t.Fatal("释放后应可再次获取")
+	}
+}
+
+// TestCacheDatabaseLockExpired 过期锁占位被自动清理，可再次获取。
+func TestCacheDatabaseLockExpired(t *testing.T) {
+	ctx, s := newCacheStore(t)
+	if _, ok, err := s.AcquireLock(ctx, "short", 30*time.Millisecond); err != nil || !ok {
+		t.Fatalf("首次加锁: %v %v", err, ok)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if _, ok, _ := s.AcquireLock(ctx, "short", time.Minute); !ok {
+		t.Fatal("过期锁应被清理并允许再次获取")
+	}
+}
+
+// TestCacheDatabaseLockTTLInvalid 非法锁 TTL 报错（与 memory/redis 对齐）。
+func TestCacheDatabaseLockTTLInvalid(t *testing.T) {
+	ctx, s := newCacheStore(t)
+	if _, _, err := s.AcquireLock(ctx, "k", 0); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("零 TTL 应报 ErrInvalid: %v", err)
+	}
+}

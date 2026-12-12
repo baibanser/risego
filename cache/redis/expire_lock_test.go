@@ -1,0 +1,71 @@
+package redis_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/baibanser/risego/cache"
+	"github.com/baibanser/risego/cache/redis"
+	"github.com/baibanser/risego/errs"
+	goredis "github.com/redis/go-redis/v9"
+)
+
+func newRedisForExpire(t *testing.T) (context.Context, *redis.Store, *miniredis.Miniredis) {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	return context.Background(), redis.New(client), mr
+}
+
+// TestRedisExpireForever Q3 回归：Expire(Forever) 必须是"清除过期 = 永久"，
+// 修复前 -1 原样传 go-redis Expire → 键立即删除。
+func TestRedisExpireForever(t *testing.T) {
+	ctx, s, _ := newRedisForExpire(t)
+	if err := s.Set(ctx, "k", []byte("v"), 50*time.Millisecond); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	ok, err := s.Expire(ctx, "k", cache.Forever)
+	if err != nil || !ok {
+		t.Fatalf("Expire(Forever): %v %v", err, ok)
+	}
+	time.Sleep(100 * time.Millisecond)
+	v, err := s.Get(ctx, "k")
+	if err != nil {
+		t.Fatalf("Expire(Forever) 后键应存活: %v", err)
+	}
+	if string(v) != "v" {
+		t.Fatalf("值不符: %q", v)
+	}
+}
+
+func TestRedisExpireInvalid(t *testing.T) {
+	ctx, s, _ := newRedisForExpire(t)
+	if err := s.Set(ctx, "k", []byte("v"), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Expire(ctx, "k", -time.Hour); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("负 TTL 应报 ErrInvalid: %v", err)
+	}
+	if _, err := s.Expire(ctx, "k", 0); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("零 TTL 应报 ErrInvalid: %v", err)
+	}
+}
+
+// TestRedisReleaseLockConflict 既有语义守护：非持有者释放 → conflict。
+func TestRedisReleaseLockConflict(t *testing.T) {
+	ctx, s, _ := newRedisForExpire(t)
+	token, ok, err := s.AcquireLock(ctx, "k", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("AcquireLock: %v %v", err, ok)
+	}
+	if err := s.ReleaseLock(ctx, "k", "wrong"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("错误 token 应 conflict: %v", err)
+	}
+	if err := s.ReleaseLock(ctx, "k", token); err != nil {
+		t.Fatalf("正确 token 释放: %v", err)
+	}
+}

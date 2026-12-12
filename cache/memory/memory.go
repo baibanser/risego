@@ -106,6 +106,9 @@ func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error
 }
 
 func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	if ttl != cache.Forever && ttl <= 0 {
+		return false, errs.NewError("invalid_argument", "cache: TTL 非法")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i, ok := s.items[key]
@@ -114,6 +117,10 @@ func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool
 	}
 	if ttl != cache.Forever {
 		i.expiresAt = time.Now().Add(ttl)
+	} else {
+		// Forever → 显式清除过期时间 = 永久（三驱动统一语义；原实现仅
+		// 保留旧 TTL，未清除，Q3 修复）
+		i.expiresAt = time.Time{}
 	}
 	s.items[key] = i
 	return true, nil
@@ -121,11 +128,13 @@ func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool
 
 // AcquireLock 单实例互斥（token 校验释放）。
 func (s *Store) AcquireLock(ctx context.Context, key string, ttl time.Duration) (string, bool, error) {
+	if ttl <= 0 {
+		return "", false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	token := newToken()
-	if owner, locked := s.locks[key]; locked {
-		_ = owner
+	if _, locked := s.locks[key]; locked {
 		return "", false, nil
 	}
 	s.locks[key] = token
@@ -139,11 +148,13 @@ func (s *Store) AcquireLock(ctx context.Context, key string, ttl time.Duration) 
 	return token, true, nil
 }
 
+// ReleaseLock 语义与 Redis 驱动一致（Q3）：非持有者/锁已过期 → conflict。
 func (s *Store) ReleaseLock(ctx context.Context, key, token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cur, ok := s.locks[key]; ok && cur == token {
 		delete(s.locks, key)
+		return nil
 	}
-	return nil
+	return errs.NewError("conflict", "cache: 锁已被他人持有或已过期")
 }
