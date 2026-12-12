@@ -3,6 +3,7 @@ package orm_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baibanser/risego/orm"
 )
@@ -94,4 +95,71 @@ type embeddedConflict struct {
 type normModel struct {
 	orm.Model
 	Username string `db:"username"`
+}
+
+// ---- Q5：先映射后校验 + 参数校验 + 时间戳列类型守卫 ----
+
+// pathBModel Q5 核心回归场景（审查文档复现）：普通字段 db:"created" 声明在
+// 嵌入 Model 之前，WithTimestampColumns("created","updated") 把 Model.CreatedAt
+// 替换为 "created"——修复前替换后二次写入无查重，静默覆盖 Nickname 映射、
+// cols 出现重复列（INSERT 列重复）；修复后构造期报「重复定义」。
+type pathBModel struct {
+	orm.Model
+	Nickname string `db:"created"`
+}
+
+func TestMetaTimestampReplacementConflictPanics(t *testing.T) {
+	msg := metaPanicMsg(t, func() {
+		_ = orm.New[pathBModel](&fakeExec{},
+			orm.WithTimestampColumns[pathBModel]("created", "updated"))
+	})
+	if !strings.Contains(msg, "重复定义") {
+		t.Fatalf("时间戳列替换后的冲突应报清晰错误（Q5）: %q", msg)
+	}
+}
+
+func TestMetaIllegalColumnOptionPanics(t *testing.T) {
+	msg := metaPanicMsg(t, func() {
+		_ = orm.New[normModel](&fakeExec{},
+			orm.WithTimestampColumns[normModel]("created;x", "updated"))
+	})
+	if !strings.Contains(msg, "非法") {
+		t.Fatalf("覆盖参数含非法标识符应报清晰错误（Q5）: %q", msg)
+	}
+	msg2 := metaPanicMsg(t, func() {
+		_ = orm.New[normModel](&fakeExec{}, orm.WithDeletedAtColumn[normModel]("drop;"))
+	})
+	if !strings.Contains(msg2, "非法") {
+		t.Fatalf("deleted 覆盖参数含非法标识符应报清晰错误（Q5）: %q", msg2)
+	}
+}
+
+// tsWrongTypeModel 时间戳列被非 time.Time 字段占据：修复前 createdI 静默
+// 错指 string 字段、时间戳不再写入；修复后构造期报错。
+// （不嵌入 orm.Model——其 CreatedAt 为 time.Time，会先触发重复定义而非类型守卫。）
+type tsWrongTypeModel struct {
+	ID        int64  `db:"id"`
+	CreatedAt string `db:"created_at"`
+}
+
+func TestMetaTimestampColumnTypePanics(t *testing.T) {
+	msg := metaPanicMsg(t, func() { _ = orm.New[tsWrongTypeModel](&fakeExec{}) })
+	if !strings.Contains(msg, "time.Time") {
+		t.Fatalf("时间戳列类型不符应报清晰错误（Q5）: %q", msg)
+	}
+}
+
+// softDeleteWrongTypeModel 软删除列非 *time.Time：构造期报错。
+type softDeleteWrongTypeModel struct {
+	ID        int64     `db:"id"`
+	CreatedAt time.Time `db:"created_at"`
+	UpdatedAt time.Time `db:"updated_at"`
+	DeletedAt string    `db:"deleted_at"`
+}
+
+func TestMetaSoftDeleteColumnTypePanics(t *testing.T) {
+	msg := metaPanicMsg(t, func() { _ = orm.New[softDeleteWrongTypeModel](&fakeExec{}) })
+	if !strings.Contains(msg, "*time.Time") {
+		t.Fatalf("软删除列类型不符应报清晰错误（Q5）: %q", msg)
+	}
 }

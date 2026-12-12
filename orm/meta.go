@@ -116,18 +116,31 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 		return nil, errs.NewError("internal_error",
 			fmt.Sprintf("orm: %s 表名 %q 非法（须为字母/下划线开头，仅字母数字下划线，schema 限定用 a.b）", typ, m.table))
 	}
-	// ADR-004：列名覆盖——模型字段名不变，默认列名改写
+	// ADR-004：列名覆盖——模型字段名不变，默认列名改写。
+	// Q5：覆盖参数也须为合法标识符（构造期报错，CORE-007 同款）。
 	if o.createdCol != "" {
+		if !validIdent(o.createdCol) {
+			return nil, errs.NewError("internal_error",
+				fmt.Sprintf("orm: created 列覆盖参数 %q 非法（须为字母/下划线开头，仅字母数字下划线）", o.createdCol))
+		}
 		m.created = o.createdCol
 	} else {
 		m.created = "created_at"
 	}
 	if o.updatedCol != "" {
+		if !validIdent(o.updatedCol) {
+			return nil, errs.NewError("internal_error",
+				fmt.Sprintf("orm: updated 列覆盖参数 %q 非法（须为字母/下划线开头，仅字母数字下划线）", o.updatedCol))
+		}
 		m.updated = o.updatedCol
 	} else {
 		m.updated = "updated_at"
 	}
 	if o.deletedCol != "" {
+		if !validIdent(o.deletedCol) {
+			return nil, errs.NewError("internal_error",
+				fmt.Sprintf("orm: deleted 列覆盖参数 %q 非法（须为字母/下划线开头，仅字母数字下划线）", o.deletedCol))
+		}
 		m.deleted = o.deletedCol
 	} else {
 		m.deleted = "deleted_at"
@@ -185,19 +198,10 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 		if col == "-" {
 			continue
 		}
-		// CORE-007：列名合法性校验（db 标签或字段名推导均适用）
-		if !validIdent(col) {
-			return errs.NewError("internal_error",
-				fmt.Sprintf("orm: %s.%s 列名 %q 非法（须为字母/下划线开头，仅字母数字下划线）",
-					m.typ, f.Name, col))
-		}
-		// CORE-007：重复列名拒绝初始化（原实现静默覆盖：后写者胜、插入列重复）
-		if _, dup := m.colIndex[col]; dup {
-			return errs.NewError("internal_error",
-				fmt.Sprintf("orm: %s 列名 %q 重复定义（db 标签或嵌入结构体字段冲突）", m.typ, col))
-		}
-		m.colIndex[col] = idx
-		// ADR-004 覆盖：默认列名改写（模型字段名不变）
+		// ADR-004 覆盖：默认列名改写（模型字段名不变）。
+		// Q5：先映射后校验——重复检查发生在最终列名上，杜绝
+		// 「普通字段先声明、时间戳列替换后静默覆盖」与 cols 重复列
+		// （v1.3.3 CORE-007 的残留缺口：查重在替换之前、替换后二次写入）。
 		if col == "created_at" && m.created != "created_at" {
 			col = m.created
 		}
@@ -207,14 +211,41 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 		if col == "deleted_at" && m.deleted != "deleted_at" {
 			col = m.deleted
 		}
+		// CORE-007：列名合法性校验（db 标签或字段名推导均适用）
+		if !validIdent(col) {
+			return errs.NewError("internal_error",
+				fmt.Sprintf("orm: %s.%s 列名 %q 非法（须为字母/下划线开头，仅字母数字下划线）",
+					m.typ, f.Name, col))
+		}
+		// CORE-007/Q5：最终列名重复检查 + 单次写入
+		if _, dup := m.colIndex[col]; dup {
+			return errs.NewError("internal_error",
+				fmt.Sprintf("orm: %s 列名 %q 重复定义（db 标签或嵌入结构体字段冲突）", m.typ, col))
+		}
 		m.colIndex[col] = idx
-		switch col {
-		case m.created:
-			m.createdI = idx
-		case m.updated:
-			m.updatedI = idx
-		case m.deleted:
+		// Q5：时间戳/软删除列类型守卫——非时间字段占据这些列会静默丢失
+		// 时间戳写入（createdI/updatedI 错指或缺失），构造期直接报错。
+		createdT := reflect.TypeOf(time.Time{})
+		deletedT := reflect.TypeOf((*time.Time)(nil))
+		switch {
+		case col == m.deleted:
+			if f.Type != deletedT {
+				return errs.NewError("internal_error",
+					fmt.Sprintf("orm: %s.%s 列 %q 为软删除列，字段必须为 *time.Time（实际 %s）", m.typ, f.Name, col, f.Type))
+			}
 			m.deletedI = idx
+		case col == m.created:
+			if f.Type != createdT {
+				return errs.NewError("internal_error",
+					fmt.Sprintf("orm: %s.%s 列 %q 为创建时间列，字段必须为 time.Time（实际 %s）", m.typ, f.Name, col, f.Type))
+			}
+			m.createdI = idx
+		case col == m.updated:
+			if f.Type != createdT {
+				return errs.NewError("internal_error",
+					fmt.Sprintf("orm: %s.%s 列 %q 为更新时间列，字段必须为 time.Time（实际 %s）", m.typ, f.Name, col, f.Type))
+			}
+			m.updatedI = idx
 		}
 		// 主键：列 id 且整型；uuidPK 选项放行 String Kind（ADR-011）
 		if col == "id" && m.pkCol == "" {
@@ -222,16 +253,6 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 				m.pkCol = col
 				m.pkIndex = idx
 			}
-		}
-		// 软删除：覆盖列或默认 deleted_at，类型 *time.Time
-		if col == m.deleted && f.Type == reflect.TypeOf((*time.Time)(nil)) {
-			m.deletedI = idx
-		}
-		if col == m.created && f.Type == reflect.TypeOf(time.Time{}) {
-			m.createdI = idx
-		}
-		if col == m.updated && f.Type == reflect.TypeOf(time.Time{}) {
-			m.updatedI = idx
 		}
 		// 插入/全量更新列：排除 pk 与软删除列
 		if col != m.pkCol && col != m.deleted {
