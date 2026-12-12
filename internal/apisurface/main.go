@@ -54,6 +54,11 @@ func main() {
 			pkgs = append(pkgs, scan(e.Name()))
 		}
 	}
+	// 根包（risego 本体）位于仓库根目录，目录遍历扫不到（v1.3.4 修复），
+	// root 下的 *.go 即根包源文件，单独补扫一次。
+	if dirHasGo(root) {
+		pkgs = append(pkgs, scan(root))
+	}
 	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].Package < pkgs[j].Package })
 	out, err := json.MarshalIndent(pkgs, "", "  ")
 	if err != nil {
