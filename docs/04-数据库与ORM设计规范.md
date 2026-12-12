@@ -155,7 +155,7 @@ err = repo.Delete(ctx, 100)
 
 1. `Find` 未命中返回 `errs.ErrNotFound`，不返回零值 + nil（ADR-001）。
 2. `Create` 回填自增 ID 与时间戳。
-3. `Query` 返回 `*orm.Builder[T]`，条件方法与 `database` 同名同义；终结 `Get/First/Paginate`。
+3. `Query` 返回 `*orm.Builder[T]`，条件方法与 `database` 同名同义；终结 `Get/First/Paginate`。（v1.4.0 B1：Join/WhereRaw/JSON 系/Or 系/Upsert/Increment/Decrement 透传已落地，见 ADR-017。）
 4. 模型事件（P1）：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/AfterUpdate/BeforeDelete/AfterDelete`；不靠方法名反射。TP 模型事件对照（`before_insert` 等，源码 `ModelEvent.php`）写入迁移对照表；`Restore` 事件对随软删除恢复能力 v1.1 一并补。
 5. `Get` 返回 `[]T` 值切片；关联/预加载 v1.1，v1 仅 `orm.LoadHasMany` 显式二次查询。
 

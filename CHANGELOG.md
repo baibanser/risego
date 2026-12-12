@@ -2,7 +2,7 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased] — v1.4.0：开发体验（DX 批次一，ADR-016）
+## [Unreleased] — v1.4.0：开发体验（DX 批次一，ADR-016）+ ORM 能力（批次 B，ADR-017）
 
 ### Added
 
@@ -41,6 +41,36 @@
   - Resource 未实现的方法 → 405（此前 404 或要求 501 占位）；
   - `ParamUUID` 调用方式从假想的 string 返回改为 `(string, error)`。
 - doctest/api-surface 门禁不受影响（A2 新增符号已登记 surface）。
+
+### ORM 批次 Added（v1.4.0 B，ADR-017）
+
+- **B1** `Builder[T]` 透传补齐（docs/04 §5.3「条件方法与 database 同名
+  同义」兑现）：Join/LeftJoin/RightJoin、WhereRaw（S01 语义保留）、
+  WhereJSONPath/OrJSONPath/WhereJSONContains/OrJSONContains/
+  WhereJSONKeyExists、Or 系六件、Upsert/Increment/Decrement 写终结。
+- **B2** Repository 批量操作：`CreateAll`（固定列集 + created/updated
+  零值自动填充，主键由 DB 默认填充）、`UpdateByIDs`/`DeleteByIDs`
+  （IN 占位符 + 软删除过滤 + updated_at 维护；返回受影响行数）。
+- **B3** `sql.Scanner` 自定义类型读取支持：非同型驱动值经 Scanner 装载
+  （指针字段先分配元素）；mapRows 错误统一带列名上下文。
+
+### ORM 批次 Fixed（v1.4.0 B，ADR-017）
+
+- **B3** decimal.Decimal 等自定义类型在 MySQL/SQLite 的 ORM 读路径
+  scanFail（DECIMAL 列驱动返回 []byte，setValue 无 Scanner 支持）——
+  修复读取断裂（PG 同型直通不变）。
+- **B3** `First` 的映射错误不再被 wrapDB 包装（保留 Scanner/列上下文，
+  code 仍为 internal_error）。
+
+### ORM 批次 升级说明（v1.4.0 B）
+
+- 无 BREAKING。`CreateAll` 主键由 DB 默认填充（RETURNING 回填不适用，
+  需回填用事务内逐条 Create）。
+- `UpdateByIDs`/`DeleteByIDs` 返回受影响行数、部分命中不报错——与
+  单条方法的 0 行 → ErrNotFound 语义刻意区分（ADR-017）。
+- `Builder.Upsert/Increment/Decrement` 为原样转发，不校验列白名单
+  （跨表/聚合列场景），主键/软删列由调用方自律。
+- `First` 映射错误保留列上下文：依赖旧吞错行为的调用方需调整。
 
 ## [v1.3.4] — 稳定性收官：Redis 队列正确性、行为缺陷修复、门禁基建与完整示例
 
