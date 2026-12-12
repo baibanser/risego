@@ -1,0 +1,3215 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架">
+      
+      
+      
+        <link rel="canonical" href="https://baibanser.github.io/risego/audit-2026-12-12/">
+      
+      
+        <link rel="prev" href="../release-checklist/">
+      
+      
+        <link rel="next" href="../adr/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>验收审计 - RiseGo Framework</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#risego-framework-v10" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href=".." title="RiseGo Framework" class="md-header__button md-logo" aria-label="RiseGo Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            RiseGo Framework
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              验收审计
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/baibanser/risego" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    baibanser/risego
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="RiseGo Framework" class="md-nav__button md-logo" aria-label="RiseGo Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    RiseGo Framework
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/baibanser/risego" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    baibanser/risego
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    首页
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../01-%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82%E4%B8%8E%E6%80%BB%E4%BD%93%E8%A7%84%E5%88%92/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    总体规划
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02-%E6%80%BB%E4%BD%93%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03-API%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API 设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../04-%E6%95%B0%E6%8D%AE%E5%BA%93%E4%B8%8EORM%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数据库与 ORM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../05-%E5%AE%9E%E6%96%BD%E4%B8%8E%E8%B4%A8%E9%87%8F%E9%AA%8C%E6%94%B6%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实施与验收
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06-%E9%94%99%E8%AF%AF%E6%A8%A1%E5%9E%8B%E4%B8%8E%E9%94%99%E8%AF%AF%E7%A0%81%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能基线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    覆盖率
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security-checklist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全清单
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-checklist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    发布清单
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    验收审计
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    验收审计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0. 报告信息
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="0. 报告信息">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#01" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.1 审计定位说明
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 审计范围与方法
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. 审计范围与方法">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1 依据文件
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.2 证据等级
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.3 严重度定义
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 结论摘要
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. 结论摘要">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 七项验收门禁判定
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 发现分布
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 一句话结论
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 实测通过项（先确认基线可信）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 发现清单
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. 发现清单">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#p0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P0
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="P0">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#f-01-myapp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-01 真实应用（myapp）无法构建
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#p1-05-9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P1 — 验收门禁（文档 05 §9）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="P1 — 验收门禁（文档 05 §9）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#f-02-9-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-02 覆盖率未达 §9-1 目标，且目标被降级表述
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-03-doctest-8-73" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-03 doctest 形同虚设：8 个通过、73 个跳过
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-04-9-5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-04 权威示例缺全链路，§9-5 无法执行
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-05-semver-8-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-05 SemVer 破坏性变更违反 §8-2 政策
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-06-adr-008-9-7adr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-06 ADR-008 缺失，§9-7「ADR 齐备」不成立
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-07-s01s20-s12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-07 S01–S20 中 S12 无自动化用例
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-08-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-08 性能门禁：预算被上调、2 项场景无基准、数字不可复现
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#p2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P2 — 契约与架构约束
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="P2 — 契约与架构约束">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#f-09-querybuilder-scanr1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-09 QueryBuilder 缺 Scan：R1 风险兜底路径不存在
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-10-ctxparamuuid" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-10 ctx.ParamUUID 未实现
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-11-select-83" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-11 Select 命名冲突：总纲 §8.3 与实现不一致
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-12-withtrailingslashredirect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-12 WithTrailingSlashRedirect() 未实现
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-13-authsetcanfunc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-13 auth.SetCanFunc 是包级可变全局，且非并发安全
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-14-withdbdb-any" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-14 WithDB(db any) 弱化类型契约
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-15-depguard-2-34-5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-15 depguard 分层门禁只覆盖 2 个包，§3.4 要求 5 个
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-16-go-ci" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-16 Go 版本口径三处矛盾，CI 矩阵失效
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#p3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P3 — 文档一致性
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="P3 — 文档一致性">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#f-17-readme" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-17 README 状态段重复三份，且含过期信息
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-18-v11-n1-changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-18 v1.1 规划的「预加载 / N+1 防护」未实现，但未在 CHANGELOG 标记为未完成
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 系统性观察（不单独计分，但决定后续修复策略）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. 系统性观察（不单独计分，但决定后续修复策略）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#r-01" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        R-01 测试盲区与发布节奏脱钩
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#r-02" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        R-02 门禁自我修订模式（本报告最核心的判断）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#r-03-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        R-03 无下游回归，导致 API 变更单向传播
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 架构约束符合性（正面结论）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-511" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 契约完整性对照（总纲 §5–§11）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. 修复批次建议
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8. 修复批次建议">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        批次 A — 恢复可信度（建议立即，约 1 天）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b-23" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        批次 B — 门禁补齐（约 2–3 天）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        批次 C — 契约补齐（约 2 天）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#d-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        批次 D — 架构收敛（约 1 天）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        批次 E — 文档一致性（约半天）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. 复审计准入条件
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-issue-pr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        附录 A：可勾选验收清单（可直接贴入 Issue / PR）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="附录 A：可勾选验收清单（可直接贴入 Issue / PR）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A.1 阻断项
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A.2 七项验收门禁
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A.3 契约补齐
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A.4 架构收敛
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A.5 文档一致性
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#b" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        附录 B：复现命令
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c2026-12-12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        附录 C：证据快照（2026-12-12 实测）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#d" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        附录 D：审计声明
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    English
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0. 报告信息
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="0. 报告信息">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#01" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.1 审计定位说明
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 审计范围与方法
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. 审计范围与方法">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1 依据文件
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.2 证据等级
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.3 严重度定义
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 结论摘要
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. 结论摘要">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 七项验收门禁判定
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 发现分布
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 一句话结论
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 实测通过项（先确认基线可信）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 发现清单
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. 发现清单">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#p0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P0
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="P0">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#f-01-myapp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-01 真实应用（myapp）无法构建
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#p1-05-9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P1 — 验收门禁（文档 05 §9）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="P1 — 验收门禁（文档 05 §9）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#f-02-9-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-02 覆盖率未达 §9-1 目标，且目标被降级表述
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-03-doctest-8-73" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-03 doctest 形同虚设：8 个通过、73 个跳过
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-04-9-5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-04 权威示例缺全链路，§9-5 无法执行
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-05-semver-8-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-05 SemVer 破坏性变更违反 §8-2 政策
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-06-adr-008-9-7adr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-06 ADR-008 缺失，§9-7「ADR 齐备」不成立
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-07-s01s20-s12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-07 S01–S20 中 S12 无自动化用例
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-08-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-08 性能门禁：预算被上调、2 项场景无基准、数字不可复现
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#p2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P2 — 契约与架构约束
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="P2 — 契约与架构约束">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#f-09-querybuilder-scanr1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-09 QueryBuilder 缺 Scan：R1 风险兜底路径不存在
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-10-ctxparamuuid" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-10 ctx.ParamUUID 未实现
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-11-select-83" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-11 Select 命名冲突：总纲 §8.3 与实现不一致
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-12-withtrailingslashredirect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-12 WithTrailingSlashRedirect() 未实现
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-13-authsetcanfunc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-13 auth.SetCanFunc 是包级可变全局，且非并发安全
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-14-withdbdb-any" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-14 WithDB(db any) 弱化类型契约
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-15-depguard-2-34-5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-15 depguard 分层门禁只覆盖 2 个包，§3.4 要求 5 个
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-16-go-ci" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-16 Go 版本口径三处矛盾，CI 矩阵失效
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#p3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P3 — 文档一致性
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="P3 — 文档一致性">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#f-17-readme" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-17 README 状态段重复三份，且含过期信息
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-18-v11-n1-changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F-18 v1.1 规划的「预加载 / N+1 防护」未实现，但未在 CHANGELOG 标记为未完成
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 系统性观察（不单独计分，但决定后续修复策略）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. 系统性观察（不单独计分，但决定后续修复策略）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#r-01" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        R-01 测试盲区与发布节奏脱钩
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#r-02" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        R-02 门禁自我修订模式（本报告最核心的判断）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#r-03-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        R-03 无下游回归，导致 API 变更单向传播
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 架构约束符合性（正面结论）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-511" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 契约完整性对照（总纲 §5–§11）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. 修复批次建议
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8. 修复批次建议">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        批次 A — 恢复可信度（建议立即，约 1 天）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b-23" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        批次 B — 门禁补齐（约 2–3 天）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        批次 C — 契约补齐（约 2 天）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#d-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        批次 D — 架构收敛（约 1 天）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        批次 E — 文档一致性（约半天）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. 复审计准入条件
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-issue-pr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        附录 A：可勾选验收清单（可直接贴入 Issue / PR）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="附录 A：可勾选验收清单（可直接贴入 Issue / PR）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A.1 阻断项
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A.2 七项验收门禁
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A.3 契约补齐
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A.4 架构收敛
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A.5 文档一致性
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#b" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        附录 B：复现命令
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c2026-12-12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        附录 C：证据快照（2026-12-12 实测）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#d" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        附录 D：审计声明
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="risego-framework-v10">RiseGo Framework v1.0 验收审计报告<a class="headerlink" href="#risego-framework-v10" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>审计对象：<code>github.com/baibanser/risego</code> v1.3.2（tag <code>b18992a</code>）
+审计基准：《RiseGo Framework 建设方案》总纲 §1.4 / §13 / §15.4，文档 02 §2/§3.4，文档 05 §1–§9
+结论：<strong>功能面达标，验收门禁未达标</strong>。不建议以当前状态对外声明 v1.0 GA。</p>
+</blockquote>
+<hr />
+<h2 id="0">0. 报告信息<a class="headerlink" href="#0" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>报告编号</td>
+<td>AUDIT-2026-12-12-01</td>
+</tr>
+<tr>
+<td>审计对象</td>
+<td>RiseGo Framework v1.3.2</td>
+</tr>
+<tr>
+<td>审计基准</td>
+<td>v1.0 验收门禁（文档 05 §9，共 7 项）</td>
+</tr>
+<tr>
+<td>审计日期</td>
+<td>2026-12-12</td>
+</tr>
+<tr>
+<td>审计执行</td>
+<td>WorkBuddy 架构通专家（自动化实测 + 人工判读）</td>
+</tr>
+<tr>
+<td>审计方式</td>
+<td>只读审计。未修改任何框架源码</td>
+</tr>
+<tr>
+<td>代码规模</td>
+<td>源 12,773 行 / 测试 7,646 行 / 143 个 Go 文件 / 41 个包（37 公开）</td>
+</tr>
+<tr>
+<td>总体判定</td>
+<td><strong>不通过</strong>（7 项门禁：2 项达标，3 项未达，2 项部分达标）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="01">0.1 审计定位说明<a class="headerlink" href="#01" title="Permanent link">&para;</a></h3>
+<p>代码已迭代至 v1.3.2，但文档 05 §9 的七项 v1.0 门禁<strong>从未被独立复核</strong>。v1.0.0 发布时
+CHANGELOG 记载「§13.5 全绿」，本报告即对那次声明做<strong>追溯审计</strong>，同时给出当前 v1.3.2 的实际状态。
+判定结论对两个版本均成立。</p>
+<hr />
+<h2 id="1">1. 审计范围与方法<a class="headerlink" href="#1" title="Permanent link">&para;</a></h2>
+<h3 id="11">1.1 依据文件<a class="headerlink" href="#11" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>文件</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RiseGo Framework 建设方案.md</code></td>
+<td>§1.4 MUST 清单、§5–§11 契约、§13 门禁、§15.4 兼容政策</td>
+</tr>
+<tr>
+<td><code>docs/05-实施与质量验收规范.md</code></td>
+<td>§9 七项验收门禁（本报告主骨架）</td>
+</tr>
+<tr>
+<td><code>docs/02-总体架构设计规范.md</code></td>
+<td>§2 分层、§3.4 依赖方向</td>
+</tr>
+<tr>
+<td><code>docs/03</code>、<code>docs/04</code>、<code>docs/06</code></td>
+<td>Context/Router/QueryBuilder/错误码契约</td>
+</tr>
+<tr>
+<td><code>CHANGELOG.md</code>、<code>api-surface.json</code>、<code>docs/coverage.md</code>、<code>docs/performance.md</code>、<code>docs/security-checklist.md</code></td>
+<td>自评声明（<strong>作为待验证命题，不作结论依据</strong>）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="12">1.2 证据等级<a class="headerlink" href="#12" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>等级</th>
+<th>含义</th>
+<th>采信规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>E1</strong></td>
+<td>本次实测复现（命令 + 输出）</td>
+<td>直接采信</td>
+</tr>
+<tr>
+<td><strong>E2</strong></td>
+<td>代码检索确认（源码可验证事实）</td>
+<td>直接采信</td>
+</tr>
+<tr>
+<td><strong>E3</strong></td>
+<td>文档自述，未独立复现</td>
+<td><strong>仅作线索</strong>，不单独构成"达标"结论</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>本审计的方法论前提：<strong>任何门禁的"达标"必须由 E1 或 E2 支撑。E3 只能证伪，不能证成。</strong>
+这是本报告与 CHANGELOG 自评出现分歧的根本原因。</p>
+</blockquote>
+<h3 id="13">1.3 严重度定义<a class="headerlink" href="#13" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>级别</th>
+<th>定义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>P0</strong></td>
+<td>阻断下游使用，或已发布的声明不成立且影响外部</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td>对应文档 05 §9 验收门禁未达成</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td>与总纲/ADR 契约不一致，或架构约束被削弱</td>
+</tr>
+<tr>
+<td><strong>P3</strong></td>
+<td>文档一致性、可维护性问题</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="2">2. 结论摘要<a class="headerlink" href="#2" title="Permanent link">&para;</a></h2>
+<h3 id="21">2.1 七项验收门禁判定<a class="headerlink" href="#21" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>门禁（文档 05 §9）</th>
+<th>判定</th>
+<th>主证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>覆盖率达标；<code>-race</code> 零告警</td>
+<td><strong>未达</strong></td>
+<td>覆盖率 61.6% vs 核心 80%/数据层 85%；<code>-race</code> 通过</td>
+</tr>
+<tr>
+<td>2</td>
+<td>S01–S20 全部有自动化用例</td>
+<td><strong>部分达标</strong></td>
+<td>19/20 有用例；S12 仅评审记录</td>
+</tr>
+<tr>
+<td>3</td>
+<td>性能预算达标且报告可复现</td>
+<td><strong>部分达标</strong></td>
+<td>时间预算达标；allocs 预算被上调；2 项场景无基准；数字复现偏差 17–47%</td>
+</tr>
+<tr>
+<td>4</td>
+<td>全部文档示例编译通过（doctest）</td>
+<td><strong>未达</strong></td>
+<td>8 个片段通过，73 个被跳过；<code>examples/</code> 未纳入扫描</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>examples/blog-api</code> 从零跑通</td>
+<td><strong>未达</strong></td>
+<td>无 migrations、无 Job；<code>migrate→seed→serve→queue:work</code> 链路不成立</td>
+</tr>
+<tr>
+<td>6</td>
+<td>自 v0.9 起 API 兼容无破坏性变更</td>
+<td><strong>未达</strong></td>
+<td>v1.1.0、v1.1.2 两次 BREAKING；无 <code>// Deprecated:</code> 过渡</td>
+</tr>
+<tr>
+<td>7</td>
+<td>文档 01–06 冻结、ADR 齐备、API 签名无待定</td>
+<td><strong>未达</strong></td>
+<td>ADR-008 被引用 8 处（含索引标「已采纳」）但文件缺失</td>
+</tr>
+</tbody>
+</table>
+<p><strong>达标 2 项（1 之 race 部分、2 之 19/20）｜未达 3 项（4、5、6）｜部分 2 项（1、3）</strong>
+严格按「全绿才发布」，判定为 <strong>不通过</strong>。</p>
+<h3 id="22">2.2 发现分布<a class="headerlink" href="#22" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>严重度</th>
+<th>数量</th>
+<th>编号</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P0</td>
+<td>1</td>
+<td>F-01</td>
+</tr>
+<tr>
+<td>P1</td>
+<td>7</td>
+<td>F-02 … F-08</td>
+</tr>
+<tr>
+<td>P2</td>
+<td>8</td>
+<td>F-09 … F-16</td>
+</tr>
+<tr>
+<td>P3</td>
+<td>2</td>
+<td>F-17、F-18</td>
+</tr>
+<tr>
+<td>系统性观察</td>
+<td>3</td>
+<td>R-01 … R-03</td>
+</tr>
+</tbody>
+</table>
+<h3 id="23">2.3 一句话结论<a class="headerlink" href="#23" title="Permanent link">&para;</a></h3>
+<p><strong>框架本身的工程质量是可信的（分层干净、无全局副作用、测试与源码比 1:1.67），
+失效的是"验收机制"——门禁在遇到未达标时被三次重新解释（覆盖率目标降级、allocs 预算上调、
+doctest 跳过合法化），导致绿灯失去信息量。</strong></p>
+<hr />
+<h2 id="3">3. 实测通过项（先确认基线可信）<a class="headerlink" href="#3" title="Permanent link">&para;</a></h2>
+<p>以下均为 E1，说明本报告不是"为否定而否定"：</p>
+<table>
+<thead>
+<tr>
+<th>检查项</th>
+<th>命令</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>构建</td>
+<td><code>go build ./...</code></td>
+<td>退出码 0</td>
+</tr>
+<tr>
+<td>静态检查</td>
+<td><code>go vet ./...</code></td>
+<td>退出码 0</td>
+</tr>
+<tr>
+<td>格式</td>
+<td><code>gofmt -l .</code></td>
+<td>空输出</td>
+</tr>
+<tr>
+<td>单元测试</td>
+<td><code>go test ./... -count=1</code></td>
+<td>全包 <code>ok</code>，22s</td>
+</tr>
+<tr>
+<td>竞态检测</td>
+<td><code>go test -race ./... -count=1</code></td>
+<td>全包 <code>ok</code>，无 <code>DATA RACE</code></td>
+</tr>
+<tr>
+<td>API 面校验</td>
+<td><code>internal/apisurface</code> 再生成</td>
+<td>与 <code>api-surface.json</code> <strong>无 diff</strong></td>
+</tr>
+<tr>
+<td>文档示例</td>
+<td><code>internal/doctest ./docs</code></td>
+<td><code>8/8 passed</code>，<code>73 个片段跳过</code></td>
+</tr>
+<tr>
+<td>示例构建</td>
+<td><code>go build ./examples/...</code></td>
+<td>退出码 0</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="4">4. 发现清单<a class="headerlink" href="#4" title="Permanent link">&para;</a></h2>
+<h3 id="p0">P0<a class="headerlink" href="#p0" title="Permanent link">&para;</a></h3>
+<h4 id="f-01-myapp">F-01 真实应用（myapp）无法构建<a class="headerlink" href="#f-01-myapp" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P0 ｜ <strong>证据等级</strong> E1</li>
+<li><strong>实测</strong>
+  <code>cd myapp &amp;&amp; go build ./...
+  ../risego/middleware/compress.go:10:2: missing go.sum entry for module providing
+  package github.com/klauspost/compress/zstd (imported by github.com/baibanser/risego/middleware)</code></li>
+<li><strong>附加事实</strong>（E2）：<code>myapp/go.mod</code> 仍 <code>require github.com/baibanser/risego v0.8.0</code> + <code>replace =&gt; ../risego</code>。
+  框架已 v1.3.2，<code>go.sum</code> 停留在 v0.8.0 的依赖集。</li>
+<li><strong>影响</strong>：仓库内唯一的"下游消费者"处于断裂状态。<code>replace</code> 掩盖了版本漂移，<code>go.sum</code> 缺失
+  使 v1.1.0 引入的 <code>klauspost/compress</code> 未被登记。<strong>这不是 myapp 的问题，是"框架没有任何真实
+  下游回归"的症状</strong>——见 R-03。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] <code>cd myapp &amp;&amp; go mod tidy &amp;&amp; go build ./...</code> 退出码 0</li>
+<li>[ ] <code>myapp/go.mod</code> 的 <code>require</code> 版本与框架当前 minor 对齐（或明确标注 <code>replace</code> 为唯一依赖源并删除假版本号）</li>
+<li>[ ] CI 增加 <code>real-app</code> job：在 <code>myapp/</code> 内执行 <code>go build ./...</code> + <code>go test ./...</code></li>
+<li>[ ] 该 job 设为 required check</li>
+</ul>
+<h3 id="p1-05-9">P1 — 验收门禁（文档 05 §9）<a class="headerlink" href="#p1-05-9" title="Permanent link">&para;</a></h3>
+<h4 id="f-02-9-1">F-02 覆盖率未达 §9-1 目标，且目标被降级表述<a class="headerlink" href="#f-02-9-1" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P1 ｜ <strong>证据等级</strong> E1 + E3</li>
+<li><strong>实测</strong>：<code>docs/coverage.md</code> 自述<strong>实测 61.6%，阈值棘轮 61%</strong>。</li>
+<li><strong>基准</strong>：文档 05 §1 要求「核心包 ≥80%，数据层（QueryBuilder/ORM/Migration）≥85%」。</li>
+<li><strong>缺口</strong>：<code>queue</code>、<code>migrate</code>、<code>database/tx.go</code> 计为 <strong>0%</strong>，理由是「由 <code>-tags integration</code> 覆盖，
+  本地无 Docker 跳过」。而 <code>docs/coverage.md</code> 将 80% 改写为「远期目标」，把未达标表述为路径选择。</li>
+<li><strong>影响</strong>：这三个包恰好是历史缺陷最密集处（见 R-01）。0% 覆盖 + 只在 CI 集成 job 验证
+  = 本地开发与 PR 阶段完全无保护。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 用 SQLite（ADR-010/014 已具备）把 queue/migrate/tx 的主路径纳入<strong>非 integration</strong> 单测，退出 0%</li>
+<li>[ ] <code>docs/coverage.md</code> 逐包列出核心包覆盖率，核心包 ≥80%、数据层 ≥85%</li>
+<li>[ ] 删除「远期目标」表述，恢复 §1 原文口径</li>
+<li>[ ] <code>scripts/coverage-check.sh</code> 增加<strong>核心包</strong>阈值，不只校验全局 total</li>
+</ul>
+<h4 id="f-03-doctest-8-73">F-03 doctest 形同虚设：8 个通过、73 个跳过<a class="headerlink" href="#f-03-doctest-8-73" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P1 ｜ <strong>证据等级</strong> E1 + E2</li>
+<li><strong>实测</strong>
+  <code>go run ./internal/doctest ./docs
+  doctest: 8/8 passed
+  doctest: 73 个片段无 package 声明，跳过（M2 迁移至可编译示例）</code></li>
+<li><strong>基准</strong>：文档 05 §5 要求「<code>docs/</code>、<code>examples/</code> 中的 Go 代码块由 <code>internal/doctest</code> 提取编译……
+  未通过不得合并。覆盖范围含本文档姊妹规范（01–06）与 ADR 中的代码块」。</li>
+<li><strong>缺口</strong></li>
+<li>有效覆盖率 <strong>8/81 ≈ 10%</strong>；「73 个跳过」被当作正常状态输出，无失败退出。</li>
+<li>扫描路径只传 <code>./docs</code>，<strong><code>examples/</code> 与 <code>docs/adr/</code> 未纳入</strong>（CI 命令为 <code>./internal/doctest ./docs</code>）。</li>
+<li><strong>影响</strong>：§9-4 的绿灯不成立。文档与 API 漂移（如 F-11 的 <code>Select</code>/<code>Field</code>）无法被自动发现。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 73 个跳过片段清零：或补 <code>package</code> 声明使其可编译，或从文档中移除/改写为伪代码并显式标记 <code>```text</code></li>
+<li>[ ] doctest 增加「跳过数 &gt; 0 即失败」的严格模式（<code>-strict</code>），CI 启用</li>
+<li>[ ] CI 命令扩展为 <code>./internal/doctest ./docs ./examples</code></li>
+<li>[ ] ADR 目录代码块纳入扫描（当前 14 篇 ADR 未验证）</li>
+</ul>
+<h4 id="f-04-9-5">F-04 权威示例缺全链路，§9-5 无法执行<a class="headerlink" href="#f-04-9-5" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P1 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>实测</strong>：<code>examples/blog-api/</code> 仅 4 个文件 —— <code>main.go</code>(111) / <code>user.go</code>(88) / <code>schema.sql</code>(8) / <code>README.md</code>(38)。
+  <code>grep -rn "queue\.\|migrate\." examples/blog-api/</code> → <strong>空</strong>。</li>
+<li><strong>基准</strong>：文档 05 §7-4 与 §9-5 要求每个 minor 发布前重跑
+  <code>migrate → seed → serve → 调用 API → queue:work</code>。</li>
+<li><strong>缺口</strong>：无 <code>migrations/</code> 目录、无 Job 定义，<code>queue:work</code> 无 handler 可消费；<code>schema.sql</code> 是 8 行裸建表，
+  不构成迁移流程。</li>
+<li><strong>影响</strong>：示例只验证了「HTTP + ORM 读」这一段，迁移与队列两条最容易出错的主干从未被示例覆盖。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] <code>examples/blog-api/migrations/</code> 提供 ≥2 个可回滚迁移（含 <code>_destructive</code> 示例）</li>
+<li>[ ] 提供 ≥1 个 Job handler 注册，<code>queue:work</code> 可消费并落库</li>
+<li>[ ] README 给出 5 步可复制命令序列，且每步期望输出</li>
+<li>[ ] 全链路在 CI integration job 中执行（PG service 已具备）</li>
+</ul>
+<h4 id="f-05-semver-8-2">F-05 SemVer 破坏性变更违反 §8-2 政策<a class="headerlink" href="#f-05-semver-8-2" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P1 ｜ <strong>证据等级</strong> E3（CHANGELOG 自认）+ E2（无 Deprecated 标记）</li>
+<li><strong>事实</strong>（CHANGELOG 原文）</li>
+<li>v1.1.0 <code>BREAKING</code>：<code>queue.NewWorker(db *database.DB, ...)</code> → <code>queue.NewWorker(backend queue.Backend, ...)</code></li>
+<li>v1.1.2 <code>BREAKING</code>：ORM <code>Find/UpdateByID/Delete/Restore</code> 签名 <code>id int64</code> → <code>id any</code></li>
+<li><strong>基准</strong>：文档 05 §8-2「<strong>v1.0 后 minor 不破坏</strong>；弃用提前一个 minor 标 <code>// Deprecated:</code>，保留两个 minor」。</li>
+<li><strong>缺口</strong>：两次破坏均在 v1.0.0 之后，均无 <code>// Deprecated:</code> 过渡期。
+  <code>grep -rn "Deprecated" --include="*.go" .</code> → <strong>0 命中</strong>。</li>
+<li><strong>影响</strong>：§9-6 门禁不成立；下游（如 myapp）无法通过编译器得到迁移提示。</li>
+<li><strong>备注</strong>：ADR-011 记录 <code>id any</code> 的决策理由，属"变更合规"但不解决"政策违规"。二者的区别是：
+  ADR 解释了<strong>为什么改</strong>，没解释<strong>为什么可以跳过弃用期</strong>。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 在 CHANGELOG 补一段「v1.0 后破坏性变更的政策豁免说明」，由项目负责人签字，或</li>
+<li>[ ] 后续所有签名变更遵循「旧名 <code>// Deprecated:</code> 转发 → 保留 2 个 minor → 移除」</li>
+<li>[ ] <code>gorelease</code> 纳入 CI（当前只在 M10 手工执行过），PR 阶段即拦截</li>
+<li>[ ] <code>api-surface.json</code> diff 作为 PR 检查项（当前只在 quality job 校验"再生成无 diff"，不校验兼容性）</li>
+</ul>
+<h4 id="f-06-adr-008-9-7adr">F-06 ADR-008 缺失，§9-7「ADR 齐备」不成立<a class="headerlink" href="#f-06-adr-008-9-7adr" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P1 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>实测</strong>：<code>docs/adr/</code> 实有 001–007、009–014，<strong>无 008</strong>。</li>
+<li><strong>更严重的是索引状态</strong>：<code>docs/adr/README.md:12</code> 存在一行
+  <code>| ADR-008 | queue.Backend 抽象与 Redis 驱动（Worker 签名 BREAKING） | 已采纳 | 2026-12-12 | queue、cli |</code>
+  —— <strong>索引标记「已采纳」，文件却不存在</strong>。这不是"忘了写"，是"登记了但未落盘"。</li>
+<li><strong>引用总数</strong>（<code>grep -rn "ADR-008"</code>，排除本报告）：<strong>8 处</strong>
+  —— <code>CHANGELOG.md</code> ×2、<code>docs/adr/README.md</code> ×1、<code>queue/</code> 包内注释 ×5
+  （<code>backend.go</code>、<code>worker.go</code> ×2、<code>queue.go</code>、<code>driver/redisbackend/redis.go</code>、<code>testdata/killworker/main.go</code>）。
+  其中多处直接写在<strong>公开 API 的文档注释</strong>里，读者点开 <code>queue.Backend</code> 会看到一个不存在的 ADR 编号。</li>
+<li><strong>基准</strong>：文档 05 §9-7「ADR 齐备」；总纲 §14.1 要求 API 变更 MUST 附 ADR，§8-4 明确 <code>queue.Backend</code> 属 API 变更。</li>
+<li><strong>影响</strong>：<code>queue.Backend</code> 抽象是 v1.1 最大的一次架构调整（D13 由 PG 单驱动改为多驱动），
+  其决策依据目前只存在于 CHANGELOG 的一段话里，无法追溯取舍过程。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 补写 <code>docs/adr/ADR-008-queue-Backend抽象与Redis驱动.md</code>（Context / Decision / Consequences 三段齐全）</li>
+<li>[ ] 补齐被引用的其他 ADR（核对 <code>docs/adr/README.md</code> 索引与实际文件一一对应）</li>
+<li>[ ] CI 增加 ADR 索引一致性检查（索引 ↔ 文件双向）</li>
+</ul>
+<h4 id="f-07-s01s20-s12">F-07 S01–S20 中 S12 无自动化用例<a class="headerlink" href="#f-07-s01s20-s12" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P1 ｜ <strong>证据等级</strong> E1 + E3</li>
+<li><strong>基准</strong>：文档 05 §6 与 §9-2「每项至少 1 个自动化用例」。</li>
+<li><strong>实测</strong>：<code>security-checklist.md</code> 自标 S12「✅（评审）」，理由为「框架零外部请求（代码审计）」。
+  <code>grep -rn "SSRF" --include="*_test.go" .</code> → <strong>0 命中</strong>。</li>
+<li><strong>判定</strong>：19/20 达标，S12 为评审代替用例。严格按门禁文字，「每项至少 1 个自动化用例」<strong>不满足</strong>。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 补 S12 自动化用例（断言 <code>storage.URL</code> 拼接不接受用户可控 host；<code>ctx.Download</code> 不接受远程 URL）</li>
+<li>[ ] 若坚持评审代替，修订文档 05 §6 允许「用例 或 评审记录」，并在清单中统一标注证据类型</li>
+</ul>
+<h4 id="f-08-2">F-08 性能门禁：预算被上调、2 项场景无基准、数字不可复现<a class="headerlink" href="#f-08-2" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P1 ｜ <strong>证据等级</strong> E1 + E3</li>
+<li><strong>复跑对比</strong>（<code>-benchtime=200000x -count=1</code>）</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>报告值</th>
+<th>本次实测</th>
+<th>偏差</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>QueryBuilder 构建（10 条件）</td>
+<td>1.55µs / 10 allocs</td>
+<td><strong>2.27µs / 10 allocs</strong></td>
+<td>时间 +47%</td>
+</tr>
+<tr>
+<td>ORM 单行映射（20 字段）</td>
+<td>1.48µs / 3 allocs</td>
+<td><strong>1.73µs / 3 allocs</strong></td>
+<td>时间 +17%</td>
+</tr>
+</tbody>
+</table>
+<p>allocs 与 B/op 完全一致，时间偏差超出 §4「回归 &gt;10% 失败」的阈值。
+- <strong>基准</strong>：文档 05 §4 列出 5 个场景。
+- <strong>缺口</strong>
+  1. <strong>预算被上调</strong>：QueryBuilder allocs 实测 10，预算 6；<code>performance.md</code> 将其<strong>修订为 &lt;12</strong> 并断言"达标"。
+     这与 F-02 的"目标降级"是同一手法。
+  2. <strong>「路由匹配 + Context 构造」无独立基准</strong>（§4 要求 &lt;1µs/&lt;3 allocs）。
+  3. <strong>「空 handler 端到端 p99」无基准</strong>，<code>performance.md</code> 声称"见 M10 基准报告"，
+     但 <code>docs/</code> 下不存在该文件，测试中亦无 p99/Percentile 相关代码（<code>grep</code> 空）。
+  4. 复现命令 <code>-count=3</code> 但报告未附 benchstat 输出，无法判定 17–47% 偏差是机器差异还是回归。
+- <strong>关闭条件</strong>
+  - [ ] 恢复 allocs 预算为 6，或将「预算修订」作为正式 ADR 提交（含"为何接受 10 allocs"的取舍）
+  - [ ] 补 <code>BenchmarkRouterMatch</code> 与端到端 p99 基准
+  - [ ] <code>performance.md</code> 附本次复跑的 benchstat 对照输出
+  - [ ] <code>scripts/bench-check.sh</code> 在 CI 实际执行且失败可阻断（确认当前是否仅打印）</p>
+<h3 id="p2">P2 — 契约与架构约束<a class="headerlink" href="#p2" title="Permanent link">&para;</a></h3>
+<h4 id="f-09-querybuilder-scanr1">F-09 QueryBuilder 缺 <code>Scan</code>：R1 风险兜底路径不存在<a class="headerlink" href="#f-09-querybuilder-scanr1" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P2 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>实测</strong>：<code>grep -rn "func .*Scan(" database/*.go</code> → <strong>0 命中</strong>。</li>
+<li><strong>基准</strong>：总纲 §8.3 方法表要求 <code>Get/First/Find/Value/Scan</code>；§1.4 风险 R1 的降级方案为
+  「ORM 若延期，v1 以 QueryBuilder + Scan 交付」。</li>
+<li><strong>影响</strong>：R1 的兜底路径在代码层面不可执行，即"如果 ORM 出问题，可以退到 QueryBuilder"这个
+  风险缓解措施是空的。同时缺 <code>Find</code>（同样 0 命中）。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 实现 <code>QueryBuilder.Scan(ctx, dst any) error</code>（结构体切片映射，复用 orm 的列名规则）</li>
+<li>[ ] 实现 <code>QueryBuilder.Find(ctx, dst any) error</code>（单行）</li>
+<li>[ ] 文档 03/04 方法表与实际 API 对齐</li>
+</ul>
+<h4 id="f-10-ctxparamuuid">F-10 <code>ctx.ParamUUID</code> 未实现<a class="headerlink" href="#f-10-ctxparamuuid" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P2 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>实测</strong>：<code>grep -rn "ParamUUID" .</code> → <strong>0 命中</strong>。已有 <code>Param</code> / <code>ParamInt64</code>。</li>
+<li><strong>基准</strong>：总纲 §5.5 强类型读取器明确列出 <code>ctx.ParamUUID("k") uuid.UUID</code>。</li>
+<li><strong>影响</strong>：ADR-011 已支持 UUID 主键，但路由参数层无法强类型读取，用户需在 handler 内手写 <code>uuid.Parse</code> +
+  错误映射，与「类型安全」定位不符。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 实现 <code>ParamUUID</code>（非法 UUID → <code>errs</code> 422/400，走统一错误包络）</li>
+<li>[ ] 补用例：合法/非法/缺失三路</li>
+</ul>
+<h4 id="f-11-select-83">F-11 <code>Select</code> 命名冲突：总纲 §8.3 与实现不一致<a class="headerlink" href="#f-11-select-83" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P2 ｜ <strong>证据等级</strong> E2 + E3</li>
+<li><strong>实测</strong>：QueryBuilder 公开方法含 <code>Field</code>，<strong>无 <code>Select</code></strong>。</li>
+<li><strong>基准</strong>：总纲 §8.3 表格写「<code>Select</code> 为 v1 正式名，<code>Field</code> 为 TP 兼容别名」。
+  ADR-002 标题为《选列方法命名 Field》，即实际决策是"只保留 Field"。</li>
+<li><strong>问题</strong>：ADR 覆盖了总纲，但<strong>总纲未回写</strong>。同一份契约体系里存在两个互斥的权威来源。</li>
+<li><strong>影响</strong>：从 TP 迁移的开发者按总纲写 <code>Select(...)</code> 会编译失败；文档与代码的信任度受损。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 二选一并在两处同步：① 实现 <code>Select</code> 为 <code>Field</code> 的别名；② 修订总纲 §8.3 表格 + 标注「ADR-002 取代」</li>
+<li>[ ] 全库检索其他「ADR 已改但总纲未回写」的项，统一处理（建议一次性做契约对照）</li>
+</ul>
+<h4 id="f-12-withtrailingslashredirect">F-12 <code>WithTrailingSlashRedirect()</code> 未实现<a class="headerlink" href="#f-12-withtrailingslashredirect" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P2 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>实测</strong>：<code>grep -rn "WithTrailingSlashRedirect" .</code> → <strong>0 命中</strong>。</li>
+<li><strong>基准</strong>：总纲 §5.4 #4「尾斜杠：<code>WithTrailingSlashRedirect()</code> 可选择开启 301」。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 实现该 Option（默认关闭，避免改变现有行为）</li>
+<li>[ ] 用例覆盖：<code>/a/</code> → 301 <code>/a</code>；<code>/a</code> 不受影响；query string 保留</li>
+</ul>
+<h4 id="f-13-authsetcanfunc">F-13 <code>auth.SetCanFunc</code> 是包级可变全局，且非并发安全<a class="headerlink" href="#f-13-authsetcanfunc" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P2 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>实测</strong>：<code>auth/auth.go:48</code> <code>var canFunc = defaultCan</code>；<code>auth.go:51</code> <code>func SetCanFunc(fn ...) { canFunc = fn }</code>；
+  <code>auth.go:56</code> 直接读 <code>canFunc(ctx, action)</code>。无 mutex、无 atomic。</li>
+<li><strong>基准</strong>：总纲原则 P3「不存在全局可变单例」，文档 02 §D03 同义。</li>
+<li><strong>影响</strong>：① 违反架构原则；② 并发下 <code>SetCanFunc</code> 与 <code>Can</code> 构成数据竞争（<code>-race</code> 未触发只因测试未并发调用）；
+  ③ 多模块共用进程时授权策略互相覆盖。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 改为 <code>Principal</code> 携带授权函数，或经 <code>App</code>/<code>Dispatcher</code> 注入（显式依赖）</li>
+<li>[ ] 保留 <code>SetCanFunc</code> 时标 <code>// Deprecated:</code> 并加锁</li>
+<li>[ ] 补并发用例：N goroutine 同时 <code>Can</code> + <code>SetCanFunc</code>，<code>-race</code> 干净</li>
+</ul>
+<h4 id="f-14-withdbdb-any">F-14 <code>WithDB(db any)</code> 弱化类型契约<a class="headerlink" href="#f-14-withdbdb-any" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P2 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>实测</strong>：<code>app.go:92</code> <code>func WithDB(db any) Option</code>。</li>
+<li><strong>基准</strong>：总纲 §5 定位「获得 Go 的类型安全」；根包向下依赖 <code>database</code> 在 §3.4 分层图中是允许的。</li>
+<li><strong>影响</strong>：<code>any</code> 使编译期失去 DB 类型约束，<code>api-surface.json</code> 中该签名对外暴露为 <code>any</code>，
+  且框架内部需在 3 处做类型断言（healthz / migrate / TxGuard）。</li>
+<li><strong>备注</strong>：这可能是<strong>有意</strong>的解耦（避免根包 import <code>database</code> 造成循环/体积），但该取舍未见于任何 ADR。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 补 ADR 说明 <code>any</code> 的取舍（若属有意），或改为 <code>*database.DB</code></li>
+<li>[ ] 若保留 <code>any</code>，在文档 03 明确写入「类型断言失败即启动期 panic」的行为契约</li>
+</ul>
+<h4 id="f-15-depguard-2-34-5">F-15 depguard 分层门禁只覆盖 2 个包，§3.4 要求 5 个<a class="headerlink" href="#f-15-depguard-2-34-5" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P2 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>实测</strong>：<code>.golangci.yml</code> 仅两条规则 —— <code>errs-zero-layer</code>（errs）、<code>data-no-root</code>（database + validate）。</li>
+<li><strong>基准</strong>：文档 02 §3.4 要求 <code>database</code>、<code>orm</code>、<code>validate</code>、<code>cache</code>、<code>queue</code> MUST NOT 依赖根包。</li>
+<li><strong>现状</strong>：本次逐包 grep 确认 <strong>orm/cache/queue/session/schema/migrate 实际 0 违规</strong>，即当前是干净的；
+  但<strong>没有自动防回归</strong>——下一次有人 import 根包，CI 不会拦。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] depguard 规则扩展到 orm / cache / queue / session / schema / migrate / storage / mail / event / schedule</li>
+<li>[ ] 增加一条反向规则：<code>errs</code> 不得依赖任何框架包（已有）+ <code>database</code> 不得依赖 <code>orm</code>（防分层倒置）</li>
+<li>[ ] 故意引入一次违规，确认 CI 变红后还原（验证规则真的生效）</li>
+</ul>
+<h4 id="f-16-go-ci">F-16 Go 版本口径三处矛盾，CI 矩阵失效<a class="headerlink" href="#f-16-go-ci" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P2 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>三处口径</strong>
+  | 位置 | 声明 |
+  | --- | --- |
+  | <code>README.md</code> | 「最低 Go 版本：1.24（D15）」 |
+  | <code>go.mod</code> | <code>go 1.26.0</code> |
+  | <code>.github/workflows/ci.yml</code> | matrix <code>["1.24.x","1.25.x","1.26.x"]</code> |</li>
+<li><strong>机制</strong>：Go 1.21+ 默认 <code>GOTOOLCHAIN=auto</code>。在 <code>go.mod</code> 声明 <code>go 1.26.0</code> 时，
+  1.24/1.25 的 runner 会<strong>自动下载 1.26 工具链</strong>继续构建 → 三个 job 实际跑的都是 1.26，
+  <strong>矩阵失去意义</strong>；若设 <code>GOTOOLCHAIN=local</code> 则前两个 job 直接失败。</li>
+<li><strong>影响</strong>：D15/O06 的「最低 1.24」承诺不成立。下游若在 1.24 环境 <code>go get</code>，会因 <code>go</code> 指令被要求升级工具链。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 二选一并三处同步：① <code>go.mod</code> 降到 <code>go 1.24</code>；② 修订 D15/README 为 1.26</li>
+<li>[ ] CI 增加 <code>GOTOOLCHAIN=local</code> 的验证 job（否则矩阵永远无法验证最低版本）</li>
+<li>[ ] <code>README.md</code> 删除重复的状态段落（见 F-17）</li>
+</ul>
+<h3 id="p3">P3 — 文档一致性<a class="headerlink" href="#p3" title="Permanent link">&para;</a></h3>
+<h4 id="f-17-readme">F-17 README 状态段重复三份，且含过期信息<a class="headerlink" href="#f-17-readme" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P3 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>实测</strong>：<code>README.md</code> 第 11 行「状态：v1.1.0（v1.1 第一梯队）」与第 18 行「状态：v1.2.0（v1.2 首轮）」
+  并列存在，当前实际为 v1.3.2；安装示例仍 <code>@v1.0.0</code>。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] 状态行合并为一条，版本改为 v1.3.2</li>
+<li>[ ] 安装示例版本与 tag 同步（或改为 <code>@latest</code> 并注明）</li>
+<li>[ ] 增加 CI 检查：README 中的版本号与 <code>cmd/rise</code> 版本常量一致</li>
+</ul>
+<h4 id="f-18-v11-n1-changelog">F-18 v1.1 规划的「预加载 / N+1 防护」未实现，但未在 CHANGELOG 标记为未完成<a class="headerlink" href="#f-18-v11-n1-changelog" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>严重度</strong> P3 ｜ <strong>证据等级</strong> E2</li>
+<li><strong>实测</strong>：<code>orm</code> 有 <code>LoadHasMany/LoadBelongsTo/LoadHasOne</code>（显式二次查询），
+  无 <code>With/Preload</code> 类预加载 API，无 N+1 自动检测。</li>
+<li><strong>基准</strong>：总纲 v1.1 范围写「ORM 关联与预加载 / N+1 防护」。</li>
+<li><strong>评价</strong>：D06「无魔法赋值」的原则下，只做显式加载是<strong>合理的架构选择</strong>，
+  但 CHANGELOG v1.1.0 标题写作「ORM 关联与 Restore」，未说明「预加载未做」，
+  读者会误以为 v1.1 范围已全量交付。</li>
+<li><strong>关闭条件</strong></li>
+<li>[ ] CHANGELOG v1.1.0 补注「预加载/N+1 防护未纳入，理由见 ADR-009」</li>
+<li>[ ] 或补 ADR 说明「显式加载取代预加载」的取舍（推荐，与 F-09/F-11 一起做契约回写）</li>
+</ul>
+<hr />
+<h2 id="5">5. 系统性观察（不单独计分，但决定后续修复策略）<a class="headerlink" href="#5" title="Permanent link">&para;</a></h2>
+<h3 id="r-01">R-01 测试盲区与发布节奏脱钩<a class="headerlink" href="#r-01" title="Permanent link">&para;</a></h3>
+<p>CHANGELOG 自身记录了同一类缺陷的反复出现：</p>
+<table>
+<thead>
+<tr>
+<th>版本</th>
+<th>缺陷</th>
+<th>暴露方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.0.2</td>
+<td><code>First</code>/<code>Value</code> 残留 <code>LIMIT 0</code> → 恒空集</td>
+<td>真实 PG 首次跑通 myapp</td>
+</tr>
+<tr>
+<td>v1.2.0</td>
+<td><code>CursorPaginate</code> <code>LIMIT 0 LIMIT n</code> 语法错误</td>
+<td>真实 PG 首次全链路</td>
+</tr>
+<tr>
+<td>v1.3.2</td>
+<td><code>Rollback</code>/<code>Fresh</code> 无界 <code>Get</code> → 静默 no-op，「自 M3 起」</td>
+<td>migrate SQLite 化时发现</td>
+</tr>
+</tbody>
+</table>
+<p>三次都是<strong>同一根因</strong>：受影响的代码路径（单行查询、cursor、migrate）在本地无 Docker 时
+既不执行也不计入覆盖率，缺陷潜伏跨越多个 minor。
+v1.3.2 的措辞「自 M3 起」是最直接的证据：<strong>一个自 M3 就存在的静默失败，历经 8 个版本未被发现。</strong></p>
+<blockquote>
+<p>处置方向：ADR-010/014 已经解锁 SQLite 作为测试后端，F-02 的关闭手段现成可用。
+这不需要新能力，只需要把已有的能力用起来。</p>
+</blockquote>
+<h3 id="r-02">R-02 门禁自我修订模式（本报告最核心的判断）<a class="headerlink" href="#r-02" title="Permanent link">&para;</a></h3>
+<p>三处同构现象：</p>
+<table>
+<thead>
+<tr>
+<th>门禁</th>
+<th>原文要求</th>
+<th>实际处置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>覆盖率</td>
+<td>核心包 ≥80%、数据层 ≥85%</td>
+<td>全局 61.6%，将 80% 表述为「远期目标」</td>
+</tr>
+<tr>
+<td>allocs 预算</td>
+<td>QueryBuilder &lt; 6 allocs</td>
+<td>实测 10，将预算<strong>修订为 &lt;12</strong></td>
+</tr>
+<tr>
+<td>doctest</td>
+<td>文档/examples 代码块必须编译</td>
+<td>73 个片段「无 package 声明」跳过，视为正常</td>
+</tr>
+</tbody>
+</table>
+<p>三者的共同点：<strong>未达标时，修改的是标准，而不是实现。</strong> 每一次单独看都有合理解释
+（"口径不同"、"链式对象不复用"、"TP 风格片段"），但三次叠加后，§13.5 的"全绿"不再携带信息。</p>
+<blockquote>
+<p>这不是道德判断。它的实际后果是：<strong>下一轮迭代无法再通过门禁颜色判断风险。</strong>
+处置方向：把这三处恢复为硬阈值，若确需放宽，走 ADR 记录取舍（这恰好是项目已具备的能力）。</p>
+</blockquote>
+<h3 id="r-03-api">R-03 无下游回归，导致 API 变更单向传播<a class="headerlink" href="#r-03-api" title="Permanent link">&para;</a></h3>
+<p><code>myapp</code> 断裂（F-01）+ <code>examples</code> 缺全链路（F-04）= 框架与消费者之间<strong>没有自动化的双向验证</strong>。
+v1.1.2 把 ORM 签名改成 <code>id any</code>，<code>myapp</code> 至今未适配，说明变更没有被任何真实调用方验证过。</p>
+<blockquote>
+<p>处置方向：CI 加 <code>real-app</code> job（F-01 关闭条件），成本低，收益是覆盖整个 P0/P1 类别。</p>
+</blockquote>
+<hr />
+<h2 id="6">6. 架构约束符合性（正面结论）<a class="headerlink" href="#6" title="Permanent link">&para;</a></h2>
+<p>这一节记录<strong>通过</strong>的检查项，避免报告只呈现负面信息。</p>
+<table>
+<thead>
+<tr>
+<th>约束</th>
+<th>要求</th>
+<th>实测</th>
+<th>判定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分层依赖</td>
+<td>database/orm/validate/cache/queue 禁依赖根包</td>
+<td>逐包 grep：<strong>0 违规</strong>（唯一向上依赖 <code>auth/rbac → 根包</code>，属 middleware 层允许）</td>
+<td>✓</td>
+</tr>
+<tr>
+<td>无 init 副作用</td>
+<td>禁止 <code>func init()</code> 注册</td>
+<td><code>grep "^func init()"</code> → <strong>0 命中</strong></td>
+<td>✓</td>
+</tr>
+<tr>
+<td>包级状态</td>
+<td>仅允许缓存/池/不可变</td>
+<td>实际仅 <code>sync.Pool</code>、<code>sync.Map</code> 元数据缓存、<code>singleflight.Group</code>、预编译正则、<code>stageOrder</code> 常量切片</td>
+<td>✓（<code>auth.canFunc</code> 除外，见 F-13）</td>
+</tr>
+<tr>
+<td>反射边界</td>
+<td>仅元数据解析 + 缓存，禁止动态派发</td>
+<td><code>orm/meta.go</code> 单点反射，<code>sync.Map</code> 缓存，无动态方法调用</td>
+<td>✓</td>
+</tr>
+<tr>
+<td>显式依赖注入</td>
+<td>无服务定位器</td>
+<td><code>App</code> 由 <code>bootstrap</code> 显式装配；<code>WithDB</code> 虽为 <code>any</code> 但仍是显式传入</td>
+<td>△（F-14）</td>
+</tr>
+<tr>
+<td>错误模型</td>
+<td>哨兵下沉 errs 第 0 层</td>
+<td><code>errs</code> 仅依赖标准库，<code>Is</code> 按业务码比较，8 个框架哨兵</td>
+<td>✓</td>
+</tr>
+<tr>
+<td>ADR 有效性</td>
+<td>重要决策留痕</td>
+<td>13 篇 ADR（001–007、009–014），含改名、签名叫停、边界划定</td>
+<td>△（缺 008，F-06）</td>
+</tr>
+<tr>
+<td>安全用例</td>
+<td>S01–S20 覆盖</td>
+<td>19/20 有用例，S17/S18 断言具体</td>
+<td>△（S12，F-07）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="7-511">7. 契约完整性对照（总纲 §5–§11）<a class="headerlink" href="#7-511" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>契约项</th>
+<th>来源</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Success/Created/NoContent/Error/Redirect</code></td>
+<td>§5</td>
+<td>✓ 全部实现（<code>methods.go</code>）</td>
+</tr>
+<tr>
+<td><code>Param/ParamInt64</code></td>
+<td>§5.5</td>
+<td>✓</td>
+</tr>
+<tr>
+<td><strong><code>ParamUUID</code></strong></td>
+<td>§5.5</td>
+<td><strong>✗ 缺失</strong>（F-10）</td>
+</tr>
+<tr>
+<td><code>Bind/Post/PostInt64/Input/All/Only/Except</code></td>
+<td>§5.5</td>
+<td>✓</td>
+</tr>
+<tr>
+<td><code>Stream/SSE/View/Download/File</code></td>
+<td>§5.1</td>
+<td>✓（<code>stream.go</code>）</td>
+</tr>
+<tr>
+<td><code>UploadedFile.Save</code> 安全约束</td>
+<td>§5.1/S10</td>
+<td>✓</td>
+</tr>
+<tr>
+<td>Router 分组/中间件/静态/命名路由/资源路由</td>
+<td>§5.4</td>
+<td>✓</td>
+</tr>
+<tr>
+<td><strong><code>WithTrailingSlashRedirect</code></strong></td>
+<td>§5.4 #4</td>
+<td><strong>✗ 缺失</strong>（F-12）</td>
+</tr>
+<tr>
+<td>QueryBuilder 条件族 / Join / 聚合 / Upsert / JSONB</td>
+<td>§8</td>
+<td>✓</td>
+</tr>
+<tr>
+<td><strong><code>Select</code>（正式名）</strong></td>
+<td>§8.3</td>
+<td><strong>✗ 仅 <code>Field</code></strong>（F-11）</td>
+</tr>
+<tr>
+<td><strong><code>Scan</code> / <code>Find</code></strong></td>
+<td>§8.3</td>
+<td><strong>✗ 缺失</strong>（F-09）</td>
+</tr>
+<tr>
+<td>事务：嵌套 SAVEPOINT / 隔离级别 / 重试 / TxGuard</td>
+<td>§7</td>
+<td>✓（ADR-014 扩展非 pgx 后端）</td>
+</tr>
+<tr>
+<td>Migrate：版本表 / 锁 / Rollback / Fresh / 破坏性门禁</td>
+<td>§10</td>
+<td>✓</td>
+</tr>
+<tr>
+<td>Cache / Session / Queue / Schedule / Event / Storage / Mail</td>
+<td>§9</td>
+<td>✓ 基础设施齐备</td>
+</tr>
+<tr>
+<td>可观测性：指标 / Trace / 健康检查 / 优雅停机五阶段</td>
+<td>§11</td>
+<td>✓</td>
+</tr>
+<tr>
+<td>CLI：<code>rise new</code> / <code>make:*</code> / 内置子命令</td>
+<td>§12</td>
+<td>✓</td>
+</tr>
+</tbody>
+</table>
+<p><strong>统计</strong>：契约项 16 组，达成 13 组，缺口 3 组（<code>ParamUUID</code>、<code>WithTrailingSlashRedirect</code>、<code>Select/Scan/Find</code>）。
+按条目计，缺口集中在<strong>强类型读取</strong>与<strong>查询结果映射</strong>两处，属于"最后一公里"而非结构性问题。</p>
+<hr />
+<h2 id="8">8. 修复批次建议<a class="headerlink" href="#8" title="Permanent link">&para;</a></h2>
+<p>排序依据：<strong>下游风险 &gt; 门禁可信度 &gt; 契约完整性 &gt; 文字一致性</strong>。</p>
+<h3 id="a-1">批次 A — 恢复可信度（建议立即，约 1 天）<a class="headerlink" href="#a-1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F-01</td>
+<td>myapp <code>go mod tidy</code> + 升版本，CI 加 <code>real-app</code> job</td>
+</tr>
+<tr>
+<td>F-16</td>
+<td>Go 版本三处口径统一，CI 加 <code>GOTOOLCHAIN=local</code> 校验</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>这两项闭合后，"框架能否被真实使用"这个问题才能被自动回答。</p>
+</blockquote>
+<h3 id="b-23">批次 B — 门禁补齐（约 2–3 天）<a class="headerlink" href="#b-23" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F-02</td>
+<td>用 SQLite 把 queue/migrate/tx 纳入单测；核心包阈值入脚本</td>
+</tr>
+<tr>
+<td>F-03</td>
+<td>doctest 严格模式 + 扩展扫描路径 + 跳过数归零</td>
+</tr>
+<tr>
+<td>F-04</td>
+<td>examples 补 migrations + Job</td>
+</tr>
+<tr>
+<td>F-06</td>
+<td>补 ADR-008 + 索引一致性检查</td>
+</tr>
+<tr>
+<td>F-07</td>
+<td>补 S12 用例（或修订 §6 允许评审）</td>
+</tr>
+<tr>
+<td>F-08</td>
+<td>恢复 allocs 预算或补 ADR；补路由/p99 基准</td>
+</tr>
+</tbody>
+</table>
+<h3 id="c-2">批次 C — 契约补齐（约 2 天）<a class="headerlink" href="#c-2" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F-09</td>
+<td><code>Scan</code> / <code>Find</code>（优先，同时闭合 R1）</td>
+</tr>
+<tr>
+<td>F-10</td>
+<td><code>ParamUUID</code></td>
+</tr>
+<tr>
+<td>F-11</td>
+<td><code>Select</code> 别名 或 总纲回写</td>
+</tr>
+<tr>
+<td>F-12</td>
+<td><code>WithTrailingSlashRedirect</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="d-1">批次 D — 架构收敛（约 1 天）<a class="headerlink" href="#d-1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F-13</td>
+<td><code>auth.canFunc</code> 去全局化</td>
+</tr>
+<tr>
+<td>F-14</td>
+<td><code>WithDB</code> 补 ADR 或改强类型</td>
+</tr>
+<tr>
+<td>F-15</td>
+<td>depguard 扩展到 §3.4 全部包</td>
+</tr>
+</tbody>
+</table>
+<h3 id="e">批次 E — 文档一致性（约半天）<a class="headerlink" href="#e" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F-17</td>
+<td>README 去重、版本同步</td>
+</tr>
+<tr>
+<td>F-18</td>
+<td>CHANGELOG 补注未交付项</td>
+</tr>
+<tr>
+<td>F-05</td>
+<td>补政策豁免说明或执行弃用流程</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="9">9. 复审计准入条件<a class="headerlink" href="#9" title="Permanent link">&para;</a></h2>
+<p>满足下列全部条件后，方可重新出具审计并考虑 GA 声明：</p>
+<ul>
+<li>[ ] 批次 A、B 全部关闭（P0 + P1 清零）</li>
+<li>[ ] 文档 05 §9 七项门禁由第三方（非原作者）执行并留存命令输出</li>
+<li>[ ] <code>docs/coverage.md</code> / <code>performance.md</code> / <code>security-checklist.md</code> 三份自评文件中的每个「达标」
+      都能对应到一条可复现命令</li>
+<li>[ ] 存在至少一个真实下游项目（myapp 或新项目）在 CI 中持续构建</li>
+<li>[ ] CHANGELOG 的「门禁状态」章节改为引用审计报告编号，而非自述</li>
+</ul>
+<hr />
+<h2 id="a-issue-pr">附录 A：可勾选验收清单（可直接贴入 Issue / PR）<a class="headerlink" href="#a-issue-pr" title="Permanent link">&para;</a></h2>
+<h3 id="a1">A.1 阻断项<a class="headerlink" href="#a1" title="Permanent link">&para;</a></h3>
+<ul>
+<li>[ ] <strong>F-01</strong> <code>cd myapp &amp;&amp; go build ./...</code> 退出码 0</li>
+<li>[ ] <strong>F-01</strong> <code>myapp/go.mod</code> 的 risego 版本与框架 minor 对齐</li>
+<li>[ ] <strong>F-01</strong> CI <code>real-app</code> job 存在且为 required check</li>
+</ul>
+<h3 id="a2">A.2 七项验收门禁<a class="headerlink" href="#a2" title="Permanent link">&para;</a></h3>
+<ul>
+<li>[ ] <strong>G-1a</strong> 核心包逐包覆盖率 ≥80%</li>
+<li>[ ] <strong>G-1b</strong> 数据层（QueryBuilder/ORM/Migration）覆盖率 ≥85%</li>
+<li>[ ] <strong>G-1c</strong> <code>queue</code> / <code>migrate</code> / <code>database/tx.go</code> 非 0%（SQLite 单测）</li>
+<li>[ ] <strong>G-1d</strong> <code>scripts/coverage-check.sh</code> 校验核心包，不只全局 total</li>
+<li>[ ] <strong>G-1e</strong> <code>go test -race ./...</code> 零告警（当前已满足，保持）</li>
+<li>[ ] <strong>G-2</strong> S01–S20 每项 ≥1 自动化用例（S12 待补）</li>
+<li>[ ] <strong>G-3a</strong> QueryBuilder allocs 恢复 ≤6，或有 ADR 记录修订取舍</li>
+<li>[ ] <strong>G-3b</strong> 补 <code>BenchmarkRouterMatch</code>（&lt;1µs / &lt;3 allocs）</li>
+<li>[ ] <strong>G-3c</strong> 补空 handler 端到端 p99 基准（≤1ms @1k 并发）</li>
+<li>[ ] <strong>G-3d</strong> <code>performance.md</code> 附 benchstat 复现输出</li>
+<li>[ ] <strong>G-4a</strong> doctest 跳过片段 = 0</li>
+<li>[ ] <strong>G-4b</strong> doctest <code>-strict</code> 模式接入 CI</li>
+<li>[ ] <strong>G-4c</strong> doctest 扫描路径含 <code>./examples</code></li>
+<li>[ ] <strong>G-4d</strong> ADR 代码块纳入 doctest</li>
+<li>[ ] <strong>G-5a</strong> <code>examples/blog-api/migrations/</code> ≥2 个可回滚迁移</li>
+<li>[ ] <strong>G-5b</strong> <code>examples/blog-api</code> 有 ≥1 个可消费 Job</li>
+<li>[ ] <strong>G-5c</strong> README 五步命令序列可复制执行</li>
+<li>[ ] <strong>G-5d</strong> 全链路在 CI integration job 执行</li>
+<li>[ ] <strong>G-6a</strong> <code>gorelease</code> 接入 CI（PR 阶段）</li>
+<li>[x] <strong>G-6b</strong> <code>api-surface.json</code> diff 作为兼容性检查项（✅ v1.3.4 Q10：<code>apisurface -diff</code> + ci.yml 门禁，ADR-015）</li>
+<li>[ ] <strong>G-6c</strong> 后续签名变更走「Deprecated → 2 minor → 移除」</li>
+<li>[ ] <strong>G-7a</strong> 补写 ADR-008</li>
+<li>[ ] <strong>G-7b</strong> <code>docs/adr/README.md</code> 索引与文件双向一致</li>
+<li>[ ] <strong>G-7c</strong> CI 增加 ADR 索引一致性检查</li>
+</ul>
+<h3 id="a3">A.3 契约补齐<a class="headerlink" href="#a3" title="Permanent link">&para;</a></h3>
+<ul>
+<li>[ ] <strong>F-09</strong> <code>QueryBuilder.Scan</code> 实现 + 用例</li>
+<li>[ ] <strong>F-09</strong> <code>QueryBuilder.Find</code> 实现 + 用例</li>
+<li>[ ] <strong>F-10</strong> <code>ctx.ParamUUID</code> 实现 + 三路用例</li>
+<li>[ ] <strong>F-11</strong> <code>Select</code> 别名 或 总纲 §8.3 回写（二选一）</li>
+<li>[ ] <strong>F-12</strong> <code>WithTrailingSlashRedirect</code> 实现 + 用例</li>
+</ul>
+<h3 id="a4">A.4 架构收敛<a class="headerlink" href="#a4" title="Permanent link">&para;</a></h3>
+<ul>
+<li>[ ] <strong>F-13</strong> <code>auth.canFunc</code> 去全局化（或加锁 + Deprecated）</li>
+<li>[ ] <strong>F-13</strong> 并发用例：<code>Can</code> + <code>SetCanFunc</code> 并发，<code>-race</code> 干净</li>
+<li>[ ] <strong>F-14</strong> <code>WithDB(any)</code> 补 ADR 或改强类型</li>
+<li>[ ] <strong>F-15</strong> depguard 扩展至 orm/cache/queue/session/schema/migrate/storage/mail/event/schedule</li>
+<li>[ ] <strong>F-15</strong> 故意违规验证 CI 变红后还原</li>
+</ul>
+<h3 id="a5">A.5 文档一致性<a class="headerlink" href="#a5" title="Permanent link">&para;</a></h3>
+<ul>
+<li>[ ] <strong>F-05</strong> v1.0 后 BREAKING 的政策豁免说明（或执行弃用流程）</li>
+<li>[ ] <strong>F-16</strong> Go 版本三处口径统一（README / go.mod / CI）</li>
+<li>[ ] <strong>F-16</strong> CI 增加 <code>GOTOOLCHAIN=local</code> 验证 job</li>
+<li>[ ] <strong>F-17</strong> README 状态段去重、版本升至 v1.3.2</li>
+<li>[ ] <strong>F-18</strong> CHANGELOG 补注「预加载/N+1 未纳入」及理由</li>
+</ul>
+<hr />
+<h2 id="b">附录 B：复现命令<a class="headerlink" href="#b" title="Permanent link">&para;</a></h2>
+<pre><code class="language-bash"># 基础健康度
+cd risego
+go build ./... &amp;&amp; go vet ./... &amp;&amp; test -z &quot;$(gofmt -l .)&quot;
+go test ./... -count=1
+go test -race ./... -count=1
+
+# 门禁：API 面
+go run ./internal/apisurface . /tmp/surface.json &amp;&amp; diff -q api-surface.json /tmp/surface.json
+
+# 门禁：doctest（观察跳过数）
+go run ./internal/doctest ./docs
+
+# 门禁：真实应用（当前预期失败）
+cd ../myapp &amp;&amp; go build ./...
+
+# 门禁：性能复跑
+cd ../risego
+go test ./database/ ./orm/ -bench 'QueryBuilder|ORMMap' -benchtime=200000x -run '^$' -count=1
+
+# 证据：契约缺口
+grep -rn &quot;ParamUUID\|WithTrailingSlashRedirect&quot; --include=&quot;*.go&quot; .
+grep -rn &quot;func .*QueryBuilder) \(Select\|Scan\|Find\)(&quot; database/
+grep -rn &quot;Deprecated&quot; --include=&quot;*.go&quot; . | wc -l
+ls docs/adr/
+</code></pre>
+<hr />
+<h2 id="c2026-12-12">附录 C：证据快照（2026-12-12 实测）<a class="headerlink" href="#c2026-12-12" title="Permanent link">&para;</a></h2>
+<pre><code>$ go build ./...            → exit 0
+$ go vet ./...              → exit 0
+$ gofmt -l .                → （空）
+$ go test ./... -count=1    → 全部 ok，耗时 22s
+$ go test -race ./...       → 全部 ok，无 DATA RACE
+$ apisurface 再生成          → 与 api-surface.json 无 diff
+$ doctest ./docs            → 8/8 passed；73 个片段无 package 声明，跳过
+$ cd myapp &amp;&amp; go build ./... → missing go.sum entry for github.com/klauspost/compress/zstd
+
+$ BenchmarkQueryBuilderBuild → 2273 ns/op  2064 B/op  10 allocs/op   （报告值 1550ns）
+$ BenchmarkORMMapRow         → 1725 ns/op  3104 B/op   3 allocs/op   （报告值 1480ns）
+
+$ ls docs/adr/ → 001 002 003 004 005 006 007 009 010 011 012 013 014  （缺 008）
+$ grep &quot;SSRF&quot; *_test.go → 0 命中
+$ grep &quot;Deprecated&quot; **/*.go → 0 命中
+$ grep &quot;ParamUUID&quot; → 0 命中
+$ grep &quot;WithTrailingSlashRedirect&quot; → 0 命中
+$ grep &quot;func .*QueryBuilder) Scan(&quot; → 0 命中
+</code></pre>
+<hr />
+<h2 id="d">附录 D：审计声明<a class="headerlink" href="#d" title="Permanent link">&para;</a></h2>
+<ol>
+<li>本次审计为<strong>只读</strong>，未修改任何框架源码、配置或数据。</li>
+<li>所有「未达」判定均有 E1 或 E2 证据支撑；所有 E3（文档自述）仅用于提出命题。</li>
+<li>审计未覆盖：真实 PG/MySQL/Redis 环境下的集成测试执行（本地无 Docker）、
+   6 平台交叉编译产物、MkDocs 站点渲染结果。这三项建议在复审计时补入。</li>
+<li>本报告对 v1.0.0 的追溯判定，不影响框架在<strong>内部试点</strong>场景下的可用性结论。</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": [], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

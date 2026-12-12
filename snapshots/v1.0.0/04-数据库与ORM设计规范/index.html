@@ -1,0 +1,1348 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架">
+      
+      
+      
+        <link rel="canonical" href="https://baibanser.github.io/risego/snapshots/v1.0.0/04-%E6%95%B0%E6%8D%AE%E5%BA%93%E4%B8%8EORM%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>文档 04：RiseGo Framework 数据库与 ORM 设计规范 - RiseGo Framework</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#04risego-framework-orm" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href="../../.." title="RiseGo Framework" class="md-header__button md-logo" aria-label="RiseGo Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            RiseGo Framework
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              文档 04：RiseGo Framework 数据库与 ORM 设计规范
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/baibanser/risego" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    baibanser/risego
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="RiseGo Framework" class="md-nav__button md-logo" aria-label="RiseGo Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    RiseGo Framework
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/baibanser/risego" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    baibanser/risego
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    首页
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../01-%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82%E4%B8%8E%E6%80%BB%E4%BD%93%E8%A7%84%E5%88%92/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    总体规划
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../02-%E6%80%BB%E4%BD%93%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../03-API%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API 设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../04-%E6%95%B0%E6%8D%AE%E5%BA%93%E4%B8%8EORM%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数据库与 ORM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../05-%E5%AE%9E%E6%96%BD%E4%B8%8E%E8%B4%A8%E9%87%8F%E9%AA%8C%E6%94%B6%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实施与验收
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../06-%E9%94%99%E8%AF%AF%E6%A8%A1%E5%9E%8B%E4%B8%8E%E9%94%99%E8%AF%AF%E7%A0%81%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能基线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    覆盖率
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../security-checklist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全清单
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../release-checklist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    发布清单
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../audit-2026-12-12/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    验收审计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../en/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    English
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0. 文档信息
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 包与分层
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 数据模型规范（已定）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. 数据模型规范（已定）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-adr-004" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 时间戳/软删除列名（ADR-004，已定）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-d06" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 元数据与反射边界（D06，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-querybuilderdatabase" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. QueryBuilder（database 包，已定）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. QueryBuilder（database 包，已定）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 方法语义表
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 空值/边界行为（已定）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43-sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 SQL 生成硬性规则（已定）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-ormorm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 泛型 ORM（orm 包，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 分页（已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-d10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 事务（D10，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-schema-migration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Schema 与 Migration（已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. 连接池与运行参数（已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-tp-risego-m1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. 附录：TP → RiseGo 迁移对照表（M1 产出初版，本文档预登记行）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-doctest-136" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. doctest 示例（可编译，纳入 §13.6 门禁）
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="04risego-framework-orm">文档 04：RiseGo Framework 数据库与 ORM 设计规范<a class="headerlink" href="#04risego-framework-orm" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>M0 交付物 · 总纲 §8 展开 + SQL 生成规则 + 迁移策略 · ADR-002/004/005 落地</p>
+</blockquote>
+<hr />
+<h2 id="0">0. 文档信息<a class="headerlink" href="#0" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>文档编号</td>
+<td>04</td>
+</tr>
+<tr>
+<td>版本</td>
+<td>0.1（M0 初稿）</td>
+</tr>
+<tr>
+<td>状态</td>
+<td>待冻结</td>
+</tr>
+<tr>
+<td>上游依据</td>
+<td>总纲 §8、附录 B；D05/D07/D10/D18/D19/D20；ADR-002/004/005</td>
+</tr>
+<tr>
+<td>关联文档</td>
+<td>03（Executor 与 Service 契约）、06（<code>errs</code> 错误哨兵）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1">1. 包与分层<a class="headerlink" href="#1" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>database</code>：连接池、<code>Executor</code>、<code>Tx</code>、QueryBuilder、Schema Builder、Migration。依赖仅：<code>errs</code>、pgx。</li>
+<li><code>orm</code>：泛型仓储、元数据缓存、Hooks。依赖仅：<code>errs</code>、<code>database</code>。MUST NOT 依赖根包 <code>risego</code>（ADR-001：<code>Find</code> 未命中返回 <code>errs.ErrNotFound</code>）。</li>
+<li>PG 首发直写（D07）；方言接口留 stub，MySQL v1.2、SQLite v1.1（仅测试）。</li>
+</ul>
+<pre><code class="language-go">// 已定
+type Executor interface {
+    Table(name string) *QueryBuilder
+    Raw(ctx context.Context, sql string, args ...any) (*Rows, error)
+}
+// *database.DB 与 *database.Tx 均实现（D10 的落点）
+</code></pre>
+<hr />
+<h2 id="2">2. 数据模型规范（已定）<a class="headerlink" href="#2" title="Permanent link">&para;</a></h2>
+<pre><code class="language-go">type User struct {
+    orm.Model // ID / CreatedAt / UpdatedAt / DeletedAt
+    ID       int64           `db:&quot;id&quot;       json:&quot;id&quot;`
+    Username string          `db:&quot;username&quot; json:&quot;username&quot;`
+    Email    string          `db:&quot;email&quot;    json:&quot;email&quot;`
+    Status   int             `db:&quot;status&quot;   json:&quot;status&quot;`
+    Balance  decimal.Decimal `db:&quot;balance&quot;  json:&quot;balance&quot;`
+    Profile  datatypes.JSON  `db:&quot;profile&quot;  json:&quot;profile&quot;`
+}
+
+func (User) TableName() string { return &quot;user&quot; }
+</code></pre>
+<ol>
+<li>表名默认 snake_case <strong>单数</strong>（D20，与 TP5.1 一致，源码已核实 <code>Loader::parseName</code> 不变形）；<code>TableName()</code> 可覆盖。</li>
+<li>金额仅 <code>decimal.Decimal</code>；Schema 校验遇 <code>float32/float64</code> 直接报错（D18）。</li>
+<li>时间 <code>time.Time</code> + <code>timestamptz</code> + UTC（D19）；禁止字符串存时间。</li>
+<li>主键默认 int64 自增；UUID 需显式 <code>orm.WithUUIDPrimaryKey()</code>。</li>
+<li>软删除：<code>DeletedAt IS NULL</code> 自动追加，<code>Unscoped()</code> 关闭。</li>
+<li>时间戳在 Create/Update 路径自动维护；批量 Update 也 MUST 更新 <code>updated_at</code>。</li>
+<li>JSONB 用 <code>datatypes.JSON</code>；<code>.JSONPath()</code> 查询扩展 P1。</li>
+</ol>
+<h3 id="21-adr-004">2.1 时间戳/软删除列名（ADR-004，已定）<a class="headerlink" href="#21-adr-004" title="Permanent link">&para;</a></h3>
+<ul>
+<li>默认列名：<code>created_at</code> / <code>updated_at</code> / <code>deleted_at</code>（Laravel 风格）。</li>
+<li>TP5.1 默认是 <code>create_time</code> / <code>update_time</code> / <code>delete_time</code>（源码 <code>TimeStamp.php:31,37</code>、<code>SoftDelete.php:213</code> 已核实）。迁移旧库 MUST 使用覆盖选项：</li>
+</ul>
+<pre><code class="language-go">// 已定（P1，M4 实装）
+orm.WithTimestampColumns(&quot;create_time&quot;, &quot;update_time&quot;) // 全局或按模型
+orm.WithDeletedAtColumn(&quot;delete_time&quot;)
+</code></pre>
+<p>差异 MUST 写入《TP → RiseGo 迁移对照表》。</p>
+<hr />
+<h2 id="3-d06">3. 元数据与反射边界（D06，已定）<a class="headerlink" href="#3-d06" title="Permanent link">&para;</a></h2>
+<ol>
+<li>表名/字段映射/主键/时间戳列<strong>首次使用时</strong>反射解析，结果入 <code>sync.Map</code> 缓存，后续零反射。</li>
+<li><code>rise make:model</code> 可选生成 <code>TableName()</code> + <code>orm.Register[User](meta)</code> 彻底消除反射路径。</li>
+<li>反射仅限结构体 → 列映射；MUST NOT 用于依赖注入、方法名派发、路由扫描。</li>
+</ol>
+<hr />
+<h2 id="4-querybuilderdatabase">4. QueryBuilder（<code>database</code> 包，已定）<a class="headerlink" href="#4-querybuilderdatabase" title="Permanent link">&para;</a></h2>
+<pre><code class="language-go">users, err := db.Table(&quot;user&quot;).
+    Field(&quot;id&quot;, &quot;username&quot;).        // ADR-002：正式名为 Field
+    Where(&quot;status&quot;, 1).
+    WhereIn(&quot;role&quot;, &quot;admin&quot;, &quot;staff&quot;).
+    WhereLike(&quot;username&quot;, &quot;%tom%&quot;).
+    OrderBy(&quot;id&quot;, database.Desc).
+    Limit(10).
+    Get(ctx)
+</code></pre>
+<h3 id="41">4.1 方法语义表<a class="headerlink" href="#41" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>组</th>
+<th>方法</th>
+<th>语义</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>标识</td>
+<td><code>Table</code> / <code>Alias</code> / <code>Field</code></td>
+<td><code>Field</code> 为选列正式名；<strong>不提供 <code>Select</code> 别名</strong>（ADR-002：TP 的 <code>select()</code> 是取多行执行方法，别名会造成误导）</td>
+<td>已定</td>
+</tr>
+<tr>
+<td>条件</td>
+<td><code>Where</code> / <code>WhereOr</code> / <code>WhereIn</code> / <code>WhereNotIn</code> / <code>WhereNull</code> / <code>WhereNotNull</code> / <code>WhereBetween</code> / <code>WhereLike</code> / <code>WhereRaw</code></td>
+<td>全部参数化；<code>WhereRaw</code> 必须显式绑定</td>
+<td>已定</td>
+</tr>
+<tr>
+<td>连接</td>
+<td><code>Join</code> / <code>LeftJoin</code> / <code>RightJoin</code></td>
+<td>表名列名走标识符校验</td>
+<td>已定</td>
+</tr>
+<tr>
+<td>聚合</td>
+<td><code>Count</code> / <code>Sum</code> / <code>Avg</code> / <code>Max</code> / <code>Min</code></td>
+<td>返回 <code>(T, error)</code>，空集返回 0</td>
+<td>已定</td>
+</tr>
+<tr>
+<td>排序</td>
+<td><code>OrderBy(col, dir)</code></td>
+<td>方向为枚举 <code>database.Asc/Desc</code>，禁止字符串拼接</td>
+<td>已定</td>
+</tr>
+<tr>
+<td>分页</td>
+<td><code>Page(page, perPage)</code> / <code>Paginate</code></td>
+<td><code>Paginate</code> 额外执行 count</td>
+<td>已定</td>
+</tr>
+<tr>
+<td>写</td>
+<td><code>Insert</code> / <code>InsertAll</code> / <code>Update</code> / <code>Delete</code> / <code>Increment</code> / <code>Decrement</code> / <code>Upsert</code></td>
+<td><code>Increment</code> 原子；金额仍 decimal 运算</td>
+<td>已定</td>
+</tr>
+<tr>
+<td>返回</td>
+<td><code>Get</code> / <code>First</code> / <code>Find</code> / <code>Value</code> / <code>Scan(&amp;dst)</code></td>
+<td><code>Get</code> 返回 <code>[]map[string]any</code>（TP 心智）；强类型用 <code>Scan</code></td>
+<td>已定</td>
+</tr>
+<tr>
+<td>限制</td>
+<td><code>Limit(n)</code> / <code>NoLimit()</code></td>
+<td>见 §4.2（ADR-005）</td>
+<td>已定</td>
+</tr>
+<tr>
+<td>逃生口</td>
+<td><code>AllowFullTable()</code></td>
+<td>解除写操作空条件 panic</td>
+<td>已定</td>
+</tr>
+<tr>
+<td>原生</td>
+<td><code>Raw(ctx, sql, args...)</code></td>
+<td>仅 Repository 内部，必须参数化</td>
+<td>已定</td>
+</tr>
+</tbody>
+</table>
+<h3 id="42">4.2 空值/边界行为（已定）<a class="headerlink" href="#42" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>边界行为</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Where(col, val)</code></td>
+<td><code>val == nil</code> → <code>IS NULL</code></td>
+<td>与 TP5.1 一致（源码 <code>Builder.php</code> parseWhereItem 已核实）</td>
+</tr>
+<tr>
+<td><code>Where(cond, args...)</code> 双参形式</td>
+<td>仅白名单运算符</td>
+<td>禁止用户输入进 <code>cond</code></td>
+</tr>
+<tr>
+<td><code>WhereIn(col, vals...)</code></td>
+<td>空切片 → 恒假 <code>1=0</code></td>
+<td><strong>TP5.1 实际生成 <code>IN ('')</code></strong>，行为不同，迁移对照表标注</td>
+</tr>
+<tr>
+<td><code>WhereBetween(col, a, b)</code></td>
+<td><code>a &gt; b</code> → <code>errs.ErrInvalid</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>Limit(n)</code></td>
+<td><code>n &lt;= 0</code> → <code>errs.ErrInvalid</code>（ADR-005：总纲「Limit(0) 不限制」废止——与 SQL <code>LIMIT 0</code> 空集语义及 TP 行为冲突，且是防全表检查的漏洞）</td>
+<td>无限制读查询用显式 <code>NoLimit()</code></td>
+</tr>
+<tr>
+<td><code>Update/Delete</code> 无条件</td>
+<td>panic（防全表误操作；与 TP5.1 抛异常同构，TP 需显式传 <code>true</code>）</td>
+<td>逃生口 <code>AllowFullTable()</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="43-sql">4.3 SQL 生成硬性规则（已定）<a class="headerlink" href="#43-sql" title="Permanent link">&para;</a></h3>
+<ol>
+<li>值一律参数化（<code>$1</code>）；表名、列名、方向走白名单正则 <code>^[a-zA-Z_][a-zA-Z0-9_]*$</code>。</li>
+<li>链式对象 MUST NOT 并发复用，每次查询构造新对象。</li>
+<li><code>InsertGetID</code> 用 <code>INSERT ... RETURNING id</code>。理由修正（ADR-005 注）：不依赖 <code>lastval()</code>/<code>lastInsertId</code> 的真正原因是<strong>连接池</strong>下它们不可靠——PG 的 <code>lastval()</code> 本身是会话级、传统连接模型下并不并发不安全（TP5.1 用的 <code>PDO::lastInsertId</code> 即连接级），表述已按事实修正。</li>
+<li>所有方法接收 <code>ctx</code>，用于取消与超时。</li>
+</ol>
+<hr />
+<h2 id="5-ormorm">5. 泛型 ORM（<code>orm</code> 包，已定）<a class="headerlink" href="#5-ormorm" title="Permanent link">&para;</a></h2>
+<pre><code class="language-go">repo := orm.New[model.User](db)               // 绑定 Executor（传 tx 即走事务，D10）
+
+u, err := repo.Find(ctx, 100)                 // 未命中 → errs.ErrNotFound（可 errors.Is）
+list, err := repo.Query(ctx).
+    Where(&quot;status&quot;, 1).
+    OrderBy(&quot;id&quot;, orm.Desc).
+    Limit(10).
+    Get()                                     // []model.User
+
+created, err := repo.Create(ctx, &amp;model.User{Username: &quot;tom&quot;})
+err = repo.Save(ctx, u)                       // 主键为零值→插入，否则更新（文档必须写明）
+err = repo.UpdateByID(ctx, 100, map[string]any{&quot;status&quot;: 1})
+err = repo.Delete(ctx, 100)
+</code></pre>
+<ol>
+<li><code>Find</code> 未命中返回 <code>errs.ErrNotFound</code>，不返回零值 + nil（ADR-001）。</li>
+<li><code>Create</code> 回填自增 ID 与时间戳。</li>
+<li><code>Query</code> 返回 <code>*orm.Builder[T]</code>，条件方法与 <code>database</code> 同名同义；终结 <code>Get/First/Paginate</code>。</li>
+<li>模型事件（P1）：<code>orm.Hooks[T]</code> 显式注册 <code>BeforeCreate/AfterCreate/BeforeUpdate/AfterUpdate/BeforeDelete/AfterDelete</code>；不靠方法名反射。TP 模型事件对照（<code>before_insert</code> 等，源码 <code>ModelEvent.php</code>）写入迁移对照表；<code>Restore</code> 事件对随软删除恢复能力 v1.1 一并补。</li>
+<li><code>Get</code> 返回 <code>[]T</code> 值切片；关联/预加载 v1.1，v1 仅 <code>orm.LoadHasMany</code> 显式二次查询。</li>
+</ol>
+<hr />
+<h2 id="6">6. 分页（已定）<a class="headerlink" href="#6" title="Permanent link">&para;</a></h2>
+<pre><code class="language-go">page, err := repo.Query(ctx).Where(&quot;status&quot;, 1).Paginate(ctx, page, 15)
+// page.Items / Total / Page / PerPage / LastPage()
+</code></pre>
+<ul>
+<li><code>Paginate</code> 执行 count + data 两条 SQL，不保证同一快照强一致，文档声明。</li>
+<li><code>Total &gt; 10000</code> 文档推荐 keyset；<code>Cursor</code> P1。</li>
+</ul>
+<hr />
+<h2 id="7-d10">7. 事务（D10，已定）<a class="headerlink" href="#7-d10" title="Permanent link">&para;</a></h2>
+<pre><code class="language-go">err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+    if err := tx.Table(&quot;orders&quot;).Insert(ctx, orderMap); err != nil {
+        return err
+    }
+    return tx.Table(&quot;wallet&quot;).Where(&quot;user_id&quot;, uid).Decrement(ctx, &quot;balance&quot;, amount)
+})
+</code></pre>
+<ol>
+<li>事务显式传参；MUST NOT 经 ctx 隐式携带。</li>
+<li>事务内误用 <code>db</code>：Debug 构建 <code>WithTxGuard</code> 检测并 panic。</li>
+<li>闭包 error → 回滚；panic → 回滚后重抛（Recover 转 500）。</li>
+<li>提交失败 MUST 返回调用者。</li>
+<li>嵌套：<code>tx.Transaction</code> 用 <code>SAVEPOINT</code>，默认两层，超三层 Debug 告警。</li>
+<li>隔离级别选项 <code>database.Isolation(Serializable)</code>；默认 ReadCommitted。</li>
+<li>序列化冲突（40001）提供 <code>db.WithRetry(3, fn)</code> 指数退避，仅幂等操作。</li>
+<li>ctx 取消 MUST 回滚并释放连接（测试覆盖）。</li>
+<li>事务后钩子（ADR-003）：<code>tx.OnCommit(func())</code>；事件侧 <code>bus.DispatchAfterCommit(ctx, tx, event)</code> 显式传 tx，<strong>删除</strong>「检测 ctx 无事务自动派发」语义。</li>
+</ol>
+<hr />
+<h2 id="8-schema-migration">8. Schema 与 Migration（已定）<a class="headerlink" href="#8-schema-migration" title="Permanent link">&para;</a></h2>
+<pre><code class="language-go">func Up(s *schema.Builder) {
+    s.Create(&quot;user&quot;, func(t *schema.Table) {
+        t.BigIncrements(&quot;id&quot;)
+        t.String(&quot;username&quot;, 32).Unique()
+        t.Decimal(&quot;balance&quot;, 20, 2).Default(&quot;0&quot;)
+        t.JSONB(&quot;profile&quot;).Nullable()
+        t.TimestampsTZ()      // created_at/updated_at timestamptz
+        t.SoftDeletesTZ()     // deleted_at timestamptz
+    })
+}
+</code></pre>
+<p>命令：<code>app migrate / migrate:status / migrate:rollback / migrate:fresh（生产拒绝，--force）</code>、<code>rise make:migration</code>。</p>
+<ol>
+<li>版本表 <code>rise_migrations(version, name, batch, applied_at)</code>。</li>
+<li>执行前 <code>pg_advisory_lock</code> 互斥（多实例测试覆盖）。</li>
+<li>每个迁移必须有 Up + Down；迁移整体包事务（PG DDL 可事务化）。</li>
+<li>破坏性操作文件名标 <code>_destructive</code>，执行需 <code>--allow-destructive</code>。</li>
+<li>不可逆迁移文件头 <code>// irreversible: true</code>，rollback 拒绝并提示。</li>
+<li>迁移文件仅 DDL 与必要回填；业务数据迁移走 <code>db:seed</code> 或独立脚本。</li>
+</ol>
+<hr />
+<h2 id="9">9. 连接池与运行参数（已定）<a class="headerlink" href="#9" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>默认</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MaxConns</td>
+<td>20</td>
+<td>配置样例给出 CPU×副本公式</td>
+</tr>
+<tr>
+<td>MinConns</td>
+<td>2</td>
+<td>防冷启动抖动</td>
+</tr>
+<tr>
+<td>ConnMaxLifetime</td>
+<td>30m</td>
+<td>兼容 PGBouncer</td>
+</tr>
+<tr>
+<td>查询超时</td>
+<td>5s</td>
+<td>ctx 可覆盖</td>
+</tr>
+<tr>
+<td>慢 SQL 阈值</td>
+<td>200ms</td>
+<td>Warn 日志 + 指标</td>
+</tr>
+<tr>
+<td>SQL 日志</td>
+<td>仅 Debug</td>
+<td>参数脱敏（S18）</td>
+</tr>
+<tr>
+<td>启动重试</td>
+<td>5 次退避</td>
+<td>运行期不静默重试</td>
+</tr>
+</tbody>
+</table>
+<p>所有 SQL MUST 携带 ctx；MUST NOT 用 <code>context.Background()</code> 执行查询。</p>
+<hr />
+<h2 id="10-tp-risego-m1">10. 附录：TP → RiseGo 迁移对照表（M1 产出初版，本文档预登记行）<a class="headerlink" href="#10-tp-risego-m1" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>TP5.1</th>
+<th>RiseGo</th>
+<th>行为差异</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>field('id,name')</code></td>
+<td><code>Field("id","name")</code></td>
+<td>一致</td>
+</tr>
+<tr>
+<td><code>select()</code>（取多行）</td>
+<td><code>Get(ctx)</code></td>
+<td>TP <code>select</code> 是执行；RiseGo 无 <code>Select</code> 方法（ADR-002）</td>
+</tr>
+<tr>
+<td><code>where('x', null)</code> → <code>IS NULL</code></td>
+<td><code>Where("x", nil)</code></td>
+<td>一致</td>
+</tr>
+<tr>
+<td><code>whereIn(x, [])</code> → <code>IN ('')</code></td>
+<td><code>WhereIn</code> 空切片 → <code>1=0</code></td>
+<td>差异（更安全），对照表标注</td>
+</tr>
+<tr>
+<td><code>limit(0)</code> → <code>LIMIT 0</code>（空集）</td>
+<td><code>Limit(0)</code> 报错；<code>NoLimit()</code> 显式</td>
+<td>差异（ADR-005）</td>
+</tr>
+<tr>
+<td><code>delete()</code> 无条件抛异常；<code>delete(true)</code> 放行</td>
+<td>无条件 panic；<code>AllowFullTable()</code> 放行</td>
+<td>同构</td>
+</tr>
+<tr>
+<td>时间戳列 <code>create_time/update_time</code></td>
+<td><code>created_at/updated_at</code>，可覆盖</td>
+<td>差异（ADR-004）</td>
+</tr>
+<tr>
+<td>软删除列 <code>delete_time</code></td>
+<td><code>deleted_at</code>，可覆盖</td>
+<td>差异（ADR-004）</td>
+</tr>
+<tr>
+<td>模型事件 <code>before_insert</code> 等（独立于 Hook）</td>
+<td><code>orm.Hooks[T]</code> 显式注册</td>
+<td>命名差异</td>
+</tr>
+<tr>
+<td><code>getLastInsID</code>（PDO lastInsertId）</td>
+<td><code>InsertGetID</code>（<code>RETURNING id</code>）</td>
+<td>实现不同，语义一致</td>
+</tr>
+<tr>
+<td><code>input('id')</code> 默认 param（route &gt; post &gt; get）</td>
+<td><code>ctx.Input</code> 固定 body &gt; form &gt; query &gt; path</td>
+<td>顺序差异（ADR-006），文档 03 §8.4</td>
+</tr>
+</tbody>
+</table>
+<h2 id="11-doctest-136">11. doctest 示例（可编译，纳入 §13.6 门禁）<a class="headerlink" href="#11-doctest-136" title="Permanent link">&para;</a></h2>
+<pre><code class="language-go">package dbdoc
+
+import (
+    &quot;fmt&quot;
+
+    &quot;github.com/baibanser/risego/database&quot;
+)
+
+// ExampleQuery 演示 QueryBuilder 构建（Build 为纯函数，离线可测；
+// 标识符白名单校验 + 双引号包裹，值全参数化，S01）。
+func ExampleQuery() {
+    sql, args, err := database.NewQueryBuilder(&quot;user&quot;).
+        Field(&quot;id&quot;, &quot;username&quot;).
+        Where(&quot;status&quot;, 1).
+        WhereLike(&quot;username&quot;, &quot;%tom%&quot;).
+        OrderBy(&quot;id&quot;, database.Desc).
+        Limit(10).
+        Build()
+    fmt.Println(sql, args, err)
+}
+</code></pre>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": [], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
