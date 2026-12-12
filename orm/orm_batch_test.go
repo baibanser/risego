@@ -82,7 +82,7 @@ func TestUpdateByIDsSQL(t *testing.T) {
 	if !contains(sql, `"updated_at" = $2`) {
 		t.Fatalf("updated_at 自动维护缺失: %s", sql)
 	}
-	if !contains(sql, `AND ("deleted_at" IS NULL)`) {
+	if !contains(sql, `AND "deleted_at" IS NULL`) {
 		t.Fatalf("软删除过滤缺失: %s", sql)
 	}
 }
@@ -126,7 +126,7 @@ func TestDeleteByIDsSQL(t *testing.T) {
 	if !contains(sql, `IN ($2, $3)`) {
 		t.Fatalf("IN 占位符不符: %s", sql)
 	}
-	if !contains(sql, `AND ("deleted_at" IS NULL)`) {
+	if !contains(sql, `AND "deleted_at" IS NULL`) {
 		t.Fatalf("软删除过滤缺失: %s", sql)
 	}
 }
