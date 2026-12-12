@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -77,6 +78,7 @@ type App struct {
 	maxUpload    int64              // 上传大小上限，默认 8MB
 	translator   lang.Translator
 	healthChecks map[string]HealthCheck
+	trusted      []netip.Prefix // 受信代理网段；空 = 不信任任何代理（S15 默认拒绝）
 	srv          *http.Server
 	hooks        map[ShutdownStage][]shutdownHook
 	built        bool
@@ -99,6 +101,23 @@ func WithAddr(addr string) Option { return func(a *App) { a.addr = addr } }
 
 // WithLogger 自定义 slog。
 func WithLogger(l *slog.Logger) Option { return func(a *App) { a.logger = l } }
+
+// WithTrustedProxies 受信代理网段（CIDR，Q2a/Q2b）：配置后 Context.ClientIP()
+// 才会读取 X-Forwarded-For（取最右非可信跳）。默认空 = 不信任任何代理，
+// XFF 一律忽略（S15 语义）。非法 CIDR 构造期 panic 快速失败（SEC-002 风格）。
+func WithTrustedProxies(cidrs []string) Option {
+	return func(a *App) {
+		prefixes := make([]netip.Prefix, 0, len(cidrs))
+		for _, cidr := range cidrs {
+			p, err := netip.ParsePrefix(cidr)
+			if err != nil {
+				panic(fmt.Sprintf("risego: WithTrustedProxies 非法 CIDR %q: %v", cidr, err))
+			}
+			prefixes = append(prefixes, p)
+		}
+		a.trusted = prefixes
+	}
+}
 
 // New 构造应用。路由经 Routes 在启动期一次性注册。
 func New(opts ...Option) *App {

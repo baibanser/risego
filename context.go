@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"strings"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/session"
@@ -69,6 +72,60 @@ func (c *Context) RequestID() string           { return c.requestID }
 func (c *Context) Logger() *slog.Logger        { return c.logger }
 func (c *Context) User() any                   { return c.user } // auth 中间件装配；未认证为 nil
 func (c *Context) ResponseCommitted() bool     { return c.resp.committed }
+
+// RemoteIP 直连对端 IP（去掉端口的 RemoteAddr，Q2a）：框架 IP 语义的
+// 单一来源。SplitHostPort 失败（如无端口）时原样返回。
+func (c *Context) RemoteIP() string {
+	host, _, err := net.SplitHostPort(c.req.RemoteAddr)
+	if err != nil {
+		return c.req.RemoteAddr
+	}
+	return host
+}
+
+// ClientIP 客户端 IP（Q2a，单一来源策略）：
+//   - 无受信代理配置（WithTrustedProxies），或直连地址不在受信网段
+//     → 返回 RemoteIP()，X-Forwarded-For 一律忽略（S15 默认拒绝）；
+//   - 直连地址受信 → 读 X-Forwarded-For，从右向左跳过受信跳，第一个
+//     非受信地址即客户端 IP；全部为受信跳时取最左一项；XFF 缺失或含
+//     非法项 → 回退 RemoteIP()。
+//
+// 仅认 X-Forwarded-For，不读 X-Real-IP 等其他头（避免多套信任逻辑）。
+func (c *Context) ClientIP() string {
+	peer := c.RemoteIP()
+	if len(c.app.trusted) == 0 {
+		return peer
+	}
+	peerAddr, err := netip.ParseAddr(peer)
+	if err != nil || !trustedContains(c.app.trusted, peerAddr) {
+		return peer
+	}
+	xff := c.req.Header.Get("X-Forwarded-For")
+	if xff == "" {
+		return peer
+	}
+	parts := strings.Split(xff, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		ip, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
+		if err != nil {
+			return peer // XFF 含非法项 → 不信任整条链，回退直连地址
+		}
+		if trustedContains(c.app.trusted, ip) && i > 0 {
+			continue // 右侧受信跳，继续向左
+		}
+		return ip.String() // 第一个非受信跳；或最左一项（全受信链）
+	}
+	return peer
+}
+
+func trustedContains(prefixes []netip.Prefix, ip netip.Addr) bool {
+	for _, p := range prefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
 
 // Locale 当前请求 locale（middleware.Locale 装配或 Accept-Language 解析；
 // 未设置时返回 "zh-CN"）。

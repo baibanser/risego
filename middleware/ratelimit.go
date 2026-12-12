@@ -108,10 +108,13 @@ func (s *ipLimiter) evictOldestLocked() {
 }
 
 // RateLimit 按 IP 限流：window 内最多 n 个请求（令牌桶，突发上限 n）。
+// 键 = Context.ClientIP()（Q2a：去掉端口的直连 IP；配置受信代理后经
+// X-Forwarded-For 解析），换 TCP 连接/端口不可绕过。
+// 单实例内存实现；多实例部署使用 RedisRateLimit（Q2b）。
 // 命中返回 429 包络（errs.ErrRateLimited）并带 Retry-After 头。
 func RateLimit(n int, window time.Duration) risego.Middleware {
 	return RateLimitKey(n, window, func(c *risego.Context) string {
-		return c.Request().RemoteAddr
+		return c.ClientIP()
 	})
 }
 

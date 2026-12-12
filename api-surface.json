@@ -735,6 +735,7 @@
       "WithMaxUpload",
       "WithTemplates",
       "WithTranslator",
+      "WithTrustedProxies",
       "Wrap"
     ],
     "vars": [
@@ -766,6 +767,7 @@
       "*Context.All",
       "*Context.App",
       "*Context.Bind",
+      "*Context.ClientIP",
       "*Context.Cookie",
       "*Context.Created",
       "*Context.Download",
@@ -787,6 +789,7 @@
       "*Context.QueryInt",
       "*Context.QueryInt64",
       "*Context.Redirect",
+      "*Context.RemoteIP",
       "*Context.Request",
       "*Context.RequestID",
       "*Context.Response",

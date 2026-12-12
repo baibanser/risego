@@ -75,7 +75,7 @@ func RequirePermission(action string) risego.Middleware {
 // usernameKeyFn 为可选的自定义键来源（如从 body 提取用户名）。
 func LoginRateLimit(n int, window time.Duration, usernameKeyFn func(c *risego.Context) string) risego.Middleware {
 	return RateLimitKey(n, window, func(c *risego.Context) string {
-		key := c.Request().RemoteAddr
+		key := c.ClientIP() // Q2a：与 RateLimit 同一 IP 语义（去端口 + 受信代理）
 		if usernameKeyFn != nil {
 			if u := usernameKeyFn(c); u != "" {
 				key += "|" + u

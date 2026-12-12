@@ -112,6 +112,28 @@ func TestRateLimit(t *testing.T) {
 	}
 }
 
+// TestRateLimitSameIPDifferentPorts Q2a 回归：同一 IP 换 TCP 连接（端口变化）
+// 必须命中同一限流桶——修复前默认键含端口，可换连接绕过。
+func TestRateLimitSameIPDifferentPorts(t *testing.T) {
+	app := risego.New()
+	app.Use(middleware.RateLimit(2, time.Minute))
+	app.Routes(func(r *risego.Router) {
+		r.Get("/x", func(c *risego.Context) error { return c.NoContent() })
+	})
+	for i, port := range []string{"1111", "2222", "3333"} {
+		req := httptest.NewRequest("GET", "/x", nil)
+		req.RemoteAddr = "1.2.3.4:" + port
+		res := run(t, app, req)
+		want := 204
+		if i >= 2 {
+			want = 429
+		}
+		if res.StatusCode != want {
+			t.Fatalf("端口 %s 请求 %d: status=%d, want %d（同 IP 跨端口应共享桶）", port, i+1, res.StatusCode, want)
+		}
+	}
+}
+
 func TestRequestTimeout(t *testing.T) {
 	app := risego.New()
 	app.Use(middleware.RequestTimeout(50 * time.Millisecond))
