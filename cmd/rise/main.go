@@ -4,12 +4,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/baibanser/risego/config"
 	"github.com/baibanser/risego/internal/scaffold"
 	"github.com/spf13/cobra"
 )
@@ -172,24 +174,35 @@ func readModulePath(root string) string {
 }
 
 func doctorCmd() *cobra.Command {
-	return &cobra.Command{
+	var (
+		wantDB       bool
+		wantRedis    bool
+		wantConfig   bool
+		wantSecurity bool
+		wantEnv      bool
+	)
+	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "环境体检：Go 版本/模板版本/DB/Redis 连通性",
+		Short: "环境体检：Go 版本/模板版本/DB/Redis/配置/安全/环境",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			out := cmd.OutOrStdout()
 			failed := 0
 			check := func(name string, err error) {
 				if err != nil {
 					failed++
-					fmt.Printf("✗ %s: %v\n", name, err)
+					_, _ = fmt.Fprintf(out, "✗ %s: %v\n", name, err)
 					return
 				}
-				fmt.Printf("✓ %s\n", name)
+				_, _ = fmt.Fprintf(out, "✓ %s\n", name)
 			}
-			// Go 版本 ≥1.24
-			if out, err := exec.Command("go", "version").Output(); err != nil {
+			skip := func(name, reason string) {
+				_, _ = fmt.Fprintf(out, "· %s %s，跳过\n", name, reason)
+			}
+			// Go 版本 ≥1.27（DEV-001：v1.3.3 起统一 1.27）
+			if goOut, err := exec.Command("go", "version").Output(); err != nil {
 				check("go version", err)
 			} else {
-				v := strings.Fields(string(out))
+				v := strings.Fields(string(goOut))
 				vv := ""
 				if len(v) >= 3 {
 					vv = strings.TrimPrefix(v[2], "go")
@@ -199,16 +212,48 @@ func doctorCmd() *cobra.Command {
 			// 模板版本绑定
 			ver, _ := os.ReadFile(".risego-version")
 			check("模板版本 .risego-version", cmpVersion(strings.TrimSpace(string(ver)), Version))
-			// DB 连通性（可选：配置了 DSN 才检查）
-			if dsn := os.Getenv("RISEGO_DSN"); dsn != "" {
+			// DB：--database 强制执行（缺失即失败）；未传 flag 时 env 有则查
+			dsn := os.Getenv("RISEGO_DSN")
+			switch {
+			case wantDB && dsn == "":
+				check("PostgreSQL (--database)", errors.New("RISEGO_DSN 未设置"))
+			case wantDB:
+				check("PostgreSQL (--database)", pingDB(dsn))
+			case dsn != "":
 				check("PostgreSQL", pingDB(dsn))
-			} else {
-				fmt.Println("· PostgreSQL 未配置 RISEGO_DSN，跳过")
+			default:
+				skip("PostgreSQL", "未配置 RISEGO_DSN")
 			}
-			if addr := os.Getenv("REDIS_ADDR"); addr != "" {
+			// Redis：同上（REDIS_ADDR）
+			addr := os.Getenv("REDIS_ADDR")
+			switch {
+			case wantRedis && addr == "":
+				check("Redis (--redis)", errors.New("REDIS_ADDR 未设置"))
+			case wantRedis:
+				check("Redis (--redis)", pingRedis(addr))
+			case addr != "":
 				check("Redis", pingRedis(addr))
-			} else {
-				fmt.Println("· Redis 未配置 REDIS_ADDR，跳过")
+			default:
+				skip("Redis", "未配置 REDIS_ADDR")
+			}
+			// --config：config/*.yaml 七件套 + .env 提示
+			if wantConfig {
+				problems := config.Check("config", "app", "database", "cache",
+					"queue", "log", "session", "auth")
+				if _, err := os.Stat(".env"); os.IsNotExist(err) {
+					if _, err2 := os.Stat(".env.example"); err2 == nil {
+						problems = append(problems, "未找到 .env（可从 .env.example 复制）")
+					}
+				}
+				check("config (--config)", firstProblem(problems))
+			}
+			// --security：.env 权限 + 常见密钥长度（值不打印）
+			if wantSecurity {
+				check("security (--security)", checkSecurity())
+			}
+			// --environment：信息输出（不作为失败项）
+			if wantEnv {
+				printEnvironment(out)
 			}
 			if failed > 0 {
 				return fmt.Errorf("doctor: %d 项未通过", failed)
@@ -216,6 +261,20 @@ func doctorCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&wantDB, "database", false, "强制检查 PostgreSQL 连通性（RISEGO_DSN，缺失即失败）")
+	cmd.Flags().BoolVar(&wantRedis, "redis", false, "强制检查 Redis 连通性（REDIS_ADDR，缺失即失败）")
+	cmd.Flags().BoolVar(&wantConfig, "config", false, "检查 config/*.yaml 七件套与 .env 提示")
+	cmd.Flags().BoolVar(&wantSecurity, "security", false, "检查 .env 权限与常见密钥长度（值不打印）")
+	cmd.Flags().BoolVar(&wantEnv, "environment", false, "输出 Go/OS/arch 与 .env 键清单（信息项）")
+	return cmd
+}
+
+// firstProblem 问题清单转首个错误（无问题 → nil）。
+func firstProblem(problems []string) error {
+	if len(problems) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(problems, "; "))
 }
 
 func docsCmd() *cobra.Command {

@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/baibanser/risego/auth"
 	"github.com/baibanser/risego/database"
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -68,4 +72,87 @@ func pingRedis(addr string) error {
 	client := goredis.NewClient(&goredis.Options{Addr: addr})
 	defer func() { _ = client.Close() }()
 	return client.Ping(ctx).Err()
+}
+
+// loadDotenv 读取 .env 为 map（KEY=VALUE；# 注释与空行跳过；值不打印）。
+func loadDotenv() (map[string]string, error) {
+	data, err := os.ReadFile(".env")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return out, nil
+}
+
+// securitySecretKeys doctor --security 检查的常见密钥键。
+var securitySecretKeys = []string{"RISEGO_AUTH_SECRET", "RISEGO_JWT_SECRET", "RISEGO_DATABASE_PASSWORD"}
+
+// checkSecurity .env 权限与常见密钥长度（S07/S20 参考；值不打印）。
+// 未配置的密钥不视为问题（必填性由 --config/应用侧校验）；
+// Windows 无 POSIX 权限语义，跳过权限项。
+func checkSecurity() error {
+	fi, err := os.Stat(".env")
+	if err != nil {
+		return errors.New(".env 不存在（从 .env.example 复制后重试）")
+	}
+	var problems []string
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		problems = append(problems, fmt.Sprintf(".env 权限为 %o，建议 600（chmod 600 .env）", fi.Mode().Perm()))
+	}
+	env, _ := loadDotenv()
+	for _, key := range securitySecretKeys {
+		v, ok := env[key]
+		if !ok {
+			v = os.Getenv(key)
+		}
+		if v == "" {
+			continue
+		}
+		if len(v) < auth.MinSecretLen {
+			problems = append(problems, fmt.Sprintf("密钥 %s 强度不足：长度 %d < %d", key, len(v), auth.MinSecretLen))
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// printEnvironment --environment 信息输出（Go/OS/arch 与 .env 键清单；
+// 值不打印；不作为失败项——RequiredEnv 清单是应用注入的，doctor 无法获知，
+// ADR-016 说明该定位）。
+func printEnvironment(w interface{ Write([]byte) (int, error) }) {
+	_, _ = fmt.Fprintf(w, "· Go: %s（%s/%s）\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
+	env, err := loadDotenv()
+	if err != nil {
+		_, _ = fmt.Fprintln(w, "· .env 不存在（键清单不可用）")
+		return
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sortStringsDoctor(keys)
+	for _, k := range keys {
+		_, _ = fmt.Fprintf(w, "· env %s（已定义）\n", k)
+	}
+}
+
+func sortStringsDoctor(s []string) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j] < s[j-1]; j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
 }

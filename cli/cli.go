@@ -22,6 +22,29 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// CheckEnv 校验必需环境变量与密钥强度（S20；值不打印），返回问题清单。
+// config:check 与 rise doctor --config 共用（v1.4.0 A3）。
+func CheckEnv(required []string, secrets map[string]int) []string {
+	var problems []string
+	for _, k := range required {
+		if os.Getenv(k) == "" {
+			problems = append(problems, "缺少环境变量 "+k)
+		}
+	}
+	for k, minLen := range secrets {
+		v := os.Getenv(k)
+		if v == "" {
+			problems = append(problems, "缺少密钥 "+k)
+			continue
+		}
+		if len(v) < minLen {
+			problems = append(problems,
+				fmt.Sprintf("密钥 %s 强度不足：长度 %d < %d", k, len(v), minLen))
+		}
+	}
+	return problems
+}
+
 // Options 装配内置子命令所需的运行时组件。
 // 全部可选：未注入的组件对应命令执行时报错提示（显式优于隐式，D03）。
 type Options struct {
@@ -95,24 +118,8 @@ func NewRootCommand(o Options) *cobra.Command {
 		Use:   "config:check",
 		Short: "校验必需环境变量/密钥强度（S20 完整版）",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var problems []string
-			for _, k := range o.RequiredEnv {
-				if os.Getenv(k) == "" {
-					problems = append(problems, "缺少环境变量 "+k)
-				}
-			}
-			// S20：密钥强度校验（长度；值不打印）
-			for k, minLen := range o.SecretEnv {
-				v := os.Getenv(k)
-				if v == "" {
-					problems = append(problems, "缺少密钥 "+k)
-					continue
-				}
-				if len(v) < minLen {
-					problems = append(problems,
-						fmt.Sprintf("密钥 %s 强度不足：长度 %d < %d", k, len(v), minLen))
-				}
-			}
+			// S20 校验经 CheckEnv（v1.4.0 A3：与 rise doctor --config 共用）
+			problems := CheckEnv(o.RequiredEnv, o.SecretEnv)
 			// .env 提示（存在 .env.example 但缺 .env → 警告不阻断）
 			if _, err := os.Stat(".env"); os.IsNotExist(err) {
 				if _, err2 := os.Stat(".env.example"); err2 == nil {

@@ -165,6 +165,10 @@ func TestScaffoldRunnable(t *testing.T) {
 		t.Fatalf("route:list 应包含 healthz: %v %s", err, out)
 	}
 
+	// doctor 冒烟：脚手架项目内无 DSN → 走跳过路径，应通过（v1.4.0 A3）
+	runCmd(t, project, appBin, "doctor")
+	runCmd(t, project, appBin, "doctor", "--environment")
+
 	// serve 冒烟：启动后请求 healthz
 	srv := exec.Command(appBin, "serve")
 	srv.Dir = project

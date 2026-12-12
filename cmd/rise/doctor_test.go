@@ -1,0 +1,187 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/baibanser/risego/auth"
+)
+
+// ---- 纯函数（此前零覆盖）----
+
+func TestVersionAtLeast(t *testing.T) {
+	cases := []struct {
+		got, want string
+		ok        bool
+	}{
+		{"1.27.5", "1.27", true},
+		{"1.27", "1.27", true},
+		{"1.26.2", "1.27", false},
+		{"1.28", "1.27", true},
+		{"bad", "1.27", false}, // 既有语义：parseVersion 短路 → 视为低于目标
+	}
+	for _, tc := range cases {
+		err := versionAtLeast(tc.got, tc.want)
+		if tc.ok && err != nil {
+			t.Fatalf("%s >= %s 不应报错: %v", tc.got, tc.want, err)
+		}
+		if !tc.ok && err == nil {
+			t.Fatalf("%s < %s 应报错", tc.got, tc.want)
+		}
+	}
+	// 无法解析的版本 → 报错（既有 parseVersion 短路语义）
+	if err := versionAtLeast("bad", "1.27"); err == nil {
+		t.Fatal("无法解析的版本应报错")
+	}
+}
+
+// writeRisegoVersion 写入与 CLI 一致的版本标记（doctor 模板版本检查通过）。
+func writeRisegoVersion(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(".risego-version", []byte(Version), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCmpVersion(t *testing.T) {
+	if err := cmpVersion("v1.3.4", "v1.3.4"); err != nil {
+		t.Fatalf("一致不应报错: %v", err)
+	}
+	if err := cmpVersion("", "v1.3.4"); err == nil {
+		t.Fatal("空模板版本应报错")
+	}
+	if err := cmpVersion("v1.3.3", "v1.3.4"); err == nil {
+		t.Fatal("不一致应报错")
+	}
+}
+
+// ---- doctor 子命令分支 ----
+
+func runDoctor(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := doctorCmd()
+	cmd.SetArgs(args)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+// TestDoctorDefaults 无 flag：基础检查（Go/模板版本），DB/Redis 无 env 走跳过。
+func TestDoctorDefaults(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeRisegoVersion(t)
+	out, err := runDoctor(t, "doctor")
+	if err != nil {
+		t.Fatalf("默认 doctor 应通过（跳过路径）: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "PostgreSQL") || !strings.Contains(out, "跳过") {
+		t.Fatalf("应输出跳过信息: %s", out)
+	}
+}
+
+// TestDoctorDatabaseFlagRequiresDSN --database 强制执行：无 DSN 即失败。
+func TestDoctorDatabaseFlagRequiresDSN(t *testing.T) {
+	t.Setenv("RISEGO_DSN", "")
+	t.Chdir(t.TempDir())
+	writeRisegoVersion(t)
+	out, err := runDoctor(t, "doctor", "--database")
+	if err == nil || !strings.Contains(out, "RISEGO_DSN 未设置") {
+		t.Fatalf("--database 无 DSN 应失败: %v\n%s", err, out)
+	}
+}
+
+// TestDoctorConfigFlag --config：七件套 + 坏 yaml 检出。
+func TestDoctorConfigFlag(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeRisegoVersion(t)
+	// 无 config 目录 → config.Check 报缺失
+	if _, err := runDoctor(t, "doctor", "--config"); err == nil {
+		t.Fatal("无配置目录应失败")
+	}
+	// 补齐七件套（其中 database.yaml 语法错误）→ 检出
+	if err := os.MkdirAll("config", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"app", "database", "cache", "queue", "log", "session", "auth"}
+	for _, n := range names {
+		content := "# 占位\n"
+		if n == "database" {
+			content = "dsn: [broken\n"
+		}
+		if err := os.WriteFile(filepath.Join("config", n+".yaml"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := runDoctor(t, "doctor", "--config")
+	if err == nil || !strings.Contains(out, "database") {
+		t.Fatalf("坏 yaml 应检出: %v\n%s", err, out)
+	}
+}
+
+// TestDoctorSecurityFlag --security：.env 权限与弱密钥检出。
+func TestDoctorSecurityFlag(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeRisegoVersion(t)
+	// 无 .env → 失败
+	if _, err := runDoctor(t, "doctor", "--security"); err == nil {
+		t.Fatal("无 .env 应失败")
+	}
+	// 弱密钥（0644 + 短 secret）→ 检出权限与强度
+	weak := "RISEGO_AUTH_SECRET=short\n"
+	if err := os.WriteFile(".env", []byte(weak), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runDoctor(t, "doctor", "--security")
+	if err == nil || !strings.Contains(out, "600") || !strings.Contains(out, "强度不足") {
+		t.Fatalf("弱密钥与权限应检出: %v\n%s", err, out)
+	}
+	// 合规（0600 + 足够长）→ 通过（os.WriteFile 不改已存在文件权限，先删）
+	good := "RISEGO_AUTH_SECRET=" + strings.Repeat("a", auth.MinSecretLen) + "\n"
+	if err := os.Remove(".env"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".env", []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runDoctor(t, "doctor", "--security")
+	if err != nil {
+		t.Fatalf("合规 .env 应通过: %v\n%s", err, out)
+	}
+}
+
+// TestDoctorEnvironmentFlag --environment：信息输出，不作为失败项。
+func TestDoctorEnvironmentFlag(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeRisegoVersion(t)
+	if err := os.WriteFile(".env", []byte("APP_NAME=blog\n# 注释\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runDoctor(t, "doctor", "--environment")
+	if err != nil {
+		t.Fatalf("--environment 不应失败: %v", err)
+	}
+	if !strings.Contains(out, "Go:") || !strings.Contains(out, "APP_NAME") {
+		t.Fatalf("应输出 Go/OS 与 .env 键清单: %s", out)
+	}
+	if strings.Contains(out, "blog") {
+		t.Fatal("值不得打印")
+	}
+}
+
+// TestFirstProblem firstProblem 助手。
+func TestFirstProblem(t *testing.T) {
+	if firstProblem(nil) != nil {
+		t.Fatal("空清单应为 nil")
+	}
+	if err := firstProblem([]string{"a", "b"}); err == nil || !strings.Contains(err.Error(), "a; b") {
+		t.Fatalf("清单应拼接: %v", err)
+	}
+	// errors 引用保持包内一致性（占位使用）
+	_ = errors.New
+}
