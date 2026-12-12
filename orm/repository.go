@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"fmt"
 	"reflect"
 	"strings"
@@ -341,7 +342,8 @@ func (b *Builder[T]) First(ctx context.Context) (*T, error) {
 	defer rows.Close()
 	list, err := mapRows[T](rows, b.repo.meta)
 	if err != nil {
-		return nil, wrapDB(err)
+		// 映射错误（含 Scanner/列上下文）直传——wrapDB 会吞掉非 DB 错误的上下文
+		return nil, err
 	}
 	if len(list) == 0 {
 		return nil, errs.ErrNotFound
@@ -799,12 +801,22 @@ func mapRows[T any](rows pgx.Rows, m *metaData) ([]T, error) {
 				continue
 			}
 			if err := setValue(fieldByIndex(rv, idx), vals[i]); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("orm: 列 %q 映射失败: %w", fd.Name, err)
 			}
 		}
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// scannerOf 目标字段是否实现 sql.Scanner（mapRows 传入的值经
+// fieldByIndex 取自可寻址切片元素，恒可寻址；防御性检查 CanAddr）。
+func scannerOf(fv reflect.Value) (sql.Scanner, bool) {
+	if !fv.CanAddr() {
+		return nil, false
+	}
+	sc, ok := fv.Addr().Interface().(sql.Scanner)
+	return sc, ok
 }
 
 func setValue(fv reflect.Value, v any) error {
@@ -826,6 +838,16 @@ func setValue(fv reflect.Value, v any) error {
 	sv := reflect.ValueOf(v)
 	if sv.Type() == fv.Type() {
 		fv.Set(sv)
+		return nil
+	}
+	// sql.Scanner 自定义类型（v1.4.0 B3）：非同型驱动值（如 MySQL/SQLite
+	// DECIMAL 列返回 []byte → decimal.Decimal 字段）经 Scanner 装载。
+	// 仅读路径——写入侧由 driver.Valuer（shopspring/decimal 已实现）与
+	// pgx codec 既有机制覆盖。Scan 失败经 mapRows 包装列上下文。
+	if sc, ok := scannerOf(fv); ok {
+		if err := sc.Scan(v); err != nil {
+			return fmt.Errorf("orm: Scanner 装载失败（驱动值 %T）: %w", v, err)
+		}
 		return nil
 	}
 	// 常见 pgx 驱动类型转换
