@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,19 @@ import (
 	"github.com/baibanser/risego/event"
 	"github.com/baibanser/risego/middleware"
 )
+
+// freeAddr 分配本机空闲回环地址：固定端口会与并行测试包（如 e2e 生成的
+// 应用）冲突，导致请求被别处的服务截获。
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("分配空闲端口失败: %v", err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
+}
 
 // S13：开放重定向防护——Redirect 拒绝绝对地址。
 func TestRedirectOpenProtection(t *testing.T) {
@@ -130,7 +144,8 @@ func TestEventListenerPanicRecovered(t *testing.T) {
 
 // 失败矩阵 #7：优雅停机期间在途请求完成、停机后不再服务。
 func TestShutdownInFlightCompletes(t *testing.T) {
-	app := risego.New(risego.WithAddr("127.0.0.1:18101"))
+	addr := freeAddr(t)
+	app := risego.New(risego.WithAddr(addr))
 	var inFlight atomic.Int64
 	app.Routes(func(r *risego.Router) {
 		r.Get("/slow", func(c *risego.Context) error {
@@ -148,7 +163,7 @@ func TestShutdownInFlightCompletes(t *testing.T) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	ready := false
 	for time.Now().Before(deadline) {
-		r, err := client.Get("http://127.0.0.1:18101/slow")
+		r, err := client.Get("http://" + addr + "/slow")
 		if err == nil {
 			_ = r.Body.Close()
 			ready = true
@@ -164,7 +179,7 @@ func TestShutdownInFlightCompletes(t *testing.T) {
 	respCh := make(chan *http.Response, 1)
 	errCh := make(chan error, 1)
 	go func() {
-		r, err := client.Get("http://127.0.0.1:18101/slow")
+		r, err := client.Get("http://" + addr + "/slow")
 		if err == nil {
 			respCh <- r
 		} else {
@@ -199,7 +214,7 @@ func TestShutdownInFlightCompletes(t *testing.T) {
 		t.Fatalf("停机应等待在途请求: %v", elapsed)
 	}
 	// 停机后新连接失败
-	_, err := client.Get("http://127.0.0.1:18101/slow")
+	_, err := client.Get("http://" + addr + "/slow")
 	if err == nil {
 		t.Fatal("停机后不得继续服务")
 	}

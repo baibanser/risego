@@ -2,12 +2,26 @@
 package risego_test
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+// freeAddr 返回本机空闲回环地址：Go 并行跑包，固定端口会与其它包的
+// 用例冲突（曾因 127.0.0.1:18101 与 middleware 停机用例撞车而误判）。
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("分配空闲端口失败: %v", err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
+}
 
 // buildRise 编译 rise CLI 并返回二进制路径。
 func buildRise(t *testing.T) string {
@@ -211,9 +225,10 @@ func TestScaffoldWebAdminTemplates(t *testing.T) {
 		t.Fatalf("web 模板编译失败: %v\n%s", err, out)
 	}
 
+	addr := freeAddr(t)
 	srv := exec.Command(webBin, "serve")
 	srv.Dir = web
-	srv.Env = append(os.Environ(), "APP_ADDR=:18101")
+	srv.Env = append(os.Environ(), "APP_ADDR="+addr)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +237,7 @@ func TestScaffoldWebAdminTemplates(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	homeOK := false
 	for time.Now().Before(deadline) {
-		out, err := exec.Command("curl", "-s", "http://localhost:18101/").Output()
+		out, err := exec.Command("curl", "-s", "http://"+addr+"/").Output()
 		if err == nil && contains(string(out), "RiseGo Web Starter") {
 			homeOK = true
 			break
@@ -233,7 +248,7 @@ func TestScaffoldWebAdminTemplates(t *testing.T) {
 		t.Fatal("web 模板首页未在期限内渲染")
 	}
 	out, err := exec.Command("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
-		"http://localhost:18101/assets/style.css").Output()
+		"http://"+addr+"/assets/style.css").Output()
 	if err != nil || !contains(string(out), "200") {
 		t.Fatalf("静态资源不可用: %v %s", err, out)
 	}
