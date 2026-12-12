@@ -3,11 +3,13 @@ package risego
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/baibanser/risego/errs"
@@ -192,6 +194,19 @@ func (c *Context) ParamInt64(key string) int64 {
 	var n int64
 	_, _ = fmtSscan(c.Param(key), &n)
 	return n
+}
+
+// uuidRe UUID 格式（8-4-4-4-12 十六进制；不引第三方依赖）。
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// ParamUUID 路径参数并校验 UUID 格式（v1.4.0 A2，审计 F-10）。
+// 缺失或非法 → errs.ErrInvalid（422 包络）。
+func (c *Context) ParamUUID(key string) (string, error) {
+	v := c.Param(key)
+	if !uuidRe.MatchString(v) {
+		return "", errs.ErrInvalid.WithMessage(fmt.Sprintf("路径参数 %q 缺失或非 UUID：得到 %q", key, v))
+	}
+	return v, nil
 }
 
 func (c *Context) Header(key string) string { return c.req.Header.Get(key) }

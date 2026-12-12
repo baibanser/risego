@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/baibanser/risego/errs"
@@ -28,11 +29,13 @@ type routeEntry struct {
 	pattern string
 	handler Handler
 	mws     []Middleware
+	group   string // 分组名（v1.4.0：GroupOption.Name → route:list 展示）
 }
 
 // Group 路由分组（文档 03 §7.1）。
 type Group struct {
 	prefix string
+	name   string
 	mws    []Middleware
 	router *Router
 }
@@ -67,13 +70,13 @@ func normalizePattern(p string) string {
 }
 
 // register 注册路由；冲突由 ServeMux 在注册期 panic（文档 03 §7.2.2）。
-func (r *Router) register(method, pattern string, h Handler, mws []Middleware) {
+func (r *Router) register(method, pattern string, h Handler, mws []Middleware, group string) {
 	if h == nil {
 		panic(fmt.Sprintf("router: 路由 %s %s 注册了 nil handler", method, pattern))
 	}
 	p := normalizePattern(pattern)
 	key := method + " " + p
-	entry := routeEntry{pattern: p, handler: h, mws: mws}
+	entry := routeEntry{pattern: p, handler: h, mws: mws, group: group}
 	if r.named[p] == nil {
 		r.named[p] = map[string]routeEntry{}
 	}
@@ -96,7 +99,7 @@ func (r *Router) registerNamed(name, method, pattern string, h Handler, mws []Mi
 	}
 	p := normalizePattern(pattern)
 	r.namedRoutes[name] = namedRoute{Method: method, Pattern: p}
-	r.register(method, p, h, mws)
+	r.register(method, p, h, mws, "")
 }
 
 // NamedRouteBuilder 命名路由链式注册器。
@@ -171,11 +174,11 @@ func (r *Router) URL(name string, params map[string]string) (string, error) {
 }
 
 func (r *Router) handle(method, pattern string, h Handler) {
-	r.register(method, pattern, h, nil)
+	r.register(method, pattern, h, nil, "")
 }
 
 func (g *Group) handle(method, pattern string, h Handler) {
-	g.router.register(method, g.prefix+pattern, h, g.mws)
+	g.router.register(method, g.prefix+pattern, h, g.mws, g.name)
 }
 
 // ---- Router 公开方法 ----
@@ -189,12 +192,13 @@ func (r *Router) Head(p string, h Handler)    { r.handle(http.MethodHead, p, h) 
 func (r *Router) Options(p string, h Handler) { r.handle(http.MethodOptions, p, h) }
 
 // Group 创建分组；执行顺序 = 全局 → 分组（父到子）→ 路由。
+// Name 选项（v1.4.0 落地）：分组名经 RouteInfo.Name 在 route:list 展示。
 func (r *Router) Group(prefix string, fn func(g *Group), opts ...GroupOption) *Group {
 	o := groupOpts{}
 	for _, f := range opts {
 		f(&o)
 	}
-	g := &Group{prefix: prefix + o.prefix, router: r}
+	g := &Group{prefix: prefix + o.prefix, name: o.name, router: r}
 	fn(g)
 	return g
 }
@@ -203,14 +207,15 @@ func (r *Router) Group(prefix string, fn func(g *Group), opts ...GroupOption) *G
 type RouteInfo struct {
 	Method  string
 	Pattern string
+	Name    string // 分组名（GroupOption.Name；未分组为空）
 }
 
 // RouteList 返回全部已注册路由（app route:list 用，D14）。
 func (r *Router) RouteList() []RouteInfo {
 	out := make([]RouteInfo, 0, len(r.named))
 	for pattern, methods := range r.named {
-		for method := range methods {
-			out = append(out, RouteInfo{Method: method, Pattern: pattern})
+		for method, entry := range methods {
+			out = append(out, RouteInfo{Method: method, Pattern: pattern, Name: entry.group})
 		}
 	}
 	sortSlice(out, func(i, j int) bool {
@@ -231,7 +236,8 @@ func sortSlice(s []RouteInfo, less func(i, j int) bool) {
 }
 
 // ResourceHandler RESTful 资源控制器接口（文档 03 §7.2.6，P1）。
-// 实现全部五方法生成完整 CRUD；子集接口只注册存在的方法。
+// 实现全部五方法生成完整 CRUD；Resource 按实现的方法集注册（v1.4.0
+// 子集注册：未实现的方法不注册，请求命中 405 包络）。
 type ResourceHandler interface {
 	Index(ctx *Context) error
 	Store(ctx *Context) error
@@ -240,17 +246,104 @@ type ResourceHandler interface {
 	Destroy(ctx *Context) error
 }
 
-// Resource 注册 RESTful 资源路由（文档 03 §7.2.6，P1）：
+// Resource 子集检测的小接口（Resource 按 T 的方法集逐一断言）。
+type (
+	resourceIndexer   interface{ Index(*Context) error }
+	resourceStorer    interface{ Store(*Context) error }
+	resourceShower    interface{ Show(*Context) error }
+	resourceUpdater   interface{ Update(*Context) error }
+	resourceDestroyer interface{ Destroy(*Context) error }
+)
+
+// Resource 注册 RESTful 资源路由（文档 03 §7.2.6，v1.4.0 子集注册）：
 // GET prefix（Index）、POST prefix（Store）、GET prefix/{id}（Show）、
 // PUT/PATCH prefix/{id}（Update）、DELETE prefix/{id}（Destroy）。
-func (r *Router) Resource(prefix string, ctrl ResourceHandler) {
+//
+// ctrl 传具体实现（建议指针，指针接收者方法需传指针）；**仅注册实现了
+// 的方法**——未实现的方法不注册，请求将命中 405 包络（Allow 头列出
+// 可用方法）。全部五方法均未实现 → 注册期 panic（快速失败）。
+// 注意：参数为 any（接口参数下具体类型必然实现全部五方法，无法区分
+// 占位与真实实现）；零方法集或签名不符 → 注册期报错。
+func (r *Router) Resource(prefix string, ctrl any) {
 	p := strings.TrimSuffix(prefix, "/")
-	r.Get(p, ctrl.Index)
-	r.Post(p, ctrl.Store)
-	r.Get(p+"/{id}", ctrl.Show)
-	r.Put(p+"/{id}", ctrl.Update)
-	r.Patch(p+"/{id}", ctrl.Update)
-	r.Delete(p+"/{id}", ctrl.Destroy)
+	registered := 0
+	reg := func(method, pattern string, h Handler) {
+		registered++
+		r.handle(method, pattern, h)
+	}
+	if h, ok := ctrl.(resourceIndexer); ok {
+		reg(http.MethodGet, p, h.Index)
+	}
+	if h, ok := ctrl.(resourceStorer); ok {
+		reg(http.MethodPost, p, h.Store)
+	}
+	if h, ok := ctrl.(resourceShower); ok {
+		reg(http.MethodGet, p+"/{id}", h.Show)
+	}
+	if h, ok := ctrl.(resourceUpdater); ok {
+		reg(http.MethodPut, p+"/{id}", h.Update)
+		reg(http.MethodPatch, p+"/{id}", h.Update)
+	}
+	if h, ok := ctrl.(resourceDestroyer); ok {
+		reg(http.MethodDelete, p+"/{id}", h.Destroy)
+	}
+	if registered == 0 {
+		panic(fmt.Sprintf("router: Resource %s 的控制器未实现任何 ResourceHandler 方法（Index/Store/Show/Update/Destroy）", p))
+	}
+}
+
+// matchMethods 返回与 path 按段匹配的 pattern 的方法集合（405 判定，A2）。
+// 字面段相等、{param} 通配非空单段；段数不等即不匹配；根路径仅匹配 "/"。
+func (r *Router) matchMethods(path string) ([]string, bool) {
+	trimmed := strings.TrimRight(path, "/")
+	if trimmed == "" {
+		trimmed = "/"
+	}
+	var reqSegs []string
+	if trimmed != "/" {
+		reqSegs = strings.Split(strings.TrimPrefix(trimmed, "/"), "/")
+	}
+	allowed := map[string]bool{}
+	for pattern, methods := range r.named {
+		if pattern == "/" {
+			if trimmed == "/" {
+				for m := range methods {
+					allowed[m] = true
+				}
+			}
+			continue
+		}
+		pSegs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
+		if len(pSegs) != len(reqSegs) {
+			continue
+		}
+		matched := true
+		for i := range pSegs {
+			if pSegs[i] == reqSegs[i] {
+				continue
+			}
+			if strings.HasPrefix(pSegs[i], "{") && strings.HasSuffix(pSegs[i], "}") && reqSegs[i] != "" {
+				continue
+			}
+			matched = false
+			break
+		}
+		if !matched {
+			continue
+		}
+		for m := range methods {
+			allowed[m] = true
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, false
+	}
+	ms := make([]string, 0, len(allowed))
+	for m := range allowed {
+		ms = append(ms, m)
+	}
+	sort.Slice(ms, func(i, j int) bool { return ms[i] < ms[j] })
+	return ms, true
 }
 
 // Use 分组中间件。

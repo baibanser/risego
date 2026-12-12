@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -67,21 +68,22 @@ type shutdownHook struct {
 // App 应用实例（总纲 §4.3）：持有配置、路由表与生命周期。
 // App.db 仅供框架内部使用（migrate/healthz/WithTxGuard），业务依赖经 bootstrap 注入。
 type App struct {
-	logger       *slog.Logger
-	addr         string
-	db           any // *database.DB，用 any 避免 App→database 依赖反转（分层规则 2）
-	global       []Middleware
-	router       *Router
-	encoder      Encoder
-	errorHandler ErrorHandler
-	templates    *template.Template // ctx.View 使用
-	maxUpload    int64              // 上传大小上限，默认 8MB
-	translator   lang.Translator
-	healthChecks map[string]HealthCheck
-	trusted      []netip.Prefix // 受信代理网段；空 = 不信任任何代理（S15 默认拒绝）
-	srv          *http.Server
-	hooks        map[ShutdownStage][]shutdownHook
-	built        bool
+	logger                *slog.Logger
+	addr                  string
+	db                    any // *database.DB，用 any 避免 App→database 依赖反转（分层规则 2）
+	global                []Middleware
+	router                *Router
+	encoder               Encoder
+	errorHandler          ErrorHandler
+	templates             *template.Template // ctx.View 使用
+	maxUpload             int64              // 上传大小上限，默认 8MB
+	translator            lang.Translator
+	healthChecks          map[string]HealthCheck
+	trusted               []netip.Prefix // 受信代理网段；空 = 不信任任何代理（S15 默认拒绝）
+	trailingSlashRedirect bool           // 尾部斜杠 301 重定向（默认关闭，文档 03 §7.2.4）
+	srv                   *http.Server
+	hooks                 map[ShutdownStage][]shutdownHook
+	built                 bool
 }
 
 // Option 应用选项。
@@ -118,6 +120,12 @@ func WithTrustedProxies(cidrs []string) Option {
 		a.trusted = prefixes
 	}
 }
+
+// WithTrailingSlashRedirect 尾部斜杠 301 重定向（文档 03 §7.2.4，审计 F-12，
+// v1.4.0 落地）：默认关闭（严格匹配）。开启后 `/a/` → 301 `/a`（保留
+// query string；根路径除外）。注意 301 浏览器可能将 POST 变更为 GET，
+// 需保留方法的场景请自行评估（文档保持承诺的 301 语义）。
+func WithTrailingSlashRedirect() Option { return func(a *App) { a.trailingSlashRedirect = true } }
 
 // New 构造应用。路由经 Routes 在启动期一次性注册。
 func New(opts ...Option) *App {
@@ -156,12 +164,29 @@ func (a *App) Routes(fn func(r *Router)) {
 	a.router = newRouter(a)
 	// 健康检查先于业务路由注册（独立于业务路由与鉴权，总纲 §11.4）
 	if len(a.healthChecks) > 0 {
-		a.router.register(http.MethodGet, "/healthz", a.healthzHandler(), nil)
-		a.router.register(http.MethodGet, "/readyz", a.readyzHandler(), nil)
+		a.router.register(http.MethodGet, "/healthz", a.healthzHandler(), nil, "")
+		a.router.register(http.MethodGet, "/readyz", a.readyzHandler(), nil, "")
 	}
 	fn(a.router)
-	// 未匹配路由 → 404 包络（文档 03 §7.2 尾部斜杠严格匹配由 ServeMux 保证）
+	// 未匹配路由兜底（v1.4.0 A2）：可选尾斜杠 301 → 405 包络（路径命中
+	// pattern 但方法不符，Allow 头）→ 404 包络。ServeMux 原生 405 被
+	// "/" 兜底屏蔽，故在兜底内自研段匹配。
 	a.router.mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
+		if a.trailingSlashRedirect && req.URL.Path != "/" && strings.HasSuffix(req.URL.Path, "/") {
+			loc := strings.TrimRight(req.URL.Path, "/")
+			if loc == "" {
+				loc = "/"
+			}
+			if req.URL.RawQuery != "" {
+				loc += "?" + req.URL.RawQuery
+			}
+			http.Redirect(w, req, loc, http.StatusMovedPermanently)
+			return
+		}
+		if methods, ok := a.router.matchMethods(req.URL.Path); ok && !slices.Contains(methods, req.Method) {
+			a.runRoute(w, req, routeEntry{pattern: req.URL.Path, handler: a.methodNotAllowedHandler(methods), mws: nil})
+			return
+		}
 		a.runRoute(w, req, routeEntry{pattern: "/", handler: a.notFoundHandler(), mws: nil})
 	})
 	a.built = true
@@ -240,9 +265,20 @@ func errorsJoin(errsList ...error) error {
 	return out
 }
 
+// notFoundHandler 404 包络。
 func (a *App) notFoundHandler() Handler {
 	return func(c *Context) error {
 		return c.writeErr(errs.NewError("not_found", "路由不存在", errs.WithStatus(404)))
+	}
+}
+
+// methodNotAllowedHandler 405 包络（v1.4.0 A2）：路径命中 pattern 但方法
+// 不符；Allow 头列出可用方法，包络 meta 同步携带。
+func (a *App) methodNotAllowedHandler(allow []string) Handler {
+	allowHdr := strings.Join(allow, ", ")
+	return func(c *Context) error {
+		c.Response().Header().Set("Allow", allowHdr)
+		return errs.NewError("method_not_allowed", "方法不被允许", errs.WithStatus(405)).WithMeta("allow", allowHdr)
 	}
 }
 

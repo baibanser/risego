@@ -725,6 +725,7 @@
       "WithMaxSize",
       "WithMaxUpload",
       "WithTemplates",
+      "WithTrailingSlashRedirect",
       "WithTranslator",
       "WithTrustedProxies",
       "Wrap"
@@ -774,6 +775,7 @@
       "*Context.Only",
       "*Context.Param",
       "*Context.ParamInt64",
+      "*Context.ParamUUID",
       "*Context.Post",
       "*Context.PostInt64",
       "*Context.Query",

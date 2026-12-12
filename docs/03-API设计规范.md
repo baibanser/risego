@@ -321,8 +321,13 @@ type Middleware func(next Handler) Handler
 
 ```text
 func WrapHTTP(h http.Handler) Middleware       // 已定：标准库 handler 转中间件
-func ToHTTPHandler(mw Middleware, h Handler) http.Handler // 已定：反方向
 ```
+
+> **修订（ADR-016，v1.4.0）**：原 §10.4 承诺的 `ToHTTPHandler(mw, h) http.Handler`
+> 已从契约移除——冻结签名在无 App 上下文时无法正确实现（缓冲响应/错误映射/
+> requestID 均为 App 内部能力），自由函数只能做残缺版。net/http 互操作保留
+> `WrapHTTP` 单方向；Middleware + Handler → http.Handler 场景经 `(*App).Handler()`
+> 与全局中间件注册达成。
 
 5. v1 内置中间件清单（均已定，M2 实装）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`、`CORS`、`RateLimit(n, window)`、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5）、`Auth`（M5）。
 6. panic 恢复边界：`Recover` MUST 覆盖 handler、中间件、监听器三个位置；Job 内 panic 由 worker 恢复（文档 05 失败矩阵）。
@@ -375,7 +380,7 @@ M0 退出标准核对依据。共 47 个签名/契约项：**已定 47，待定 
 | 41 | `Errors/FieldError/FromRules` | 已定 | §9 |
 | 42 | TP 规则映射表 | 已定 | §9.2（M1 实现时冻结明细） |
 | 43 | `Middleware` 签名与 6 条契约 | 已定 | §10 |
-| 44 | `WrapHTTP/ToHTTPHandler` | 已定 | §10.4 |
+| 44 | `WrapHTTP`（ToHTTPHandler 经 ADR-016 移除） | 已定（修订） | §10.4 |
 | 45 | 内置中间件清单 | 已定 | §10.5 |
 | 46 | Service 签名规范 4 条 | 已定 | §11 |
 | 47 | DTO/投影输出规则 | 已定 | §11.4 |

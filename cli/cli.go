@@ -81,7 +81,11 @@ func NewRootCommand(o Options) *cobra.Command {
 			}
 			w := cmd.OutOrStdout()
 			for _, r := range o.App.RouteList() {
-				_, _ = fmt.Fprintf(w, "%-7s %s\n", r.Method, r.Pattern)
+				if r.Name != "" {
+					_, _ = fmt.Fprintf(w, "%-7s %-32s # %s\n", r.Method, r.Pattern, r.Name)
+				} else {
+					_, _ = fmt.Fprintf(w, "%-7s %s\n", r.Method, r.Pattern)
+				}
 			}
 			return nil
 		},

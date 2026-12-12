@@ -31,11 +31,11 @@ func (r *Router) Static(prefix, root string) {
 	pattern := strings.TrimSuffix(prefix, "/") + "/{path...}"
 	r.register(http.MethodGet, pattern, func(c *Context) error {
 		return serveStatic(c, rootEval, c.Param("path"))
-	}, nil)
+	}, nil, "")
 	// prefix 本身 → 默认索引（存在时）
 	r.register(http.MethodGet, strings.TrimSuffix(prefix, "/"), func(c *Context) error {
 		return serveStatic(c, rootEval, "index.html")
-	}, nil)
+	}, nil, "")
 }
 
 func serveStatic(c *Context, rootEval, rel string) error {
