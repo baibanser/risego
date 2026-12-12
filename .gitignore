@@ -22,3 +22,4 @@
 *.cover
 coverage.txt
 doctest-tmp-*
+cov-int.txt
