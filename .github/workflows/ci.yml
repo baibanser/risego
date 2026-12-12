@@ -95,3 +95,9 @@ jobs:
         env:
           RISEGO_TEST_MYSQL_DSN: "risego:risego@tcp(localhost:3306)/risego?parseTime=true&loc=UTC"
         run: go test -tags integration ./database/mysql/ ./orm/ ./migrate/ -count=1
+      - name: 数据层覆盖率报告（integration 口径，Q6——基线待首个运行产出后再挂棘轮）
+        env:
+          RISEGO_TEST_PG_DSN: postgres://risego:risego@localhost:5432/risego?sslmode=disable
+        run: |
+          go test -tags integration -coverpkg=./database/...,./orm/...,./migrate/... -coverprofile=cov-int.txt ./... > /dev/null
+          go tool cover -func=cov-int.txt | tail -1

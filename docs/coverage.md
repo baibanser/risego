@@ -1,26 +1,58 @@
-# 覆盖率基线（文档 05 §1 门禁 #1）
+# 覆盖率基线（文档 05 §1 门禁 #1，Q6 分项棘轮）
 
 - 口径：`go test -coverpkg=./... -coverprofile=coverage.txt ./...`（跨包覆盖）
-- 日期：2026-12-11（v1.0.2 后）
+- 日期：2026-12-12（v1.3.4 第三批，Q6）
 
-## 基线
+## 双轨门禁
 
-- **阈值棘轮**：v1.1.2 53% → v1.3.1 58% → **v1.3.2 起 61%**（实测 61.6%；
-  ADR-014 事务扩展解锁 migrate/tx 的 SQLite 化补测——tx.go 12 函数 0% → 大部分覆盖）。
-- **60% 目标达成**；核心包 ≥80% 为远期目标（docs/05 §1）。
-- 核心包 ≥80% 为远期目标（docs/05 §1），随测试补齐逐步上调阈值。
+1. **全仓 total 棘轮**（既有）：`MIN_COVERAGE=61 bash scripts/coverage-check.sh`，
+   v1.1.2 53% → v1.3.1 58% → v1.3.2 起 61% → **v1.3.4 实测 64.4%**。
+2. **逐包分项棘轮**（Q6 新增）：`docs/coverage-baseline.txt` 锁定各包实测值
+   （留 0.5pp 余量），低于基线即 CI 失败；反向校验新包必须登记基线。
+   - **语义是防回归棘轮，不是目标值**——核心包 ≥80%、数据层 ≥85%（docs/05 §1）
+     为逐步逼近目标，只允许上调基线、禁止下调（有意下调须 CHANGELOG 说明）。
+   - `-coverpkg=./...` 的重复块按位置去重取 max count 后语句加权聚合。
 
-## 已知低覆盖项与处置
+## 逐包现状（v1.3.4 实测，2026-12-12）
 
-| 包/文件 | 原因 | 处置 |
-| --- | --- | --- |
-| `queue`（0%）/`migrate`（0%）/`database/tx.go`（0%） | 逻辑由 **-tags integration** PG 集成测试覆盖（本地无 Docker 跳过），`-coverpkg` 不计入跳过的测试 | CI integration job 补 `GOFLAGS` 覆盖率输出（后续 minor） |
-| `middleware/auth.go` | v1.0.2 时无测试 | ✅ v1.0.x 维护线已补（TokenAuth/RequirePermission/LoginRateLimit） |
-| `internal/*`、`cmd/rise` | 工具程序，非核心交付 | 不设目标 |
-| `examples/blog-api` | 示例，由 §13.5 #5 端到端覆盖 | 不设目标 |
-| `middleware/auth.go` 修复项 | TokenAuth 401 状态映射缺陷 | ✅ 已修复（unauth 统一 401）+ 回归用例 |
+| 包 | 覆盖率 | 基线 | 目标 | 状态 |
+| --- | --- | --- | --- | --- |
+| paginate | 100.0% | 99.5 | — | 达标 |
+| lang | 95.7% | 95.2 | — | 达标 |
+| schedule | 88.2% | 87.7 | — | 达标 |
+| validate | 87.7% | 87.2 | 核心 ≥80% | 达标 |
+| middleware | 86.6% | 86.1 | 核心 ≥80% | 达标 |
+| session | 86.1% | 85.6 | 核心 ≥80% | 达标 |
+| crypt | 84.2% | 83.7 | 核心 ≥80% | 达标 |
+| schema | 81.5% | 81.0 | 核心 ≥80% | 达标 |
+| errs | 81.2% | 80.7 | 核心 ≥80% | 达标 |
+| auth | 77.0% | 76.5 | 核心 ≥80% | 补测后上调 |
+| metrics | 76.5% | 76.0 | — | 达标 |
+| cache | 75.3% | 74.8 | 核心 ≥80% | 补测后上调 |
+| storage | 74.1% | 73.6 | — | 达标 |
+| orm | 73.5% | 73.0 | 数据层 ≥85% | 补测后上调 |
+| config | 71.1% | 70.6 | 核心 ≥80% | 补测后上调 |
+| risego（根包） | 70.7% | 70.2 | 核心 ≥80% | 补测后上调 |
+| event | 66.7% | 66.2 | — | 达标 |
+| database | 64.5% | 64.0 | 数据层 ≥85% | 补测后上调（大量 0% 函数为 PG/MySQL 运行时路径，靠 integration 口径） |
+| cli | 61.2% | 60.7 | — | 补测后上调 |
+| migrate | 55.9% | 55.4 | 数据层 ≥85% | 补测后上调 |
+| mail | 52.7% | 52.2 | — | 补测后上调 |
+| queue | 50.4% | 49.9 | 数据层 ≥85% | 补测后上调 |
+
+`cmd/rise`、`internal/*`、`examples/*` 为工具/示例，不设基线与目标。
+
+## integration 口径（数据层真实环境）
+
+PG/MySQL 运行时路径（连接池、advisory lock、`queue/postgres.go`、
+`database/mysql` 全部 0% 函数）只能由 integration job 的真实库测试覆盖；
+本地无 DSN 时集成测试 skip，integration 口径与 quality 口径数值一致、不可复现。
+
+**当前为报告模式**：integration job 新增步骤输出
+`go test -tags integration -coverpkg=./database/...,./orm/...,./migrate/...` 的
+覆盖率总量（首个 CI 运行产出真实基线后，再按 quality 同款棘轮挂门槛）。
 
 ## 结论
 
-核心交付包（errs/cache/database 查询/orm/schema/session/middleware 大部分/validate/auth/crypt）
-均 ≥70%，符合「先报告、后固化阈值」的既定路径（总纲 §13.5 #1）。
+22 个顶层包全部纳入分项棘轮；6 个核心包（auth/cache/orm/database/queue/migrate）
+低于目标值，按「先报告、后固化阈值」路径逐版本补测上调（总纲 §13.5 #1）。
