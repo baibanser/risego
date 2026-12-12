@@ -50,10 +50,14 @@ type Claimed struct {
 }
 
 // FailedJob 归档的失败任务。
+// MaxAttempts/Priority 由 Redis 驱动在归档时填充，RetryFailed 用它们还原
+// 任务元数据（PG 驱动走 rise_failed_jobs 表列，重投取表默认值）。
 type FailedJob struct {
-	ID       string
-	Name     string
-	Payload  []byte
-	Error    string
-	FailedAt time.Time
+	ID          string
+	Name        string
+	Payload     []byte
+	Error       string
+	FailedAt    time.Time
+	MaxAttempts int
+	Priority    int
 }

@@ -1,0 +1,305 @@
+package redisbackend_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/queue/driver/redisbackend"
+	goredis "github.com/redis/go-redis/v9"
+)
+
+// newTestBackend 复用 cache/redis 测试的 miniredis 模式（无需外部 Redis）。
+func newTestBackend(t *testing.T) (*redisbackend.RedisBackend, *goredis.Client) {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	return redisbackend.New(client), client
+}
+
+func zcard(t *testing.T, client *goredis.Client, key string) int64 {
+	t.Helper()
+	n, err := client.ZCard(context.Background(), key).Result()
+	if err != nil {
+		t.Fatalf("ZCard %s: %v", key, err)
+	}
+	return n
+}
+
+// TestEnqueueClaimRoundTrip 投递→认领往返，元数据完整透传。
+func TestEnqueueClaimRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{
+		Name: "mail", Payload: []byte(`{"to":"a"}`), MaxAttempts: 3, Priority: 1,
+	}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if c == nil {
+		t.Fatal("期望认领到任务，实际为 nil")
+	}
+	if c.Name != "mail" || string(c.Payload) != `{"to":"a"}` {
+		t.Fatalf("任务内容不符: %+v", c)
+	}
+	if c.Attempts != 0 || c.MaxAttempts != 3 {
+		t.Fatalf("attempts/max 不符: got %d/%d want 0/3", c.Attempts, c.MaxAttempts)
+	}
+	// 认领后队列清空
+	if n := zcard(t, client, "rise:jobs:ready"); n != 0 {
+		t.Fatalf("ready 残留 %d 条", n)
+	}
+}
+
+// TestUniqueConflictDONothing unique 冲突时第二次投递 DO NOTHING。
+func TestUniqueConflictDONothing(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "a", Payload: []byte("1"), UniqueKey: "k1"}); err != nil {
+		t.Fatalf("Enqueue#1: %v", err)
+	}
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "a", Payload: []byte("2"), UniqueKey: "k1"}); err != nil {
+		t.Fatalf("Enqueue#2: %v", err)
+	}
+	if n := zcard(t, client, "rise:jobs:ready"); n != 1 {
+		t.Fatalf("unique 冲突未拦截：ready 有 %d 条（v1.3.3 前管道误用导致带 UniqueKey 的投递全被丢弃）", n)
+	}
+}
+
+// TestFailRequeuePersistsAttempts 核心回归：attempts 持久化，耗尽后必须归档。
+func TestFailRequeuePersistsAttempts(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+	past := time.Now().Add(-time.Second)
+
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "boom", Payload: []byte("x"), MaxAttempts: 3}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		c, err := b.Claim(ctx, time.Minute)
+		if err != nil || c == nil {
+			t.Fatalf("第 %d 次 Claim: %v (job=%v)", attempt, err, c)
+		}
+		if c.Attempts != attempt {
+			t.Fatalf("第 %d 次 Claim attempts=%d, want %d（attempts 未持久化会无限重试）", attempt, c.Attempts, attempt)
+		}
+		if err := b.Fail(ctx, *c, c.Attempts+1, past, "boom"); err != nil {
+			t.Fatalf("第 %d 次 Fail: %v", attempt, err)
+		}
+	}
+	// nextAttempt=3 >= MaxAttempts=3 → 归档
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("第 3 次 Claim: %v (job=%v)", err, c)
+	}
+	if err := b.Fail(ctx, *c, 3, past, "final error"); err != nil {
+		t.Fatalf("归档 Fail: %v", err)
+	}
+	failed, err := b.Failed(ctx, 10)
+	if err != nil {
+		t.Fatalf("Failed: %v", err)
+	}
+	if len(failed) != 1 || failed[0].Name != "boom" || failed[0].Error != "final error" {
+		t.Fatalf("归档内容不符: %+v", failed)
+	}
+	if failed[0].MaxAttempts != 3 {
+		t.Fatalf("FailedJob.MaxAttempts=%d, want 3", failed[0].MaxAttempts)
+	}
+	// 归档后不再重投
+	if c, err := b.Claim(ctx, time.Minute); err != nil || c != nil {
+		t.Fatalf("归档后仍可认领: %v (job=%v)", err, c)
+	}
+	// data hash 已清理
+	if n, err := client.HLen(ctx, "rise:jobs:data").Result(); err != nil || n != 0 {
+		t.Fatalf("data hash 残留 %d 项 (err=%v)", n, err)
+	}
+}
+
+// TestCompleteReleasesUnique Complete 后释放 unique 键，同键可再次投递。
+func TestCompleteReleasesUnique(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "a", Payload: []byte("1"), UniqueKey: "u1"}); err != nil {
+		t.Fatalf("Enqueue#1: %v", err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v (job=%v)", err, c)
+	}
+	if err := b.Complete(ctx, c.ID); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	// unique 释放 → 同键可再次投递
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "a", Payload: []byte("2"), UniqueKey: "u1"}); err != nil {
+		t.Fatalf("Enqueue#2（unique 未释放）: %v", err)
+	}
+	if n := zcard(t, client, "rise:jobs:ready"); n != 1 {
+		t.Fatalf("Complete 后再投递，ready=%d, want 1", n)
+	}
+}
+
+// TestFailRequeueKeepsUnique 重排（仍 pending）期间 unique 键必须保留。
+func TestFailRequeueKeepsUnique(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "a", Payload: []byte("1"), UniqueKey: "u2", MaxAttempts: 5}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v (job=%v)", err, c)
+	}
+	if err := b.Fail(ctx, *c, 1, time.Now().Add(-time.Second), "retry me"); err != nil {
+		t.Fatalf("Fail: %v", err)
+	}
+	// 重排期间同键投递应被拦截
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "a", Payload: []byte("2"), UniqueKey: "u2"}); err != nil {
+		t.Fatalf("Enqueue#2: %v", err)
+	}
+	if n := zcard(t, client, "rise:jobs:ready"); n != 0 {
+		t.Fatalf("重排期间 unique 被提前释放，ready=%d", n)
+	}
+	if n := zcard(t, client, "rise:jobs:delayed"); n != 1 {
+		t.Fatalf("delayed=%d, want 1", n)
+	}
+}
+
+// TestRequeueExpired 租约过期重投并返回真实数量。
+func TestRequeueExpired(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "stuck", Payload: []byte("x"), MaxAttempts: 3}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v (job=%v)", err, c)
+	}
+	// 伪造租约过期：running score 改为过去
+	if err := client.ZAdd(ctx, "rise:jobs:running", goredis.Z{
+		Score: float64(time.Now().Add(-time.Minute).Unix()), Member: c.ID,
+	}).Err(); err != nil {
+		t.Fatalf("伪造过期: %v", err)
+	}
+	n, err := b.RequeueExpired(ctx)
+	if err != nil {
+		t.Fatalf("RequeueExpired: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("RequeueExpired=%d, want 1（v1.3.3 前恒返 0）", n)
+	}
+	c2, err := b.Claim(ctx, time.Minute)
+	if err != nil || c2 == nil {
+		t.Fatalf("重投后 Claim: %v (job=%v)", err, c2)
+	}
+	if c2.ID != c.ID {
+		t.Fatalf("重投任务 ID 不符: got %s want %s", c2.ID, c.ID)
+	}
+}
+
+// TestRetryFailedPreservesMetadata RetryFailed 还原 attempts=0 且保留 max/priority。
+func TestRetryFailedPreservesMetadata(t *testing.T) {
+	ctx := context.Background()
+	b, _ := newTestBackend(t)
+	past := time.Now().Add(-time.Second)
+
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "heavy", Payload: []byte("x"), MaxAttempts: 7, Priority: 4}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v (job=%v)", err, c)
+	}
+	if err := b.Fail(ctx, *c, 7, past, "dead"); err != nil {
+		t.Fatalf("Fail: %v", err)
+	}
+	n, err := b.RetryFailed(ctx, []string{c.ID})
+	if err != nil {
+		t.Fatalf("RetryFailed: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("RetryFailed=%d, want 1", n)
+	}
+	c2, err := b.Claim(ctx, time.Minute)
+	if err != nil || c2 == nil {
+		t.Fatalf("重投后 Claim: %v (job=%v)", err, c2)
+	}
+	if c2.ID != c.ID {
+		t.Fatalf("ID 不符: %s", c2.ID)
+	}
+	if c2.Attempts != 0 {
+		t.Fatalf("重投 attempts=%d, want 0", c2.Attempts)
+	}
+	if c2.MaxAttempts != 7 {
+		t.Fatalf("重投 max=%d, want 7（v1.3.3 前硬编码 5）", c2.MaxAttempts)
+	}
+}
+
+// TestDelayedPromotionPreservesPriority delayed 到期提升后仍按优先级排序。
+func TestDelayedPromotionPreservesPriority(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+
+	// 先入 delayed（RunAt 未来），再人为把 score 改为过去触发 promote
+	low, high := queue.EnqueueSpec{Name: "low", Payload: []byte("1"), Priority: 1, RunAt: time.Now().Add(2 * time.Second)},
+		queue.EnqueueSpec{Name: "high", Payload: []byte("9"), Priority: 9, RunAt: time.Now().Add(2 * time.Second)}
+	if err := b.Enqueue(ctx, low); err != nil {
+		t.Fatalf("Enqueue low: %v", err)
+	}
+	if err := b.Enqueue(ctx, high); err != nil {
+		t.Fatalf("Enqueue high: %v", err)
+	}
+	past := float64(time.Now().Add(-time.Second).Unix())
+	for _, id := range []string{"1", "2"} {
+		if err := client.ZAdd(ctx, "rise:jobs:delayed", goredis.Z{Score: past, Member: id}).Err(); err != nil {
+			t.Fatalf("伪造到期: %v", err)
+		}
+	}
+	// high（id=2, prio=9）应先出
+	first, err := b.Claim(ctx, time.Minute)
+	if err != nil || first == nil {
+		t.Fatalf("Claim#1: %v (job=%v)", err, first)
+	}
+	if first.Name != "high" {
+		t.Fatalf("promote 丢优先级：先出的是 %s, want high", first.Name)
+	}
+	second, err := b.Claim(ctx, time.Minute)
+	if err != nil || second == nil {
+		t.Fatalf("Claim#2: %v (job=%v)", err, second)
+	}
+	if second.Name != "low" {
+		t.Fatalf("次序不符: got %s, want low", second.Name)
+	}
+}
+
+// TestClaimLegacyFormat 兼容旧格式（attempts/max 内嵌 JSON、无辅助字段）。
+func TestClaimLegacyFormat(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+
+	if err := client.HSet(ctx, "rise:jobs:data", "5",
+		`{"name":"legacy","payload":"x","attempts":2,"max":4}`).Err(); err != nil {
+		t.Fatalf("HSet 旧格式: %v", err)
+	}
+	if err := client.ZAdd(ctx, "rise:jobs:ready", goredis.Z{Score: 5, Member: "5"}).Err(); err != nil {
+		t.Fatalf("ZAdd: %v", err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v (job=%v)", err, c)
+	}
+	if c.Name != "legacy" || c.Attempts != 2 || c.MaxAttempts != 4 {
+		t.Fatalf("旧格式解析不符: %+v", c)
+	}
+}
