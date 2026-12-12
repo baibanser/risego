@@ -381,10 +381,15 @@ func (b *QueryBuilder) OrJSONPath(col, path, op string, val any) *QueryBuilder {
 	return b.jsonPathCond("OR", col, path, op, val)
 }
 
+// OrJSONContains WhereJSONContains 的 OR 变体（PG-only 守卫，v1.4.0 C2）。
 func (b *QueryBuilder) OrJSONContains(col string, val any) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
 		return b
+	}
+	if b.dialect != DialectPostgres {
+		return b.fail(errs.NewError("invalid_argument",
+			"OrJSONContains 仅支持 PostgreSQL（当前方言 "+dialectName(b.dialect)+"；PG-only 能力，见 docs/db-dialects.md）"))
 	}
 	b.conds = append(b.conds, cond{conn: "OR", kind: condRaw,
 		raw: c + ` @> ?`, vals: []any{val}})

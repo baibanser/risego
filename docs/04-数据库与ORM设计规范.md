@@ -128,9 +128,9 @@ users, err := db.Table("user").
 
 ### 4.3 SQL 生成硬性规则（已定）
 
-1. 值一律参数化（`$1`）；表名、列名、方向走白名单正则 `^[a-zA-Z_][a-zA-Z0-9_]*$`。
+1. 值一律参数化（PG `$n`、MySQL/SQLite `?`，出口统一改写，v1.4.0 C2 方言中立化表述）；表名、列名、方向走白名单正则 `^[a-zA-Z_][a-zA-Z0-9_]*$`。
 2. 链式对象 MUST NOT 并发复用，每次查询构造新对象。
-3. `InsertGetID` 用 `INSERT ... RETURNING id`。理由修正（ADR-005 注）：不依赖 `lastval()`/`lastInsertId` 的真正原因是**连接池**下它们不可靠——PG 的 `lastval()` 本身是会话级、传统连接模型下并不并发不安全（TP5.1 用的 `PDO::lastInsertId` 即连接级），表述已按事实修正。
+3. `InsertGetID`：PG 用 `INSERT ... RETURNING id`；MySQL/SQLite 经 `IDInsertExecer`（driver `LastInsertId`，ADR-012）。理由修正（ADR-005 注）：不依赖 `lastval()`/`lastInsertId` 的真正原因是**连接池**下它们不可靠——PG 的 `lastval()` 本身是会话级、传统连接模型下并不并发不安全（TP5.1 用的 `PDO::lastInsertId` 即连接级），表述已按事实修正。
 4. 所有方法接收 `ctx`，用于取消与超时。
 
 ---
@@ -215,7 +215,7 @@ func Up(s *schema.Builder) {
 命令：`app migrate / migrate:status / migrate:rollback / migrate:fresh（生产拒绝，--force）`、`rise make:migration`。
 
 1. 版本表 `rise_migrations(version, name, batch, applied_at)`。
-2. 执行前 `pg_advisory_lock` 互斥（多实例测试覆盖）。
+2. 执行前互斥（方言差异，ADR-012）：PG `pg_advisory_lock`（多实例测试覆盖）、MySQL `GET_LOCK`、SQLite 单写者 no-op。
 3. 每个迁移必须有 Up + Down；迁移整体包事务（PG DDL 可事务化）。
 4. 破坏性操作文件名标 `_destructive`，执行需 `--allow-destructive`。
 5. 不可逆迁移文件头 `// irreversible: true`，rollback 拒绝并提示。

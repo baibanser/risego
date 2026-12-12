@@ -423,11 +423,29 @@ func (b *QueryBuilder) WhereJSONPath(col, path, op string, val any) *QueryBuilde
 	return b.jsonPathCond("AND", col, path, op, val)
 }
 
+// dialectName 方言名（守卫错误消息用）。
+func dialectName(d Dialect) string {
+	switch d {
+	case DialectMySQL:
+		return "MySQL"
+	case DialectSQLite:
+		return "SQLite"
+	default:
+		return "PostgreSQL"
+	}
+}
+
 // WhereJSONContains JSONB 包含：col @> ?。
+// 仅 PostgreSQL（PG-only 能力，v1.4.0 C2 守卫；MySQL/SQLite 无 @> 运算符，
+// 此前渲染无效 SQL；见 docs/db-dialects.md）。
 func (b *QueryBuilder) WhereJSONContains(col string, val any) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
 		return b
+	}
+	if b.dialect != DialectPostgres {
+		return b.fail(errs.NewError("invalid_argument",
+			"WhereJSONContains 仅支持 PostgreSQL（当前方言 "+dialectName(b.dialect)+"；PG-only 能力，见 docs/db-dialects.md）"))
 	}
 	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw,
 		raw: c + ` @> ?`, vals: []any{val}})
@@ -435,10 +453,16 @@ func (b *QueryBuilder) WhereJSONContains(col string, val any) *QueryBuilder {
 }
 
 // WhereJSONKeyExists JSONB 键存在：col ? key。
+// 仅 PostgreSQL（PG-only 能力，v1.4.0 C2 守卫；且 SQLite 下 `?` 会与
+// 占位符机制冲突，此前渲染无效 SQL）。
 func (b *QueryBuilder) WhereJSONKeyExists(col, key string) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
 		return b
+	}
+	if b.dialect != DialectPostgres {
+		return b.fail(errs.NewError("invalid_argument",
+			"WhereJSONKeyExists 仅支持 PostgreSQL（当前方言 "+dialectName(b.dialect)+"；PG-only 能力，见 docs/db-dialects.md）"))
 	}
 	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw,
 		raw: c + ` ?`, vals: []any{key}})
