@@ -688,13 +688,16 @@
       "NewPostgresBackend",
       "NewWorker",
       "Priority",
+      "TraceIDFrom",
       "Unique",
       "WithConcurrency",
       "WithDispatchMetrics",
       "WithLease",
       "WithLogger",
       "WithMetrics",
-      "WithPollInterval"
+      "WithPollInterval",
+      "WithTraceID",
+      "WithTraceIDValue"
     ],
     "methods": [
       "*PostgresBackend.Claim",

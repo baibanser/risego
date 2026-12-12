@@ -38,14 +38,17 @@ func (b *PostgresBackend) Enqueue(ctx context.Context, spec EnqueueSpec) error {
 		// 唯一任务：partial unique index（WHERE unique_key IS NOT NULL）要求
 		// conflict target 带同款谓词（修复：QueryBuilder.Upsert 无谓词导致 PG 报错）
 		_, err := b.db.Raw(ctx, `INSERT INTO "rise_jobs"
-  (name, payload, run_at, max_attempts, priority, unique_key)
-VALUES ($1, $2, $3, $4, $5, $6)
+  (name, payload, run_at, max_attempts, priority, unique_key, trace_id)
+VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
 ON CONFLICT (unique_key) WHERE unique_key IS NOT NULL DO NOTHING`,
-			spec.Name, string(spec.Payload), spec.RunAt, spec.MaxAttempts, spec.Priority, spec.UniqueKey)
+			spec.Name, string(spec.Payload), spec.RunAt, spec.MaxAttempts, spec.Priority, spec.UniqueKey, spec.TraceID)
 		if err != nil {
 			return wrapDB(err)
 		}
 		return nil
+	}
+	if spec.TraceID != "" {
+		insert["trace_id"] = spec.TraceID
 	}
 	if _, err := b.db.Table("rise_jobs").Insert(ctx, insert); err != nil {
 		return wrapDB(err)
@@ -68,17 +71,18 @@ func (b *PostgresBackend) EnqueueTx(ctx context.Context, tx *database.Tx, spec E
 		uniqueKey = spec.UniqueKey
 	}
 	_, err := tx.Raw(ctx, `INSERT INTO "rise_jobs"
-  (name, payload, run_at, max_attempts, priority, unique_key)
-VALUES ($1, $2, $3, $4, $5, $6)
+  (name, payload, run_at, max_attempts, priority, unique_key, trace_id)
+VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
 ON CONFLICT (unique_key) WHERE unique_key IS NOT NULL DO NOTHING`,
-		spec.Name, string(spec.Payload), spec.RunAt, spec.MaxAttempts, spec.Priority, uniqueKey)
+		spec.Name, string(spec.Payload), spec.RunAt, spec.MaxAttempts, spec.Priority, uniqueKey, spec.TraceID)
 	if err != nil {
 		return wrapDB(err)
 	}
 	return nil
 }
 
-// claimSQL 认领一条任务：FOR UPDATE SKIP LOCKED（多 worker 安全）。
+// claimSQL 认领一条任务：FOR UPDATE SKIP LOCKED（多 worker 安全）；
+// v1.4.0 E2：RETURNING 增补 trace_id（贯穿通道，见 docs/queue-contract.md）。
 const claimSQL = `UPDATE "rise_jobs" SET status = 'running', claimed_at = now(),
   lease_until = now() + make_interval(secs => $1)
 WHERE id = (
@@ -88,7 +92,7 @@ WHERE id = (
   LIMIT 1
   FOR UPDATE SKIP LOCKED
 )
-RETURNING id, name, payload, attempts, max_attempts`
+RETURNING id, name, payload, attempts, max_attempts, trace_id`
 
 func (b *PostgresBackend) Claim(ctx context.Context, lease time.Duration) (*Claimed, error) {
 	rows, err := b.db.Query(ctx, claimSQL, lease.Seconds())
@@ -105,11 +109,15 @@ func (b *PostgresBackend) Claim(ctx context.Context, lease time.Duration) (*Clai
 	var c Claimed
 	var id int64
 	var payload string
-	if err := rows.Scan(&id, &c.Name, &payload, &c.Attempts, &c.MaxAttempts); err != nil {
+	var traceID *string // NULL → 空串（旧行/未带 trace 的任务）
+	if err := rows.Scan(&id, &c.Name, &payload, &c.Attempts, &c.MaxAttempts, &traceID); err != nil {
 		return nil, wrapDB(err)
 	}
 	c.ID = fmt.Sprint(id)
 	c.Payload = []byte(payload)
+	if traceID != nil {
+		c.TraceID = *traceID
+	}
 	return &c, nil
 }
 

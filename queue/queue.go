@@ -28,6 +28,7 @@ type dispatchOpts struct {
 	maxAttempt int
 	uniqueKey  string
 	priority   int
+	traceID    string
 	metrics    *metrics.Metrics
 }
 
@@ -39,6 +40,11 @@ func MaxAttempts(n int) DispatchOption { return func(o *dispatchOpts) { o.maxAtt
 
 // Unique 唯一任务：同 key 的 pending 任务存在时不重复投递。
 func Unique(key string) DispatchOption { return func(o *dispatchOpts) { o.uniqueKey = key } }
+
+// WithTraceID 携带 trace id（v1.4.0 E2）：PG 后端落 rise_jobs.trace_id，
+// worker 认领后经 queue.TraceIDFrom(ctx) 读取（HTTP→Queue 贯穿终点）。
+// Redis 驱动不实现（空串，ADR-020 能力差异）。
+func WithTraceID(tid string) DispatchOption { return func(o *dispatchOpts) { o.traceID = tid } }
 
 // Priority 优先级（大者先出队）。
 func Priority(p int) DispatchOption { return func(o *dispatchOpts) { o.priority = p } }
@@ -80,6 +86,8 @@ func EnsureTables(ctx context.Context, db *database.DB) error {
   error TEXT NOT NULL,
   failed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 )`,
+		// v1.4.0 E2：trace 贯穿列（存量表兼容——ADD COLUMN IF NOT EXISTS）
+		`ALTER TABLE "rise_jobs" ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64)`,
 	} {
 		if _, err := db.Raw(ctx, ddl); err != nil {
 			return errs.Wrap(err, "internal_error", "queue: 建表失败")
@@ -109,6 +117,7 @@ func Dispatch(ctx context.Context, backend Backend, job Job, opts ...DispatchOpt
 		MaxAttempts: o.maxAttempt,
 		Priority:    o.priority,
 		UniqueKey:   o.uniqueKey,
+		TraceID:     o.traceID,
 	})
 }
 
@@ -154,6 +163,7 @@ func DispatchTx(ctx context.Context, tx *database.Tx, job Job, opts ...DispatchO
 		MaxAttempts: o.maxAttempt,
 		Priority:    o.priority,
 		UniqueKey:   o.uniqueKey,
+		TraceID:     o.traceID,
 	}
 	b := &PostgresBackend{}
 	err = b.EnqueueTx(ctx, tx, spec)

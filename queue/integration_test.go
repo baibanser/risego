@@ -382,3 +382,37 @@ func TestPGDispatchTxUniqueConflict(t *testing.T) {
 		t.Fatalf("唯一冲突后应仅一行: %d", n)
 	}
 }
+
+// TestPGDispatchTxTrace v1.4.0 E2：WithTraceID → DispatchTx → 提交 →
+// worker Claim → TraceIDFrom(ctx) 同值（HTTP→Queue 贯穿闭环）。
+func TestPGDispatchTxTrace(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	ctx := context.Background()
+
+	var seenTrace atomic.Value
+	seenTrace.Store("")
+	if err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		return queue.DispatchTx(ctx, tx, noopJob{}, queue.WithTraceID("trace-e2e-42"))
+	}); err != nil {
+		t.Fatalf("DispatchTx: %v", err)
+	}
+
+	handlers := queue.HandlerRegistry{
+		"noop": func(payload []byte) (queue.Job, error) {
+			// E2 贯穿终点：从 job ctx 读取 Dispatch 侧注入的 trace id
+			if tid, ok := queue.TraceIDFrom(ctx); ok {
+				seenTrace.Store(tid)
+			}
+			return noopJob{}, nil
+		},
+	}
+	w := queue.NewWorker(queue.NewPostgresBackend(db), handlers, queue.WithPollInterval(50*time.Millisecond))
+	runCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	_ = w.Run(runCtx)
+	cancel()
+
+	if got := seenTrace.Load().(string); got != "trace-e2e-42" {
+		t.Fatalf("worker 侧 TraceIDFrom=%q, want trace-e2e-42", got)
+	}
+}

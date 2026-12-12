@@ -111,6 +111,10 @@ func (w *Worker) Run(ctx context.Context) error {
 func (w *Worker) logError(err error) { w.logger.Error("queue worker", "msg", err.Error()) }
 
 func (w *Worker) process(ctx context.Context, c Claimed) error {
+	logger := w.logger
+	if c.TraceID != "" {
+		logger = w.logger.With("trace_id", c.TraceID)
+	}
 	build, ok := w.handlers[c.Name]
 	if !ok {
 		w.metrics.IncQueueJob(c.Name, "failed")
@@ -121,12 +125,12 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 		w.metrics.IncQueueJob(c.Name, "failed")
 		return w.backend.Fail(ctx, c, c.MaxAttempts, time.Now(), "payload 还原失败: "+err.Error())
 	}
-	runCtx, cancel := context.WithTimeout(ctx, w.lease)
+	runCtx, cancel := context.WithTimeout(WithTraceIDValue(ctx, c.TraceID), w.lease)
 	defer cancel()
 	runErr := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				w.logger.Error("job panic", "name", c.Name, "id", c.ID, "panic", r)
+				logger.Error("job panic", "name", c.Name, "id", c.ID, "panic", r)
 				err = errs.Wrap(fmt.Errorf("panic: %v", r), "internal_error", "任务 panic")
 			}
 		}()
@@ -134,11 +138,12 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 	}()
 	if runErr != nil {
 		if ctx.Err() != nil {
-			w.logger.Warn("shutdown: 任务将由租约重投", "name", c.Name, "id", c.ID)
+			logger.Warn("shutdown: 任务将由租约重投", "name", c.Name, "id", c.ID)
 			return nil
 		}
 		w.metrics.IncQueueJob(c.Name, "retry")
 		next := c.Attempts + 1
+		logger.Warn("job failed", "name", c.Name, "id", c.ID, "error", runErr.Error())
 		return w.backend.Fail(ctx, c, next, time.Now().UTC().Add(backoff(next)), runErr.Error())
 	}
 	w.metrics.IncQueueJob(c.Name, "done")
