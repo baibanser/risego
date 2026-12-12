@@ -42,6 +42,36 @@ func TestWhereJSONPath(t *testing.T) {
 	}
 }
 
+// TestWhereJSONPathOpWhitelist v1.3.4 收紧：运算符精确白名单，
+// 拒绝合法字符组成的无意义组合（== ! >< >=< 等），6 个契约运算符全部可用。
+func TestWhereJSONPathOpWhitelist(t *testing.T) {
+	valid := []struct {
+		op   string
+		want string // PG SQL 中的运算符片段
+	}{
+		{"=", "= $2"}, {"!=", "!= $2"}, {">", "> $2"},
+		{"<", "< $2"}, {">=", ">= $2"}, {"<=", "<= $2"},
+	}
+	for _, tc := range valid {
+		sql, _ := build(t, database.NewQueryBuilder("doc").
+			WhereJSONPath("meta", "$.v", tc.op, 1))
+		if !strings.Contains(sql, `"meta" #>> $1 `+tc.want) {
+			t.Fatalf("op %q SQL 不符: %s", tc.op, sql)
+		}
+	}
+	for _, op := range []string{"==", "!", "><", ">=<", "=>", "<>", "!==", "", " = "} {
+		_, _, err := database.NewQueryBuilder("doc").WhereJSONPath("meta", "$.x", op, 1).Build()
+		if !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("非法 op %q 应报错", op)
+		}
+	}
+	// OrJSONPath 同一白名单
+	_, _, err := database.NewQueryBuilder("doc").OrJSONPath("meta", "$.x", "==", 1).Build()
+	if !errors.Is(err, errs.ErrInvalid) {
+		t.Fatal("OrJSONPath 非法 op 应报错")
+	}
+}
+
 // TestWhereJSONPathInjection SEC-001 回归：恶意 path 一律拒绝，不得改变 SQL 结构。
 func TestWhereJSONPathInjection(t *testing.T) {
 	malicious := []string{

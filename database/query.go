@@ -331,7 +331,9 @@ func (b *QueryBuilder) WhereRaw(sql string, args ...any) *QueryBuilder {
 
 // ---- JSONB 查询（文档 04 §4.1，v1.1.x P1） ----
 
-var jsonPathOpRe = regexp.MustCompile(`^[=!<>]+$`)
+// jsonPathOpRe 运算符精确白名单（v1.3.4 收紧）：仅接受注释契约声明的
+// 6 个比较运算符，拒绝 ==、!、>< 等合法字符组成的无意义组合。
+var jsonPathOpRe = regexp.MustCompile(`^(?:=|!=|>=|<=|>|<)$`)
 
 // parseJSONPath 将 `$.a.b[0]` 解析为段数组 ["a","b","0"]（SEC-001）。
 // 仅接受 $ 开头、点分隔的 [A-Za-z0-9_]+ 标识符段与 [N] 数字下标；

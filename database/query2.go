@@ -376,6 +376,7 @@ func (b *QueryBuilder) WhereOrBetween(col string, a, b2 any) *QueryBuilder {
 
 // ---- JSONB Or 变体 ----
 
+// OrJSONPath WhereJSONPath 的 OR 变体；op 白名单同：= != > < >= <=。
 func (b *QueryBuilder) OrJSONPath(col, path, op string, val any) *QueryBuilder {
 	return b.jsonPathCond("OR", col, path, op, val)
 }
