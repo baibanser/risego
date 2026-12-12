@@ -227,20 +227,20 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 		// 时间戳写入（createdI/updatedI 错指或缺失），构造期直接报错。
 		createdT := reflect.TypeOf(time.Time{})
 		deletedT := reflect.TypeOf((*time.Time)(nil))
-		switch {
-		case col == m.deleted:
+		switch col {
+		case m.deleted:
 			if f.Type != deletedT {
 				return errs.NewError("internal_error",
 					fmt.Sprintf("orm: %s.%s 列 %q 为软删除列，字段必须为 *time.Time（实际 %s）", m.typ, f.Name, col, f.Type))
 			}
 			m.deletedI = idx
-		case col == m.created:
+		case m.created:
 			if f.Type != createdT {
 				return errs.NewError("internal_error",
 					fmt.Sprintf("orm: %s.%s 列 %q 为创建时间列，字段必须为 time.Time（实际 %s）", m.typ, f.Name, col, f.Type))
 			}
 			m.createdI = idx
-		case col == m.updated:
+		case m.updated:
 			if f.Type != createdT {
 				return errs.NewError("internal_error",
 					fmt.Sprintf("orm: %s.%s 列 %q 为更新时间列，字段必须为 time.Time（实际 %s）", m.typ, f.Name, col, f.Type))

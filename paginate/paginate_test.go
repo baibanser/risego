@@ -41,7 +41,7 @@ func TestCursorResultZeroValue(t *testing.T) {
 	if r.HasMore {
 		t.Fatal("零值 HasMore=true")
 	}
-	if r.Items != nil && len(r.Items) != 0 {
+	if len(r.Items) != 0 {
 		t.Fatal("零值 Items 非空")
 	}
 	// limit+1 探测裁剪后的典型形态：无更多 → cursor 空、HasMore false

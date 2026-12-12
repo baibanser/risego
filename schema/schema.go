@@ -1,24 +1,17 @@
 // Package schema 是 DDL 构造器（文档 04 §8）：只生成 SQL，不执行。
-// 标识符与总纲 D20 一致（snake_case 单数），引号包裹覆盖 PG 保留字。
+// 标识符与总纲 D20 一致（snake_case 单数），引号包裹覆盖 PG 保留字
+// （引号方言集中走 database.QuoteIdent，v1.4.0 C1a）。
 package schema
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
 )
 
-var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
-
-func quote(name string) (string, error) {
-	if !identRe.MatchString(name) {
-		return "", errs.NewError("invalid_argument", fmt.Sprintf("schema: 非法标识符 %q", name))
-	}
-	return `"` + name + `"`, nil
-} // Builder 收集一段迁移的 DDL 语句（顺序执行）。
+// Builder 收集一段迁移的 DDL 语句（顺序执行）。
 type Builder struct {
 	stmts   []string
 	dialect database.Dialect // ADR-012：默认 PG
