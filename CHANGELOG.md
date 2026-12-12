@@ -2,6 +2,47 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [Unreleased] — v1.3.4 第一批：Redis 队列正确性 + 契约补齐
+
+### Fixed（P0/P1/P2）
+
+- **Q1**（P0）Redis 队列驱动（`queue/driver/redisbackend`）正确性专项：
+  - `Fail` 重排时回写 `attempts` 到 data hash（原 `nextAttempt` 被丢弃，
+    失败任务无限重试、永不入档，对齐 PG 驱动语义）。
+  - `Enqueue` 的 unique 检查独立执行：原实现在管道 `Exec` 前调用
+    `Result()`，恒得零值，**带 UniqueKey 的投递实际总被 Discard**。
+  - unique 键生命周期对齐 PG：任务 pending/running 期间持有，
+    `Complete`/归档释放，重排保留；投递失败回滚占位。
+  - `promote` Lua 按 data hash 中的 prio 重算 score（原统一 `zadd 0`
+    丢失优先级），并返回 `(due, expired)` 计数、不再吞错误。
+  - `RequeueExpired` 返回真实重投数量（原恒 0，违背接口契约）。
+  - `RetryFailed` 保留原 `MaxAttempts`（原硬编码 5）与优先级；
+    Del+RPush 改 `TxPipeline`；手拼 JSON 改结构体序列化。
+  - `Claim` 兼容旧格式（attempts/max 内嵌 JSON）存量任务。
+  - 新增 `redis_test.go`（miniredis，9 用例），含无限重试核心回归。
+- **Q12** `WhereJSONPath`/`OrJSONPath` 运算符精确白名单：`^[=!<>]+$` 收紧为
+  `^(=|!=|>=|<=|>|<)$`，拒绝 `==`、`!`、`><` 等合法字符组成的无意义组合
+  （非注入问题，契约严谨化）。
+- **Q13** 根包按 ADR-001 / 文档 03 §6 re-export errs：新增 `risego.ErrXxx`
+  8 个框架哨兵与 `NewError`/`Wrap`（此前文档"已定"但代码未落地）；
+  `internal/apisurface` 补扫仓库根目录，`api-surface.json` 新增 `risego` 条目。
+- **Q9** `docs/adr/ADR-008` 补文件（CHANGELOG v1.1.0 曾引用但文件缺失）；
+  doctest 增加 ADR 索引一致性校验（索引登记但缺文件即 CI 失败）。
+
+### Added
+
+- **Q1** `queue.FailedJob` 增加 `MaxAttempts`/`Priority` 字段（加性 API 变更），
+  Redis 驱动归档时填充，`RetryFailed` 据此还原任务元数据。
+- **Q14** `paginate` 包新增测试（LastPage 边界、CursorResult 零值语义），
+  此前该包零测试。
+
+### 升级说明
+
+- 无 BREAKING。Redis 队列驱动为行为修复：存量延迟任务缺辅助字段时
+  attempts/max 按 JSON 内嵌值或默认值回退，向前兼容。
+- `WhereJSONPath` 传入非契约运算符（如 `==`）此前静默生成 SQL，现返回
+  `errs.ErrInvalid`。
+
 ## [v1.3.3] — 稳定性专项：安全修复 + 数据库契约 + CI 恢复
 
 ### Security（P0）
