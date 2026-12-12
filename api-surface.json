@@ -208,6 +208,7 @@
     "funcs": [
       "Avg",
       "CheckGuard",
+      "CommandTagFromSQL",
       "InTransaction",
       "Isolation",
       "Max",
@@ -215,6 +216,7 @@
       "New",
       "NewFromQueryExecer",
       "NewQueryBuilder",
+      "NormalizeDriverValue",
       "On",
       "Open",
       "Quote",

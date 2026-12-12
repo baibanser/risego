@@ -65,34 +65,27 @@ type StatusRow struct {
 	AppliedAt string
 }
 
-// ensureTable 版本表（幂等；DDL 按方言，ADR-012/ADR-014）。
+// ensureTable 版本表（幂等；DDL 经 schema.Builder 渲染，v1.4.0 C1b：
+// 消除第三份方言类型映射副本——列语义与旧硬编码 DDL 逐列等价）。
 func ensureTable(ctx context.Context, db *database.DB) error {
-	ddl := `CREATE TABLE IF NOT EXISTS "rise_migrations" (
-  version BIGSERIAL PRIMARY KEY,
-  name VARCHAR(255) NOT NULL UNIQUE,
-  batch BIGINT NOT NULL,
-  applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-)`
-	if db.Dialect() == database.DialectMySQL {
-		ddl = "CREATE TABLE IF NOT EXISTS `rise_migrations` (\n" +
-			"  version BIGINT AUTO_INCREMENT PRIMARY KEY,\n" +
-			"  name VARCHAR(255) NOT NULL UNIQUE,\n" +
-			"  batch BIGINT NOT NULL,\n" +
-			"  applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)\n)"
-	}
-	if db.Dialect() == database.DialectSQLite {
-		// ADR-014：runOne 仅插 name/batch；version/applied_at 靠 DDL 默认值
-		ddl = `CREATE TABLE IF NOT EXISTS "rise_migrations" (
-  version INTEGER PRIMARY KEY AUTOINCREMENT,
-  name VARCHAR(255) NOT NULL UNIQUE,
-  batch BIGINT NOT NULL,
-  applied_at TEXT NOT NULL DEFAULT (datetime('now'))
-)`
-	}
-	if _, err := db.Raw(ctx, ddl); err != nil {
-		return errs.Wrap(err, "internal_error", "migrate: 创建版本表失败")
+	for _, ddl := range migrationsTableDDL(db.Dialect()) {
+		if _, err := db.Raw(ctx, ddl); err != nil {
+			return errs.Wrap(err, "internal_error", "migrate: 创建版本表失败")
+		}
 	}
 	return nil
+}
+
+// migrationsTableDDL 版本表 DDL（按方言渲染；纯函数供离线断言）。
+func migrationsTableDDL(d database.Dialect) []string {
+	b := schema.NewBuilder().WithDialect(d)
+	b.Create("rise_migrations", func(t *schema.Table) {
+		t.BigIncrements("version")
+		t.String("name", 255).Unique()
+		t.BigInteger("batch")
+		t.TimestampTZNow("applied_at")
+	})
+	return b.Statements()
 }
 
 // withLock 持有迁移互斥锁执行 fn：
