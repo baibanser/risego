@@ -1,6 +1,6 @@
 # 队列
 
-适用版本：v0.9.0+（ risego）
+适用版本：v1.4.0+（ risego）
 
 ## 模块用途
 PG SKIP LOCKED；失败入 rise_failed_jobs；优雅停机由 ctx 取消驱动。
@@ -25,3 +25,14 @@ _ = w.Run(ctx)
 
 ## 参考
 docs/01–06、docs/adr/、CHANGELOG.md。
+
+## v1.4.0 新增（ADR-018/020）
+```go
+// 事务内投递（Transactional Outbox；仅 PG）
+err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+	return queue.DispatchTx(ctx, tx, &SendEmail{UserID: 100})
+})
+// trace 贯穿
+queue.Dispatch(ctx, be, job, queue.WithTraceID(c.TraceID()))
+tid, ok := queue.TraceIDFrom(ctx) // Handle 内读取
+```

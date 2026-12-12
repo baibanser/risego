@@ -1,6 +1,6 @@
 # QueryBuilder 与事务
 
-适用版本：v0.9.0+（ risego）
+适用版本：v1.4.0+（ risego）
 
 ## 模块用途
 标识符白名单 + 参数化；WhereIn 空切片恒假 1=0。
@@ -26,3 +26,14 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 
 ## 参考
 docs/01–06、docs/adr/、CHANGELOG.md。
+
+## v1.4.0 新增（ADR-017/019）
+```go
+// 批量操作
+n, _ := repo.CreateAll(ctx, []*model.User{u1, u2})
+n, _ = repo.UpdateByIDs(ctx, []any{1, 2}, map[string]any{"status": 9})
+// JSON 查询（PG-only；MySQL/SQLite 守卫报错）
+qb.WhereJSONContains("meta", []string{"a"})
+// 自定义类型 Scanner（decimal 等三库读取）
+type Money struct{ /* 实现 sql.Scanner */ }
+```

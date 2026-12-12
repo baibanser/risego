@@ -1,0 +1,8 @@
+# 数据层 integration 覆盖率棘轮基线（v1.4.0 E 后续：<包名>\t<最低覆盖率>）
+# 口径：go test -tags integration -coverpkg=./database/...,./orm/...,./migrate/...
+# 语义：防回归棘轮（同 quality 基线），只允许上调；CI PG 真库覆盖略高于
+# 本地 SQLite 口径，棘轮只会向上调。
+# 初值来源：v1.4.0 integration profile 实测（含 SQLite/PG 覆盖），留 0.5pp 余量。
+database	67.6
+migrate	56.5
+orm	75.6

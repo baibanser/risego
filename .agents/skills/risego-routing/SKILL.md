@@ -1,6 +1,6 @@
 # 路由与分组
 
-适用版本：v0.9.0+（ risego）
+适用版本：v1.4.0+（ risego）
 
 ## 模块用途
 ServeMux 更具体者胜；尾部斜杠默认严格。
@@ -28,3 +28,12 @@ app.Routes(func(r *risego.Router) {
 
 ## 参考
 docs/01–06、docs/adr/、CHANGELOG.md。
+
+## v1.4.0 新增（ADR-016）
+```go
+// 405 包络：路径命中但方法不符 → method_not_allowed + Allow 头
+// Resource 子集注册：仅注册实现存在的方法
+r.Resource("/users", ctrl) // 零方法集 panic
+// 尾斜杠重定向（默认关闭）
+risego.New(risego.WithTrailingSlashRedirect())
+```

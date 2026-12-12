@@ -1,6 +1,6 @@
 # 请求绑定与输入
 
-适用版本：v0.9.0+（ risego）
+适用版本：v1.4.0+（ risego）
 
 ## 模块用途
 S09：写操作用 Only/白名单；读取器 QueryInt 带 default。
@@ -24,3 +24,10 @@ if err := ctx.Bind(&req); err != nil { return err } // *validate.Errors → 422
 
 ## 参考
 docs/01–06、docs/adr/、CHANGELOG.md。
+
+## v1.4.0 新增（ADR-016）
+```go
+// ParamUUID：非法/缺失 → errs.ErrInvalid（422）
+id, err := ctx.ParamUUID("id")
+// Bind 不支持类型（map 等）→ 422（不再静默丢弃）
+```

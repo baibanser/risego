@@ -42,15 +42,17 @@
 
 `cmd/rise`、`internal/*`、`examples/*` 为工具/示例，不设基线与目标。
 
-## integration 口径（数据层真实环境）
+## integration 口径（数据层真实环境，v1.4.0 E 后续挂棘轮）
 
 PG/MySQL 运行时路径（连接池、advisory lock、`queue/postgres.go`、
 `database/mysql` 全部 0% 函数）只能由 integration job 的真实库测试覆盖；
 本地无 DSN 时集成测试 skip，integration 口径与 quality 口径数值一致、不可复现。
 
-**当前为报告模式**：integration job 新增步骤输出
-`go test -tags integration -coverpkg=./database/...,./orm/...,./migrate/...` 的
-覆盖率总量（首个 CI 运行产出真实基线后，再按 quality 同款棘轮挂门槛）。
+**已挂棘轮（v1.4.0 E 后续）**：integration job 的数据层覆盖率步骤升级为
+分项棘轮门槛（`docs/coverage-baseline-int.txt`，初值 70.1% 来自首个 CI
+运行，留 0.5pp 余量）。基线文件登记 database/orm/migrate 三包；
+quality 同款脚本 `coverage-check.sh` 通过 `COV_FILE`/`BASELINE`/`MIN_COVERAGE`
+环境变量参数化复用。
 
 ## 结论
 

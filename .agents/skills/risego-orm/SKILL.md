@@ -1,6 +1,6 @@
 # 泛型 ORM
 
-适用版本：v0.9.0+（ risego）
+适用版本：v1.4.0+（ risego）
 
 ## 模块用途
 列名覆盖 ADR-004；Hooks 显式注册；Find 未命中固定 errs.ErrNotFound。
@@ -24,3 +24,11 @@ u, err := repo.Find(ctx, 100) // 未命中 → errs.ErrNotFound
 
 ## 参考
 docs/01–06、docs/adr/、CHANGELOG.md。
+
+## v1.4.0 新增（ADR-017）
+```go
+// Builder 透传（Join/JSON/Or 系/Upsert）
+items, _ := repo.Query(ctx).Join("post", database.On("user.id", "=", "post.user_id")).Get(ctx)
+// 复合主键（schema）
+t.PrimaryKey("role_id", "permission_id")
+```

@@ -7,18 +7,18 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.3.4（稳定性收官）**：Redis 队列驱动正确性专项（attempts 持久化/
-  unique 生命周期/promote 优先级，Q1）、限流器 IP 语义与受信代理 + Redis 滑动窗口
-  限流（Q2）、cache 三驱动 Expire(Forever) 统一与 database LockStore（Q3）、
-  schedule 锁自动续期（Q4）、ORM 最终列名校验（Q5）、覆盖率分项棘轮/doctest 严格
-  模式/API 兼容门禁三大门禁（Q6/Q7/Q10，ADR-015）、session/database 过期清理
-  （Q11）、官方完整示例 blog-api（Q8）；
+- 当前版本：**v1.4.0（开发体验与核心能力成熟）**：form 绑定复杂类型与报错化、
+  405 包络与路由承诺落地、doctor 五旗标（DX，ADR-016）、ORM 批量操作/
+  Builder 透传补齐/sql.Scanner 自定义类型（ADR-017）、DispatchTx 事务内
+  投递（Transactional Outbox，ADR-018）、JSON Contains/KeyExists 守卫与
+  方言知识集中（ADR-019）、trace 贯穿 HTTP→Queue 与可观测性指南（ADR-020）；
+  v1.3.4：稳定性收官（Redis 队列正确性/限流器/锁续期/三大门禁/blog-api）；
   v1.3.3：SEC-001~004 稳定性专项；v1.2.0：MySQL 方言(ADR-012)、CursorPaginate、
   关联加载；v1.1.0：config 包(D16)、queue.Backend 抽象
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.3.4
+go install github.com/baibanser/risego/cmd/rise@v1.4.0
 
 # 2. 生成项目（API Starter）
 rise new myapp --module github.com/you/myapp
@@ -446,10 +446,11 @@ M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
 **M10 v1.0.0**（当前）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.3.4）
+## 已知限制（v1.4.0）
 
 - `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
   path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
+  `WhereJSONContains`/`WhereJSONKeyExists` 为 PG-only（其余方言守卫报错）。
 - 读查询未声明 `Limit`/`Page`/`NoLimit` 默认返回空集（`LIMIT 0`）——安全策略，
   必须显式声明读取范围（见文档 04 §4.2 与 ADR-005）。
 - 本地 HTTP 开发使用 Session 时须显式改用非 `__Host-` Cookie 名并关闭
@@ -461,6 +462,8 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
   database 累加旧值）；`cache/database` 仅支持 PG/SQLite（MySQL 显式报错）。
 - `session/database` 过期记录由 `Store.Purge` 显式清理（建议注册进
   `schedule.Runner`，由 `schedule:run` 常驻执行）。
+- `queue.DispatchTx` 事务内投递仅 PostgreSQL（SQLite/Redis 场景按
+  ADR-010/008 边界排除）；Redis 队列后端不携带 trace_id（ADR-020）。
 
 ## 安全与支持
 

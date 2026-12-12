@@ -36,6 +36,7 @@ if [[ ! -f "$BASELINE" ]]; then
 fi
 
 awk '
+NR == 1 && $1 == "mode:" { next }  # profile 头行（v1.4.0 C3 后续：mode 行会产生 tot=0 假包 → 除零）
 {
   pos=$1; stmts=$2+0; count=$3+0
   if (!(pos in maxc) || count > maxc[pos]) { maxc[pos]=count; st[pos]=stmts }
@@ -45,9 +46,9 @@ END {
     file=substr(p,1,index(p,":")-1)
     sub(/^github.com\/baibanser\/risego\//,"",file)
     if (file ~ /\//) pkg=substr(file,1,index(file,"/")-1); else pkg="risego"
-    tot[pkg]+=st[p]; cov[pkg]+= (maxc[p]>0 ? st[p] : 0)
+    if (st[p] > 0) { tot[pkg]+=st[p]; cov[pkg]+= (maxc[p]>0 ? st[p] : 0) }
   }
-  for (k in tot) printf "%s %.2f\n", k, 100*cov[k]/tot[k]
+  for (k in tot) if (tot[k] > 0) printf "%s %.2f\n", k, 100*cov[k]/tot[k]
 }' "$COV_FILE" > /tmp/coverage-pkg.txt
 
 failed=0

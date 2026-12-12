@@ -1,6 +1,6 @@
 # 认证与授权
 
-适用版本：v0.9.0+（ risego）
+适用版本：v1.4.0+（ risego）
 
 ## 模块用途
 S03–S08 用例为门禁；登录后必须 Session.Regenerate()。

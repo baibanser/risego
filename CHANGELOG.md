@@ -2,7 +2,7 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased] — v1.4.0：开发体验（DX，ADR-016）+ ORM（B，ADR-017）+ Queue（D，ADR-018）+ 方言体系（C，ADR-019）+ 可观测性（E，ADR-020）
+## [v1.4.0] — 开发体验（DX）、ORM 能力、队列可靠性、方言体系与可观测性（ADR-016~020）
 
 ### Added
 
