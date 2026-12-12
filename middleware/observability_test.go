@@ -1,8 +1,10 @@
 package middleware_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -147,6 +149,35 @@ func TestTraceHeader(t *testing.T) {
 	app.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/x", nil))
 	if rec.Header().Get("X-Trace-Id") == "" {
 		t.Fatal("X-Trace-Id 响应头缺失（总纲 §11.3）")
+	}
+}
+
+// TestTraceLoggerCarriesTraceID v1.4.0 E1：Trace 装配后 c.Logger() 携带
+// trace_id（兑现总纲 §11.1/docs/03 §4.2 承诺——此前只带 request_id）。
+func TestTraceLoggerCarriesTraceID(t *testing.T) {
+	tp := sdktrace.NewTracerProvider()
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	defer otel.SetTracerProvider(prev)
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	app := risego.New(risego.WithLogger(logger))
+	app.Use(middleware.Trace())
+	app.Routes(func(r *risego.Router) {
+		r.Get("/x", func(c *risego.Context) error {
+			c.Logger().Info("inside handler") // 应带 trace_id
+			return c.NoContent()
+		})
+	})
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/x", nil))
+	tid := rec.Header().Get("X-Trace-Id")
+	if tid == "" {
+		t.Fatal("X-Trace-Id 缺失")
+	}
+	if !strings.Contains(buf.String(), "trace_id="+tid) {
+		t.Fatalf("c.Logger() 应携带 trace_id=%q: %s", tid, buf.String())
 	}
 }
 

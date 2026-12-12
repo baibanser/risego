@@ -157,8 +157,15 @@ func (c *Context) SetRoutePattern(p string) { c.pattern = p }
 // TraceID 当前请求 trace（middleware.Trace 装配；未启用为空）。
 func (c *Context) TraceID() string { return c.traceID }
 
-// SetTraceID 由框架中间件装配。
-func (c *Context) SetTraceID(id string) { c.traceID = id }
+// SetTraceID 由框架中间件装配（v1.4.0 E1）：tid 非空时同步更新
+// c.logger——此后 c.Logger() 携带 trace_id（兑现总纲 §11.1/docs/03 §4.2
+// 「Logger 已附带 request_id/trace_id」承诺）。
+func (c *Context) SetTraceID(id string) {
+	c.traceID = id
+	if c.logger != nil && id != "" {
+		c.logger = c.logger.With("trace_id", id)
+	}
+}
 
 // SetSession 由框架中间件装配会话。
 func (c *Context) SetSession(s *session.Session) { c.sess = s }
