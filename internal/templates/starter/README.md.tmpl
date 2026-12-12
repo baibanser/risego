@@ -1,6 +1,6 @@
 # {{.Module}}
 
-RiseGo API 应用（由 `rise new` 生成）。
+RiseGo {{if .IsAdmin}}Admin{{else if .IsWeb}}Web{{else}}API{{end}} 应用（由 `rise new --template {{.Template}}` 生成）。
 
 ## 运行
 
@@ -10,6 +10,17 @@ go mod tidy
 go run . serve
 curl http://localhost:8080/api/v1/healthz
 ```
+{{- if .IsWeb}}
+
+## 页面与静态资源
+
+- `/`：`resources/view/home.html`（`ctx.View("home.html")`，html/template 自动转义）
+- `/assets/*`：`public/assets/` 下的静态文件（`r.Static`）
+{{- if .IsAdmin}}
+- `/admin`：后台页面骨架（**不含登录/鉴权**；按业务接入
+  `middleware.Session` / `auth` / `auth/rbac`，见 ADR-013）
+{{- end}}
+{{- end}}
 
 ## 生成 CRUD
 

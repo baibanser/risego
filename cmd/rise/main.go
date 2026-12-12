@@ -52,19 +52,21 @@ func versionCmd() *cobra.Command {
 }
 
 func newCmd() *cobra.Command {
-	var module string
+	var module, template string
 	cmd := &cobra.Command{
 		Use:   "new <目录>",
-		Short: "生成 API Starter 项目",
+		Short: "生成 Starter 项目（--template api|web|admin）",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if module == "" {
 				module = defaultModuleName(args[0]) // 帮助文本承诺：默认目录名
 			}
-			return scaffold.NewProject(args[0], module, Version)
+			return scaffold.NewProject(args[0], module, Version, template)
 		},
 	}
 	cmd.Flags().StringVar(&module, "module", "", "Go 模块路径（如 github.com/you/myapp；默认取目录名）")
+	cmd.Flags().StringVar(&template, "template", scaffold.TemplateAPI,
+		"Starter 模板：api（默认，纯 API）/ web（页面 + 静态资源）/ admin（web + /admin 页面）")
 	return cmd
 }
 

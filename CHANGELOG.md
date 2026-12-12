@@ -30,6 +30,15 @@
   且声明的「适用版本」不低于当前 tag 的 major.minor——防止 AI 指引与框架
   API 脱节。首次运行发现 `middleware.Auth`（不存在）并修正为
   `middleware.RequestID`。
+- **`rise new --template api|web|admin`**（v1.5.0 Starter）：
+  - `api`（默认）行为不变；
+  - `web` 生成 `resources/view/home.html`、`public/assets/style.css`，bootstrap
+    用 `html/template` 装配 `WithTemplates`，路由提供 `/` 与 `/assets/*`；
+  - `admin` 在 web 基础上生成 `/admin` 页面骨架（**不含登录/鉴权**，README
+    注明接 `auth`/`auth/rbac`）。
+  - 模板以 `starter` + `starter-web`/`starter-admin` 覆盖层实现，共享文件按
+    `.Template` 条件渲染；新增 scaffold 单测与 e2e（web 启动验证首页/静态
+    资源，admin 编译验证）。
 - **ADR-021 插件机制（已采纳，实验性）**：插件 = 普通 Go module + 显式注册
   （编译期链接、无全局注册表/反射发现），复用六大解耦边界、HTTP 能力、关闭
   钩子与 CLI 组合；插件版本独立，`api-surface` 只覆盖核心。

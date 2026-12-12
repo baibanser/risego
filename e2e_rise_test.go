@@ -188,3 +188,68 @@ func TestScaffoldRunnable(t *testing.T) {
 	}
 	t.Fatal("serve 未在期限内响应 healthz")
 }
+
+// Web/Admin 模板：web 启动后首页与静态资源可用；admin 生成 /admin 页面并可编译。
+func TestScaffoldWebAdminTemplates(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过端到端")
+	}
+	bin := buildRise(t)
+	repo := repoRoot(t)
+	work := t.TempDir()
+	buildEnv := append(os.Environ(), "GOFLAGS=-mod=readonly", "GOPROXY=off")
+
+	// web 模板：编译 → 启动 → 首页 + 静态资源
+	web := filepath.Join(work, "webapp")
+	runCmd(t, work, bin, "new", web, "--module", "myapp-web", "--template", "web")
+	runCmd(t, web, "go", "mod", "edit", "-replace", "github.com/baibanser/risego="+repo)
+	runCmd(t, web, "go", "mod", "tidy")
+	webBin := filepath.Join(web, "server-bin")
+	build := exec.Command("go", "build", "-o", webBin, ".")
+	build.Dir, build.Env = web, buildEnv
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("web 模板编译失败: %v\n%s", err, out)
+	}
+
+	srv := exec.Command(webBin, "serve")
+	srv.Dir = web
+	srv.Env = append(os.Environ(), "APP_ADDR=:18101")
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Process.Kill() }()
+
+	deadline := time.Now().Add(10 * time.Second)
+	homeOK := false
+	for time.Now().Before(deadline) {
+		out, err := exec.Command("curl", "-s", "http://localhost:18101/").Output()
+		if err == nil && contains(string(out), "RiseGo Web Starter") {
+			homeOK = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !homeOK {
+		t.Fatal("web 模板首页未在期限内渲染")
+	}
+	out, err := exec.Command("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+		"http://localhost:18101/assets/style.css").Output()
+	if err != nil || !contains(string(out), "200") {
+		t.Fatalf("静态资源不可用: %v %s", err, out)
+	}
+
+	// admin 模板：编译 + /admin 页面文件
+	admin := filepath.Join(work, "adminapp")
+	runCmd(t, work, bin, "new", admin, "--module", "myapp-admin", "--template", "admin")
+	runCmd(t, admin, "go", "mod", "edit", "-replace", "github.com/baibanser/risego="+repo)
+	runCmd(t, admin, "go", "mod", "tidy")
+	adminBin := filepath.Join(admin, "server-bin")
+	abuild := exec.Command("go", "build", "-o", adminBin, ".")
+	abuild.Dir, abuild.Env = admin, buildEnv
+	if aout, err := abuild.CombinedOutput(); err != nil {
+		t.Fatalf("admin 模板编译失败: %v\n%s", err, aout)
+	}
+	if _, err := os.Stat(filepath.Join(admin, "resources/view/admin.html")); err != nil {
+		t.Fatalf("admin 模板缺少 admin.html: %v", err)
+	}
+}

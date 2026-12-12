@@ -27,7 +27,17 @@ type Data struct {
 	Table     string // user（snake_case 单数，D20）
 	ModuleDir string // api / admin
 	Number    string // 迁移序号 0001
+	Template  string // api / web / admin（rise new --template）
+	IsWeb     bool   // web/admin：模板渲染 + 静态资源 + 首页
+	IsAdmin   bool   // admin：额外 /admin 页面
 }
+
+// Starter 模板名（rise new --template；默认 api）。
+const (
+	TemplateAPI   = "api"
+	TemplateWeb   = "web"
+	TemplateAdmin = "admin"
+)
 
 var identRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 
@@ -68,10 +78,26 @@ func render(tmpl string, data Data) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// NewProject 生成 API Starter 项目（总纲 §12.2 rise new）。
-func NewProject(root, module, version string) error {
+// NewProject 生成 Starter 项目（总纲 §12.2 rise new）。
+// templateName：api（默认）/ web / admin——web 与 admin 叠加 templates 渲染、
+// 静态资源与首页；admin 额外生成 /admin 页面。
+func NewProject(root, module, version, templateName string) error {
 	if module == "" {
 		return errs.NewError("invalid_argument", "rise new: 模块路径不能为空")
+	}
+	if templateName == "" {
+		templateName = TemplateAPI
+	}
+	var overlays []string
+	switch templateName {
+	case TemplateAPI:
+	case TemplateWeb:
+		overlays = []string{"starter-web"}
+	case TemplateAdmin:
+		overlays = []string{"starter-web", "starter-admin"}
+	default:
+		return errs.NewError("invalid_argument",
+			"rise new: 未知模板 "+templateName+"（可选 api / web / admin）")
 	}
 	if _, err := os.Stat(root); err == nil {
 		entries, _ := os.ReadDir(root)
@@ -82,25 +108,34 @@ func NewProject(root, module, version string) error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return errs.Wrap(err, "internal_error", "rise new: 创建目录失败")
 	}
-	data := Data{Module: module, Version: version}
-	err := walkTemplates("starter", func(rel, content string) error {
-		out, rerr := render(content, data)
-		if rerr != nil {
-			return rerr
+	data := Data{
+		Module:   module,
+		Version:  version,
+		Template: templateName,
+		IsWeb:    templateName != TemplateAPI,
+		IsAdmin:  templateName == TemplateAdmin,
+	}
+	for _, sub := range append([]string{"starter"}, overlays...) {
+		err := walkTemplates(sub, func(rel, content string) error {
+			out, rerr := render(content, data)
+			if rerr != nil {
+				return rerr
+			}
+			target := filepath.Join(root, strings.TrimSuffix(rel, ".tmpl"))
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return errs.Wrap(err, "internal_error", "rise new: 创建目录失败")
+			}
+			return os.WriteFile(target, out, 0o644)
+		})
+		if err != nil {
+			return err
 		}
-		target := filepath.Join(root, strings.TrimSuffix(rel, ".tmpl"))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return errs.Wrap(err, "internal_error", "rise new: 创建目录失败")
-		}
-		return os.WriteFile(target, out, 0o644)
-	})
-	if err != nil {
-		return err
 	}
 	if err := createPlaceholderDirs(root); err != nil {
 		return err
 	}
-	fmt.Printf("已生成 %s（模块 %s，版本 %s）\n下一步：\n  cd %s\n  go mod tidy\n  go run . serve\n", root, module, version, root)
+	fmt.Printf("已生成 %s（模块 %s，版本 %s，模板 %s）\n下一步：\n  cd %s\n  go mod tidy\n  go run . serve\n",
+		root, module, version, templateName, root)
 	return nil
 }
 

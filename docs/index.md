@@ -18,6 +18,9 @@ curl http://localhost:8080/api/v1/healthz
 
 详细文档见左侧导航（01–06 规范、ADR、性能/安全清单）。
 
+Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面、
+`resources/view` 与 `public/assets` 静态资源）。
+
 ## 版本
 
 当前：v1.4.0（开发体验与核心能力成熟）。文档随 `v*` tag 构建发布（`docs.yml`）；

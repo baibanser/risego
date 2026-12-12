@@ -1,3 +1,25 @@
+{{- if .IsWeb}}
+// Package routes — Web 页面与静态资源路由（`rise new --template {{.Template}}` 生成）。
+package routes
+
+import "github.com/baibanser/risego"
+
+// RegisterWeb 注册首页、静态资源{{if .IsAdmin}}与 /admin 页面{{end}}。
+// 模板经 bootstrap 的 risego.WithTemplates 注入（html/template，自动转义）。
+func RegisterWeb(r *risego.Router) {
+	r.Static("/assets", "public/assets")
+	r.Get("/", func(c *risego.Context) error {
+		return c.View("home.html", nil)
+	})
+{{- if .IsAdmin}}
+	r.Group("/admin", func(g *risego.Group) {
+		g.Get("", func(c *risego.Context) error {
+			return c.View("admin.html", nil)
+		})
+	})
+{{- end}}
+}
+{{- else}}
 // Package routes — Web/页面类路由（API 项目可留空）。
 // 在 bootstrap 的 routes.Register 中调用：routes.RegisterWeb(r)。
 package routes
@@ -6,6 +28,7 @@ import "github.com/baibanser/risego"
 
 // RegisterWeb 注册 Web 路由。
 func RegisterWeb(r *risego.Router) {
-	// 示例（启用 ctx.View 前需在 bootstrap 注册模板：risego.WithTemplates）：
-	// r.Get("/", func(c *risego.Context) error { return c.View("home", nil) })
+	// 使用 --template web|admin 生成的项目会启用页面与静态资源路由。
+	// 手工启用 ctx.View 前需在 bootstrap 注册模板：risego.WithTemplates。
 }
+{{- end}}

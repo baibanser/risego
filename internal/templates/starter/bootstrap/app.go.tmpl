@@ -3,6 +3,9 @@ package bootstrap
 
 import (
 	"context"
+{{- if .IsWeb}}
+	"html/template"
+{{- end}}
 	"log/slog"
 	"os"
 	"time"
@@ -22,7 +25,16 @@ type DatabaseConfig struct {
 
 // New 构造应用。配置了数据库 DSN（yaml 或 env）时接线数据库连接。
 func New() (*risego.App, *database.DB) {
+{{- if .IsWeb}}
+	tpl, err := template.ParseGlob("resources/view/*.html")
+	if err != nil {
+		slog.Error("模板加载失败", "msg", err.Error())
+		os.Exit(1)
+	}
+	app := risego.New(risego.WithAddr(envOr("APP_ADDR", ":8080")), risego.WithTemplates(tpl))
+{{- else}}
 	app := risego.New(risego.WithAddr(envOr("APP_ADDR", ":8080")))
+{{- end}}
 	app.Use(
 		middleware.Recover(),
 		middleware.RequestID(),
@@ -45,6 +57,9 @@ func New() (*risego.App, *database.DB) {
 
 	app.Routes(func(r *risego.Router) {
 		routes.Register(r)
+{{- if .IsWeb}}
+		routes.RegisterWeb(r)
+{{- end}}
 	})
 	return app, db
 }

@@ -20,7 +20,7 @@
 # 1. 安装脚手架 CLI
 go install github.com/baibanser/risego/cmd/rise@v1.4.0
 
-# 2. 生成项目（API Starter）
+# 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
 cd myapp
 
@@ -40,6 +40,10 @@ rise make:crud User        # 实测全流程 ≤3 分钟
 go run . migrate           # 建表（advisory lock 互斥）
 go run . route:list        # 查看路由表
 ```
+
+Starter 模板：`api`（默认，纯 JSON API）/ `web`（`resources/view` + `public/assets`
++ html/template 首页）/ `admin`（web + `/admin` 页面骨架；登录与鉴权按业务接入
+`auth`、`auth/rbac`，不随 Starter 生成）。
 
 应用二进制内置子命令（D14，由 `cli.Execute` 提供）：
 
