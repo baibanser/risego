@@ -129,15 +129,18 @@ func WithTimezone(loc *time.Location) func(*Task) {
 	return func(t *Task) { t.Loc = loc }
 }
 
-// Run 常驻循环：ctx 取消后退出（优雅停机，等待当前任务完成）。
+// Run 常驻循环：ctx 取消后等待在跑任务完成再退出（v1.3.4 兑现注释承诺，
+// 此前 ctx.Done 直接 return，不等待 goroutine）。
 // 错过执行：每次 tick 检查「上次应运行时间」，缺多次只补一次（默认补偿）。
 func (r *Runner) Run(ctx context.Context) error {
 	last := map[string]time.Time{}
 	ticker := time.NewTicker(r.tick)
 	defer ticker.Stop()
+	var wg sync.WaitGroup
 	for {
 		select {
 		case <-ctx.Done():
+			wg.Wait() // Q4 的锁续期/释放随任务完成自然收尾后再退出
 			return nil
 		case now := <-ticker.C:
 			for _, t := range r.snapshot() {
@@ -145,7 +148,11 @@ func (r *Runner) Run(ctx context.Context) error {
 					continue
 				}
 				last[t.Name] = now
-				go r.runTask(ctx, t, now) // 并发运行不同任务；单任务由互斥保证
+				wg.Add(1)
+				go func(t Task, now time.Time) {
+					defer wg.Done()
+					r.runTask(ctx, t, now) // 并发运行不同任务；单任务由互斥保证
+				}(t, now)
 			}
 		}
 	}

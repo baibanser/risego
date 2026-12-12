@@ -153,3 +153,38 @@ func TestScheduleTaskOutlivesLockTTL(t *testing.T) {
 	}
 	cancel()
 }
+
+// TestRunWaitsForRunningTasks Run 停机必须等待在跑任务完成（v1.3.4 修复：
+// 此前 ctx.Done 直接 return，goroutine 被遗弃）。
+// 任务模拟不理会 ctx 的阻塞工作（如非感知取消的外部调用）。
+func TestRunWaitsForRunningTasks(t *testing.T) {
+	var finished atomic.Bool
+	r := schedule.New().WithTickInterval(10 * time.Millisecond)
+	if err := r.Add(schedule.Task{
+		Name: "blocking", Interval: time.Hour,
+		Fn: func(ctx context.Context) error {
+			time.Sleep(200 * time.Millisecond) // 忽略 ctx 的阻塞段
+			finished.Store(true)
+			return nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = r.Run(ctx)
+		close(done)
+	}()
+	time.Sleep(50 * time.Millisecond) // 任务已进入阻塞段
+	cancel()
+	select {
+	case <-done:
+		// Run 返回时任务必须已完成
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("Run 在在跑任务完成前返回")
+	}
+	if !finished.Load() {
+		t.Fatal("Run 返回但任务尚未完成——停机未等待")
+	}
+}
