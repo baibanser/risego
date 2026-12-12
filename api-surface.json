@@ -667,6 +667,22 @@
     ]
   },
   {
+    "package": "plugin",
+    "types": [
+      "Deps",
+      "Plugin"
+    ],
+    "funcs": [
+      "Func",
+      "Register"
+    ],
+    "methods": [
+      "funcPlugin.Name",
+      "funcPlugin.Register",
+      "funcPlugin.Version"
+    ]
+  },
+  {
     "package": "queue",
     "types": [
       "Backend",

@@ -3,6 +3,7 @@
 # （docs/coverage.md）。只允许上调；有意下调必须同步 CHANGELOG 说明。
 # 初值来源：v1.3.4 实测（go test -coverpkg=./...，语句加权、块去重），留 0.5pp 余量。
 paginate	99.5
+plugin	95.7
 lang	95.2
 schedule	87.7
 validate	87.2

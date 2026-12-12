@@ -19,9 +19,15 @@
   （Put/Get/Delete/URL/Exists），支持 AWS S3 / MinIO / R2；凭证走 AWS 默认链，
   错误语义与 `storage/local` 一致（未命中 `storage.not_found`）；AWS SDK 只
   进入该 module，核心 `require` 不变。CI 增加插件模块 build/test 步骤。
-- **ADR-021 插件机制（提议）**：插件 = 普通 Go module + 显式注册（编译期
-  链接、无全局注册表/反射发现），复用六大解耦边界、HTTP 能力、关闭钩子与
-  CLI 组合；`plugin` 包与契约在 v1.5.0 落地前保持“实验性”。
+- **`plugin` 包（ADR-021，实验性）**：`Plugin` 契约（Name/Version/Register）+
+  `Func` 函数式简写 + `Register` 顺序装配；Name 为空/重复、nil 插件/App、
+  注册失败均快速失败；插件给出的业务错误码保留，未知错误补插件名上下文；
+  `Deps` 承载 DB/Cache/Queue/Logger（Logger 为 nil 时自动注入 slog.Default）。
+- **`examples/plugin-hello`**：最小插件装配示例（中间件 + 路由 + 显式注册），
+  参与根模块 build/vet 门禁。
+- **ADR-021 插件机制（已采纳，实验性）**：插件 = 普通 Go module + 显式注册
+  （编译期链接、无全局注册表/反射发现），复用六大解耦边界、HTTP 能力、关闭
+  钩子与 CLI 组合；插件版本独立，`api-surface` 只覆盖核心。
 
 ### Removed
 
