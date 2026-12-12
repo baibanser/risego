@@ -234,6 +234,7 @@
       "*Store.Destroy",
       "*Store.Ensure",
       "*Store.Load",
+      "*Store.Purge",
       "*Store.Save"
     ]
   },

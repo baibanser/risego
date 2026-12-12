@@ -1,10 +1,15 @@
 // Package database 实现 session.Store 的 PostgreSQL/SQLite 驱动（v1.1.x）。
 // 表 rise_sessions（幂等建表）；JSON 序列化与 Redis/Memory 驱动语义一致。
+// 过期判定由 session.Load 双超时完成（惰性销毁）；物理记录清理经 Purge
+// （Q11）显式触发——serve 场景建议注册进 schedule.Runner.EveryMinute
+// （多实例互斥天然生效），由 schedule:run 常驻执行。
 package database
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/baibanser/risego/database"
@@ -13,6 +18,8 @@ import (
 )
 
 // Store session PostgreSQL/SQLite 驱动。
+// ttl 为 Purge 的默认空闲阈值（Q11 起生效）；会话本身的双超时判定仍由
+// session.Config（IdleTimeout/AbsoluteTimeout）驱动，与本字段无关。
 type Store struct {
 	db  *database.DB
 	ttl time.Duration
@@ -76,4 +83,55 @@ func (s *Store) Destroy(ctx context.Context, id string) error {
 		return errs.Wrap(err, "internal_error", "session/database: 删除失败")
 	}
 	return nil
+}
+
+// purgeBatch 批量删除行数（避免一次性大事务，Q11）。
+const purgeBatch = 500
+
+// Purge 清理过期会话记录（Q11）：删除 last_seen 早于 now-idle 或
+// created_at 早于 now-absolute 的行；超时为 0 表示该条件不参与。
+// idle==0 && absolute==0 时以构造参数 ttl 作为 idle 阈值（ttl<=0 且无
+// 显式阈值 → invalid_argument）。内部按 purgeBatch 行批次循环（PG/SQLite
+// 兼容的 LIMIT 子查询），直到删空或 ctx 取消，返回删除总数。
+func (s *Store) Purge(ctx context.Context, idle, absolute time.Duration) (int64, error) {
+	if idle == 0 && absolute == 0 {
+		if s.ttl <= 0 {
+			return 0, errs.NewError("invalid_argument",
+				"session/database: Purge 需要显式 idle/absolute 超时，或构造时传入 ttl > 0")
+		}
+		idle = s.ttl
+	}
+	now := time.Now().UTC()
+	var conds []string
+	var args []any
+	if idle > 0 {
+		conds = append(conds, fmt.Sprintf("last_seen < $%d", len(args)+1))
+		args = append(args, now.Add(-idle))
+	}
+	if absolute > 0 {
+		conds = append(conds, fmt.Sprintf("created_at < $%d", len(args)+1))
+		args = append(args, now.Add(-absolute))
+	}
+	if len(conds) == 0 {
+		return 0, errs.NewError("invalid_argument", "session/database: Purge 无可用清理条件")
+	}
+	args = append(args, int64(purgeBatch))
+	limitIdx := len(args)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, nil // 取消时返回已删数量
+		}
+		n, err := s.db.Raw(ctx, `DELETE FROM "rise_sessions" WHERE id IN (
+  SELECT id FROM "rise_sessions" WHERE `+strings.Join(conds, " OR ")+`
+  LIMIT $`+fmt.Sprint(limitIdx)+`)`,
+			args...)
+		if err != nil {
+			return total, errs.Wrap(err, "internal_error", "session/database: Purge 失败")
+		}
+		total += n
+		if n < purgeBatch {
+			return total, nil
+		}
+	}
 }
