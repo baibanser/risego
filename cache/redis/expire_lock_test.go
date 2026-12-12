@@ -25,14 +25,14 @@ func newRedisForExpire(t *testing.T) (context.Context, *redis.Store, *miniredis.
 // 修复前 -1 原样传 go-redis Expire → 键立即删除。
 func TestRedisExpireForever(t *testing.T) {
 	ctx, s, _ := newRedisForExpire(t)
-	if err := s.Set(ctx, "k", []byte("v"), 50*time.Millisecond); err != nil {
+	if err := s.Set(ctx, "k", []byte("v"), 1*time.Second); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
 	ok, err := s.Expire(ctx, "k", cache.Forever)
 	if err != nil || !ok {
 		t.Fatalf("Expire(Forever): %v %v", err, ok)
 	}
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // 原 TTL 已过（TTL 1s，避免 CI 慢机器竞态）
 	v, err := s.Get(ctx, "k")
 	if err != nil {
 		t.Fatalf("Expire(Forever) 后键应存活: %v", err)

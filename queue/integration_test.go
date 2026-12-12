@@ -384,7 +384,7 @@ func TestPGDispatchTxUniqueConflict(t *testing.T) {
 }
 
 // TestPGDispatchTxTrace v1.4.0 E2：WithTraceID → DispatchTx → 提交 →
-// worker Claim → TraceIDFrom(ctx) 同值（HTTP→Queue 贯穿闭环）。
+// worker Claim → Handle 的 ctx 注入 trace（TraceIDFrom 同值，贯穿闭环）。
 func TestPGDispatchTxTrace(t *testing.T) {
 	db := qTestDB(t)
 	qReset(t, db)
@@ -398,13 +398,11 @@ func TestPGDispatchTxTrace(t *testing.T) {
 		t.Fatalf("DispatchTx: %v", err)
 	}
 
+	// 贯穿终点：Handle 收到的 ctx 由 worker 注入——须在 Handle 内读取
+	// （此前误读 handler 构建时捕获的外层 ctx，导致断言空值）
 	handlers := queue.HandlerRegistry{
 		"noop": func(payload []byte) (queue.Job, error) {
-			// E2 贯穿终点：从 job ctx 读取 Dispatch 侧注入的 trace id
-			if tid, ok := queue.TraceIDFrom(ctx); ok {
-				seenTrace.Store(tid)
-			}
-			return noopJob{}, nil
+			return &traceCaptureJob{seen: &seenTrace}, nil
 		},
 	}
 	w := queue.NewWorker(queue.NewPostgresBackend(db), handlers, queue.WithPollInterval(50*time.Millisecond))
@@ -413,6 +411,20 @@ func TestPGDispatchTxTrace(t *testing.T) {
 	cancel()
 
 	if got := seenTrace.Load().(string); got != "trace-e2e-42" {
-		t.Fatalf("worker 侧 TraceIDFrom=%q, want trace-e2e-42", got)
+		t.Fatalf("Handle ctx TraceID=%q, want trace-e2e-42", got)
 	}
+}
+
+// traceCaptureJob 在 Handle 内捕获 job ctx 的 trace id（E2 贯穿断言用）。
+type traceCaptureJob struct {
+	seen *atomic.Value
+}
+
+func (j *traceCaptureJob) Name() string { return "noop" }
+
+func (j *traceCaptureJob) Handle(ctx context.Context) error {
+	if tid, ok := queue.TraceIDFrom(ctx); ok {
+		j.seen.Store(tid)
+	}
+	return nil
 }

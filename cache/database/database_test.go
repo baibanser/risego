@@ -29,16 +29,18 @@ func newCacheStore(t *testing.T) (context.Context, *cachedatabase.Store) {
 
 // TestCacheDatabaseExpireForeverForever Q3 回归：Expire(Forever) 必须使键永久，
 // 修复前 -1 被当负时长 → expires_at = now-1ns，键立即失效。
+// TTL 1s（原 50ms 存在 CI 慢机器竞态：Set 与 Expire 间隔超 TTL 则行已过期），
+// Expire(Forever) 后 sleep 1.1s 越过原 TTL 验证永久性。
 func TestCacheDatabaseExpireForever(t *testing.T) {
 	ctx, s := newCacheStore(t)
-	if err := s.Set(ctx, "k", []byte("v"), 50*time.Millisecond); err != nil {
+	if err := s.Set(ctx, "k", []byte("v"), 1*time.Second); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
 	ok, err := s.Expire(ctx, "k", cache.Forever)
 	if err != nil || !ok {
 		t.Fatalf("Expire(Forever): %v %v", err, ok)
 	}
-	time.Sleep(100 * time.Millisecond) // 原始 TTL 已过
+	time.Sleep(1100 * time.Millisecond) // 原 TTL 已过
 	v, err := s.Get(ctx, "k")
 	if err != nil {
 		t.Fatalf("Expire(Forever) 后键应存活: %v", err)
