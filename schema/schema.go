@@ -39,6 +39,9 @@ func (b *Builder) q(name string) (string, error) {
 // NewBuilderForTest 测试钩子：构造空 Builder。
 func NewBuilderForTest() *Builder { return &Builder{} }
 
+// NewBuilder 构造空 Builder（生产路径；方言经 WithDialect 设置，缺省 PG）。
+func NewBuilder() *Builder { return &Builder{} }
+
 // Statements 返回生成的 DDL（按声明顺序）。
 func (b *Builder) Statements() []string { return b.stmts }
 
@@ -273,6 +276,13 @@ func (t *Table) TimestampTZ(name string) *Column {
 	return t.add(colDef{name: name, sqlType: "TIMESTAMPTZ"})
 }
 
+// TimestampTZNow 单个 timestamptz 列，NOT NULL DEFAULT now()（v1.4.0 C1b，
+// migrate 版本表使用）；DEFAULT 经 mapDefault 按方言渲染
+// （PG now() / MySQL CURRENT_TIMESTAMP(6) / SQLite (datetime('now'))）。
+func (t *Table) TimestampTZNow(name string) {
+	t.add(colDef{name: name, sqlType: "TIMESTAMPTZ", def: "now()"})
+}
+
 // Default 默认值：数字/布尔裸值，字符串加引号；非法注入字符直接拒绝。
 func (c *Column) Default(v any) *Column {
 	var lit string
@@ -323,6 +333,23 @@ func (t *Table) TimestampsTZ() {
 // SoftDeletesTZ deleted_at（软删除，可空）。
 func (t *Table) SoftDeletesTZ() {
 	t.add(colDef{name: "deleted_at", sqlType: "TIMESTAMPTZ", nullable: true})
+}
+
+// PrimaryKey 复合主键（表级约束；单列自增主键用 BigIncrements/Increments）。
+// 作为伪列行追加进列清单，build() 渲染为 "PRIMARY KEY (c1, c2)"。
+func (t *Table) PrimaryKey(cols ...string) {
+	if len(cols) == 0 {
+		return
+	}
+	qs := make([]string, 0, len(cols))
+	for _, c := range cols {
+		q, err := t.bq.q(c)
+		if err != nil {
+			panic(err)
+		}
+		qs = append(qs, q)
+	}
+	t.cols = append(t.cols, "PRIMARY KEY ("+strings.Join(qs, ", ")+")")
 }
 
 func (t *Table) build() (string, error) {

@@ -902,6 +902,7 @@
       "Table"
     ],
     "funcs": [
+      "NewBuilder",
       "NewBuilderForTest"
     ],
     "methods": [
@@ -922,10 +923,12 @@
       "*Table.Increments",
       "*Table.Integer",
       "*Table.JSONB",
+      "*Table.PrimaryKey",
       "*Table.SoftDeletesTZ",
       "*Table.String",
       "*Table.Text",
       "*Table.TimestampTZ",
+      "*Table.TimestampTZNow",
       "*Table.TimestampsTZ",
       "*Table.UUID"
     ]
