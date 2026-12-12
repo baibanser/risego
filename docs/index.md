@@ -20,4 +20,6 @@ curl http://localhost:8080/api/v1/healthz
 
 ## 版本
 
-当前：v1.3.0（RBAC 主线）。版本化文档随 tag 构建发布（`docs.yml`，v* tag 触发）。
+当前：v1.4.0（开发体验与核心能力成熟）。文档随 `v*` tag 构建发布（`docs.yml`）；
+历史门禁基线快照见 `docs/snapshots/`（仅 major 版本冻结，策略见
+[发布清单](release-checklist.md)）。

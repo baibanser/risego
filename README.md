@@ -437,14 +437,14 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 05 | [实施与质量验收规范](docs/05-实施与质量验收规范.md) | 测试/CI/门禁 |
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…006 |
-| — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | v1.0.0 门禁记录 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…020 |
+| — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 
 ## 里程碑
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0**（当前）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.4 已交付（**当前 v1.4.0**）。完整路线图见文档 01 §4。
 
 ## 已知限制（v1.4.0）
 

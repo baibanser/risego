@@ -2,6 +2,22 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [Unreleased]
+
+### Removed
+
+- 仓库卫生：移除误提交的构建产物——根目录 `blog-api` / `killworker` 二进制与
+  `site/`（mkdocs 输出）。模块 zip 不再包含这些文件（体积由约 50MB 降至源码量级）；
+  三者已加入 `.gitignore`，`site/` 由 `docs.yml` 发布时重新生成。
+
+### Changed
+
+- 发布清单改为通用流程（附 v1.0.0 ~ v1.4.0 历史记录）；API 兼容判定统一为
+  `internal/apisurface -diff`（ADR-015），`gorelease` 停止使用；文档快照策略
+  收敛为「仅 major 冻结 `docs/snapshots/`」。
+- 同步版本声明：`docs/index.md` v1.3.0 → v1.4.0；README 里程碑与 ADR 索引范围
+  （001…020）；文档 01 补 v1.1–v1.4 实绩表，文档 05 的 CI/兼容条目对齐现状。
+
 ## [v1.4.0] — 开发体验（DX）、ORM 能力、队列可靠性、方言体系与可观测性（ADR-016~020）
 
 ### Added
