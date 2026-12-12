@@ -298,10 +298,16 @@ type txEvent struct{ OK bool }
 
 // TestPGDispatchTxCommit 事务内 DispatchTx 与业务写同事务原子提交：
 // 提交后 worker 能 Claim 并处理（至少一次闭环）。
+// 注意：PG service 在同 job 的 race 步骤间复用——probe 表先 DROP 清态
+// （此前遗留行导致第二步 Count=2 误报）。
 func TestPGDispatchTxCommit(t *testing.T) {
 	db := qTestDB(t)
 	qReset(t, db)
 	ctx := context.Background()
+
+	if _, err := db.Raw(ctx, `DROP TABLE IF EXISTS "rise_jobs_probe"`); err != nil {
+		t.Fatal(err)
+	}
 
 	var counter atomic.Int64
 	if err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
