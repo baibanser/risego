@@ -2,7 +2,7 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased] — v1.4.0：开发体验（DX 批次一，ADR-016）+ ORM 能力（批次 B，ADR-017）+ Queue 可靠性（批次 D，ADR-018）
+## [Unreleased] — v1.4.0：开发体验（DX，ADR-016）+ ORM（B，ADR-017）+ Queue（D，ADR-018）+ 方言体系（C，ADR-019）
 
 ### Added
 
@@ -84,6 +84,35 @@
   （`risego_queue_jobs_total{result="enqueued"/"enqueue_failed"}`）。
 - **D** `docs/queue-contract.md`：队列责任边界集中契约（投递语义/唯一
   任务/租约与重试/失败管理/可观测性/责任边界汇总表）。
+
+### 方言批次 Added（v1.4.0 C，ADR-019）
+
+- **C3** `docs/db-dialects.md`：三库 × 功能契约矩阵（JSON 路径/Upsert/
+  主键回填/事务/锁/DDL 映射/队列/cache/session 支持度，三类标注：
+  一致/文档化差异/PG-only）。
+- **C1c** `schema.Table.PrimaryKey`（复合主键）、`schema.NewBuilder`
+  生产构造器、`schema.Table.TimestampTZNow`（raw def 走 mapDefault）。
+- **C1d** `database.CommandTagFromSQL` / `database.NormalizeDriverValue`
+  导出（mysql/sqlite adapter 双份重复实现去重，逻辑逐行移动）。
+
+### 方言批次 Fixed（v1.4.0 C，ADR-019）
+
+- **C2** `WhereJSONContains`/`OrJSONContains`/`WhereJSONKeyExists` 非 PG
+  守卫报 `invalid_argument`（此前渲染无效 SQL：MySQL 的 `@>`、SQLite 的
+  `col ? key` 与占位符冲突；PG 渲染回归不变）。
+- **C1** 方言知识副本消除：schema.q 引号复用 QuoteIdent（C1a）；
+  migrate.ensureTable / rbac.EnsureTables 走 schema.Builder 渲染
+  （C1b/C1c，消除第三/第四份类型映射副本，rbac MySQL 分支零测试盲区
+  由渲染断言覆盖）；normalizeDriverValue/commandTag 去重（C1d）。
+- **C2** docs/04 §4.3/§8 PG 视角过时表述修正（参数化/InsertGetID/
+  迁移锁方言中立化）。
+
+### 方言批次 升级说明（v1.4.0 C）
+
+- `WhereJSONContains`/`OrJSONContains`/`WhereJSONKeyExists` 非 PG 下
+  此前渲染无效 SQL（无正确消费者），现返回 `invalid_argument`。
+- rbac 四表 SQLite 下 BIGINT 列（原 INTEGER）——类型亲和等价。
+- Dialecter 接口与 toSQL/占位符机制本轮不动（回归盲区，ADR-019 拒绝项）。
 
 ### Queue 批次 升级说明（v1.4.0 D）
 
