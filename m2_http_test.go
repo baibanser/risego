@@ -162,8 +162,8 @@ func TestUploadSave(t *testing.T) {
 		var buf strings.Builder
 		w := multipart.NewWriter(&buf)
 		part, _ := w.CreateFormFile("avatar", filename)
-		part.Write(content)
-		w.Close()
+		_, _ = part.Write(content)
+		_ = w.Close()
 		req := httptest.NewRequest("POST", "/upload", strings.NewReader(buf.String()))
 		req.Header.Set("Content-Type", w.FormDataContentType())
 		return run(t, app, req)

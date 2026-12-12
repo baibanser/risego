@@ -112,7 +112,7 @@ func NewHS256(secret []byte, audience string) (*TokenIssuer, error) {
 
 // NewRS256 构造 RSA 签发器。
 func NewRS256(key *rsa.PrivateKey, audience string) (*TokenIssuer, error) {
-	if key == nil || key.PublicKey.N == nil {
+	if key == nil || key.N == nil {
 		return nil, errs.NewError("internal_error", "auth: RS256 私钥不能为空")
 	}
 	return &TokenIssuer{alg: RS256, rsaKey: key, rsaPub: &key.PublicKey, audience: audience}, nil

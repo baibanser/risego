@@ -120,8 +120,8 @@ func TestRequestTimeout(t *testing.T) {
 			select {
 			case <-time.After(500 * time.Millisecond):
 				return c.NoContent()
-			case <-c.Context.Done():
-				return c.Context.Err()
+			case <-c.Done():
+				return c.Err()
 			}
 		})
 	})
@@ -168,7 +168,7 @@ func TestCompress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("响应体应为 gzip: %v", err)
 	}
-	defer zr.Close()
+	defer func() { _ = zr.Close() }()
 	body, _ := io.ReadAll(zr)
 	if !bytes.Contains(body, []byte("payload")) {
 		t.Fatal("解压后应还原原文")

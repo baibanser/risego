@@ -8,12 +8,30 @@ package orm
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/baibanser/risego/errs"
 )
+
+// identRe 合法标识符（表名/列名）段规则——与 database.identRe 同一白名单
+// 思路（CORE-007）：字母/下划线开头，仅字母数字下划线；schema 限定的
+// a.b 形式按段校验。
+var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+func validIdent(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, seg := range strings.Split(name, ".") {
+		if !identRe.MatchString(seg) {
+			return false
+		}
+	}
+	return true
+}
 
 // Model 推荐嵌入的基础结构（文档 04 §2）：
 // ID 自增主键 + ADR-004 默认列名（可经 Repository 选项覆盖）。
@@ -78,7 +96,7 @@ type metaOptions struct {
 
 func parseMeta[T any](o metaOptions) (*metaData, error) {
 	typ := reflect.TypeOf(*new(T))
-	for typ.Kind() == reflect.Ptr {
+	for typ.Kind() == reflect.Pointer {
 		typ = typ.Elem()
 	}
 	if typ.Kind() != reflect.Struct {
@@ -92,6 +110,11 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 		m.table = tn.TableName()
 	} else {
 		m.table = parseName(typ.Name())
+	}
+	// CORE-007：表名合法性在初始化阶段校验，禁止静默生成非法 SQL 标识符
+	if !validIdent(m.table) {
+		return nil, errs.NewError("internal_error",
+			fmt.Sprintf("orm: %s 表名 %q 非法（须为字母/下划线开头，仅字母数字下划线，schema 限定用 a.b）", typ, m.table))
 	}
 	// ADR-004：列名覆盖——模型字段名不变，默认列名改写
 	if o.createdCol != "" {
@@ -162,6 +185,18 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 		if col == "-" {
 			continue
 		}
+		// CORE-007：列名合法性校验（db 标签或字段名推导均适用）
+		if !validIdent(col) {
+			return errs.NewError("internal_error",
+				fmt.Sprintf("orm: %s.%s 列名 %q 非法（须为字母/下划线开头，仅字母数字下划线）",
+					m.typ, f.Name, col))
+		}
+		// CORE-007：重复列名拒绝初始化（原实现静默覆盖：后写者胜、插入列重复）
+		if _, dup := m.colIndex[col]; dup {
+			return errs.NewError("internal_error",
+				fmt.Sprintf("orm: %s 列名 %q 重复定义（db 标签或嵌入结构体字段冲突）", m.typ, col))
+		}
+		m.colIndex[col] = idx
 		// ADR-004 覆盖：默认列名改写（模型字段名不变）
 		if col == "created_at" && m.created != "created_at" {
 			col = m.created
@@ -232,7 +267,7 @@ func (m *metaData) insertValues(v reflect.Value) ([]string, []any) {
 
 func fieldByIndex(v reflect.Value, idx []int) reflect.Value {
 	for _, i := range idx {
-		if v.Kind() == reflect.Ptr {
+		if v.Kind() == reflect.Pointer {
 			if v.IsNil() {
 				return reflect.Value{}
 			}

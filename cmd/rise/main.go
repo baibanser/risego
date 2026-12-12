@@ -15,7 +15,7 @@ import (
 )
 
 // Version CLI 版本；模板版本与之绑定（.risego-version 校验，总纲 §7.5）。
-const Version = "v1.0.0"
+const Version = "v1.3.3"
 
 func main() {
 	root := &cobra.Command{
@@ -194,7 +194,7 @@ func doctorCmd() *cobra.Command {
 				if len(v) >= 3 {
 					vv = strings.TrimPrefix(v[2], "go")
 				}
-				check("go >= 1.24 ("+vv+")", versionAtLeast(vv, "1.24"))
+				check("go >= 1.27 ("+vv+")", versionAtLeast(vv, "1.27"))
 			}
 			// 模板版本绑定
 			ver, _ := os.ReadFile(".risego-version")

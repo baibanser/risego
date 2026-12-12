@@ -26,7 +26,7 @@ func TestNewErrorInvalidCodePanics(t *testing.T) {
 					t.Fatalf("NewError(%q) 应 panic", bad)
 				}
 			}()
-			errs.NewError(bad, "x")
+			_ = errs.NewError(bad, "x")
 		}()
 	}
 }

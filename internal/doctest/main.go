@@ -55,7 +55,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "doctest:", err)
 		os.Exit(1)
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 
 	pass, fail := 0, 0
 	for i, b := range blocks {

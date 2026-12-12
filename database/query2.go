@@ -377,16 +377,7 @@ func (b *QueryBuilder) WhereOrBetween(col string, a, b2 any) *QueryBuilder {
 // ---- JSONB Or 变体 ----
 
 func (b *QueryBuilder) OrJSONPath(col, path, op string, val any) *QueryBuilder {
-	c := b.checkIdent("列", col)
-	if b.err != nil {
-		return b
-	}
-	if !jsonPathOpRe.MatchString(op) {
-		return b.fail(errs.NewError("invalid_argument", "OrJSONPath op 白名单外: "+op))
-	}
-	b.conds = append(b.conds, cond{conn: "OR", kind: condRaw,
-		raw: c + `->>'` + path + `' ` + op + ` ?`, vals: []any{val}})
-	return b
+	return b.jsonPathCond("OR", col, path, op, val)
 }
 
 func (b *QueryBuilder) OrJSONContains(col string, val any) *QueryBuilder {

@@ -127,8 +127,10 @@ func TestLoginRateLimit(t *testing.T) {
 		app.Handler().ServeHTTP(rec, req)
 		return rec.Code
 	}
-	if do("alice") != 204 || do("alice") != 204 {
-		t.Fatal("同用户前 2 次应通过")
+	for i := 0; i < 2; i++ {
+		if do("alice") != 204 {
+			t.Fatal("同用户前 2 次应通过")
+		}
 	}
 	if do("alice") != 429 {
 		t.Fatal("同用户第 3 次应 429")

@@ -25,8 +25,6 @@ func compressApp() *risego.App {
 	return app
 }
 
-const bigBody = `{"code":"ok","data":"` + `hello world ` + `hello world ` + `hello world "}`
-
 func doCompressReq(t *testing.T, app *risego.App, acceptEncoding string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest("GET", "/big", nil)

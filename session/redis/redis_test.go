@@ -15,7 +15,7 @@ import (
 func TestRedisStoreRoundTrip(t *testing.T) {
 	mr := miniredis.RunT(t)
 	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	store := redisdrv.New(client, time.Hour)
 	cfg := session.Config{}.WithDefaults()
 

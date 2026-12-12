@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestPGQueryBuilderCRUD(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InsertAll: %v", err)
 	}
-	rows, err := db.Table("user").Field("username").Where("status", 1).OrderBy("id", database.Asc).Get(ctx)
+	rows, err := db.Table("user").Field("username").Where("status", 1).OrderBy("id", database.Asc).NoLimit().Get(ctx)
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("Get: %v rows=%d", err, len(rows))
 	}
@@ -118,7 +119,7 @@ func TestPGQueryBuilderCRUD(t *testing.T) {
 		[]string{"username"}, []string{"email"}); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
-	v, _ := db.Table("user").Value(ctx, "email")
+	v, _ := db.Table("user").Where("username", "tom").Value(ctx, "email")
 	if v != "tom@new.com" {
 		t.Fatalf("Upsert 后 email 应更新: %v", v)
 	}
@@ -149,37 +150,95 @@ func TestPGQueryBuilderCRUD(t *testing.T) {
 	}()
 }
 
+// CORE-005：嵌套事务错误传播契约（显式 error 传播，文档 04 §7.5）：
+//   - 内层失败 → ROLLBACK TO SAVEPOINT，错误返回调用方；
+//   - 调用方捕获后继续 → 外层可提交；
+//   - 调用方透传 → 外层整体回滚。
+//     （sqlite 侧 TestTxNestedSavepoint 覆盖「丢弃错误继续」分支，语义一致。）
 func TestPGTransactionSavepointAndGuard(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
 	intSchema(t, db)
 
+	// 1) 外层捕获内层错误后继续 → 外层提交成功，仅内层回滚
 	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 		if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "outer", "email": "o@x.com"}); err != nil {
 			return err
 		}
-		// 嵌套：内层失败回滚到 SAVEPOINT，外层继续
-		return tx.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		innerErr := tx.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 			if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "inner", "email": "i@x.com"}); err != nil {
 				return err
 			}
 			return errs.NewError("conflict", "触发内层回滚")
 		})
+		if innerErr == nil {
+			t.Fatal("内层错误应返回给调用方（显式 error 传播）")
+		}
+		return nil // 捕获后继续 → 外层提交
 	})
 	if err != nil {
-		t.Fatalf("嵌套事务不应向上传播内层错误: %v", err)
+		t.Fatalf("捕获内层错误后外层应可提交: %v", err)
 	}
-	n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "inner"), "id")
-	if n != 0 {
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "inner"), "id"); n != 0 {
 		t.Fatalf("SAVEPOINT 回滚后 inner 不应存在: %d", n)
 	}
-	m, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "outer"), "id")
-	if m == 0 {
+	if m, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "outer"), "id"); m == 0 {
 		t.Fatal("外层写入应保留")
 	}
+
+	// 2) 外层透传内层错误 → 整体回滚
+	err = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "outer2", "email": "o2@x.com"}); err != nil {
+			return err
+		}
+		return tx.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+			return errs.NewError("conflict", "内层失败，外层透传")
+		})
+	})
+	if err == nil {
+		t.Fatal("透传内层错误时整体应返回错误")
+	}
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "outer2"), "id"); n != 0 {
+		t.Fatalf("整体回滚后 outer2 不应存在: %d", n)
+	}
+
+	// 3) 多层 SAVEPOINT（depth 3 触发 Warn 日志，属预期）：内层提交合并到外层
+	err = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		return tx.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+			return tx.Transaction(ctx, func(ctx context.Context, inner *database.Tx) error {
+				_, err := inner.Table("user").InsertGetID(ctx, map[string]any{"username": "deep", "email": "d@x.com"})
+				return err
+			})
+		})
+	})
+	if err != nil {
+		t.Fatalf("多层 SAVEPOINT 应正确嵌套: %v", err)
+	}
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "deep"), "id"); n == 0 {
+		t.Fatalf("三层嵌套内层写入应随外层提交保留（Sum=%d，存在性判断：Sum 为该行 id）", n)
+	}
+
+	// 4) panic → 整体回滚
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("事务内 panic 应向外传播")
+			}
+		}()
+		_ = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+			if _, err := tx.Table("user").InsertGetID(ctx, map[string]any{"username": "panic-row", "email": "p@x.com"}); err != nil {
+				return err
+			}
+			panic("rollback-me")
+		})
+	}()
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "panic-row"), "id"); n != 0 {
+		t.Fatalf("panic 后应整体回滚: %d", n)
+	}
+
 	// WithTxGuard：事务内误用 db → panic
 	gdb := database.New(db.Pool(), database.WithDebugTxGuard(), database.WithLogger(db.Logger()))
-	defer gdb.Close()
+	// 注意：gdb 与 testDB 共享底层 pgxpool，绝不 Close（Close 会挂死后续用例）
 	_ = gdb.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 		defer func() {
 			if recover() == nil {
@@ -199,9 +258,41 @@ func TestPGTransactionSavepointAndGuard(t *testing.T) {
 		return nil
 	})
 	time.Sleep(50 * time.Millisecond)
-	n, _ = database.Sum[int64](ctx, db.Table("user").Where("username", "cancelled"), "id")
-	if n != 0 {
+	if n, _ := database.Sum[int64](ctx, db.Table("user").Where("username", "cancelled"), "id"); n != 0 {
 		t.Fatalf("ctx 取消应回滚: %d", n)
+	}
+}
+
+// TestPGJSONPathQuery SEC-001：JSON path 参数化在真实 PG 环境的专项测试。
+func TestPGJSONPathQuery(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	if _, err := db.Raw(ctx, `CREATE TABLE IF NOT EXISTS "json_doc" (id bigserial PRIMARY KEY, meta jsonb)`); err != nil {
+		t.Fatalf("建表失败: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "json_doc"`) })
+	if _, err := db.Table("json_doc").InsertAll(ctx, []map[string]any{
+		{"meta": `{"status":"active","level":{"tier":1}}`},
+		{"meta": `{"status":"disabled","level":{"tier":2}}`},
+	}); err != nil {
+		t.Fatalf("InsertAll: %v", err)
+	}
+	rows, err := db.Table("json_doc").WhereJSONPath("meta", "$.status", "=", "active").NoLimit().Get(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("普通路径查询: %v rows=%d", err, len(rows))
+	}
+	// #>> 返回 text（与旧 ->> 一致），比较值按文本传递
+	rows, err = db.Table("json_doc").WhereJSONPath("meta", "$.level.tier", "=", "1").NoLimit().Get(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("嵌套路径查询: %v rows=%d", err, len(rows))
+	}
+	rows, err = db.Table("json_doc").WhereJSONPath("meta", "$.status", "=", "active").
+		OrJSONPath("meta", "$.level.tier", "=", "2").NoLimit().Get(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("OrJSONPath 组合查询: %v rows=%d", err, len(rows))
+	}
+	if _, _, err := db.Table("json_doc").WhereJSONPath("meta", "$.status' OR '1'='1", "=", "x").Build(); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("恶意 path 应被 builder 拒绝: %v", err)
 	}
 }
 
@@ -299,5 +390,51 @@ func TestPGMigrationLockConcurrent(t *testing.T) {
 	n, err := database.Sum[int64](ctx, db.Table("rise_migrations").Where("name", "0001_create_posts"), "version")
 	if err != nil || n != 1 {
 		t.Fatalf("迁移记录应恰好 1 条: %d %v", n, err)
+	}
+}
+
+// CORE-006：锁等待可取消——持有者占锁期间，等待者 ctx 取消应立即返回带诊断
+// 的错误，而非无限阻塞（try-lock + 退避重试语义验证）。
+func TestPGMigrationLockCancel(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "rise_migrations"`)
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "posts"`)
+	t.Cleanup(func() {
+		_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "rise_migrations"`)
+		_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "posts"`)
+	})
+
+	// 外部直接占用 advisory lock（与 migrate 相同的键 0x72697365）。
+	// unlock 与 Release 必须在同一个 Cleanup 中按序执行：defer Release 先于
+	// t.Cleanup 运行，分离写法会对已归还连接 Exec 触发 pgxpool panic（v1.3.3 修复）。
+	conn, err := db.Pool().Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", int64(0x72697365)); err != nil {
+		conn.Release()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", int64(0x72697365))
+		conn.Release()
+	})
+
+	// 等待者在 300ms 后取消：Migrate 必须 promptly 返回错误（明确超时边界）
+	cctx, cancel := context.WithCancel(ctx)
+	time.AfterFunc(300*time.Millisecond, cancel)
+	r := migrate.NewRunner(db, nil)
+	start := time.Now()
+	err = r.Migrate(cctx, []migrate.Migration{demoMigration{name: "0001_create_posts"}})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("持锁者未释放时取消 ctx 应返回错误")
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("取消后不应长时间阻塞: %s", elapsed)
+	}
+	if !strings.Contains(err.Error(), "等待迁移锁被取消") {
+		t.Fatalf("错误应带锁等待诊断: %v", err)
 	}
 }

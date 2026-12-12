@@ -12,16 +12,10 @@ import (
 	"github.com/baibanser/risego/middleware"
 )
 
-type showReq struct {
-	ID int64 `form:"id" validate:"required,min=1"`
-}
-
 type createUserReq struct {
 	Username string `json:"username" validate:"required,min=3,max=30"`
 	Email    string `json:"email"    validate:"required,email"`
 }
-
-type e2eApp struct{}
 
 func newE2EApp(t *testing.T) *risego.App {
 	t.Helper()

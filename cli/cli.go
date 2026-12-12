@@ -81,7 +81,7 @@ func NewRootCommand(o Options) *cobra.Command {
 			}
 			w := cmd.OutOrStdout()
 			for _, r := range o.App.RouteList() {
-				fmt.Fprintf(w, "%-7s %s\n", r.Method, r.Pattern)
+				_, _ = fmt.Fprintf(w, "%-7s %s\n", r.Method, r.Pattern)
 			}
 			return nil
 		},
@@ -112,20 +112,18 @@ func NewRootCommand(o Options) *cobra.Command {
 			// .env 提示（存在 .env.example 但缺 .env → 警告不阻断）
 			if _, err := os.Stat(".env"); os.IsNotExist(err) {
 				if _, err2 := os.Stat(".env.example"); err2 == nil {
-					fmt.Fprintln(cmd.ErrOrStderr(), "警告: 未找到 .env（可从 .env.example 复制）")
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "警告: 未找到 .env（可从 .env.example 复制）")
 				}
 			}
 			// D16：配置目录 yaml 校验（config.Check，ConfigDir 非空时启用）
 			if o.ConfigDir != "" {
-				for _, p := range config.Check(o.ConfigDir, "app", "database", "cache",
-					"queue", "log", "session", "auth") {
-					problems = append(problems, p)
-				}
+				problems = append(problems, config.Check(o.ConfigDir, "app", "database", "cache",
+					"queue", "log", "session", "auth")...)
 			}
 			if len(problems) > 0 {
 				return errs.NewError("invalid_argument", "config:check 未通过: "+strings.Join(problems, "; "))
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "config:check 通过")
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "config:check 通过")
 			return nil
 		},
 	})

@@ -5,17 +5,16 @@
 面向商业应用的 Go 全栈开发框架：让 ThinkPHP 5.1 开发者沿用既有心智模型，同时获得 Go 的类型安全、并发模型与工程化能力。
 
 - 模块路径：`github.com/baibanser/risego`
-- 最低 Go 版本：1.24（D15）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
+- 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 状态：**v1.1.0（v1.1 第一梯队）**：config 包(D16)、ORM 关联/Restore、queue.Backend 抽象+Redis 驱动、SQLite 测试驱动
-
----
-
-- 状态：**v1.2.0（v1.2 首轮）**：MySQL 方言(ADR-012)、CursorPaginate UUID composite cursor、关联加载 string 键变体
+- 当前版本：**v1.3.3（稳定性专项）**：JSON path 参数化（SEC-001）、Session Cookie 强制校验（SEC-002）、
+  RateLimit 内存淘汰（SEC-003）、Context 取消池化（SEC-004）、迁移方言/锁修复（CORE-002/006）、
+  Value 类型契约（CORE-003）、Router 参数转义（CORE-001）、ORM 元数据校验（CORE-007）；
+  v1.2.0：MySQL 方言(ADR-012)、CursorPaginate、关联加载；v1.1.0：config 包(D16)、queue.Backend 抽象
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.0.0
+go install github.com/baibanser/risego/cmd/rise@v1.3.3
 
 # 2. 生成项目（API Starter）
 rise new myapp --module github.com/you/myapp
@@ -442,6 +441,16 @@ pip install -r requirements-docs.txt && mkdocs serve
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
 **M10 v1.0.0**（当前）。完整路线图见文档 01 §4。
+
+## 已知限制（v1.3.3）
+
+- `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
+  path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
+- 读查询未声明 `Limit`/`Page`/`NoLimit` 默认返回空集（`LIMIT 0`）——安全策略，
+  必须显式声明读取范围（见文档 04 §4.2 与 ADR-005）。
+- 本地 HTTP 开发使用 Session 时须显式改用非 `__Host-` Cookie 名并关闭
+  `Secure`（`__Host-` 前缀强制 Secure/Path=/、无 Domain，非法配置启动即报错）。
+- ORM 模型重复列名/非法表名列名在构造期报错，不再静默覆盖（CORE-007）。
 
 ## 安全与支持
 

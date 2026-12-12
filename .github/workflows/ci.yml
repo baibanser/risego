@@ -10,20 +10,23 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        go: ["1.24.x", "1.25.x", "1.26.x"] # D15：1.24 + 最新两个 minor
+        go: ["1.27.x"] # v1.3.3（DEV-001）：统一 Go 1.27。保留 1.24/1.25/1.26 矩阵在 GOTOOLCHAIN=auto 下是虚假兼容（audit F-16：三个 job 实际都在跑 1.26 工具链）
+    env:
+      GOTOOLCHAIN: local # 禁止隐式工具链下载，真实验证声明的 Go 版本可构建
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go }}
+          check-latest: true # govulncheck 门禁要求最新补丁工具链（默认用 runner 缓存会停在旧 patch，v1.3.3 CI 失败根因）
       - name: Format check（只报错不改写，文档 05 §3）
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Vet
         run: go vet ./...
       - name: Static analysis
-        uses: golangci/golangci-lint-action@v6
+        uses: golangci/golangci-lint-action@v7 # v6 不支持 golangci-lint v2 版本串（CI 2026-12-11 失败根因）
         with:
-          version: latest
+          version: v2.16.0 # DEV-002：固定版本（支持 Go 1.27；latest 会随上游漂移）
       - name: Unit tests
         run: go test ./... -count=1
       - name: Race detector
@@ -35,8 +38,8 @@ jobs:
           MIN_COVERAGE=61 bash scripts/coverage-check.sh
       - name: Bench regression check（总纲 §13.3）
         run: bash scripts/bench-check.sh
-      - name: Govulncheck（S19）
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Govulncheck（S19，DEV-002/004：固定版本）
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Doctest（文档示例编译门禁）
         run: go run ./internal/doctest ./docs
       - name: API surface 校验（再生成无 diff）
@@ -78,7 +81,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24.x"
+          go-version: "1.27.x" # DEV-001：与 quality job 一致
+          check-latest: true
       - name: PG 集成测试（CRUD/事务/迁移锁）
         env:
           RISEGO_TEST_PG_DSN: postgres://risego:risego@localhost:5432/risego?sslmode=disable

@@ -56,7 +56,7 @@ func Load[T any](name string, opts ...Option) (T, error) {
 		return zero, errs.NewError("invalid_argument", fmt.Sprintf("config: 非法配置名 %q", name))
 	}
 	rt := reflect.TypeOf(zero)
-	for rt.Kind() == reflect.Ptr {
+	for rt.Kind() == reflect.Pointer {
 		rt = rt.Elem()
 	}
 	if rt.Kind() != reflect.Struct {

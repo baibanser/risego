@@ -122,6 +122,8 @@ users, err := db.Table("user").
 | `WhereIn(col, vals...)` | 空切片 → 恒假 `1=0` | **TP5.1 实际生成 `IN ('')`**，行为不同，迁移对照表标注 |
 | `WhereBetween(col, a, b)` | `a > b` → `errs.ErrInvalid` | |
 | `Limit(n)` | `n <= 0` → `errs.ErrInvalid`（ADR-005：总纲「Limit(0) 不限制」废止——与 SQL `LIMIT 0` 空集语义及 TP 行为冲突，且是防全表检查的漏洞） | 无限制读查询用显式 `NoLimit()` |
+| 读查询未声明 `Limit`/`Page`/`NoLimit` | 默认生成 `LIMIT 0`，返回**安全空集**（v1.3.3 CORE-004 契约明确化） | 这是框架主动的安全策略：调用方必须显式选择读取范围（单条 `First`/`Find`、分页 `Page`/`Paginate`、全量 `NoLimit`）；框架内部所有读取路径均已显式声明 |
+| `Value`/`Get`/`QueryRaw` 返回类型（CORE-003） | 文本类列（VARCHAR/CHAR/TEXT/ENUM/JSON 等）统一返回 `string`（三库一致，v1.3.3 起适配器按列类型把驱动 `[]byte` 归一为 `string`） | BINARY/VARBINARY/BLOB 保持 `[]byte`（不破坏二进制语义）；NULL → `nil`；MySQL DATETIME 经 `parseTime=true` 为 `time.Time`；未命中记录返回错误 |
 | `Update/Delete` 无条件 | panic（防全表误操作；与 TP5.1 抛异常同构，TP 需显式传 `true`） | 逃生口 `AllowFullTable()` |
 
 ### 4.3 SQL 生成硬性规则（已定）
@@ -186,7 +188,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 2. 事务内误用 `db`：Debug 构建 `WithTxGuard` 检测并 panic。
 3. 闭包 error → 回滚；panic → 回滚后重抛（Recover 转 500）。
 4. 提交失败 MUST 返回调用者。
-5. 嵌套：`tx.Transaction` 用 `SAVEPOINT`，默认两层，超三层 Debug 告警。
+5. 嵌套：`tx.Transaction` 用 `SAVEPOINT`，默认两层，超三层 Debug 告警。错误传播契约（v1.3.3 CORE-005 明确）：内层失败执行 `ROLLBACK TO SAVEPOINT` 并将错误**返回给调用方**；调用方捕获错误后继续返回 nil → 外层可提交；调用方透传错误 → 外层整体回滚。panic 一律整体回滚并向上传播。
 6. 隔离级别选项 `database.Isolation(Serializable)`；默认 ReadCommitted。
 7. 序列化冲突（40001）提供 `db.WithRetry(3, fn)` 指数退避，仅幂等操作。
 8. ctx 取消 MUST 回滚并释放连接（测试覆盖）。
