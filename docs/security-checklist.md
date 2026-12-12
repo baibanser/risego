@@ -15,7 +15,7 @@
 | S11 | 路径穿越 | ✅ | `m2_http_test.go: TestStaticServeAndTraversalBlocked` + `storage/local/local_test.go`（静态与存储双路径，符号链接逃逸） |
 | S12 | SSRF | ✅（评审） | 框架零外部请求（代码审计）；storage.URL 仅拼固定 base；SMTP 地址来自显式配置 |
 | S13 | 开放重定向 | ✅ | `middleware/failure_matrix_test.go: TestRedirectOpenProtection`（绝对/协议相对/换行拒绝） |
-| S14 | 限流 | ✅ | `middleware_test.go: TestRateLimit` + Redis 驱动（miniredis） |
+| S14 | 限流 | ✅ | `middleware_test.go: TestRateLimit` + `middleware/ratelimit_redis_test.go`（Redis 滑动窗口驱动，miniredis） |
 | S15 | 可信代理 | ✅ | `failure_matrix_test.go: TestRateLimitIgnoresXFF`（XFF 不进限流键） |
 | S16 | 安全头 | ✅ | `middleware_test.go: TestSecurityHeaders` |
 | S17 | 错误泄漏 | ✅ | `app_test.go: TestPanicRecovered500/TestHandlerErrorDiscardsBuffer` + doc06 映射（Wrap 原文仅日志） |

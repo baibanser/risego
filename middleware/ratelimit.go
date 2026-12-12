@@ -8,8 +8,8 @@ import (
 	"github.com/baibanser/risego/errs"
 )
 
-// rateLimiter 内存令牌桶（S14）。v1 仅单实例内存实现；
-// Redis 令牌桶随 M6 提供（多实例部署必须切换），接口保持一致。
+// rateLimiter 内存令牌桶（S14）：仅单实例语义；多实例部署使用
+// RedisRateLimit（Q2b 已交付，滑动窗口语义一致）。
 type rateLimiter struct {
 	mu       sync.Mutex
 	tokens   float64

@@ -451,6 +451,8 @@
       "RateLimit",
       "RateLimitKey",
       "Recover",
+      "RedisRateLimit",
+      "RedisRateLimitKey",
       "RequestID",
       "RequestTimeout",
       "RequirePermission",
