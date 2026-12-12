@@ -578,6 +578,138 @@ func (r *Repository[T]) UpdateByID(ctx context.Context, id any, data map[string]
 	return nil
 }
 
+// CreateAll 批量插入（v1.4.0 B2）：列集固定为 meta.cols 顺序（满足
+// InsertAll 行键一致性），created_at/updated_at 为零值时自动填充
+// （docs/04 §2.6）；不触发 Hooks；主键由 DB 默认/自增/uuidPK 默认值
+// 填充（RETURNING 回填不适用——需回填请用事务内逐条 Create）。
+// 空切片返回 (0, nil)；500 行分块由 database 层 InsertAll 负责。
+func (r *Repository[T]) CreateAll(ctx context.Context, models []*T) (int64, error) {
+	database.CheckGuard(ctx, r.exec)
+	if len(models) == 0 {
+		return 0, nil
+	}
+	now := time.Now().UTC()
+	rows := make([]map[string]any, 0, len(models))
+	for i, m := range models {
+		if m == nil {
+			return 0, errs.NewError("invalid_argument",
+				fmt.Sprintf("CreateAll 不允许 nil 模型（第 %d 个）", i+1))
+		}
+		rv := deref(reflect.ValueOf(m))
+		if r.meta.created != "" {
+			setTimeIfZero(rv, r.meta.createdI, now)
+		}
+		if r.meta.updated != "" {
+			setTimeIfZero(rv, r.meta.updatedI, now)
+		}
+		cols, args := r.meta.insertValues(rv)
+		row := make(map[string]any, len(cols))
+		for j, c := range cols {
+			row[c] = args[j]
+		}
+		rows = append(rows, row)
+	}
+	qb := r.exec.Table(r.meta.table)
+	return qb.InsertAll(ctx, rows)
+}
+
+// setTimeIfZero 时间戳字段为零值时填充（CreateAll 语义：不覆盖业务已设值）。
+func setTimeIfZero(rv reflect.Value, idx []int, t time.Time) {
+	if fieldByIndex(rv, idx).IsZero() {
+		setTime(rv, idx, t)
+	}
+}
+
+// updateSetsByIDs 构造批量 UPDATE 的 SET 子句与参数（updated_at 自动
+// 维护，docs/04 §2.6）；列白名单/禁改列校验与 UpdateByID 同款。
+func (r *Repository[T]) updateSetsByIDs(data map[string]any) (sets []string, args []any, n int, err error) {
+	if len(data) == 0 {
+		return nil, nil, 0, errs.NewError("invalid_argument", "UpdateByIDs 数据不能为空")
+	}
+	for col, v := range data {
+		if _, ok := r.meta.colIndex[col]; !ok {
+			return nil, nil, 0, errs.NewError("invalid_argument", "orm: 未知列 "+col)
+		}
+		if col == r.meta.pkCol || col == r.meta.deleted {
+			return nil, nil, 0, errs.NewError("invalid_argument", "orm: 禁止更新主键/软删除列")
+		}
+		n++
+		sets = append(sets, r.qIdent(col)+" = "+r.ph(n))
+		args = append(args, v)
+	}
+	if r.meta.updated != "" {
+		n++
+		sets = append(sets, r.qIdent(r.meta.updated)+" = "+r.ph(n))
+		args = append(args, time.Now().UTC())
+	}
+	return sets, args, n, nil
+}
+
+// UpdateByIDs 按主键集合批量更新指定列 + updated_at 自动维护（v1.4.0 B2）。
+// **返回受影响行数**——部分命中（部分 ID 不存在/已软删）不报错，与
+// UpdateByID 的 0 行 → ErrNotFound 语义刻意区分（ADR-017）；
+// 不触发 Hooks。ids 为空 → (0, nil)。
+func (r *Repository[T]) UpdateByIDs(ctx context.Context, ids []any, data map[string]any) (int64, error) {
+	database.CheckGuard(ctx, r.exec)
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	sets, args, n, err := r.updateSetsByIDs(data)
+	if err != nil {
+		return 0, err
+	}
+	in := make([]string, 0, len(ids))
+	for i, id := range ids {
+		in = append(in, r.ph(n+1+i))
+		args = append(args, id)
+	}
+	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + joinCols(sets) +
+		" WHERE " + r.qIdent(r.meta.pkCol) + " IN (" + joinCols(in) + ")"
+	if r.meta.deleted != "" {
+		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+	}
+	tag, err := r.exec.Exec(ctx, sql, args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// DeleteByIDs 按主键集合批量删除（v1.4.0 B2）：有软删除列 → UPDATE
+// deleted_at；否则物理 DELETE。**返回受影响行数**（部分命中不报错，
+// ADR-017）；不触发 Hooks。ids 为空 → (0, nil)。
+func (r *Repository[T]) DeleteByIDs(ctx context.Context, ids []any) (int64, error) {
+	database.CheckGuard(ctx, r.exec)
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	var in []string
+	// 占位符编号：软删除时 deleted_at 占 $1，IN 列表从 $2 起（防冲突——
+	// 初版实现 IN 从 $1 起与 deleted_at 撞号，B2 实现期自测发现）
+	start := 1
+	if r.meta.deleted != "" {
+		start = 2
+	}
+	args := make([]any, 0, len(ids)+1)
+	for i, id := range ids {
+		in = append(in, r.ph(start+i))
+		args = append(args, id)
+	}
+	var sql string
+	if r.meta.deleted != "" {
+		args = append([]any{time.Now().UTC()}, args...)
+		sql = "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = " + r.ph(1) +
+			" WHERE " + r.qIdent(r.meta.pkCol) + " IN (" + joinCols(in) + ") AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+	} else {
+		sql = "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " IN (" + joinCols(in) + ")"
+	}
+	tag, err := r.exec.Exec(ctx, sql, args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // Delete 删除：有软删除列 → UPDATE deleted_at（软删除）；否则物理 DELETE。
 // 含 Before/AfterDelete 钩子；0 行 → errs.ErrNotFound。
 func (r *Repository[T]) Delete(ctx context.Context, id any) error {

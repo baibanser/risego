@@ -639,14 +639,17 @@
       "*Hooks.BeforeRestore",
       "*Hooks.BeforeUpdate",
       "*Repository.Create",
+      "*Repository.CreateAll",
       "*Repository.Delete",
+      "*Repository.DeleteByIDs",
       "*Repository.Find",
       "*Repository.Hooks",
       "*Repository.Query",
       "*Repository.Restore",
       "*Repository.Save",
       "*Repository.Table",
-      "*Repository.UpdateByID"
+      "*Repository.UpdateByID",
+      "*Repository.UpdateByIDs"
     ]
   },
   {
