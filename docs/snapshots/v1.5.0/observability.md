@@ -1,0 +1,105 @@
+# 可观测性指南（Observability）
+
+> RiseGo 的可观测性三支柱：结构化日志（slog）、Prometheus 指标、分布式
+> trace（OTel 可选）。依据：总纲 §11、ADR-020。安全红线：S18 日志脱敏
+> （password/token/secret/authorization 值替换 `***`；SQL 参数仅 Debug 级
+> 且脱敏；错误日志 MUST NOT 记录请求体）。
+
+## 1. 结构化日志（slog）
+
+### 固定键名清单（全仓约定）
+
+| 键 | 来源 | 说明 |
+| --- | --- | --- |
+| `request_id` | Context.reset（每请求 logger 基底） | 16 字符 crypto/rand hex |
+| `trace_id` | Trace 中间件 → SetTraceID（v1.4.0 E1：同步进 c.Logger()） | OTel TraceID；未启用 Trace 时为空 |
+| `method` / `path` / `status` / `duration_ms` | AccessLog | 一请求一条 |
+| `error_code` | AccessLog（v1.4.0 E4） | next 返回 *errs.Error 时的业务码；非 errs.Error 不加 |
+| `user_id` | AccessLog | 认证后（*auth.Principal） |
+| `msg` | 各组件 | 万能文本键 |
+| `name` / `id` / `panic` | queue worker | 任务日志（v1.4.0 E2 起带 trace_id） |
+| `task` / `started_at` / `error` | schedule | 调度记录 |
+| `stage` / `hook` | app 停机钩子 | 优雅停机日志 |
+
+### 级别约定
+
+访问日志一请求一条：≥500 Error、≥400 Warn、其余 Info；错误日志只记
+Code/Message/cause/request_id，MUST NOT 记录请求体（S18）。
+
+### c.Logger() 与 trace_id
+
+`middleware.Trace()` 装配后（v1.4.0 E1）：`c.Logger()` 自动携带
+`trace_id`——handler 与 service 直接 `c.Logger().Info(...)` 即可贯穿。
+未安装 OTel SDK 时 TraceID 为空、键不出现。
+
+## 2. 指标（Prometheus，名称冻结——TestMetricNamesFrozen）
+
+| 指标 | 类型 | 标签 | 说明 |
+| --- | --- | --- | --- |
+| `risego_http_requests_total` | counter | method, route, status | route 为路由模板（未匹配固定 unmatched 防高基数） |
+| `risego_http_request_duration_seconds` | histogram | method, route | RED 时延维度 |
+| `risego_http_inflight_requests` | gauge | — | 进行中请求 |
+| `risego_db_query_duration_seconds` | histogram | table, op | buckets 1ms-5s |
+| `risego_db_slow_queries_total` | counter | table | 慢 SQL（>200ms） |
+| `risego_db_pool_conns` | gauge | state | 连接池 idle/used/max |
+| `risego_cache_ops_total` | counter | driver, op, result | 缓存操作 |
+| `risego_queue_jobs_total` | counter | queue, result | done/retry/failed + 投递侧 enqueued/enqueue_failed（DispatchTx+WithDispatchMetrics） |
+| `risego_queue_lag_seconds` | gauge | queue | 积压（PG=最早 pending 等待秒数；Redis=ready 条数） |
+| `risego_queue_job_duration_seconds` | histogram | queue, result | 任务执行耗时（v1.4.0 E3 补齐；buckets 10ms-30s） |
+| `risego_schedule_runs_total` | counter | task, result | 调度执行 ok/failed/skipped |
+
+### 默认仪表盘建议
+
+- **RED**（HTTP）：requests/duration/errors 按 route 聚合；错误率 = 5xx/total。
+- **USE**（资源）：db pool conns、queue inflight（经 jobs_total rate）、cache ops。
+- **队列**：lag（SLO 告警阈值建议 lag_p99 > 60s）、job duration p99、
+  retry/failed rate、failed_jobs 积压（`Worker.Failed`）。
+
+## 3. 分布式 trace（OTel 可选）
+
+### HTTP
+
+bootstrap 安装 OTel TracerProvider 后挂 `middleware.Trace()`：
+- 起 server span、写 `X-Trace-Id` 响应头、`SetTraceID` 同步 Context 与
+  c.Logger()（E1）。
+- 默认不透传上游 traceparent（net/http 不自动提取）；跨服务传播需
+  bootstrap 自行接 otelhttp（v1.5 评估）。
+
+### HTTP → Queue 贯穿（v1.4.0 E2，ADR-020；v1.4.1 覆盖 Redis）
+
+```text
+HTTP handler（trace_id = otel TraceID）
+  → queue.WithTraceID(c.TraceID()) + DispatchTx/Dispatch
+    （PG 落 rise_jobs.trace_id；Redis 落 data hash id:trace）
+  → queue:work 认领（PG claimSQL RETURNING / Redis HMGET id:trace）
+  → worker：Claimed.TraceID 注入 Handle 的 ctx + 日志
+  → Job 内 queue.TraceIDFrom(ctx) 读取（贯穿终点）
+```
+
+- PostgreSQL 与 Redis 队列后端均支持（v1.4.1 补齐 Redis 侧；
+  DispatchTx 仍仅 PG，ADR-018/020）。
+- `RetryFailed` 重投不保留 trace（归档记录无该字段，PG/Redis 一致）。
+- **不需要在 job 结构体里携带 trace 字段**——走 rise_jobs.trace_id / data
+  hash 通道，HandlerRegistry 还原机制零改动。
+- 汇聚点示例：handler 内读 `c.TraceID()` 传给 service → service 调
+  `queue.WithTraceID(tid)` 投递。
+
+### DB
+
+OTel pgx 集成（总纲 §11.3 承诺）v1.4.0 未落地——DB 观测当前走
+慢 SQL/连接池指标；v1.5 评估。
+
+## 4. 健康检查
+
+- `healthz`：静态 up（进程存活）；仅注册了 healthChecks 才存在。
+- `readyz`：逐项依赖检查（单项 500ms 超时），失败聚合 503——适合
+  K8s readinessProbe。
+- `rise doctor --database/--redis/--config/--security/--migrate/--environment`：
+  部署前环境体检（v1.4.0 A3/E5）。
+
+## 5. 日志与采集配置清单
+
+- slog Handler：生产 JSON、开发 Text（starter 默认）。
+- 采集侧需与 `TestMetricNamesFrozen` 冻结的指标名同步（改名 MUST 评审）。
+- 停机顺序（总纲 §11.5）：Server → AfterRequests → Scheduler → Queue →
+  Flush（日志/trace exporter）→ Close。

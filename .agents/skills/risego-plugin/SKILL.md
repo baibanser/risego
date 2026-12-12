@@ -1,0 +1,42 @@
+# 插件与云存储
+
+适用版本：v1.5.0+（ risego）
+
+## 模块用途
+插件 = 普通 Go module + 显式注册（编译期链接，无全局注册表）；契约实验性。
+`storage/s3` 为独立 module（AWS S3 / MinIO / R2），核心 require 不含 AWS SDK。
+
+## 正确 API（可编译）
+```go
+app := risego.New()
+hello := plugin.Func("hello", "v0.1.0", func(app *risego.App, deps plugin.Deps) error {
+	deps.Logger.Info("plugin registered", "name", "hello")
+	return nil
+})
+if err := plugin.Register(app, plugin.Deps{}, hello); err != nil {
+	return err
+}
+```
+
+## 常见反例
+用 init() 或全局注册表自动注册（违反 D03 显式装配）；在 Register 内发起网络请求
+（连接探测交给 `rise doctor` 或启动检查）；插件依赖核心 internal 包。
+
+## 代码规范
+- 强制约束遵循 docs/01–06 与 ADR；插件 API 见 ADR-021（实验性）。
+- 插件模块独立版本与 go.mod；核心 require 不引入云 SDK。
+
+## 测试要求
+- 插件装配至少 1 个单测（重复 Name、注册失败路径）；驱动实现按边界契约补测试。
+- 本 Skill 引用的公开符号由 skillcheck 门禁对照 `api-surface.json` 校验。
+
+## 参考
+docs/adr/ADR-021-插件机制.md、storage/s3/README.md、CHANGELOG.md。
+
+## S3 独立 module
+```go
+store, err := s3.New(ctx, s3.Config{
+	Bucket: "uploads", Region: "us-east-1", Prefix: "media",
+})
+// 用法：Put/Get/Delete/URL/Exists；未命中统一 storage.not_found
+```

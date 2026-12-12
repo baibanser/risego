@@ -23,6 +23,6 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.4.0（开发体验与核心能力成熟）。文档随 `v*` tag 构建发布（`docs.yml`）；
-历史门禁基线快照见 `docs/snapshots/`（仅 major 版本冻结，策略见
-[发布清单](release-checklist.md)）。
+当前：v1.5.0（生态基础：插件机制 / S3 驱动 / Skills 门禁 / Starter 模板）。
+文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`
+（仅 major 版本冻结，策略见[发布清单](release-checklist.md)）。

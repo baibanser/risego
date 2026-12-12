@@ -1,0 +1,29 @@
+# ADR 索引
+
+| 编号 | 标题 | 状态 | 日期 | 影响文档 |
+| --- | --- | --- | --- | --- |
+| ADR-001 | 错误类型与哨兵下沉至 `errs` 包 | 已采纳 | 2026-12-11 | 02、03、04、06 |
+| ADR-002 | QueryBuilder 选列方法正式名为 `Field`，不提供 `Select` 别名 | 已采纳 | 2026-12-11 | 03、04 |
+| ADR-003 | 事务后事件派发显式传 tx，删除 ctx 自动检测 | 已采纳 | 2026-12-11 | 03、04 |
+| ADR-004 | 时间戳/软删除默认列名与覆盖选项 | 已采纳 | 2026-12-11 | 04 |
+| ADR-005 | `Limit(0)` 语义废止；`NoLimit()` 显式方法；`InsertGetID` 理由修正 | 已采纳 | 2026-12-11 | 03、04 |
+| ADR-006 | `ctx.Input` 固定来源顺序，TP `param()` 差异文档化 | 已采纳 | 2026-12-11 | 03、04 |
+| ADR-007 | config 包 API（Load[T]/MustLoad/Check，env 覆盖优先） | 已采纳 | 2026-12-12 | 02、cli、starter 模板 |
+| ADR-008 | queue.Backend 抽象与 Redis 驱动（Worker 签名 BREAKING） | 已采纳 | 2026-12-12 | queue、cli |
+| ADR-009 | ORM 关联 API = LoadHasMany 显式模式扩展 + Restore | 已采纳 | 2026-12-12 | 04、orm |
+| ADR-010 | SQLite 驱动边界（仅 ORM/测试场景） | 已采纳 | 2026-12-12 | database、schema |
+| ADR-011 | ORM UUID 主键（选项式 WithUUIDPK；签名 id any 软 BREAKING） | 已采纳 | 2026-12-12 | 04、orm、schema |
+| ADR-012 | MySQL 方言与 Dialect 接口（toSQL/引号/LastInsertId/GET_LOCK） | 已采纳 | 2026-12-12 | database、schema、orm、migrate |
+| ADR-013 | RBAC 表约定与 Policy 集成（四表/零配置打通/实时查 DB） | 已采纳 | 2026-12-12 | 04、auth/rbac |
+| ADR-014 | 非 pgx 后端事务支持（SQLTx/TxStarter/SAVEPOINT 语义修正） | 已采纳 | 2026-12-12 | 04、database、sqlite、mysql、migrate |
+| ADR-015 | API 兼容性门禁（api-surface diff，移除即失败） | 已采纳 | 2026-12-12 | 05 §8、internal/apisurface、ci.yml |
+| ADR-016 | 开发体验批次（form 报错化/路由承诺落地/doctor 扩展） | 已采纳 | 2026-12-12 | 03、06、audit、cmd/rise、cli |
+| ADR-017 | ORM 能力批次 B（透传补齐/批量操作/Scanner 读取） | 已采纳 | 2026-12-12 | 04、orm |
+| ADR-018 | 队列事务性投递（Transactional Outbox，DispatchTx） | 已采纳 | 2026-12-12 | queue、docs/queue-contract.md、04 §7 |
+| ADR-019 | 数据库方言体系集中化批次 C（副本消除/JSON 守卫/契约表） | 已采纳 | 2026-12-12 | database、schema、migrate、auth/rbac、docs/db-dialects.md |
+| ADR-020 | 可观测性批次 E（Queue trace 贯穿/日志与指标补齐） | 已采纳 | 2026-12-12 | queue、metrics、middleware、docs/observability.md |
+| ADR-021 | 插件机制（编译期链接 + 显式注册；v1.5.0 首个实现） | 已采纳（实验性） | 2026-12-13 | 02、03、05、storage、queue、cache、session、mail |
+
+来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
+
+规则：任何公开 API 或分层规则变更 MUST 新增一条 ADR（背景/选项/结论/影响），编号递增，不回收。

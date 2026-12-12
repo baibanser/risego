@@ -7,18 +7,16 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.4.0（开发体验与核心能力成熟）**：form 绑定复杂类型与报错化、
-  405 包络与路由承诺落地、doctor 五旗标（DX，ADR-016）、ORM 批量操作/
-  Builder 透传补齐/sql.Scanner 自定义类型（ADR-017）、DispatchTx 事务内
-  投递（Transactional Outbox，ADR-018）、JSON Contains/KeyExists 守卫与
-  方言知识集中（ADR-019）、trace 贯穿 HTTP→Queue 与可观测性指南（ADR-020）；
-  v1.3.4：稳定性收官（Redis 队列正确性/限流器/锁续期/三大门禁/blog-api）；
-  v1.3.3：SEC-001~004 稳定性专项；v1.2.0：MySQL 方言(ADR-012)、CursorPaginate、
-  关联加载；v1.1.0：config 包(D16)、queue.Backend 抽象
+- 当前版本：**v1.5.0（生态基础）**：`plugin` 包与插件契约（ADR-021）、
+  `storage/s3` 独立模块（AWS S3 / MinIO / R2）、Skills ↔ `api-surface` 门禁
+  （skillcheck）、`rise new --template api|web|admin`；
+  v1.4.0：DX / ORM / DispatchTx Outbox / 方言集中 / 可观测性（ADR-016~020）；
+  v1.3.4：稳定性收官（Redis 队列/限流/锁/门禁）；v1.3.3：SEC-001~004；
+  v1.2.0：MySQL 方言（ADR-012）；v1.1.0：config 包（D16）、queue.Backend 抽象
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.4.0
+go install github.com/baibanser/risego/cmd/rise@v1.5.0
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -450,7 +448,7 @@ M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
 **M10 v1.0.0** → v1.1–v1.4 已交付（**当前 v1.4.0**）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.4.0）
+## 已知限制（v1.5.0）
 
 - `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
   path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
@@ -468,6 +466,10 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
   `schedule.Runner`（每分钟执行，多实例互斥由 Runner 的 LockStore 保证）。
 - `queue.DispatchTx` 事务内投递仅 PostgreSQL（SQLite/Redis 场景按
   ADR-010/008 边界排除）；Redis 队列后端携带 trace_id（与 PG 一致）。
+- `plugin` 包与插件契约标记**实验性**（v1.5.x 内可能调整）；官方插件
+  `storage/s3` 先行验证，契约冻结前不建议第三方大规模接入。
+- `storage/s3` 的单测基于 S3 兼容模拟端点；真实 AWS/MinIO 的签名与错误码
+  差异建议先在预发环境联调。
 
 ## 安全与支持
 

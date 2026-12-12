@@ -2,7 +2,7 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased]
+## [v1.5.0] — 生态基础：插件机制、S3 驱动、Skills 门禁与 Starter 模板
 
 ### Added
 
@@ -62,11 +62,27 @@
 - 发布清单改为通用流程（附 v1.0.0 ~ v1.4.0 历史记录）；API 兼容判定统一为
   `internal/apisurface -diff`（ADR-015），`gorelease` 停止使用；文档快照策略
   收敛为「仅 major 冻结 `docs/snapshots/`」。
-- 同步版本声明：`docs/index.md` v1.3.0 → v1.4.0；README 里程碑与 ADR 索引范围
-  （001…020）；文档 01 补 v1.1–v1.4 实绩表，文档 05 的 CI/兼容条目对齐现状。
+- 同步版本声明：`docs/index.md`、README 里程碑与 ADR 索引范围（001…021）；
+  文档 01 补 v1.1–v1.5 实绩表，文档 05 的 CI/兼容条目对齐现状。
 - 文档能力矩阵同步：`docs/observability.md` 与 `docs/queue-contract.md` 的
   trace 条目改为 PG/Redis 双后端；README 已知限制移除 cache Incr 与 session
   清理两处（已修复）。
+
+### 升级说明（v1.5.0）
+
+- 无 BREAKING：公开 API 仅新增（`plugin`、`storage.ContentType`、
+  `session/database.RegisterPurge`），`api-surface` 无移除。
+- **cache `Incr` 行为修正**：统一为「保留既有 TTL；键不存在/已过期从 0 起算且
+  新键无 TTL」。依赖旧行为（memory 丢 TTL、database 复用过期值）的代码需复核；
+  Redis 语义不变。
+- **Redis 队列 trace**：新增 data hash 辅助字段 `id:trace`，旧任务缺省空串，
+  无需迁移；`RetryFailed` 重投不保留 trace（与 PG 一致）。
+- **plugin 包为实验性**：契约可能在 v1.5.x 内调整，官方 `storage/s3` 先行验证。
+- **storage/s3 为独立 module**（`storage/s3/v0.1.0`）：AWS SDK 不进入核心
+  `require`；生成项目按需 `go get github.com/baibanser/risego/storage/s3`。
+- **Starter 模板**：`rise new` 生成的 `go.mod` 指向 v1.5.0；已生成项目无需
+  变更，升级 CLI 后仅影响新项目。
+- 文档快照：`docs/snapshots/v1.5.0/`（major 冻结）。
 
 ## [v1.4.0] — 开发体验（DX）、ORM 能力、队列可靠性、方言体系与可观测性（ADR-016~020）
 
