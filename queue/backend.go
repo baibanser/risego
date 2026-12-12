@@ -41,7 +41,7 @@ type EnqueueSpec struct {
 	MaxAttempts int
 	Priority    int
 	UniqueKey   string
-	TraceID     string // 可选（WithTraceID）；PG 后端落 rise_jobs.trace_id（v1.4.0 E2）
+	TraceID     string // 可选（WithTraceID）；PG 落 rise_jobs.trace_id，Redis 落 data hash id:trace（v1.4.0 E2）
 }
 
 // Claimed 一条被认领的任务。
@@ -51,7 +51,7 @@ type Claimed struct {
 	Payload     []byte
 	Attempts    int
 	MaxAttempts int
-	TraceID     string // PG 后端回填（v1.4.0 E2）；Redis 驱动不填充（空串，能力差异 ADR-020）
+	TraceID     string // PG/Redis 均回填（v1.4.0 E2）；RetryFailed 重投不保留 trace
 }
 
 // FailedJob 归档的失败任务。

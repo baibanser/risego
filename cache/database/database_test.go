@@ -77,6 +77,30 @@ func TestCacheDatabaseIncrSupported(t *testing.T) {
 	}
 }
 
+// TestCacheDatabaseIncrTTLSemantics Q3：与 memory/redis 统一——保留既有 TTL；
+// 过期后从 0 起算且新键无 TTL（修复前过期行保留旧值与旧 expires_at，
+// 反复累加且永不重生）。
+func TestCacheDatabaseIncrTTLSemantics(t *testing.T) {
+	ctx, s := newCacheStore(t)
+	if err := s.Set(ctx, "c", []byte("5"), 500*time.Millisecond); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if n, err := s.Incr(ctx, "c", 1); err != nil || n != 6 {
+		t.Fatalf("Incr=%d,%v want 6", n, err)
+	}
+	time.Sleep(600 * time.Millisecond) // 越过 TTL
+	if _, err := s.Get(ctx, "c"); !errors.Is(err, errs.ErrMiss) {
+		t.Fatalf("Incr 后 TTL 应保留，过期应 ErrMiss: %v", err)
+	}
+	if n, err := s.Incr(ctx, "c", 2); err != nil || n != 2 {
+		t.Fatalf("过期键 Incr=%d,%v want 2", n, err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n, err := s.Incr(ctx, "c", 1); err != nil || n != 3 {
+		t.Fatalf("新键应持续累加=%d,%v want 3", n, err)
+	}
+}
+
 // TestCacheDatabaseLockStore Q3：database 驱动 LockStore 全生命周期。
 func TestCacheDatabaseLockStore(t *testing.T) {
 	ctx, s := newCacheStore(t)

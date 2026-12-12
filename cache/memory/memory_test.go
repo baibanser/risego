@@ -43,6 +43,31 @@ func TestMemoryExpireInvalid(t *testing.T) {
 	}
 }
 
+// TestMemoryIncrPreservesTTL Q3：Incr 保留既有 TTL（对齐 Redis INCRBY）；
+// 键过期后从 0 起算且新键无 TTL。修复前每次 Incr 都重建 memItem，TTL 被丢弃。
+func TestMemoryIncrPreservesTTL(t *testing.T) {
+	ctx := context.Background()
+	s := memory.New()
+	if err := s.Set(ctx, "c", []byte("5"), 500*time.Millisecond); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if n, err := s.Incr(ctx, "c", 1); err != nil || n != 6 {
+		t.Fatalf("Incr=%d,%v want 6", n, err)
+	}
+	time.Sleep(600 * time.Millisecond) // 越过原 TTL
+	if _, err := s.Get(ctx, "c"); !errors.Is(err, errs.ErrMiss) {
+		t.Fatalf("Incr 后 TTL 应保留，过期应 ErrMiss: %v", err)
+	}
+	// 过期键：从 0 起算，新键无 TTL
+	if n, err := s.Incr(ctx, "c", 2); err != nil || n != 2 {
+		t.Fatalf("过期键 Incr=%d,%v want 2", n, err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if n, err := s.Incr(ctx, "c", 1); err != nil || n != 3 {
+		t.Fatalf("新键应持续累加=%d,%v want 3", n, err)
+	}
+}
+
 // TestMemoryLockTTLValidation Q3：非法锁 TTL 显式拒绝（修复前 AfterFunc
 // 立即触发，锁秒失效）。
 func TestMemoryLockTTLValidation(t *testing.T) {

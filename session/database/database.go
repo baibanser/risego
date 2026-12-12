@@ -1,8 +1,8 @@
 // Package database 实现 session.Store 的 PostgreSQL/SQLite 驱动（v1.1.x）。
 // 表 rise_sessions（幂等建表）；JSON 序列化与 Redis/Memory 驱动语义一致。
 // 过期判定由 session.Load 双超时完成（惰性销毁）；物理记录清理经 Purge
-// （Q11）显式触发——serve 场景建议注册进 schedule.Runner.EveryMinute
-// （多实例互斥天然生效），由 schedule:run 常驻执行。
+// （Q11）显式触发，或经 RegisterPurge 一行挂到 schedule.Runner（每分钟
+// 执行，多实例互斥由 Runner 的 LockStore 保证）。
 package database
 
 import (
@@ -83,6 +83,33 @@ func (s *Store) Destroy(ctx context.Context, id string) error {
 		return errs.Wrap(err, "internal_error", "session/database: 删除失败")
 	}
 	return nil
+}
+
+// PurgeScheduler 周期任务注册器的最小接口（Q11）：*schedule.Runner 天然满足。
+// 定义在本地而非直接 import schedule，保持 session 不反向依赖上层调度包。
+type PurgeScheduler interface {
+	EveryMinute(name string, fn func(ctx context.Context) error) error
+}
+
+// RegisterPurge 把过期清理注册为每分钟任务（Q11 开箱接线）：
+//
+//	store := sessiondatabase.New(db, time.Hour)
+//	store.RegisterPurge(runner, time.Hour, 24*time.Hour)
+//
+// idle/absolute 语义同 Purge；均为 0 时回落到构造 ttl。多实例部署时
+// Runner.WithLocker 负责同一时刻单执行者。
+func (s *Store) RegisterPurge(r PurgeScheduler, idle, absolute time.Duration) error {
+	if r == nil {
+		return errs.NewError("invalid_argument", "session/database: RegisterPurge 需要任务注册器")
+	}
+	if idle <= 0 && absolute <= 0 && s.ttl <= 0 {
+		return errs.NewError("invalid_argument",
+			"session/database: RegisterPurge 需要显式 idle/absolute 超时，或构造时传入 ttl > 0")
+	}
+	return r.EveryMinute("session:purge", func(ctx context.Context) error {
+		_, err := s.Purge(ctx, idle, absolute)
+		return err
+	})
 }
 
 // purgeBatch 批量删除行数（避免一次性大事务，Q11）。

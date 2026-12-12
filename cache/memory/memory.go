@@ -99,7 +99,7 @@ func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error
 	defer s.mu.Unlock()
 	i, ok := s.items[key]
 	if !ok || s.expired(i) {
-		i = memItem{}
+		i = memItem{} // 键不存在/已过期：从 0 起算，新键无 TTL（对齐 Redis）
 	}
 	var cur int64
 	// 内存驱动存储原始字节：约定为整数的十进制文本（与 Redis INCR 语义一致）
@@ -107,7 +107,9 @@ func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error
 		cur = parseInt(string(i.val))
 	}
 	cur += delta
-	s.items[key] = memItem{val: []byte(itoa(cur))}
+	// 保留既有 TTL（对齐 Redis INCRBY 不改变过期时间；Q3 修复前此处丢 TTL）
+	i.val = []byte(itoa(cur))
+	s.items[key] = i
 	return cur, nil
 }
 

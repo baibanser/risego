@@ -2,7 +2,8 @@
 // 键设计（v1.3.4 修订：attempts 持久化、unique 生命周期、promote 保留优先级）：
 //
 //	rise:jobs:data      hash    id → payload JSON
-//	                            辅助字段 id:attempts / id:max / id:prio / id:unique
+//	                            辅助字段 id:attempts / id:max / id:prio / id:unique / id:trace
+//	                            （id:trace 为 v1.4.0 E2 的 Redis 侧贯通通道）
 //	rise:jobs:ready     zset    score = -(priority*1e15) + seq（最低分先出）
 //	rise:jobs:delayed   zset    score = runAt unix（到期提升到 ready，保留优先级）
 //	rise:jobs:running   zset    score = leaseUntil unix（过期恢复到 ready）
@@ -53,6 +54,9 @@ func jobFields(id string) (attemptsKey, maxKey, prioKey, uniqueKey string) {
 	return id + ":attempts", id + ":max", id + ":prio", id + ":unique"
 }
 
+// traceKey trace 字段名（v1.4.0 E2 Redis 侧；仅非空 trace 写入）。
+func traceKey(id string) string { return id + ":trace" }
+
 // jobScore ready zset 的排序分：-(priority*1e15) + seq（与 Enqueue 公式一致）。
 func jobScore(priority int, id string) float64 {
 	return -(float64(priority) * 1e15) + jobSeq(id)
@@ -91,8 +95,13 @@ func (b *RedisBackend) Enqueue(ctx context.Context, spec queue.EnqueueSpec) erro
 	}
 	attemptsKey, maxKey, prioKey, uniqueKey := jobFields(id)
 	pipe := b.client.Pipeline()
-	pipe.HSet(ctx, b.key("data"), id, raw,
-		attemptsKey, 0, maxKey, spec.MaxAttempts, prioKey, spec.Priority, uniqueKey, spec.UniqueKey)
+	fields := []any{id, raw,
+		attemptsKey, 0, maxKey, spec.MaxAttempts, prioKey, spec.Priority, uniqueKey, spec.UniqueKey}
+	if spec.TraceID != "" {
+		// trace 仅非空时写入（Hash 字段缺省即空串，Claim 侧按空处理）。
+		fields = append(fields, traceKey(id), spec.TraceID)
+	}
+	pipe.HSet(ctx, b.key("data"), fields...)
 	if spec.RunAt.After(time.Now()) {
 		pipe.ZAdd(ctx, b.key("delayed"), goredis.Z{Score: float64(spec.RunAt.Unix()), Member: id})
 	} else {
@@ -158,7 +167,7 @@ func (b *RedisBackend) Claim(ctx context.Context, lease time.Duration) (*queue.C
 	}
 	id := fmt.Sprint(res[0].Member)
 	attemptsKey, maxKey, _, _ := jobFields(id)
-	vals, err := b.client.HMGet(ctx, b.key("data"), id, attemptsKey, maxKey).Result()
+	vals, err := b.client.HMGet(ctx, b.key("data"), id, attemptsKey, maxKey, traceKey(id)).Result()
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "queue: 读取任务失败")
 	}
@@ -189,6 +198,10 @@ func (b *RedisBackend) Claim(ctx context.Context, lease time.Duration) (*queue.C
 			max = n
 		}
 	}
+	traceID := ""
+	if v := vals[3]; v != nil {
+		traceID = fmt.Sprint(v)
+	}
 	leaseUntil := time.Now().Add(lease).Unix()
 	if err := b.client.ZAdd(ctx, b.key("running"), goredis.Z{Score: float64(leaseUntil), Member: id}).Err(); err != nil {
 		return nil, errs.Wrap(err, "internal_error", "queue: 认领失败")
@@ -199,6 +212,7 @@ func (b *RedisBackend) Claim(ctx context.Context, lease time.Duration) (*queue.C
 		Payload:     []byte(data.Payload),
 		Attempts:    attempts,
 		MaxAttempts: max,
+		TraceID:     traceID,
 	}, nil
 }
 
@@ -206,7 +220,7 @@ func (b *RedisBackend) Claim(ctx context.Context, lease time.Duration) (*queue.C
 func (b *RedisBackend) releasePipe(ctx context.Context, pipe goredis.Pipeliner, id string) {
 	attemptsKey, maxKey, prioKey, uniqueKey := jobFields(id)
 	pipe.ZRem(ctx, b.key("running"), id)
-	pipe.HDel(ctx, b.key("data"), id, attemptsKey, maxKey, prioKey, uniqueKey)
+	pipe.HDel(ctx, b.key("data"), id, attemptsKey, maxKey, prioKey, uniqueKey, traceKey(id))
 	if uk, err := b.client.HGet(ctx, b.key("data"), uniqueKey).Result(); err == nil && uk != "" {
 		pipe.SRem(ctx, b.key("unique"), uk)
 	}

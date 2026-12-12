@@ -65,19 +65,22 @@ bootstrap 安装 OTel TracerProvider 后挂 `middleware.Trace()`：
 - 默认不透传上游 traceparent（net/http 不自动提取）；跨服务传播需
   bootstrap 自行接 otelhttp（v1.5 评估）。
 
-### HTTP → Queue 贯穿（v1.4.0 E2，ADR-020）
+### HTTP → Queue 贯穿（v1.4.0 E2，ADR-020；v1.4.1 覆盖 Redis）
 
 ```text
 HTTP handler（trace_id = otel TraceID）
-  → queue.WithTraceID(c.TraceID()) + DispatchTx/Dispatch（PG 后端落 rise_jobs.trace_id）
-  → queue:work 认领（claimSQL RETURNING trace_id）
+  → queue.WithTraceID(c.TraceID()) + DispatchTx/Dispatch
+    （PG 落 rise_jobs.trace_id；Redis 落 data hash id:trace）
+  → queue:work 认领（PG claimSQL RETURNING / Redis HMGET id:trace）
   → worker：Claimed.TraceID 注入 Handle 的 ctx + 日志
   → Job 内 queue.TraceIDFrom(ctx) 读取（贯穿终点）
 ```
 
-- 仅 PostgreSQL 队列支持（Redis 后端 Claimed.TraceID 为空，ADR-020）。
-- **不需要在 job 结构体里携带 trace 字段**——走 rise_jobs.trace_id 列
-  通道，HandlerRegistry 还原机制零改动。
+- PostgreSQL 与 Redis 队列后端均支持（v1.4.1 补齐 Redis 侧；
+  DispatchTx 仍仅 PG，ADR-018/020）。
+- `RetryFailed` 重投不保留 trace（归档记录无该字段，PG/Redis 一致）。
+- **不需要在 job 结构体里携带 trace 字段**——走 rise_jobs.trace_id / data
+  hash 通道，HandlerRegistry 还原机制零改动。
 - 汇聚点示例：handler 内读 `c.TraceID()` 传给 service → service 调
   `queue.WithTraceID(tid)` 投递。
 

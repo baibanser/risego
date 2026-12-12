@@ -970,6 +970,7 @@
   {
     "package": "session/database",
     "types": [
+      "PurgeScheduler",
       "Store"
     ],
     "funcs": [
@@ -980,6 +981,7 @@
       "*Store.Ensure",
       "*Store.Load",
       "*Store.Purge",
+      "*Store.RegisterPurge",
       "*Store.Save"
     ]
   },

@@ -41,9 +41,9 @@ func MaxAttempts(n int) DispatchOption { return func(o *dispatchOpts) { o.maxAtt
 // Unique 唯一任务：同 key 的 pending 任务存在时不重复投递。
 func Unique(key string) DispatchOption { return func(o *dispatchOpts) { o.uniqueKey = key } }
 
-// WithTraceID 携带 trace id（v1.4.0 E2）：PG 后端落 rise_jobs.trace_id，
-// worker 认领后经 queue.TraceIDFrom(ctx) 读取（HTTP→Queue 贯穿终点）。
-// Redis 驱动不实现（空串，ADR-020 能力差异）。
+// WithTraceID 携带 trace id（v1.4.0 E2）：PG 落 rise_jobs.trace_id，
+// Redis 落 data hash id:trace（v1.4.1）；worker 认领后经
+// queue.TraceIDFrom(ctx) 读取（HTTP→Queue 贯穿终点）。
 func WithTraceID(tid string) DispatchOption { return func(o *dispatchOpts) { o.traceID = tid } }
 
 // Priority 优先级（大者先出队）。

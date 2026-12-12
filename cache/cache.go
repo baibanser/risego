@@ -27,6 +27,8 @@ type Store interface {
 	Set(ctx context.Context, key string, val []byte, ttl time.Duration) error
 	Delete(ctx context.Context, key string) error
 	Exists(ctx context.Context, key string) (bool, error)
+	// Incr 原子递增整数值：保留键既有 TTL；键不存在或已过期 → 从 0 起算，
+	// 结果键无 TTL（对齐 Redis INCRBY）。存量值须为十进制整数文本。
 	Incr(ctx context.Context, key string, delta int64) (int64, error)
 	Expire(ctx context.Context, key string, ttl time.Duration) (bool, error)
 }

@@ -4,11 +4,29 @@
 
 ## [Unreleased]
 
+### Added
+
+- **session/database** `Store.RegisterPurge(r, idle, absolute)`：把过期清理注册为
+  `session:purge` 每分钟任务（`PurgeScheduler` 为本地最小接口，
+  `*schedule.Runner` 天然满足），应用无需自行接线；多实例互斥由 Runner 的
+  LockStore 保证。
+- **Redis 队列 trace 贯穿**（对齐 PG，ADR-020 能力补齐）：`queue.WithTraceID`
+  写入 data hash `id:trace`，`Claim` 回填 `Claimed.TraceID`，worker 日志与
+  Handle ctx 自动携带；`Complete`/归档同步清理该字段。
+
 ### Removed
 
 - 仓库卫生：移除误提交的构建产物——根目录 `blog-api` / `killworker` 二进制与
   `site/`（mkdocs 输出）。模块 zip 不再包含这些文件（体积由约 50MB 降至源码量级）；
   三者已加入 `.gitignore`，`site/` 由 `docs.yml` 发布时重新生成。
+
+### Fixed
+
+- **cache Incr 三驱动语义统一**：保留键既有 TTL；键不存在或已过期 → 从 0 起算
+  且新键无 TTL（对齐 Redis INCRBY）。修复前 memory 每次 Incr 丢 TTL 并永久化、
+  database 复用过期旧值导致永不重生。覆盖三驱动单测 + PG 集成用例。
+- **cache/database PG 分支 Incr 必然失败**：`value::text` 对 BYTEA 取到 `\x`
+  转义串，`::bigint` 报错；改用 `convert_from/convert_to`（此前无 PG 集成覆盖）。
 
 ### Changed
 
@@ -17,6 +35,9 @@
   收敛为「仅 major 冻结 `docs/snapshots/`」。
 - 同步版本声明：`docs/index.md` v1.3.0 → v1.4.0；README 里程碑与 ADR 索引范围
   （001…020）；文档 01 补 v1.1–v1.4 实绩表，文档 05 的 CI/兼容条目对齐现状。
+- 文档能力矩阵同步：`docs/observability.md` 与 `docs/queue-contract.md` 的
+  trace 条目改为 PG/Redis 双后端；README 已知限制移除 cache Incr 与 session
+  清理两处（已修复）。
 
 ## [v1.4.0] — 开发体验（DX）、ORM 能力、队列可靠性、方言体系与可观测性（ADR-016~020）
 

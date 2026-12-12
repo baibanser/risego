@@ -73,6 +73,28 @@ func TestRedisFailureErrorsNotSilent(t *testing.T) {
 	}
 }
 
+// TestRedisIncrTTLSemantics Q3：Incr 保留既有 TTL；过期后从 0 起算且新键无 TTL。
+func TestRedisIncrTTLSemantics(t *testing.T) {
+	store, mr := newRedis(t)
+	ctx := context.Background()
+	if err := store.Set(ctx, "c", []byte("5"), time.Minute); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if n, err := store.Incr(ctx, "c", 1); err != nil || n != 6 {
+		t.Fatalf("Incr=%d,%v want 6", n, err)
+	}
+	if mr.TTL("c") <= 0 {
+		t.Fatal("Incr 应保留键既有 TTL")
+	}
+	mr.FastForward(2 * time.Minute) // 越过 TTL
+	if n, err := store.Incr(ctx, "c", 2); err != nil || n != 2 {
+		t.Fatalf("过期键 Incr=%d,%v want 2", n, err)
+	}
+	if mr.TTL("c") != 0 {
+		t.Fatal("过期后 Incr 新建的键不应带 TTL")
+	}
+}
+
 func TestRedisLock(t *testing.T) {
 	store, _ := newRedis(t)
 	ctx := context.Background()

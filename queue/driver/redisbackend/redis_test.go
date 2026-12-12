@@ -58,6 +58,49 @@ func TestEnqueueClaimRoundTrip(t *testing.T) {
 	}
 }
 
+// TestTraceIDRoundTrip v1.4.1：WithTraceID 经 data hash id:trace 落库，
+// Claim 回填 TraceID（对齐 PG 后端）；Complete 清理 trace 字段防泄漏。
+func TestTraceIDRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{
+		Name: "mail", Payload: []byte("{}"), MaxAttempts: 1, TraceID: "tid-abc",
+	}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v %v", c, err)
+	}
+	if c.TraceID != "tid-abc" {
+		t.Fatalf("TraceID=%q, want tid-abc", c.TraceID)
+	}
+	if err := b.Complete(ctx, c.ID); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	// data hash 应完全清空（含 id:trace 辅助字段）
+	if n, err := client.HLen(ctx, "rise:jobs:data").Result(); err != nil || n != 0 {
+		t.Fatalf("Complete 后 data 残留 %d 字段（err=%v）", n, err)
+	}
+}
+
+// TestTraceIDEmpty 未携带 trace 的任务 Claim 回填空串（与 PG NULL→空串一致）。
+func TestTraceIDEmpty(t *testing.T) {
+	ctx := context.Background()
+	b, _ := newTestBackend(t)
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "mail", Payload: []byte("{}"), MaxAttempts: 1}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v %v", c, err)
+	}
+	if c.TraceID != "" {
+		t.Fatalf("未带 trace 应回填空串，实际 %q", c.TraceID)
+	}
+}
+
 // TestUniqueConflictDONothing unique 冲突时第二次投递 DO NOTHING。
 func TestUniqueConflictDONothing(t *testing.T) {
 	ctx := context.Background()

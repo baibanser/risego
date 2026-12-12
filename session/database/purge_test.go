@@ -68,6 +68,58 @@ func TestPurgeTTLFallback(t *testing.T) {
 	}
 }
 
+// fakeScheduler 捕获 RegisterPurge 注册的任务（避免 session 依赖 schedule）。
+type fakeScheduler struct {
+	name string
+	fn   func(context.Context) error
+}
+
+func (f *fakeScheduler) EveryMinute(name string, fn func(ctx context.Context) error) error {
+	f.name, f.fn = name, fn
+	return nil
+}
+
+// TestRegisterPurge Q11：一分钟任务注册后执行即清理过期行（开箱接线）。
+func TestRegisterPurge(t *testing.T) {
+	ctx, db := sqliteDB(t)
+	s := sessiondatabase.New(db, 0)
+	if err := s.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	seedSession(t, ctx, s, "stale", now.Add(-3*time.Hour), now.Add(-3*time.Hour))
+	seedSession(t, ctx, s, "fresh", now, now)
+
+	f := &fakeScheduler{}
+	if err := s.RegisterPurge(f, time.Hour, 24*time.Hour); err != nil {
+		t.Fatalf("RegisterPurge: %v", err)
+	}
+	if f.name != "session:purge" || f.fn == nil {
+		t.Fatalf("任务注册异常: name=%q fn=%v", f.name, f.fn != nil)
+	}
+	if err := f.fn(ctx); err != nil {
+		t.Fatalf("任务执行: %v", err)
+	}
+	if _, ok, _ := s.Load(ctx, "stale"); ok {
+		t.Fatal("过期行应被清理")
+	}
+	if _, ok, _ := s.Load(ctx, "fresh"); !ok {
+		t.Fatal("未过期行不应被清理")
+	}
+}
+
+// TestRegisterPurgeRequiresThreshold 无 ttl 且无显式阈值 → 注册期即报错。
+func TestRegisterPurgeRequiresThreshold(t *testing.T) {
+	_, db := sqliteDB(t)
+	s := sessiondatabase.New(db, 0)
+	if err := s.RegisterPurge(&fakeScheduler{}, 0, 0); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("无可用阈值应报 ErrInvalid: %v", err)
+	}
+	if err := s.RegisterPurge(nil, time.Hour, 0); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("nil 注册器应报 ErrInvalid: %v", err)
+	}
+}
+
 // TestPurgeRequiresThreshold 无 ttl 且无显式阈值 → invalid_argument。
 func TestPurgeRequiresThreshold(t *testing.T) {
 	ctx, db := sqliteDB(t)

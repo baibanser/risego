@@ -458,12 +458,12 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - ORM 模型重复列名/非法表名列名在构造期报错，不再静默覆盖（CORE-007）。
 - 限流：`middleware.RateLimit` 为单实例内存实现；多实例部署使用
   `middleware.RedisRateLimit`（Q2b）。
-- cache 三驱动的 `Incr` 对过期键行为不一致（memory 重置/Redis 保 TTL/
-  database 累加旧值）；`cache/database` 仅支持 PG/SQLite（MySQL 显式报错）。
-- `session/database` 过期记录由 `Store.Purge` 显式清理（建议注册进
-  `schedule.Runner`，由 `schedule:run` 常驻执行）。
+- cache 三驱动 `Incr` 语义统一：保留既有 TTL；键不存在/已过期从 0 起算且
+  新键无 TTL；`cache/database` 仅支持 PG/SQLite（MySQL 显式报错）。
+- `session/database` 过期记录经 `Store.RegisterPurge` 一行挂到
+  `schedule.Runner`（每分钟执行，多实例互斥由 Runner 的 LockStore 保证）。
 - `queue.DispatchTx` 事务内投递仅 PostgreSQL（SQLite/Redis 场景按
-  ADR-010/008 边界排除）；Redis 队列后端不携带 trace_id（ADR-020）。
+  ADR-010/008 边界排除）；Redis 队列后端携带 trace_id（与 PG 一致）。
 
 ## 安全与支持
 
