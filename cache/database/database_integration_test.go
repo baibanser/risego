@@ -43,7 +43,7 @@ func pgCacheStore(t *testing.T) (context.Context, *cachedatabase.Store) {
 func TestCacheDatabasePGIncrSemantics(t *testing.T) {
 	ctx, s := pgCacheStore(t)
 	const key = "itest:incr"
-	if err := s.Set(ctx, key, []byte("5"), 500*time.Millisecond); err != nil {
+	if err := s.Set(ctx, key, []byte("5"), 2*time.Second); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
 	if n, err := s.Incr(ctx, key, 1); err != nil || n != 6 {
@@ -52,7 +52,7 @@ func TestCacheDatabasePGIncrSemantics(t *testing.T) {
 	if n, err := s.Incr(ctx, key, 1); err != nil || n != 7 {
 		t.Fatalf("Incr=%d,%v want 7", n, err)
 	}
-	time.Sleep(600 * time.Millisecond) // 越过 TTL：Incr 必须保留 TTL
+	time.Sleep(2100 * time.Millisecond) // 越过 TTL（2s 窗口避免 CI 慢机器竞态）：Incr 必须保留 TTL
 	if _, err := s.Get(ctx, key); !errors.Is(err, errs.ErrMiss) {
 		t.Fatalf("Incr 后 TTL 应保留，过期应 ErrMiss: %v", err)
 	}

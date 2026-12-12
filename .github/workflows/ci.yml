@@ -127,6 +127,6 @@ jobs:
           COV_FILE: cov-int.txt
           BASELINE: docs/coverage-baseline-int.txt
         run: |
-          go test -tags integration -coverpkg=./database/...,./orm/...,./migrate/... -coverprofile=cov-int.txt ./... > /dev/null
+          go test -tags integration -coverpkg=./database/...,./orm/...,./migrate/... -coverprofile=cov-int.txt ./...
           go tool cover -func=cov-int.txt | tail -1
           bash scripts/coverage-check.sh

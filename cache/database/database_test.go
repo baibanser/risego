@@ -82,13 +82,13 @@ func TestCacheDatabaseIncrSupported(t *testing.T) {
 // 反复累加且永不重生）。
 func TestCacheDatabaseIncrTTLSemantics(t *testing.T) {
 	ctx, s := newCacheStore(t)
-	if err := s.Set(ctx, "c", []byte("5"), 500*time.Millisecond); err != nil {
+	if err := s.Set(ctx, "c", []byte("5"), 2*time.Second); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
 	if n, err := s.Incr(ctx, "c", 1); err != nil || n != 6 {
 		t.Fatalf("Incr=%d,%v want 6", n, err)
 	}
-	time.Sleep(600 * time.Millisecond) // 越过 TTL
+	time.Sleep(2100 * time.Millisecond) // 越过 TTL（2s 窗口避免 CI 慢机器竞态）
 	if _, err := s.Get(ctx, "c"); !errors.Is(err, errs.ErrMiss) {
 		t.Fatalf("Incr 后 TTL 应保留，过期应 ErrMiss: %v", err)
 	}
