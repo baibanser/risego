@@ -2,7 +2,7 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased] — v1.4.0：开发体验（DX，ADR-016）+ ORM（B，ADR-017）+ Queue（D，ADR-018）+ 方言体系（C，ADR-019）
+## [Unreleased] — v1.4.0：开发体验（DX，ADR-016）+ ORM（B，ADR-017）+ Queue（D，ADR-018）+ 方言体系（C，ADR-019）+ 可观测性（E，ADR-020）
 
 ### Added
 
@@ -106,6 +106,31 @@
   由渲染断言覆盖）；normalizeDriverValue/commandTag 去重（C1d）。
 - **C2** docs/04 §4.3/§8 PG 视角过时表述修正（参数化/InsertGetID/
   迁移锁方言中立化）。
+
+### 可观测性批次 Added（v1.4.0 E，ADR-020）
+
+- **E1** `Context.SetTraceID` 同步 c.Logger()——Trace 中间件装配后
+  handler/service 日志自动携带 trace_id（兑现总纲 §11.1/docs/03 §4.2
+  承诺）。
+- **E2** Queue trace 贯穿：`queue.WithTraceID(tid)` option（Dispatch/
+  DispatchTx）→ rise_jobs.trace_id 列（EnsureTables 自动 ALTER）→
+  claimSQL RETURNING → worker 注入 Handle ctx（`queue.TraceIDFrom(ctx)`
+  / `queue.WithTraceIDValue`）+ 日志带 trace_id。仅 PG 后端。
+- **E3** `risego_queue_job_duration_seconds`（histogram, queue/result）
+  ——Worker 执行耗时指标补齐；TestMetricNamesFrozen 更新。
+- **E4** AccessLog 新增 `error_code` 键（*errs.Error 时，总纲 §11.1）。
+- **E5** `rise doctor --migrate`：版本表健康检查（行数/最近 batch）。
+- **E6** `docs/observability.md`：slog 键名清单/指标全集/trace 方案/
+  默认仪表盘建议。
+
+### 可观测性批次 升级说明（v1.4.0 E）
+
+- rise_jobs 新增 trace_id 列：EnsureTables 首次运行自动 ALTER
+  （ADD COLUMN IF NOT EXISTS），存量部署无需手工迁移。
+- Redis 队列后端不携带 trace（Claimed.TraceID 恒空，能力差异）。
+- AccessLog 日志新增 error_code 键——日志采集解析器需同步。
+- 指标冻结清单新增 queue_job_duration_seconds——采集/仪表盘需同步。
+- worker 失败路径新增 Warn 级 "job failed" 日志（含 trace_id）。
 
 ### 方言批次 升级说明（v1.4.0 C）
 

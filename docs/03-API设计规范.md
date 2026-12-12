@@ -107,7 +107,7 @@ type Context struct {
 | `Response() *Response` | 缓冲响应，可读取/改写状态码与 Header | 已定 |
 | `App() *App` | 只读访问 App；**MUST NOT 用于获取 DB 等应用级依赖**（App 持有 DB 仅供框架内部 migrate/healthz 使用，业务依赖经 bootstrap 注入，见文档 02 §6） | 已定 |
 | `RequestID() string` | 本次请求 ID（中间件生成） | 已定 |
-| `Logger() *slog.Logger` | 已附带 `request_id`/`trace_id` 字段的 logger | 已定 |
+| `Logger() *slog.Logger` | 已附带 `request_id`/`trace_id` 字段的 logger | 已定（v1.4.0 E1 兑现：Trace 中间件 SetTraceID 同步 logger） |
 | `Session() *session.Session` | 会话（M5 实装，签名不变；路线图 M5 为 Session/Cookie/CSRF 收口点） | 已定 |
 | `Locale() string` | 当前 locale | 已定 |
 | `User() any` | 当前认证用户；未认证返回 `nil`（M5 实装，签名不变） | 已定 |

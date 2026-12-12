@@ -48,7 +48,7 @@
 | `risego_queue_jobs_total{queue, result}` | 消费侧 `done/retry/failed`；投递侧 `enqueued/enqueue_failed`（DispatchTx + `queue.WithDispatchMetrics`，v1.4.0） |
 | `risego_queue_lag_seconds` | 积压指标（PG=最早 pending 等待秒数；Redis=ready 条数，ADR-008） |
 | `Worker.Failed` / `Backend.Lag` | 失败清单与积压查询 |
-| Trace | Trace ID 贯穿 job payload 属 E 方向（规划中），当前未内建 |
+| Trace | v1.4.0 E2 内建：`WithTraceID(tid)` 投递（PG 后端落 rise_jobs.trace_id）→ worker 注入 Handle ctx（`queue.TraceIDFrom(ctx)` 读取）+ 日志带 trace_id；Redis 驱动不实现（空串，ADR-020） |
 
 ## 6. 责任边界汇总
 
