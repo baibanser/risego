@@ -59,6 +59,36 @@
 - ORM 时间戳/软删除列的类型守卫：此前"能用但时间戳静默不写"的模型
   （created/updated 非 time.Time、deleted 非 *time.Time）现构造期报错。
 
+### 第三批 Added（Q6/Q7/Q10，门禁与基建）
+
+- **Q6** 覆盖率分项棘轮门禁：`coverage-check.sh` 在 total 门禁外新增逐包
+  分项棘轮（`docs/coverage-baseline.txt` 锁 22 包实测值，留 0.5pp 余量；
+  块去重取 max count 后语句加权聚合；新包必须登记基线防绕过）；
+  integration job 新增数据层覆盖率报告步骤（报告模式，真实基线待首个
+  CI 运行产出后再挂同款棘轮）。核心包 ≥80%/数据层 ≥85% 为目标值，
+  逐版本逼近（docs/coverage.md 重写）。
+- **Q7** Doctest 严格模式：`-strict` 下存在非可编译 go 代码块即 CI 失败；
+  扫描范围扩展 `./docs ./examples`；`docs/snapshots/`（冻结快照）排除；
+  文档围栏迁移 38 处（API 契约伪码 → ```text；可编译 package 块保留）。
+- **Q10** API 兼容性门禁（ADR-015）：`apisurface -diff` 对相对基线
+  （PR=merge-base / push=上个 tag）移除或改名的导出符号即 CI 失败；
+  新增仅报告；逃生口 `API_SURFACE_ALLOW_REMOVALS=1`。机检范围是符号
+  集合，签名变更仍靠人工 + ADR（语义级比对留 v1.4 评估 apidiff）。
+- **小项** schedule `Run` 停机等待在跑任务完成（WaitGroup，兑现注释
+  承诺）；`Backend.Lag` 契约收口（按驱动语义文档化：PG=积压秒数、
+  Redis=ready 条数，ADR-008 移除"待对齐"悬置项）。
+
+### 第三批 升级说明
+
+- 文档 PR 影响：新增 ```go 围栏的文档示例必须可编译或改标 ```text
+  （-strict 门禁）。
+- 有意移除/改名导出符号的 PR 会被兼容门禁拦截：须附 ADR + CHANGELOG
+  迁移说明并设 `API_SURFACE_ALLOW_REMOVALS=1`。
+- doctest 失败不再残留 `doctest-tmp-*` 临时目录（此前会被 apisurface
+  根目录扫描误判为包，已加双向防御）。
+- schedule：`Run` 返回即代表全部在跑任务已完成；依赖旧行为（cancel
+  后立即返回）的调用方需调整。
+
 
 ### 第一批 Fixed（P0/P1/P2）
 
