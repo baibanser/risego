@@ -236,6 +236,18 @@ func (c *Context) Bind(dst any) error
 1. 来源按 `Content-Type` 决定**单一**来源：`application/json` → body；`application/x-www-form-urlencoded` / `multipart/form-data` → 表单；`GET/DELETE` → query。**不做多来源合并**（总纲 §5.5）。
 2. 绑定成功后自动执行验证（§9）；失败返回 `*validate.Errors`（映射为 422，字段明细在 `data`）。
 3. 绑定目标 MUST 为指针；非指针在运行期返回 `errs.ErrInvalid`。
+4. **字段匹配规则与类型矩阵（v1.4.0 A1）**：表单/query 路径的字段匹配顺序为 `form` 标签 → `json` 标签 → 字段名小写；`form:"-"` 显式跳过。类型支持：
+
+   | 目标类型 | 语义 |
+   | --- | --- |
+   | 标量（string/int/uint/bool/float） | 取首个值；解析失败 → `invalid_argument`（422，错误含字段路径） |
+   | `time.Time` / `*time.Time` | RFC3339（与 JSON 路径 `encoding/json` 语义对齐）；空串/非法 → 422 |
+   | 嵌套 struct | 展平递归（内层字段标签匹配顶层 key，gin/echo 事实标准）；嵌套字段自身携带 form/json 标签 → 报错（fail-fast） |
+   | 切片 | **重复键**唯一语义（`?ids=1&ids=2`）；元素为标量或 `time.Time`；不做逗号拆分 |
+   | 数组 | 同切片，长度必须精确匹配 |
+   | map / func / chan / 接口 / 其他指针 | 不支持 → 422 报错（不做静默丢弃；map 请用兼容层 `Input/Only` 或业务层处理） |
+
+   键缺失的字段保留零值。`json` 分支行为不受影响（`encoding/json` 自带错误处理）。
 
 ### 8.2 强类型读取器
 

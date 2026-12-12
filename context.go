@@ -255,27 +255,28 @@ func (c *Context) parseForm() {
 // ---- Bind（文档 03 §8.1：单一来源，无多来源合并） ----
 
 // Bind 按 Content-Type 决定单一来源解码进 dst，随后执行结构体验证。
-// 验证失败返回 *validate.Errors（映射为 422，文档 06 §5）。
+// 验证失败返回 *validate.Errors（映射为 422，文档 06 §5）；
+// 解析/绑定失败返回 invalid_argument（v1.4.0 A1：422，此前误为 500）。
 func (c *Context) Bind(dst any) error {
 	switch contentTypeOf(c.req) {
 	case "application/json":
 		if err := json.NewDecoder(c.req.Body).Decode(dst); err != nil {
-			return errs.Wrap(err, "invalid_argument", "请求体 JSON 解析失败")
+			return errs.ErrInvalid.WithCause(err).WithMessage("请求体 JSON 解析失败")
 		}
 	case "application/x-www-form-urlencoded", "multipart/form-data":
 		c.parseForm()
 		if err := decodeForm(c.req.PostForm, dst); err != nil {
-			return errs.Wrap(err, "invalid_argument", "表单解析失败")
+			return errs.ErrInvalid.WithCause(err).WithMessage("表单解析失败")
 		}
 	default: // GET/DELETE 及未声明类型 → query
 		if err := decodeForm(c.req.URL.Query(), dst); err != nil {
-			return errs.Wrap(err, "invalid_argument", "查询参数解析失败")
+			return errs.ErrInvalid.WithCause(err).WithMessage("查询参数解析失败")
 		}
 	}
 	return validate.Struct(dst)
 }
 
-// decodeForm 最小实现：反射填充 string/int/bool 字段（form/query 标签优先）。
+// decodeForm 反射填充（form/query 标签优先；类型矩阵见 form.go）。
 func decodeForm(src url.Values, dst any) error { return fillForm(src, dst) }
 
 // ---- 兼容层（文档 03 §8.4，P1，不推荐新代码使用） ----
