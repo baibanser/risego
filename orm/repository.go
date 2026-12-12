@@ -222,6 +222,97 @@ func (b *Builder[T]) Page(p, per int) *Builder[T]      { b.qb.Page(p, per); retu
 func (b *Builder[T]) NoLimit() *Builder[T]             { b.qb.NoLimit(); return b }
 func (b *Builder[T]) Field(cols ...string) *Builder[T] { b.qb.Field(cols...); return b }
 
+// ---- 透传补齐（v1.4.0 B1，docs/04 §5.3「条件方法与 database 同名同义」）----
+
+// Join/LeftJoin/RightJoin 连接（表名列名走 database 层标识符校验）。
+// Join 后结果集多出的列由 mapRows 按列名匹配模型，未知列自动跳过——
+// 不做隐式赋值（ADR-009 显式哲学）。
+func (b *Builder[T]) Join(table string, ons ...database.JoinOn) *Builder[T] {
+	b.qb.Join(table, ons...)
+	return b
+}
+
+func (b *Builder[T]) LeftJoin(table string, ons ...database.JoinOn) *Builder[T] {
+	b.qb.LeftJoin(table, ons...)
+	return b
+}
+
+func (b *Builder[T]) RightJoin(table string, ons ...database.JoinOn) *Builder[T] {
+	b.qb.RightJoin(table, ons...)
+	return b
+}
+
+// WhereRaw 原生条件（S01：args 为空报错，强制绑定参数）。
+func (b *Builder[T]) WhereRaw(sql string, args ...any) *Builder[T] {
+	b.qb.WhereRaw(sql, args...)
+	return b
+}
+
+// JSON 路径/包含查询（SEC-001：path 白名单；PG/MySQL/SQLite 方言差异沿用 database 层）。
+func (b *Builder[T]) WhereJSONPath(col, path, op string, val any) *Builder[T] {
+	b.qb.WhereJSONPath(col, path, op, val)
+	return b
+}
+
+func (b *Builder[T]) OrJSONPath(col, path, op string, val any) *Builder[T] {
+	b.qb.OrJSONPath(col, path, op, val)
+	return b
+}
+
+func (b *Builder[T]) WhereJSONContains(col string, val any) *Builder[T] {
+	b.qb.WhereJSONContains(col, val)
+	return b
+}
+
+func (b *Builder[T]) OrJSONContains(col string, val any) *Builder[T] {
+	b.qb.OrJSONContains(col, val)
+	return b
+}
+
+func (b *Builder[T]) WhereJSONKeyExists(col, key string) *Builder[T] {
+	b.qb.WhereJSONKeyExists(col, key)
+	return b
+}
+
+// Or 系条件（连接符 OR，语义与 database 层同名方法一致）。
+func (b *Builder[T]) WhereOrIn(col string, vals ...any) *Builder[T] {
+	b.qb.WhereOrIn(col, vals...)
+	return b
+}
+
+func (b *Builder[T]) WhereOrNotIn(col string, vals ...any) *Builder[T] {
+	b.qb.WhereOrNotIn(col, vals...)
+	return b
+}
+
+func (b *Builder[T]) WhereOrNull(col string) *Builder[T]    { b.qb.WhereOrNull(col); return b }
+func (b *Builder[T]) WhereOrNotNull(col string) *Builder[T] { b.qb.WhereOrNotNull(col); return b }
+func (b *Builder[T]) WhereOrLike(col, pattern string) *Builder[T] {
+	b.qb.WhereOrLike(col, pattern)
+	return b
+}
+
+func (b *Builder[T]) WhereOrBetween(col string, a, b2 any) *Builder[T] {
+	b.qb.WhereOrBetween(col, a, b2)
+	return b
+}
+
+// Upsert 写终结（database 层：MySQL ON DUPLICATE KEY / PG ON CONFLICT）。
+// 列校验（updateCols ⊆ data）由 database 层负责；主键/软删列由调用方自律。
+func (b *Builder[T]) Upsert(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (int64, error) {
+	return b.qb.Upsert(ctx, data, conflictCols, updateCols)
+}
+
+// Increment/Decrement 原子增减（amount>0；空条件 panic——database 层守卫）。
+// 注意：类型化层不校验列白名单（跨表 Join/聚合列场景），表级方法请自律。
+func (b *Builder[T]) Increment(ctx context.Context, col string, amount int64) (int64, error) {
+	return b.qb.Increment(ctx, col, amount)
+}
+
+func (b *Builder[T]) Decrement(ctx context.Context, col string, amount int64) (int64, error) {
+	return b.qb.Decrement(ctx, col, amount)
+}
+
 // Get 取多行。
 func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
 	sql, args, err := b.qb.SQL()
