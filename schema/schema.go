@@ -18,9 +18,7 @@ func quote(name string) (string, error) {
 		return "", errs.NewError("invalid_argument", fmt.Sprintf("schema: 非法标识符 %q", name))
 	}
 	return `"` + name + `"`, nil
-}
-
-// Builder 收集一段迁移的 DDL 语句（顺序执行）。
+} // Builder 收集一段迁移的 DDL 语句（顺序执行）。
 type Builder struct {
 	stmts   []string
 	dialect database.Dialect // ADR-012：默认 PG
@@ -32,14 +30,10 @@ func (b *Builder) WithDialect(d database.Dialect) *Builder {
 	return b
 }
 
+// q 引号包裹（v1.4.0 C1a：复用 database.QuoteIdent，消除本地 backtick
+// 第二份实现——MySQL backtick、PG/SQLite 双引号行为由 database 层集中）。
 func (b *Builder) q(name string) (string, error) {
-	if b.dialect == database.DialectMySQL {
-		if !identRe.MatchString(name) {
-			return "", errs.NewError("invalid_argument", fmt.Sprintf("schema: 非法标识符 %q", name))
-		}
-		return "`" + name + "`", nil
-	}
-	return quote(name)
+	return database.QuoteIdent(name, b.dialect)
 }
 
 // NewBuilderForTest 测试钩子：构造空 Builder。
