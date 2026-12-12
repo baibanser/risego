@@ -1,11 +1,11 @@
 // Package schedule 是任务调度器（总纲 §9.3）：
-// 单实例由 schedule:run 常驻；多实例经 cache.Lock 互斥（同一时刻单执行者）；
-// 执行记录经 Recorder 落库（rise_schedule_runs）；错过执行默认补一次。
+// 单实例由 schedule:run 常驻；多实例经 LockStore 互斥（同一时刻单执行者，
+// 持锁期间自动续期，Q4）；执行记录经 Recorder 落库（rise_schedule_runs）；
+// 错过执行默认补一次。
 package schedule
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -60,13 +60,14 @@ type Runner struct {
 	mu       sync.Mutex
 	tasks    []Task
 	locker   cache.LockStore // 可选：多实例互斥
+	lockTTL  time.Duration   // 锁 TTL（Q4：持锁期间自动续期，长任务不再受 TTL 上限约束）
 	recorder Recorder
 	tick     time.Duration
 }
 
 // New 构造调度器。
 func New() *Runner {
-	return &Runner{recorder: slogRecorder{l: slog.Default()}, tick: time.Second}
+	return &Runner{recorder: slogRecorder{l: slog.Default()}, tick: time.Second, lockTTL: 2 * time.Minute}
 }
 
 // WithTickInterval 检查周期（默认 1s；测试/低延迟场景可调小）。
@@ -74,6 +75,10 @@ func (r *Runner) WithTickInterval(d time.Duration) *Runner { r.tick = d; return 
 
 // WithLocker 多实例互斥（传实现 cache.LockStore 的驱动，如 Redis）。
 func (r *Runner) WithLocker(l cache.LockStore) *Runner { r.locker = l; return r }
+
+// WithLockTTL 锁 TTL（默认 2m，Q4）：锁到期前每 TTL/3 自动续期，
+// TTL 只需覆盖续期节奏，任务执行时长不受其约束。
+func (r *Runner) WithLockTTL(d time.Duration) *Runner { r.lockTTL = d; return r }
 
 // WithRecorder 执行记录（默认 slog）。
 func (r *Runner) WithRecorder(rec Recorder) *Runner { r.recorder = rec; return r }
@@ -195,22 +200,47 @@ func parseAt(s string) (int, int, error) {
 	return hh, mm, nil
 }
 
-// runTask 单任务执行：可选锁互斥 + 记录。
+// runTask 单任务执行：可选锁互斥（持锁自动续期）+ 记录。
 func (r *Runner) runTask(ctx context.Context, t Task, now time.Time) {
 	started := time.Now().UTC()
+	taskCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	if r.locker != nil {
 		key := cache.MustKey("schedule", t.Name)
-		release, err := cache.Lock(ctx, r.locker, key, 2*time.Minute)
+		token, ok, err := r.locker.AcquireLock(ctx, key, r.lockTTL)
 		if err != nil {
-			if errors.Is(err, errs.ErrConflict) {
-				r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Skipped: true})
-				return
-			}
 			r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Err: err})
 			return
 		}
-		defer release()
+		if !ok {
+			r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Skipped: true})
+			return
+		}
+		// Q4：持锁期间每 lockTTL/3 自动续期；续期失败 → 取消任务并记 Err
+		// （宁可漏跑不可双跑：锁丢失后其他实例可能已进入同一任务）。
+		defer func() { _ = r.locker.ReleaseLock(context.WithoutCancel(ctx), key, token) }()
+		if ext, canExtend := r.locker.(cache.LockExtender); canExtend {
+			stop := make(chan struct{})
+			go func() {
+				ticker := time.NewTicker(r.lockTTL / 3)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-stop:
+						return
+					case <-ticker.C:
+						ok, err := ext.ExtendLock(ctx, key, token, r.lockTTL)
+						if err != nil || !ok {
+							slog.Warn("schedule: 锁续期失败，取消任务", "task", t.Name, "error", err)
+							cancel()
+							return
+						}
+					}
+				}
+			}()
+			defer close(stop)
+		}
 	}
-	err := t.Fn(ctx)
+	err := t.Fn(taskCtx)
 	r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Duration: time.Since(started), Err: err})
 }

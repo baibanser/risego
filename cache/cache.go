@@ -31,10 +31,17 @@ type Store interface {
 	Expire(ctx context.Context, key string, ttl time.Duration) (bool, error)
 }
 
-// LockStore 分布式锁能力（Memory/Redis 实现）。
+// LockStore 分布式锁能力（Memory/Redis/Database 实现）。
 type LockStore interface {
 	AcquireLock(ctx context.Context, key string, ttl time.Duration) (token string, ok bool, err error)
 	ReleaseLock(ctx context.Context, key, token string) error
+}
+
+// LockExtender 锁续期能力（Q4，可选实现）：schedule 持锁期间自动续期。
+// 校验 token 后把锁 TTL 重置为 ttl；锁不存在/非持有者 → (false, nil)。
+// 用可选接口而非扩展现有 LockStore，避免破坏外部实现（v1.3.x 无 BREAKING）。
+type LockExtender interface {
+	ExtendLock(ctx context.Context, key, token string, ttl time.Duration) (bool, error)
 }
 
 var keyPartRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)

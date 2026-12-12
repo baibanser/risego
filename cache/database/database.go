@@ -207,6 +207,20 @@ func (s *Store) ReleaseLock(ctx context.Context, key, token string) error {
 	return nil
 }
 
+// ExtendLock 校验 token 后重置过期时间（Q4，LockExtender）。
+func (s *Store) ExtendLock(ctx context.Context, key, token string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		return false, errs.NewError("invalid_argument", "cache/database: 锁 TTL 必须为正数")
+	}
+	n, err := s.db.Raw(ctx, `UPDATE "rise_cache" SET expires_at = $1 WHERE key = $2 AND value = $3
+AND (expires_at IS NULL OR expires_at > $4)`,
+		time.Now().UTC().Add(ttl), "lock:"+key, []byte(token), time.Now().UTC())
+	if err != nil {
+		return false, errs.Wrap(err, "internal_error", "cache/database: 续期失败")
+	}
+	return n > 0, nil
+}
+
 func newToken() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])

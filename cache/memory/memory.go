@@ -25,7 +25,13 @@ func newToken() string {
 type Store struct {
 	mu    sync.RWMutex
 	items map[string]memItem
-	locks map[string]string // key → token
+	locks map[string]*memLock // key → 锁（token + 到期清理计时器）
+}
+
+// memLock 记录 token 与到期清理计时器（Q4：ExtendLock 需重置计时器）。
+type memLock struct {
+	token string
+	timer *time.Timer
 }
 
 type memItem struct {
@@ -35,7 +41,7 @@ type memItem struct {
 
 // New 构造内存驱动。
 func New() *Store {
-	return &Store{items: map[string]memItem{}, locks: map[string]string{}}
+	return &Store{items: map[string]memItem{}, locks: map[string]*memLock{}}
 }
 
 func (s *Store) expired(i memItem) bool {
@@ -137,24 +143,45 @@ func (s *Store) AcquireLock(ctx context.Context, key string, ttl time.Duration) 
 	if _, locked := s.locks[key]; locked {
 		return "", false, nil
 	}
-	s.locks[key] = token
-	time.AfterFunc(ttl, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if cur, ok := s.locks[key]; ok && cur == token {
-			delete(s.locks, key)
-		}
-	})
+	l := &memLock{token: token}
+	l.timer = time.AfterFunc(ttl, func() { s.expireLock(key, token) })
+	s.locks[key] = l
 	return token, true, nil
+}
+
+// expireLock 到期清理：仅当仍是当前持有者时删除（在 s.mu 持锁下调用）。
+func (s *Store) expireLock(key, token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cur, ok := s.locks[key]; ok && cur.token == token {
+		delete(s.locks, key)
+	}
 }
 
 // ReleaseLock 语义与 Redis 驱动一致（Q3）：非持有者/锁已过期 → conflict。
 func (s *Store) ReleaseLock(ctx context.Context, key, token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if cur, ok := s.locks[key]; ok && cur == token {
+	if cur, ok := s.locks[key]; ok && cur.token == token {
+		cur.timer.Stop()
 		delete(s.locks, key)
 		return nil
 	}
 	return errs.NewError("conflict", "cache: 锁已被他人持有或已过期")
+}
+
+// ExtendLock 校验 token 后重置到期计时（Q4，LockExtender）。
+func (s *Store) ExtendLock(ctx context.Context, key, token string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		return false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.locks[key]
+	if !ok || l.token != token {
+		return false, nil
+	}
+	l.timer.Stop()
+	l.timer = time.AfterFunc(ttl, func() { s.expireLock(key, token) })
+	return true, nil
 }

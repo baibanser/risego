@@ -112,6 +112,16 @@ func (s *Store) ReleaseLock(ctx context.Context, key, token string) error {
 	return nil
 }
 
+// ExtendLock Lua 校验持有者后 PEXPIRE（Q4，LockExtender）。
+func (s *Store) ExtendLock(ctx context.Context, key, token string, ttl time.Duration) (bool, error) {
+	const lua = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`
+	res, err := s.client.Eval(ctx, lua, []string{"lock:" + key}, token, ttl.Milliseconds()).Result()
+	if err != nil {
+		return false, errs.Wrap(err, "internal_error", "cache: Redis 续期失败")
+	}
+	return res.(int64) == 1, nil
+}
+
 func newToken() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
