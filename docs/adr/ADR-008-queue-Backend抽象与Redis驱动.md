@@ -45,11 +45,12 @@ v1.0 的 queue 与 PG 强耦合：`queue.NewWorker(db *database.DB, ...)` 直接
 
 - PostgreSQL：默认驱动（D13），事务化 claim（FOR UPDATE SKIP LOCKED）、
   Lag = 最早 pending 任务的积压秒数。
-- Redis：轻量部署 / 已有 Redis 基础设施场景；Lag 当前实现为 ready 条数
-  （与接口注释"积压秒数"不一致，待后续对齐）；不覆盖 migrate/advisory lock
-  场景（同 ADR-010 的 PG-only 边界）。v1.3.3 前的 Redis 驱动存在正确性缺陷
-  （attempts 不持久化、promote 丢优先级、unique 管道误用），v1.3.4 修复并补
-  miniredis 本地测试。
+- Redis：轻量部署 / 已有 Redis 基础设施场景；Lag 返回 ready 条数（v1.3.4
+  契约收口：接口注释已改为「积压指标，按驱动语义」，秒数化需 data hash
+  存 enqueued_at + O(n) 扫描，收益不抵复杂度，见接口注释）；不覆盖
+  migrate/advisory lock 场景（同 ADR-010 的 PG-only 边界）。v1.3.3 前的
+  Redis 驱动存在正确性缺陷（attempts 不持久化、promote 丢优先级、unique
+  管道误用），v1.3.4 修复并补 miniredis 本地测试。
 
 ## 影响
 

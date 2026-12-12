@@ -26,7 +26,10 @@ type Backend interface {
 	Failed(ctx context.Context, limit int) ([]FailedJob, error)
 	// RetryFailed 重投失败任务。
 	RetryFailed(ctx context.Context, ids []string) (int64, error)
-	// Lag 最早 pending 任务的积压秒数。
+	// Lag 积压指标（v1.3.4 契约收口，按驱动语义）：
+	//   PostgreSQL = 最早 pending 任务的等待秒数；
+	//   Redis = ready 队列条数（驱动能力差异，见 ADR-008——秒数化需
+	//   O(n) 扫描，收益不抵复杂度）。消费方按部署驱动解读。
 	Lag(ctx context.Context) (float64, error)
 }
 
