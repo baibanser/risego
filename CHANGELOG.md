@@ -25,6 +25,11 @@
   `Deps` 承载 DB/Cache/Queue/Logger（Logger 为 nil 时自动注入 slog.Default）。
 - **`examples/plugin-hello`**：最小插件装配示例（中间件 + 路由 + 显式注册），
   参与根模块 build/vet 门禁。
+- **`internal/skillcheck` + CI 门禁**（ADR-021 生态项）：校验
+  `.agents/skills/**/SKILL.md` 引用的包限定公开符号存在于 `api-surface.json`，
+  且声明的「适用版本」不低于当前 tag 的 major.minor——防止 AI 指引与框架
+  API 脱节。首次运行发现 `middleware.Auth`（不存在）并修正为
+  `middleware.RequestID`。
 - **ADR-021 插件机制（已采纳，实验性）**：插件 = 普通 Go module + 显式注册
   （编译期链接、无全局注册表/反射发现），复用六大解耦边界、HTTP 能力、关闭
   钩子与 CLI 组合；插件版本独立，`api-surface` 只覆盖核心。

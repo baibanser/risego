@@ -23,7 +23,7 @@ Controller 写 SQL/开事务；直接返回 Model（必须 DTO/投影）；ctx.E
 
 ## 测试要求
 - 每个公开行为至少 1 个测试；数据层需 PG 集成测试（-tags integration）。
-- 本 Skill 的代码片段由 doctest 门禁保证可编译。
+- 本 Skill 引用的公开符号由 skillcheck 门禁对照 `api-surface.json` 校验。
 
 ## 参考
 docs/01–06、docs/adr/、CHANGELOG.md。
