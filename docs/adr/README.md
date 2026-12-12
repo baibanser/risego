@@ -22,6 +22,7 @@
 | ADR-018 | 队列事务性投递（Transactional Outbox，DispatchTx） | 已采纳 | 2026-12-12 | queue、docs/queue-contract.md、04 §7 |
 | ADR-019 | 数据库方言体系集中化批次 C（副本消除/JSON 守卫/契约表） | 已采纳 | 2026-12-12 | database、schema、migrate、auth/rbac、docs/db-dialects.md |
 | ADR-020 | 可观测性批次 E（Queue trace 贯穿/日志与指标补齐） | 已采纳 | 2026-12-12 | queue、metrics、middleware、docs/observability.md |
+| ADR-021 | 插件机制（编译期链接 + 显式注册；v1.5.0 提案） | 提议 | 2026-12-13 | 02、03、05、storage、queue、cache、session、mail |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

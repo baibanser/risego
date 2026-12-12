@@ -52,6 +52,16 @@ type putOpts struct {
 // WithContentType 内容类型。
 func WithContentType(ct string) PutOption { return func(o *putOpts) { o.contentType = ct } }
 
+// ContentType 读取 Put 选项中的内容类型（无则空串）。
+// 供驱动实现使用：putOpts 非导出，独立 module 的云驱动无法自行解析选项。
+func ContentType(opts []PutOption) string {
+	o := putOpts{}
+	for _, f := range opts {
+		f(&o)
+	}
+	return o.contentType
+}
+
 // URLOpts URL 选项承载（导出供驱动读取）。
 type URLOpts struct {
 	BaseURL string

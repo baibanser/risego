@@ -1023,6 +1023,7 @@
       "URLOpts"
     ],
     "funcs": [
+      "ContentType",
       "ValidateKey",
       "WithBaseURL",
       "WithContentType"

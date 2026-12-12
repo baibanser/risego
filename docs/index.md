@@ -5,7 +5,7 @@ TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架。
 - 显式装配，无全局容器（D03）：所有依赖经构造函数注入
 - 错误包络统一：`{"code": ..., "message": ..., "data": ...}`
 - PostgreSQL / MySQL / Redis 驱动；orm 泛型仓储 + 软删除 + RBAC（ADR-013）
-- 队列（PG/Redis）/ 调度 / 会话 / 缓存 / 邮件 / 存储 开箱即用
+- 队列（PG/Redis）/ 调度 / 会话 / 缓存 / 邮件 / 存储（local；S3 独立 module）开箱即用
 
 ## 快速开始
 

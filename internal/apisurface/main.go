@@ -80,11 +80,17 @@ func scanAll(root string) []packageSurface {
 		// 短名 "memory"，database 三条同名，diff 按包名合并会产生假移除）
 		if sub, err := os.ReadDir(e.Name()); err == nil {
 			for _, se := range sub {
-				if se.IsDir() && dirHasGo(e.Name()+"/"+se.Name()) {
-					p := scan(e.Name() + "/" + se.Name())
-					p.Package = e.Name() + "/" + se.Name()
-					pkgs = append(pkgs, p)
+				if !se.IsDir() || !dirHasGo(e.Name()+"/"+se.Name()) {
+					continue
 				}
+				// 独立 module（含 go.mod，如 storage/s3 插件）自带版本与
+				// surface，不并入核心清单（ADR-021）。
+				if isNestedModule(e.Name() + "/" + se.Name()) {
+					continue
+				}
+				p := scan(e.Name() + "/" + se.Name())
+				p.Package = e.Name() + "/" + se.Name()
+				pkgs = append(pkgs, p)
 			}
 		}
 		if dirHasGo(e.Name()) {
@@ -205,6 +211,13 @@ func runDiff(args []string) {
 func dirHasGo(dir string) bool {
 	matches, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 	return len(matches) > 0
+}
+
+// isNestedModule 判断目录是否为独立 module（含 go.mod）：插件 module 有
+// 自身版本与 api-surface，不并入核心清单（ADR-021）。
+func isNestedModule(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "go.mod"))
+	return err == nil
 }
 
 func scan(dir string) packageSurface {

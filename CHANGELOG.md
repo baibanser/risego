@@ -13,6 +13,15 @@
 - **Redis 队列 trace 贯穿**（对齐 PG，ADR-020 能力补齐）：`queue.WithTraceID`
   写入 data hash `id:trace`，`Claim` 回填 `Claimed.TraceID`，worker 日志与
   Handle ctx 自动携带；`Complete`/归档同步清理该字段。
+- **`storage.ContentType(opts)`**：读取 `PutOption` 中的 Content-Type，供
+  独立 module 的云驱动使用（`putOpts` 非导出，跨模块无法自解析）。
+- **`storage/s3` 独立 module**（v1.5.0 首个插件模块）：实现 `storage.Store`
+  （Put/Get/Delete/URL/Exists），支持 AWS S3 / MinIO / R2；凭证走 AWS 默认链，
+  错误语义与 `storage/local` 一致（未命中 `storage.not_found`）；AWS SDK 只
+  进入该 module，核心 `require` 不变。CI 增加插件模块 build/test 步骤。
+- **ADR-021 插件机制（提议）**：插件 = 普通 Go module + 显式注册（编译期
+  链接、无全局注册表/反射发现），复用六大解耦边界、HTTP 能力、关闭钩子与
+  CLI 组合；`plugin` 包与契约在 v1.5.0 落地前保持“实验性”。
 
 ### Removed
 

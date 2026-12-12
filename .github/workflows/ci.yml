@@ -60,6 +60,11 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
       - name: Build matrix
         run: go build ./...
+      - name: Plugin module（storage/s3）build & test
+        run: |
+          cd storage/s3
+          go build ./...
+          go test ./... -count=1
 
   integration:
     runs-on: ubuntu-latest

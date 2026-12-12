@@ -437,7 +437,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 05 | [实施与质量验收规范](docs/05-实施与质量验收规范.md) | 测试/CI/门禁 |
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…020 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…021 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 
 ## 里程碑
