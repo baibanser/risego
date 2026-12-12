@@ -442,7 +442,7 @@ M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
 **M10 v1.0.0**（当前）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.3.3）
+## 已知限制（v1.3.4）
 
 - `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
   path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
@@ -451,6 +451,12 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - 本地 HTTP 开发使用 Session 时须显式改用非 `__Host-` Cookie 名并关闭
   `Secure`（`__Host-` 前缀强制 Secure/Path=/、无 Domain，非法配置启动即报错）。
 - ORM 模型重复列名/非法表名列名在构造期报错，不再静默覆盖（CORE-007）。
+- 限流：`middleware.RateLimit` 为单实例内存实现；多实例部署使用
+  `middleware.RedisRateLimit`（Q2b）。
+- cache 三驱动的 `Incr` 对过期键行为不一致（memory 重置/Redis 保 TTL/
+  database 累加旧值）；`cache/database` 仅支持 PG/SQLite（MySQL 显式报错）。
+- `session/database` 过期记录由 `Store.Purge` 显式清理（建议注册进
+  `schedule.Runner`，由 `schedule:run` 常驻执行）。
 
 ## 安全与支持
 

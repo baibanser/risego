@@ -2,9 +2,65 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased] — v1.3.4 第一批：Redis 队列正确性 + 契约补齐
+## [Unreleased] — v1.3.4：第一批（Redis 队列正确性 + 契约补齐）+ 第二批（行为缺陷修复）
 
-### Fixed（P0/P1/P2）
+### 第二批 Fixed
+
+- **Q2** 限流器 IP 语义：默认键改 `Context.ClientIP()`（去端口的直连 IP），
+  换 TCP 连接（端口变化）不再可绕过限流；新增受信代理支持（见 Added）。
+  `LoginRateLimit` 同步换键。
+- **Q3** cache 三驱动 `Expire(Forever)` 统一为「清除过期 = 永久」：
+  database 驱动原把 -1 当负时长（键立即失效）、redis 驱动原 -1 原样传
+  go-redis（键立即删除）、memory 驱动原仅保留旧 TTL 未清除。
+  memory 驱动补齐 `Expire(ttl<=0)`/`AcquireLock(ttl<=0)` 校验；
+  `ReleaseLock` 非持有者语义三驱动统一为 conflict（memory 原静默 nil）。
+- **Q4** schedule 互斥锁 TTL 与任务时长解绑：锁 TTL 硬编码 2 分钟导致
+  长任务互斥失效；持锁期间每 `lockTTL/3` 自动续期，续期失败取消任务
+  （宁可漏跑不可双跑）。
+- **Q5** ORM 元数据最终列名校验：重复列名检查改在 ADR-004 时间戳列替换
+  **之后**（修复残留缺口：普通字段声明在嵌入 Model 之前时被替换后的
+  时间戳列静默覆盖、`cols` 重复列）；`WithTimestampColumns`/
+  `WithDeletedAtColumn` 参数合法标识符校验；created/updated 列必须
+  `time.Time`、deleted 列必须 `*time.Time`（构造期报错，修复前时间戳
+  会静默丢失写入）。
+
+### 第二批 Added
+
+- **Q2a** `Context.RemoteIP()`（去端口直连 IP，单一来源）与
+  `Context.ClientIP()`（受信代理解析：XFF 从右向左取第一个非受信跳，
+  全受信取最左，缺失/非法回退直连）；`App.WithTrustedProxies`（CIDR，
+  非法构造期 panic）。默认空 = 不信任任何代理，XFF 一律忽略（S15 语义不变）。
+- **Q2b** `middleware.RedisRateLimit`/`RedisRateLimitKey`（S14 兑现）：
+  ZSET 滑动窗口 Lua 原子实现，多实例部署可用；Redis 故障报错不静默。
+- **Q3** `cache/database` 驱动实现 `LockStore`（复用 rise_cache 表，
+  锁键 `lock:` 前缀，过期占位自动回收）。
+- **Q4** `cache.LockExtender` 可选接口（`ExtendLock`，三驱动实现）；
+  `schedule.WithLockTTL`。
+- **Q11** `session/database.Store.Purge(ctx, idle, absolute)`：双超时条件
+  批量清理过期记录（500 行/批循环）；`idle/absolute` 均为 0 时以构造参数
+  `ttl` 作为 idle 阈值（**ttl 参数自此生效**，构造签名不变）。
+
+### Changed
+
+- **Q3** `cache/database` 移除 `Incr` 的 MySQL 两步非原子分支：MySQL 方言
+  显式返回 `invalid_argument`（与包文档"仅 PG/SQLite"口径一致）。
+- **Q3** `cache/memory.ReleaseLock` 非持有者/已过期返回 conflict 错误
+  （原静默 nil；`cache.Lock` 的 release 闭包吞错，调用方无感）。
+
+### 升级说明
+
+- 无 BREAKING。`cache.LockExtender` 为新增可选接口（未扩展现有
+  `LockStore`），外部实现不受影响；schedule 仅对实现了该接口的 locker
+  启用自动续期。
+- `WhereJSONPath` 传入非契约运算符（如 `==`）现返回 `errs.ErrInvalid`
+  （第一批 Q12）；本批无同类行为收紧。
+- schedule 锁续期失败会取消任务：依赖「锁丢失后任务继续跑」行为的
+  调用方需调整。
+- ORM 时间戳/软删除列的类型守卫：此前"能用但时间戳静默不写"的模型
+  （created/updated 非 time.Time、deleted 非 *time.Time）现构造期报错。
+
+
+### 第一批 Fixed（P0/P1/P2）
 
 - **Q1**（P0）Redis 队列驱动（`queue/driver/redisbackend`）正确性专项：
   - `Fail` 重排时回写 `attempts` 到 data hash（原 `nextAttempt` 被丢弃，
