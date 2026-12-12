@@ -21,7 +21,7 @@ go build ./...             # everything compiles out of the box
 
 Wire it in `bootstrap/app.go` (constructor injection, no global container):
 
-```go
+```text
 svc := service.NewUserService(db)
 ctrl := controller.NewUserController(svc)
 r.Group("/api/v1", func(g *risego.Group) {

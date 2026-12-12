@@ -2,7 +2,7 @@
 
 One error type across the framework (`github.com/baibanser/risego/errs`):
 
-```go
+```text
 type Error struct {
 	Code    string         // business code, e.g. "user.not_found"
 	Status  int            // suggested HTTP status

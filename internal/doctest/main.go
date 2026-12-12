@@ -1,13 +1,16 @@
 // Command doctest 实现文档即测试（总纲 §13.6）：
-// 扫描 docs/**/*.md 中的 ```go 代码块，凡包含 `package ` 声明的块
-// 被提取为独立包并编译；不含 package 的片段在报告中列为 skipped（M2 逐步迁移）。
+// 扫描指定目录下 **/*.md 中的 ```go 代码块，凡包含 `package ` 声明的块
+// 被提取为独立包并编译；不含 package 的片段计为 skipped——-strict 时存在
+// skipped 即退出非零（Q7：伪代码必须显式标注 ```text，不得混入 go 围栏）。
+// docs/snapshots/（冻结的历史快照）不参与扫描。
 // 编译失败即退出非零——未通过的示例不得合并。
-// 另校验 docs/adr/README.md 索引与 ADR 文件的一致性（v1.3.4，ADR-008 缺失教训）。
+// 另校验各目录下 docs/adr/README.md 索引与 ADR 文件的一致性（ADR-008 教训）。
 //
-// 用法：go run ./internal/doctest ./docs
+// 用法：go run ./internal/doctest [-strict] [目录 ...]（默认 ./docs）
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -41,12 +44,16 @@ func repoRoot() string {
 }
 
 func main() {
-	root := "./docs"
-	if len(os.Args) > 1 {
-		root = os.Args[1]
+	strict := flag.Bool("strict", false, "存在非可编译的 go 代码块（skipped）即退出非零")
+	flag.Parse()
+	roots := flag.Args()
+	if len(roots) == 0 {
+		roots = []string{"./docs"}
 	}
-	checkADRIndex(root)
-	blocks := extract(root)
+	for _, root := range roots {
+		checkADRIndex(root)
+	}
+	blocks := extract(roots)
 	if len(blocks) == 0 {
 		fmt.Println("doctest: 未发现含 package 的代码块（检查文档是否标注可编译示例）")
 		os.Exit(1)
@@ -59,7 +66,6 @@ func main() {
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 
-	pass, fail := 0, 0
 	for i, b := range blocks {
 		dir := filepath.Join(tmp, fmt.Sprintf("blk%03d", i))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -81,6 +87,7 @@ func main() {
 	}
 	// 失败定位：逐块单独编译输出首个错误块
 	if code := cmd.ProcessState.ExitCode(); code != 0 {
+		pass, fail := 0, 0
 		for i, b := range blocks {
 			c := execGo("build", "./"+filepath.Join(tmpBase, fmt.Sprintf("blk%03d", i)))
 			cout, _ := c.CombinedOutput()
@@ -96,21 +103,42 @@ func main() {
 	}
 
 	fmt.Printf("doctest: %d/%d passed\n", len(blocks), len(blocks))
-	printSkipped(root)
+	skipped := skippedCount(roots)
+	fmt.Printf("doctest: %d 个片段无 package 声明，跳过（伪代码应标注 ```text）\n", skipped)
+	if *strict && skipped > 0 {
+		fmt.Fprintln(os.Stderr, "doctest: strict 模式——存在未编译的 go 代码块")
+		os.Exit(1)
+	}
 }
 
-func printSkipped(root string) {
+// markdownFiles 收集各根目录下参与扫描的 md 文件（snapshots 为冻结快照，跳过）。
+func markdownFiles(roots []string) []string {
 	var files []string
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
+	for _, root := range roots {
+		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				if d.Name() == "snapshots" && p != root {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if strings.HasSuffix(p, ".md") {
+				files = append(files, p)
+			}
 			return nil
-		}
-		files = append(files, p)
-		return nil
-	})
+		})
+	}
 	sort.Strings(files)
+	return files
+}
+
+// skippedCount 统计无 package 声明的 go 代码块数。
+func skippedCount(roots []string) int {
 	skipped := 0
-	for _, f := range files {
+	for _, f := range markdownFiles(roots) {
 		b, _ := os.ReadFile(f)
 		for _, m := range fenceRe.FindAllStringSubmatch(string(b), -1) {
 			if !strings.Contains(m[1], "package ") {
@@ -118,12 +146,29 @@ func printSkipped(root string) {
 			}
 		}
 	}
-	fmt.Printf("doctest: %d 个片段无 package 声明，跳过（M2 迁移至可编译示例）\n", skipped)
+	return skipped
 }
 
 type block struct {
 	file string
 	code string
+}
+
+func extract(roots []string) []block {
+	var out []block
+	for _, f := range markdownFiles(roots) {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, m := range fenceRe.FindAllStringSubmatch(string(b), -1) {
+			code := m[1]
+			if strings.Contains(code, "package ") {
+				out = append(out, block{file: f, code: code})
+			}
+		}
+	}
+	return out
 }
 
 // adrIDRe 提取 ADR 索引表格行中的编号。
@@ -169,25 +214,4 @@ func checkADRIndex(root string) {
 		os.Exit(1)
 	}
 	fmt.Printf("doctest: ADR 索引校验通过（%d 条）\n", len(seen))
-}
-
-func extract(root string) []block {
-	var out []block
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
-			return nil
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return nil
-		}
-		for _, m := range fenceRe.FindAllStringSubmatch(string(b), -1) {
-			code := m[1]
-			if strings.Contains(code, "package ") {
-				out = append(out, block{file: p, code: code})
-			}
-		}
-		return nil
-	})
-	return out
 }

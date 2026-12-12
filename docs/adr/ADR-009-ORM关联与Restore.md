@@ -20,7 +20,7 @@
 
 选 1（沿用既有模式，风险最低，D06 边界不变）：
 
-```go
+```text
 // HasMany（v1.0 已有）
 posts, _ := orm.LoadHasMany[User, Post](ctx, postRepo, users, "ID", "user_id")
 // BelongsTo

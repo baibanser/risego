@@ -18,7 +18,7 @@
 
 选 2：
 
-```go
+```text
 // 已定
 bus.Dispatch(ctx, event)                  // 立即同步派发
 bus.DispatchAfterCommit(ctx, tx, event)   // tx 提交成功后派发；回滚则不派发

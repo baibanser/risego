@@ -22,7 +22,7 @@
 - `orm`：泛型仓储、元数据缓存、Hooks。依赖仅：`errs`、`database`。MUST NOT 依赖根包 `risego`（ADR-001：`Find` 未命中返回 `errs.ErrNotFound`）。
 - PG 首发直写（D07）；方言接口留 stub，MySQL v1.2、SQLite v1.1（仅测试）。
 
-```go
+```text
 // 已定
 type Executor interface {
 	Table(name string) *QueryBuilder
@@ -39,7 +39,7 @@ type Executor interface {
 
 ## 2. 数据模型规范（已定）
 
-```go
+```text
 type User struct {
 	orm.Model // ID / CreatedAt / UpdatedAt / DeletedAt
 	ID       int64           `db:"id"       json:"id"`
@@ -66,7 +66,7 @@ func (User) TableName() string { return "user" }
 - 默认列名：`created_at` / `updated_at` / `deleted_at`（Laravel 风格）。
 - TP5.1 默认是 `create_time` / `update_time` / `delete_time`（源码 `TimeStamp.php:31,37`、`SoftDelete.php:213` 已核实）。迁移旧库 MUST 使用覆盖选项：
 
-```go
+```text
 // 已定（P1，M4 实装）
 orm.WithTimestampColumns("create_time", "update_time") // 全局或按模型
 orm.WithDeletedAtColumn("delete_time")
@@ -86,7 +86,7 @@ orm.WithDeletedAtColumn("delete_time")
 
 ## 4. QueryBuilder（`database` 包，已定）
 
-```go
+```text
 users, err := db.Table("user").
 	Field("id", "username").        // ADR-002：正式名为 Field
 	Where("status", 1).
@@ -137,7 +137,7 @@ users, err := db.Table("user").
 
 ## 5. 泛型 ORM（`orm` 包，已定）
 
-```go
+```text
 repo := orm.New[model.User](db)               // 绑定 Executor（传 tx 即走事务，D10）
 
 u, err := repo.Find(ctx, 100)                 // 未命中 → errs.ErrNotFound（可 errors.Is）
@@ -163,7 +163,7 @@ err = repo.Delete(ctx, 100)
 
 ## 6. 分页（已定）
 
-```go
+```text
 page, err := repo.Query(ctx).Where("status", 1).Paginate(ctx, page, 15)
 // page.Items / Total / Page / PerPage / LastPage()
 ```
@@ -175,7 +175,7 @@ page, err := repo.Query(ctx).Where("status", 1).Paginate(ctx, page, 15)
 
 ## 7. 事务（D10，已定）
 
-```go
+```text
 err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 	if err := tx.Table("orders").Insert(ctx, orderMap); err != nil {
 		return err
@@ -198,7 +198,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 
 ## 8. Schema 与 Migration（已定）
 
-```go
+```text
 func Up(s *schema.Builder) {
 	s.Create("user", func(t *schema.Table) {
 		t.BigIncrements("id")

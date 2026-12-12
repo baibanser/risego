@@ -20,7 +20,7 @@ D16 规定配置 = YAML + 环境变量（前缀 `RISEGO_`）、类型化加载 +
 
 选 1：
 
-```go
+```text
 type DatabaseConfig struct {
 	DSN      string `config:"required"`
 	MaxConns int    `yaml:"max_conns"`

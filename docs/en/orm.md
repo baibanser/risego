@@ -5,7 +5,7 @@ never via context.
 
 ## QueryBuilder
 
-```go
+```text
 users, err := db.Table("user").
 	Field("id", "username").
 	Where("status", 1).
@@ -21,7 +21,7 @@ Safety: values always parameterized; identifiers whitelisted and quoted
 
 ## Generic ORM
 
-```go
+```text
 repo := orm.New[model.User](db) // pass tx to run inside a transaction
 
 u, err := repo.Find(ctx, 100)   // miss → errs.ErrNotFound
@@ -35,14 +35,14 @@ Timestamps: `created_at/updated_at` (override with `orm.WithTimestampColumns`).
 
 ## Pagination
 
-```go
+```text
 page, err := repo.Query(ctx).Where("status", 1).Paginate(ctx, page, 15)
 page.Items; page.Total; page.LastPage()
 ```
 
 ## Transactions
 
-```go
+```text
 err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 	_, err := tx.Table("orders").Insert(ctx, orderMap)
 	return err // error → rollback

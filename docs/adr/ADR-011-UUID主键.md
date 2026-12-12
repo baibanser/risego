@@ -22,7 +22,7 @@
 
 选 1：
 
-```go
+```text
 type User struct {
     orm.UUIDModel           // ID string + 时间戳 + 软删除
     Username string `db:"username"`

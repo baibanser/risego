@@ -55,7 +55,7 @@ QueryBuilder、ORM、事务等数据层 API 见文档 04。CLI、可观测性 AP
 
 ### 3.1 唯一合法形态
 
-```go
+```text
 // 已定
 type Handler func(ctx *Context) error
 ```
@@ -68,7 +68,7 @@ type Handler func(ctx *Context) error
 
 ### 3.2 Controller 组织方式
 
-```go
+```text
 // 已定
 type UserController struct {
 	svc *service.User
@@ -91,7 +91,7 @@ func (c *UserController) Index(ctx *risego.Context) error {
 
 ### 4.1 类型
 
-```go
+```text
 // 已定
 type Context struct {
 	context.Context // 内嵌：*Context 满足 context.Context，可直接传给 Service
@@ -154,7 +154,7 @@ type Context struct {
 4. `JSON` 与 `Success` 的区别 MUST 在文档显著提示：前者无包络，后者包 `code/message/data`。
 5. 包络结构 MUST 可经 `WithEncoder(encoder response.Encoder)` 配置；编码失败降级为 500 纯文本。
 
-```go
+```text
 // 已定
 type Encoder interface {
 	EncodeSuccess(w io.Writer, status int, code, message string, data any) error
@@ -172,7 +172,7 @@ type Encoder interface {
 
 完整规范见文档 06。本节只列 HTTP 层用到的签名。
 
-```go
+```text
 // 已定（根包 re-export，实体位于 errs 包，ADR-001）
 var (
 	ErrNotFound     = errs.ErrNotFound
@@ -197,7 +197,7 @@ func Wrap(err error, code, message string) *errs.Error               // 已定
 
 ### 7.1 签名
 
-```go
+```text
 // 已定
 func (app *App) Routes(fn func(r *Router))          // 注册期一次性调用
 func (r *Router) Get(pattern string, h Handler)     // 同理有 Post/Put/Patch/Delete/Head/Options
@@ -228,7 +228,7 @@ func Name(s string) GroupOption                // 分组名（v1 用于 route:li
 
 ### 8.1 Bind
 
-```go
+```text
 // 已定
 func (c *Context) Bind(dst any) error
 ```
@@ -268,7 +268,7 @@ func (c *Context) Bind(dst any) error
 
 ## 9. 验证 API
 
-```go
+```text
 // 已定：权威实现（D08）
 type Errors struct { /* 字段错误集合 */ }
 func (e *Errors) Error() string
@@ -297,7 +297,7 @@ func FromRules(rules Rules) RuleSet
 
 ## 10. 中间件 API
 
-```go
+```text
 // 已定
 type Middleware func(next Handler) Handler
 ```
@@ -307,7 +307,7 @@ type Middleware func(next Handler) Handler
 3. 后置处理（改状态码、加头、压缩）通过 `defer` 或 `next` 返回后操作 `ctx.Response()` 实现，依赖 D09 缓冲模型（已定）。
 4. 与 `net/http` 互操作（已定）：
 
-```go
+```text
 func WrapHTTP(h http.Handler) Middleware       // 已定：标准库 handler 转中间件
 func ToHTTPHandler(mw Middleware, h Handler) http.Handler // 已定：反方向
 ```
@@ -322,7 +322,7 @@ func ToHTTPHandler(mw Middleware, h Handler) http.Handler // 已定：反方向
 1. Service 第一个参数 MUST 为标准库 `context.Context`（D11）；禁止声明 `*risego.Context` 参数（已定）。
 2. 应用级依赖经构造函数注入，MUST NOT 从 ctx 或全局获取（D03、P2/P3）（已定）。
 
-```go
+```text
 // 已定
 type User struct {
 	db    *database.DB

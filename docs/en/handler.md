@@ -2,7 +2,7 @@
 
 The only handler shape:
 
-```go
+```text
 type Handler func(ctx *risego.Context) error
 ```
 
@@ -10,7 +10,7 @@ Responses are **buffered** and written after the handler returns (D09).
 Returning a non-nil error discards the buffered response and maps through
 the error handler.
 
-```go
+```text
 func (c *UserController) Show(ctx *risego.Context) error {
 	u, err := c.svc.Find(ctx, ctx.ParamInt64("id"))
 	if err != nil {
@@ -22,7 +22,7 @@ func (c *UserController) Show(ctx *risego.Context) error {
 
 ## Binding & validation
 
-```go
+```text
 type CreateUserRequest struct {
 	Username string `json:"username" validate:"required,min=3,max=30"`
 	Email    string `json:"email"    validate:"required,email"`
@@ -48,6 +48,6 @@ ThinkPHP string rules work through the adapter: `validate.FromRules(map[string]s
 
 Services take a stdlib `context.Context` first — pass the `*risego.Context` directly:
 
-```go
+```text
 func (s *UserService) Find(ctx context.Context, id int64) (*model.User, error)
 ```
