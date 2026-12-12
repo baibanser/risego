@@ -11,7 +11,7 @@
 - [CHANGELOG](CHANGELOG.md)
 
 ## API surface
-- [api-surface.json](api-surface.json): frozen list of exported symbols per package (regenerated each release; do not hallucinate APIs beyond this file)
+- [api-surface.json](api-surface.json): frozen list of exported symbols per package (regenerated on every API change; PR-diff gate rejects removed/renamed exports per ADR-015; do not hallucinate APIs beyond this file)
 
 ## Key facts for agents
 - Handler: `func(ctx *risego.Context) error`; responses buffered (D09).

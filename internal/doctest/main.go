@@ -85,7 +85,9 @@ func main() {
 	if len(out) > 0 {
 		fmt.Println(strings.TrimSpace(string(out)))
 	}
-	// 失败定位：逐块单独编译输出首个错误块
+	// 失败定位：逐块单独编译输出首个错误块。
+	// 注意 os.Exit 不执行 defer——退出前必须显式清理 tmp（Q10：残留的
+	// doctest-tmp-* 会被 apisurface 根目录扫描误判为包）。
 	if code := cmd.ProcessState.ExitCode(); code != 0 {
 		pass, fail := 0, 0
 		for i, b := range blocks {
@@ -99,6 +101,7 @@ func main() {
 			}
 		}
 		fmt.Printf("doctest: %d passed, %d failed\n", pass, fail)
+		_ = os.RemoveAll(tmp)
 		os.Exit(1)
 	}
 
@@ -106,6 +109,7 @@ func main() {
 	skipped := skippedCount(roots)
 	fmt.Printf("doctest: %d 个片段无 package 声明，跳过（伪代码应标注 ```text）\n", skipped)
 	if *strict && skipped > 0 {
+		_ = os.RemoveAll(tmp) // os.Exit 不执行 defer
 		fmt.Fprintln(os.Stderr, "doctest: strict 模式——存在未编译的 go 代码块")
 		os.Exit(1)
 	}

@@ -15,6 +15,8 @@ jobs:
       GOTOOLCHAIN: local # 禁止隐式工具链下载，真实验证声明的 Go 版本可构建
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Q10：API 兼容性门禁需要基线提交（merge-base/上个 tag）
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go }}
@@ -44,6 +46,18 @@ jobs:
         run: go run ./internal/doctest -strict ./docs ./examples
       - name: API surface 校验（再生成无 diff）
         run: go run ./internal/apisurface . api-surface.json && git diff --exit-code api-surface.json
+      - name: API 兼容性门禁（移除/改名导出符号即失败，Q10）
+        run: |
+          if [ -n "$PR_BASE" ]; then
+            BASE=$(git merge-base "$PR_BASE" HEAD)
+          else
+            BASE=$(git describe --abbrev=0 --tags 2>/dev/null || git rev-parse HEAD~1)
+          fi
+          echo "api-surface diff 基线: $BASE"
+          git show "$BASE:api-surface.json" > /tmp/base.json
+          go run ./internal/apisurface -diff . api-surface.json /tmp/base.json
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
       - name: Build matrix
         run: go build ./...
 

@@ -7,7 +7,7 @@
    - `go test ./... -race -count=1` ✅（CI）
    - S01–S20 ✅（docs/security-checklist.md）
    - 性能预算 ✅（docs/performance.md，allocs 修订已记录）
-   - doctest ✅；api-surface 再生成无 diff ✅
+   - doctest ✅（-strict）；api-surface 再生成无 diff ✅；api-surface diff 兼容门禁 ✅（ADR-015，移除即失败）
    - `gorelease`：✅ 见下方记录（首个版本无基线，无破坏性变更）
 3. **文档快照**：`docs/snapshots/v1.0.0/`（本目录上一级，随版本冻结）。
 4. **发布**：`git tag v1.0.0 && git push --tags` → goreleaser（CI 或本机 `goreleaser release --clean`）→ 校验 checksums.txt → pkg.go.dev 索引确认。

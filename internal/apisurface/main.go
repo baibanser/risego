@@ -1,7 +1,12 @@
 // Command apisurface 生成公开 API 清单（总纲 §14.4）：
 // 扫描顶层公开包的导出符号（类型/函数/变量/常量/方法面摘要），
 // 产出 api-surface.json 供 AI 代理与 gorelease 之外的审计使用。
-// 用法：go run ./internal/apisurface（在仓库根执行），CI 校验再生成无 diff。
+// -diff 模式（Q10）比对当前扫描结果与基线 JSON：移除/改名导出符号
+// 即退出非零（兼容性门禁）；新增仅报告。env
+// API_SURFACE_ALLOW_REMOVALS=1 为有意 BREAKING 的逃生口（须附 ADR）。
+// 用法：go run ./internal/apisurface [root] [target]
+//
+//	go run ./internal/apisurface -diff <root> <current.json> <base.json>
 package main
 
 import (
@@ -26,10 +31,37 @@ type packageSurface struct {
 }
 
 func main() {
-	root := "."
-	if len(os.Args) > 1 {
-		root = os.Args[1]
+	if len(os.Args) > 1 && os.Args[1] == "-diff" {
+		runDiff(os.Args[2:])
+		return
 	}
+	generate(os.Args[1:])
+}
+
+func generate(args []string) {
+	root := "."
+	if len(args) > 0 {
+		root = args[0]
+	}
+	pkgs := scanAll(root)
+	out, err := json.MarshalIndent(pkgs, "", "  ")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	target := "api-surface.json"
+	if len(args) > 1 {
+		target = args[1]
+	}
+	if err := os.WriteFile(target, append(out, '\n'), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Println("api-surface: 已生成", target)
+}
+
+// scanAll 扫描 root 下全部顶层公开包（含仓库根包），按包名排序。
+func scanAll(root string) []packageSurface {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -39,7 +71,8 @@ func main() {
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") ||
 			e.Name() == "internal" || e.Name() == "examples" || e.Name() == "cmd" ||
-			e.Name() == "docs" || e.Name() == ".agents" || e.Name() == ".github" {
+			e.Name() == "docs" || e.Name() == ".agents" || e.Name() == ".github" ||
+			strings.HasPrefix(e.Name(), "doctest-tmp-") { // doctest 失败残留的临时目录（防御）
 			continue
 		}
 		// 嵌套驱动包（如 queue/driver）也纳入
@@ -60,20 +93,94 @@ func main() {
 		pkgs = append(pkgs, scan(root))
 	}
 	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].Package < pkgs[j].Package })
-	out, err := json.MarshalIndent(pkgs, "", "  ")
+	return pkgs
+}
+
+// symbolSet 收集一个包的全部导出符号（kind 前缀区分类别，防跨类误判）。
+func symbolSet(p packageSurface) map[string]string {
+	m := map[string]string{}
+	for _, s := range p.Types {
+		m["type:"+s] = s
+	}
+	for _, s := range p.Funcs {
+		m["func:"+s] = s
+	}
+	for _, s := range p.Vars {
+		m["var:"+s] = s
+	}
+	for _, s := range p.Consts {
+		m["const:"+s] = s
+	}
+	for _, s := range p.Methods {
+		m["method:"+s] = s
+	}
+	return m
+}
+
+// runDiff 比对当前扫描与基线 JSON：移除/改名导出符号 → ✗ 并 exit 1
+// （env API_SURFACE_ALLOW_REMOVALS=1 逃生口：仅报告）；新增仅报告。
+func runDiff(args []string) {
+	if len(args) != 3 {
+		fmt.Fprintln(os.Stderr, "用法：apisurface -diff <root> <current.json> <base.json>")
+		os.Exit(2)
+	}
+	root, currentFile, baseFile := args[0], args[1], args[2]
+
+	cur := map[string]map[string]string{}
+	for _, p := range scanAll(root) {
+		cur[p.Package] = symbolSet(p)
+	}
+	raw, err := os.ReadFile(baseFile)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "api-surface diff: 读取基线失败:", err)
 		os.Exit(1)
 	}
-	target := "api-surface.json"
-	if len(os.Args) > 2 {
-		target = os.Args[2]
-	}
-	if err := os.WriteFile(target, append(out, '\n'), 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	var basePkgs []packageSurface
+	if err := json.Unmarshal(raw, &basePkgs); err != nil {
+		fmt.Fprintln(os.Stderr, "api-surface diff: 基线解析失败:", err)
 		os.Exit(1)
 	}
-	fmt.Println("api-surface: 已生成", target)
+
+	added, removed := 0, 0
+	fmt.Println("api-surface diff: 基线", baseFile, "vs 当前", currentFile)
+	baseByPkg := map[string]map[string]string{}
+	for _, bp := range basePkgs {
+		baseByPkg[bp.Package] = symbolSet(bp)
+	}
+	for pkg, b := range baseByPkg {
+		c, ok := cur[pkg]
+		if !ok {
+			c = map[string]string{}
+		}
+		for k := range b {
+			if _, still := c[k]; !still {
+				removed++
+				fmt.Printf("✗ %s: 移除 %s\n", pkg, k)
+			}
+		}
+	}
+	for pkg, c := range cur {
+		b := baseByPkg[pkg]
+		var newOnes []string
+		for k := range c {
+			if _, was := b[k]; !was {
+				newOnes = append(newOnes, k)
+			}
+		}
+		sort.Strings(newOnes)
+		if len(newOnes) > 0 {
+			added += len(newOnes)
+			for _, k := range newOnes {
+				fmt.Printf("+ %s: 新增 %s\n", pkg, k)
+			}
+		}
+	}
+	if removed > 0 && os.Getenv("API_SURFACE_ALLOW_REMOVALS") != "1" {
+		fmt.Fprintf(os.Stderr, "api-surface diff: 移除/改名 %d 个导出符号——兼容性门禁失败。"+
+			"有意的 BREAKING 须附 ADR 与 CHANGELOG 迁移说明，并设 API_SURFACE_ALLOW_REMOVALS=1 放行本次 CI。\n", removed)
+		os.Exit(1)
+	}
+	fmt.Printf("api-surface diff: 移除 %d，新增 %d（移除即失败，逃生口 API_SURFACE_ALLOW_REMOVALS=1）\n", removed, added)
 }
 
 func dirHasGo(dir string) bool {
