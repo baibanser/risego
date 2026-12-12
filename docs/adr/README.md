@@ -19,6 +19,7 @@
 | ADR-015 | API 兼容性门禁（api-surface diff，移除即失败） | 已采纳 | 2026-12-12 | 05 §8、internal/apisurface、ci.yml |
 | ADR-016 | 开发体验批次（form 报错化/路由承诺落地/doctor 扩展） | 已采纳 | 2026-12-12 | 03、06、audit、cmd/rise、cli |
 | ADR-017 | ORM 能力批次 B（透传补齐/批量操作/Scanner 读取） | 已采纳 | 2026-12-12 | 04、orm |
+| ADR-018 | 队列事务性投递（Transactional Outbox，DispatchTx） | 已采纳 | 2026-12-12 | queue、docs/queue-contract.md、04 §7 |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

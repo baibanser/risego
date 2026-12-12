@@ -23,4 +23,4 @@ database	64.0
 cli	60.7
 migrate	55.4
 mail	52.2
-queue	49.9
+queue	46.5

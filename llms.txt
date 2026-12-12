@@ -4,6 +4,7 @@
 
 ## Docs
 - [Design docs 01–06 (zh, authoritative)](docs/): requirements, architecture, API spec, database/ORM, quality, error model
+- [Queue contract](docs/queue-contract.md): delivery semantics, idempotency boundary, DispatchTx, retry/lease, observability
 - [ADRs](docs/adr/README.md): decision records (errs layering, Field naming, DispatchAfterCommit, column names, Limit semantics, Input order)
 - [English core](docs/en/index.md): quick start, handlers, ORM, error model
 - [Performance](docs/performance.md): §13.3 budgets & baselines

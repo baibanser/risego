@@ -2,7 +2,7 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased] — v1.4.0：开发体验（DX 批次一，ADR-016）+ ORM 能力（批次 B，ADR-017）
+## [Unreleased] — v1.4.0：开发体验（DX 批次一，ADR-016）+ ORM 能力（批次 B，ADR-017）+ Queue 可靠性（批次 D，ADR-018）
 
 ### Added
 
@@ -71,6 +71,30 @@
 - `Builder.Upsert/Increment/Decrement` 为原样转发，不校验列白名单
   （跨表/聚合列场景），主键/软删列由调用方自律。
 - `First` 映射错误保留列上下文：依赖旧吞错行为的调用方需调整。
+
+### Queue 批次 Added（v1.4.0 D，ADR-018）
+
+- **D** `queue.DispatchTx(ctx, tx, job, opts...)`：Transactional Outbox——
+  job 与业务写**同事务原子提交**（事务内直插 rise_jobs，业务回滚则任务
+  回滚；无 relay 进程/投递丢失窗口）。仅 PostgreSQL（运行时方言守卫）；
+  显式传 tx（不经 ctx 探测）。
+- **D** `(*PostgresBackend).EnqueueTx`：事务内 INSERT（unique 谓词 +
+  ON CONFLICT DO NOTHING，与 Enqueue 静默语义一致）。
+- **D** 投递侧指标：`queue.WithDispatchMetrics(m)` option 注入
+  （`risego_queue_jobs_total{result="enqueued"/"enqueue_failed"}`）。
+- **D** `docs/queue-contract.md`：队列责任边界集中契约（投递语义/唯一
+  任务/租约与重试/失败管理/可观测性/责任边界汇总表）。
+
+### Queue 批次 升级说明（v1.4.0 D）
+
+- DispatchTx 仅 PostgreSQL 事务（运行时守卫；SQLite/Redis 场景按
+  ADR-010/008 边界排除）。
+- 事务内同 Unique(key) 二次投递 → ON CONFLICT DO NOTHING 静默。
+- 指标经 `queue.WithDispatchMetrics` 注入（metrics 无全局单例，
+  metrics.New 注册全局 Prometheus collector 不能包级自建）。
+- 覆盖率基线调整：`DispatchTx`/`EnqueueTx` 主路径由 PG 集成测试覆盖
+  （本地 skip），quality 口径 queue 分项基线 49.9 → 46.5（integration
+  口径报告将体现真实覆盖）。
 
 ## [v1.3.4] — 稳定性收官：Redis 队列正确性、行为缺陷修复、门禁基建与完整示例
 

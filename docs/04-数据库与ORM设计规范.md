@@ -193,6 +193,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 7. 序列化冲突（40001）提供 `db.WithRetry(3, fn)` 指数退避，仅幂等操作。
 8. ctx 取消 MUST 回滚并释放连接（测试覆盖）。
 9. 事务后钩子（ADR-003）：`tx.OnCommit(func())`；事件侧 `bus.DispatchAfterCommit(ctx, tx, event)` 显式传 tx，**删除**「检测 ctx 无事务自动派发」语义。
+10. 队列事务性投递（v1.4.0 D，ADR-018）：`queue.DispatchTx(ctx, tx, job, opts...)` 在业务事务内直插 `rise_jobs`——任务与业务写同事务原子提交（Transactional Outbox；仅 PostgreSQL，运行时方言守卫）；幂等消费责任边界见 `docs/queue-contract.md`。
 
 ---
 
