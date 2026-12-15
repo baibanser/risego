@@ -16,7 +16,9 @@ cd myapp && go mod tidy && go run . serve
 curl http://localhost:8080/api/v1/healthz
 ```
 
-详细文档见左侧导航（01–06 规范、ADR、性能/安全清单）。
+详细文档见左侧导航（01–06 规范、模板系统、ADR、性能/安全清单）。
+
+模板系统：[总览](template/README.md) · [专项设计](template/design.md)（v1.6.0 规划，ADR-022 提案中）。
 
 Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面、
 `resources/view` 与 `public/assets` 静态资源）。

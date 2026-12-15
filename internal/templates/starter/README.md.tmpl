@@ -14,10 +14,11 @@ curl http://localhost:8080/api/v1/healthz
 
 ## 页面与静态资源
 
-- `/`：`resources/view/home.html`（`ctx.View("home.html")`，html/template 自动转义）
+- `/`：`resources/view/index/index.html`（`ctx.View("index/index")`，html/template 自动转义）
 - `/assets/*`：`public/assets/` 下的静态文件（`r.Static`）
+- 模板名 = `resources/view/` 下的相对路径去后缀；按子目录组织（`layout/`、`partials/`、`admin/`）
 {{- if .IsAdmin}}
-- `/admin`：后台页面骨架（**不含登录/鉴权**；按业务接入
+- `/admin`：后台页面骨架 `resources/view/admin/index.html`（**不含登录/鉴权**；按业务接入
   `middleware.Session` / `auth` / `auth/rbac`，见 ADR-013）
 {{- end}}
 {{- end}}

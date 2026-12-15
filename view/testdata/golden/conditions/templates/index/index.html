@@ -1,0 +1,3 @@
+{if condition="$user.id > 0"}<p>欢迎回来</p>{elseif condition="$user.id == 0" /}<p>资料待完善</p>{else /}<p>请登录</p>{/if}
+{if condition="$user.id > 0 && $name != ''"}<span>ok</span>{/if}
+{present name="items"}<em>has</em>{/present}{empty name="none"}<em>none</em>{/empty}

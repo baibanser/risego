@@ -1,0 +1,68 @@
+// Package bootstrap 是示例应用的唯一装配点（显式装配，无全局容器）。
+package bootstrap
+
+import (
+	"log/slog"
+	"os"
+	"strings"
+
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/cli"
+	"github.com/baibanser/risego/examples/template/app/controller"
+	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/view"
+)
+
+// New 构造应用：启用模板系统（Globals + 自定义函数 + 布局/片段目录）。
+// 可追加 risego.Option（例如开发环境 risego.WithErrorHandler(risego.DevErrorHandler{})）。
+func New(opts ...risego.Option) *risego.App {
+	base := []risego.Option{
+		risego.WithAddr(envOr("APP_ADDR", ":8080")),
+		risego.WithViewConfig(view.Config{
+			Directory: templateDir(),
+			Globals: map[string]any{
+				"site_name": "RiseGo 模板示例",
+				"year":      2026,
+			},
+		}),
+		// 自定义模板函数可在 Go 原生动作或条件表达式中调用
+		risego.WithViewFuncs(map[string]any{"shout": func(s string) string { return strings.ToUpper(s) + "!" }}),
+	}
+	app := risego.New(append(base, opts...)...)
+	app.Use(
+		middleware.Recover(),
+		middleware.RequestID(),
+		middleware.AccessLog(slog.Default()),
+		middleware.SecurityHeaders(),
+	)
+	home := controller.HomeController{}
+	app.Routes(func(r *risego.Router) {
+		r.Get("/", home.Index)
+	})
+	return app
+}
+
+// Execute 进入内置子命令（serve / view:check / view:list / route:list 等）。
+func Execute() error {
+	return cli.Execute(cli.Options{App: New()})
+}
+
+// templateDir 兼容从仓库根运行示例（go run ./examples/template）与在示例目录内运行。
+func templateDir() string {
+	if d := os.Getenv("TEMPLATE_DIR"); d != "" {
+		return d
+	}
+	for _, d := range []string{"resources/view", "examples/template/resources/view"} {
+		if _, err := os.Stat(d); err == nil {
+			return d
+		}
+	}
+	return "resources/view"
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}

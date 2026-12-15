@@ -1,0 +1,3 @@
+{volist name="articles" id="item" key="k"}{$k}:{$item.title}
+{/volist}{volist name="meta" id="v" key="k"}{$k}={$v};{/volist}
+{foreach name="articles" item="it"}[{$it.title}]{/foreach}

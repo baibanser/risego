@@ -23,6 +23,8 @@
 | ADR-019 | 数据库方言体系集中化批次 C（副本消除/JSON 守卫/契约表） | 已采纳 | 2026-12-12 | database、schema、migrate、auth/rbac、docs/db-dialects.md |
 | ADR-020 | 可观测性批次 E（Queue trace 贯穿/日志与指标补齐） | 已采纳 | 2026-12-12 | queue、metrics、middleware、docs/observability.md |
 | ADR-021 | 插件机制（编译期链接 + 显式注册；v1.5.0 首个实现） | 已采纳（实验性） | 2026-12-13 | 02、03、05、storage、queue、cache、session、mail |
+| ADR-022 | 模板系统能力增强与 API 契约（View 签名不变；双模命名；新建 `view` 包） | 已采纳（v1.6.0 M1–M4 落地） | 2026-12-13 | 02、03、05、06、docs/template、starter 模板 |
+| ADR-023 | M4 模板 API 边界与诊断扩展（DevErrorHandler 归属、Globals 合并、view CLI 与过滤器） | 已采纳（v1.6.0 M4 落地） | 2026-12-15 | 02、03、06、docs/template、api-surface、cli |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

@@ -11,6 +11,7 @@ import (
 	"github.com/baibanser/risego"
 	"github.com/baibanser/risego/cli"
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/view"
 )
 
 func testApp() *risego.App {
@@ -124,5 +125,106 @@ func TestConfigCheckConfigDir(t *testing.T) {
 	root2.SetArgs([]string{"config:check"})
 	if err := root2.Execute(); err != nil {
 		t.Fatalf("合法 yaml 应通过: %v", err)
+	}
+}
+
+func writeViewDir(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for rel, body := range files {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func runCLI(t *testing.T, o cli.Options, args ...string) (string, error) {
+	t.Helper()
+	root := cli.NewRootCommand(o)
+	root.SetArgs(args)
+	var sb strings.Builder
+	root.SetOut(&sb)
+	err := root.Execute()
+	return sb.String(), err
+}
+
+func TestViewCheckAndList(t *testing.T) {
+	dir := writeViewDir(t, map[string]string{
+		"index/index.html":     `{include file="partials/header" /}<h1>{$title|upper}</h1>`,
+		"partials/header.html": `<header>{$title}</header>`,
+	})
+	app := risego.New(risego.WithViewConfig(view.Config{Directory: dir}))
+	if app.ViewManager() == nil {
+		t.Fatal("启用 WithViewConfig 后 ViewManager 不应为 nil")
+	}
+	o := cli.Options{App: app}
+
+	out, err := runCLI(t, o, "view:check")
+	if err != nil {
+		t.Fatalf("view:check 失败: %v", err)
+	}
+	if !strings.Contains(out, "view:check 通过") || !strings.Contains(out, "2 个模板") {
+		t.Fatalf("view:check 输出异常: %q", out)
+	}
+
+	out, err = runCLI(t, o, "view:check", "--dump")
+	if err != nil {
+		t.Fatalf("view:check --dump 失败: %v", err)
+	}
+	if !strings.Contains(out, "--- index/index") || !strings.Contains(out, "__rgValue") {
+		t.Fatalf("--dump 应输出编译产物: %q", out)
+	}
+
+	out, err = runCLI(t, o, "view:list")
+	if err != nil {
+		t.Fatalf("view:list 失败: %v", err)
+	}
+	if !strings.Contains(out, "index/index") || !strings.Contains(out, "partials/header") ||
+		!strings.Contains(out, "partials/header.html") {
+		t.Fatalf("view:list 输出异常: %q", out)
+	}
+
+	out, err = runCLI(t, o, "view:list", "--tree")
+	if err != nil {
+		t.Fatalf("view:list --tree 失败: %v", err)
+	}
+	if !strings.Contains(out, "  partials/header.html") {
+		t.Fatalf("--tree 应缩进展示依赖: %q", out)
+	}
+
+	// 启动后文件被改坏：Check 应检出错误并返回非 nil
+	if err := os.WriteFile(filepath.Join(dir, "index", "index.html"), []byte(`{include file="nope" /}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = runCLI(t, o, "view:check")
+	if err == nil {
+		t.Fatal("坏模板应导致 view:check 失败")
+	}
+	var ee *errs.Error
+	if !errors.As(err, &ee) || ee.Code != view.CodeNotFound {
+		t.Fatalf("期望 %s，得到 %v", view.CodeNotFound, err)
+	}
+}
+
+func TestViewCommandsWithoutViewSystem(t *testing.T) {
+	app := testApp()
+	if app.ViewManager() != nil {
+		t.Fatal("未启用模板系统时 ViewManager 应为 nil")
+	}
+	out, err := runCLI(t, cli.Options{App: app}, "view:check")
+	if err != nil || !strings.Contains(out, "跳过") {
+		t.Fatalf("api 模式 view:check 应跳过: %q, %v", out, err)
+	}
+	out, err = runCLI(t, cli.Options{App: app}, "view:list")
+	if err != nil || !strings.Contains(out, "未启用模板系统") {
+		t.Fatalf("api 模式 view:list 应提示未启用: %q, %v", out, err)
+	}
+	if _, err := runCLI(t, cli.Options{}, "view:check"); err == nil {
+		t.Fatal("缺少 App 应报错")
 	}
 }

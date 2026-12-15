@@ -40,6 +40,19 @@ linters:
               desc: "分层规则"
             - pkg: "github.com/baibanser/risego/middleware"
               desc: "分层规则"
+        # view 模板包同样禁止依赖根包（ADR-022；只允许标准库、errs 与 view 自身子包）
+        view-no-root:
+          list-mode: strict
+          files:
+            - "**/risego/view/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/baibanser/risego/errs
+            - github.com/baibanser/risego/view
+          deny:
+            - pkg: "github.com/baibanser/risego$"
+              desc: "view MUST NOT 依赖根包 risego（ADR-022）"
 
 output:
   show-stats: true

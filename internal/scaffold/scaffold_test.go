@@ -32,8 +32,8 @@ func gen(t *testing.T, template string) string {
 // TestNewProjectAPITemplate 默认模板不生成页面/静态覆盖层。
 func TestNewProjectAPITemplate(t *testing.T) {
 	root := gen(t, "")
-	if _, err := os.Stat(filepath.Join(root, "resources/view/home.html")); !os.IsNotExist(err) {
-		t.Fatal("api 模板不应生成 home.html")
+	if _, err := os.Stat(filepath.Join(root, "resources/view/index/index.html")); !os.IsNotExist(err) {
+		t.Fatal("api 模板不应生成页面模板")
 	}
 	bootstrap := readFile(t, filepath.Join(root, "bootstrap/app.go"))
 	if strings.Contains(bootstrap, "WithTemplates") {
@@ -48,18 +48,21 @@ func TestNewProjectAPITemplate(t *testing.T) {
 // TestNewProjectWebTemplate 页面、静态资源与模板装配齐备。
 func TestNewProjectWebTemplate(t *testing.T) {
 	root := gen(t, scaffold.TemplateWeb)
-	if _, err := os.Stat(filepath.Join(root, "resources/view/home.html")); err != nil {
-		t.Fatalf("web 模板缺少 home.html: %v", err)
+	if _, err := os.Stat(filepath.Join(root, "resources/view/index/index.html")); err != nil {
+		t.Fatalf("web 模板缺少 resources/view/index/index.html: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "public/assets/style.css")); err != nil {
 		t.Fatalf("web 模板缺少静态资源: %v", err)
 	}
 	bootstrap := readFile(t, filepath.Join(root, "bootstrap/app.go"))
-	if !strings.Contains(bootstrap, "WithTemplates") || !strings.Contains(bootstrap, "RegisterWeb") {
+	if !strings.Contains(bootstrap, "WithViewConfig") || !strings.Contains(bootstrap, "RegisterWeb") {
 		t.Fatal("web 模板未接线模板渲染/页面路由")
 	}
+	if !strings.Contains(bootstrap, `WithViewConfig(view.Config{Directory: "resources/view"})`) {
+		t.Fatal("web 模板应经 risego.WithViewConfig 按相对路径加载模板")
+	}
 	web := readFile(t, filepath.Join(root, "routes/web.go"))
-	if !strings.Contains(web, `r.Static("/assets", "public/assets")`) || !strings.Contains(web, `c.View("home.html"`) {
+	if !strings.Contains(web, `r.Static("/assets", "public/assets")`) || !strings.Contains(web, `c.View("index/index"`) {
 		t.Fatal("web 路由缺少静态资源或首页")
 	}
 	if strings.Contains(web, "/admin") {
@@ -70,11 +73,11 @@ func TestNewProjectWebTemplate(t *testing.T) {
 // TestNewProjectAdminTemplate admin = web + /admin 页面。
 func TestNewProjectAdminTemplate(t *testing.T) {
 	root := gen(t, scaffold.TemplateAdmin)
-	if _, err := os.Stat(filepath.Join(root, "resources/view/admin.html")); err != nil {
-		t.Fatalf("admin 模板缺少 admin.html: %v", err)
+	if _, err := os.Stat(filepath.Join(root, "resources/view/admin/index.html")); err != nil {
+		t.Fatalf("admin 模板缺少 resources/view/admin/index.html: %v", err)
 	}
 	web := readFile(t, filepath.Join(root, "routes/web.go"))
-	if !strings.Contains(web, `r.Group("/admin"`) || !strings.Contains(web, `c.View("admin.html"`) {
+	if !strings.Contains(web, `r.Group("/admin"`) || !strings.Contains(web, `c.View("admin/index"`) {
 		t.Fatal("admin 路由缺少 /admin 页面")
 	}
 }

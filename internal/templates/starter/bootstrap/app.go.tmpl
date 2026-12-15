@@ -3,9 +3,6 @@ package bootstrap
 
 import (
 	"context"
-{{- if .IsWeb}}
-	"html/template"
-{{- end}}
 	"log/slog"
 	"os"
 	"time"
@@ -15,6 +12,9 @@ import (
 	"github.com/baibanser/risego/config"
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/middleware"
+{{- if .IsWeb}}
+	"github.com/baibanser/risego/view"
+{{- end}}
 	"{{.Module}}/routes"
 )
 
@@ -26,12 +26,12 @@ type DatabaseConfig struct {
 // New 构造应用。配置了数据库 DSN（yaml 或 env）时接线数据库连接。
 func New() (*risego.App, *database.DB) {
 {{- if .IsWeb}}
-	tpl, err := template.ParseGlob("resources/view/*.html")
-	if err != nil {
-		slog.Error("模板加载失败", "msg", err.Error())
-		os.Exit(1)
-	}
-	app := risego.New(risego.WithAddr(envOr("APP_ADDR", ":8080")), risego.WithTemplates(tpl))
+	// 页面模板：resources/view 下按相对路径命名（index/index → index/index.html）。
+	// 配置或模板语法错误在 New 期 panic（启动即失败），见 docs/template/。
+	app := risego.New(
+		risego.WithAddr(envOr("APP_ADDR", ":8080")),
+		risego.WithViewConfig(view.Config{Directory: "resources/view"}),
+	)
 {{- else}}
 	app := risego.New(risego.WithAddr(envOr("APP_ADDR", ":8080")))
 {{- end}}

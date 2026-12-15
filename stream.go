@@ -14,6 +14,7 @@ import (
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/lang"
+	"github.com/baibanser/risego/view"
 )
 
 // flush 将缓冲响应立即写出并进入 commitment 状态（文档 03 §5.3）。
@@ -116,14 +117,21 @@ func (c *Context) SSE(fn func(ev *SSEWriter) error) error {
 }
 
 // View html/template 渲染（自动转义，S02：不提供 template.HTML 直通）。
+// 启用 WithViewConfig 时经 view 管理器渲染（名称支持双模）；否则走 WithTemplates。
 func (c *Context) View(name string, data any) error {
-	tpl := c.app.templates
-	if tpl == nil {
-		return errs.NewError("internal_error", "未配置模板：使用 risego.WithTemplates 注册")
-	}
 	var sb strings.Builder
-	if err := tpl.ExecuteTemplate(&sb, name, data); err != nil {
-		return errs.Wrap(err, "internal_error", "模板渲染失败")
+	switch {
+	case c.app.views != nil:
+		if err := c.app.views.Render(&sb, name, data); err != nil {
+			return err
+		}
+	case c.app.templates != nil:
+		if err := c.app.templates.ExecuteTemplate(&sb, name, data); err != nil {
+			return errs.Wrap(err, view.CodeRenderFailed, "模板渲染失败")
+		}
+	default:
+		return errs.NewError(view.CodeConfigInvalid,
+			"未配置模板：使用 risego.WithViewConfig 或 risego.WithTemplates 注册")
 	}
 	c.resp.header.Set("Content-Type", "text/html; charset=utf-8")
 	c.resp.status = http.StatusOK
@@ -332,8 +340,29 @@ func randomName() string {
 
 // ---- 模板与上传的全局选项 ----
 
-// WithTemplates 注册 html/template（ctx.View 使用）。
+// WithTemplates 手工注入 html/template（ctx.View 使用），保留为逃生口/测试装配。
+// 与 WithViewConfig 互斥：同时使用在 New 期 panic。
 func WithTemplates(t *template.Template) Option { return func(a *App) { a.templates = t } }
+
+// WithViewConfig 启用 view 模板系统（ADR-022）：按目录/FS 加载、相对路径命名、
+// 启动期编译、可选 DevReload。配置或编译失败在 New 期 panic（fail fast）。
+func WithViewConfig(cfg view.Config) Option { return func(a *App) { a.viewCfg = &cfg } }
+
+// WithViewFuncs 注册模板函数，与 Config.Funcs 合并；重名在 New 期 panic。
+// 与 WithViewConfig 的书写顺序无关。
+func WithViewFuncs(fm template.FuncMap) Option {
+	return func(a *App) {
+		if a.viewFuncs == nil {
+			a.viewFuncs = make(template.FuncMap, len(fm))
+		}
+		for name, fn := range fm {
+			if _, dup := a.viewFuncs[name]; dup {
+				panic(fmt.Sprintf("risego: 模板函数重复注册: %q", name))
+			}
+			a.viewFuncs[name] = fn
+		}
+	}
+}
 
 // WithMaxUpload 上传总大小上限（字节），默认 8MB。
 func WithMaxUpload(n int64) Option { return func(a *App) { a.maxUpload = n } }

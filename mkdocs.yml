@@ -20,6 +20,25 @@ nav:
   - 数据库与 ORM: 04-数据库与ORM设计规范.md
   - 实施与验收: 05-实施与质量验收规范.md
   - 错误模型: 06-错误模型与错误码规范.md
+  - 模板系统:
+      - 总览: template/README.md
+      - 专项设计: template/design.md
+      - 架构与流水线: template/architecture.md
+      - 配置: template/configuration.md
+      - API 与诊断: template/api.md
+      - 语法与词法: template/syntax.md
+      - 变量与空值: template/variables.md
+      - 条件与表达式: template/conditions.md
+      - 循环: template/loops.md
+      - include: template/include.md
+      - 布局: template/layout.md
+      - 继承: template/inheritance.md
+      - 模板函数: template/functions.md
+      - 过滤器: template/filters.md
+      - 错误码与排查: template/errors.md
+      - TP5.1 迁移对照: template/migration-thinkphp51.md
+      - AI 规则: template/ai-rules.md
+      - 可运行示例: template/examples.md
   - 性能基线: performance.md
   - 覆盖率: coverage.md
   - 安全清单: security-checklist.md

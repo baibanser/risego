@@ -114,6 +114,96 @@ func NewRootCommand(o Options) *cobra.Command {
 		},
 	})
 
+	var viewDump bool
+	viewCheck := &cobra.Command{
+		Use:   "view:check",
+		Short: "校验模板系统（编译全部模板与依赖/命名冲突）",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.App == nil {
+				return errs.NewError("internal_error", "view:check 需要 cli.Options.App")
+			}
+			vm := o.App.ViewManager()
+			w := cmd.OutOrStdout()
+			if vm == nil {
+				_, _ = fmt.Fprintln(w, "view:check 跳过：未启用模板系统")
+				return nil
+			}
+			if err := vm.Check(); err != nil {
+				return err
+			}
+			infos := vm.Templates()
+			_, _ = fmt.Fprintf(w, "view:check 通过（%d 个模板）\n", len(infos))
+			if viewDump {
+				for _, in := range infos {
+					src, _ := vm.Compiled(in.Name)
+					_, _ = fmt.Fprintf(w, "\n--- %s (%s) ---\n%s\n", in.Name, in.File, src)
+				}
+			}
+			return nil
+		},
+	}
+	viewCheck.Flags().BoolVar(&viewDump, "dump", false, "输出编译产物（排障）")
+	root.AddCommand(viewCheck)
+
+	var viewTree bool
+	viewList := &cobra.Command{
+		Use:   "view:list",
+		Short: "列出模板注册键与依赖关系",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.App == nil {
+				return errs.NewError("internal_error", "view:list 需要 cli.Options.App")
+			}
+			vm := o.App.ViewManager()
+			w := cmd.OutOrStdout()
+			if vm == nil {
+				_, _ = fmt.Fprintln(w, "未启用模板系统")
+				return nil
+			}
+			infos := vm.Templates()
+			byFile := make(map[string]int, len(infos))
+			for i, in := range infos {
+				byFile[in.File] = i
+			}
+			var printDep func(file string, depth int, seen map[string]bool)
+			printDep = func(file string, depth int, seen map[string]bool) {
+				indent := strings.Repeat("  ", depth)
+				if seen[file] {
+					_, _ = fmt.Fprintf(w, "%s%s (cycle)\n", indent, file)
+					return
+				}
+				_, _ = fmt.Fprintf(w, "%s%s\n", indent, file)
+				idx, ok := byFile[file]
+				if !ok {
+					return
+				}
+				seen[file] = true
+				for _, dep := range infos[idx].Dependencies {
+					printDep(dep, depth+1, seen)
+				}
+				delete(seen, file)
+			}
+			for _, in := range infos {
+				if viewTree {
+					_, _ = fmt.Fprintf(w, "%s (%s) %s\n", in.Name, in.Alias, in.File)
+					seen := map[string]bool{in.File: true}
+					for _, dep := range in.Dependencies {
+						printDep(dep, 1, seen)
+					}
+					continue
+				}
+				if len(in.Dependencies) > 0 {
+					_, _ = fmt.Fprintf(w, "%-24s %-28s %s  deps: %s\n",
+						in.Name, in.Alias, in.File, strings.Join(in.Dependencies, ", "))
+				} else {
+					_, _ = fmt.Fprintf(w, "%-24s %-28s %s\n", in.Name, in.Alias, in.File)
+				}
+			}
+			return nil
+		},
+	}
+	viewList.Flags().BoolVar(&viewTree, "tree", false, "按依赖树展示")
+	root.AddCommand(viewList)
+
 	root.AddCommand(&cobra.Command{
 		Use:   "config:check",
 		Short: "校验必需环境变量/密钥强度（S20 完整版）",

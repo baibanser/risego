@@ -740,6 +740,7 @@
       "Context",
       "DefaultEncoder",
       "DefaultErrorHandler",
+      "DevErrorHandler",
       "Encoder",
       "ErrorHandler",
       "Group",
@@ -776,6 +777,8 @@
       "WithTrailingSlashRedirect",
       "WithTranslator",
       "WithTrustedProxies",
+      "WithViewConfig",
+      "WithViewFuncs",
       "Wrap"
     ],
     "vars": [
@@ -804,6 +807,7 @@
       "*App.Run",
       "*App.Shutdown",
       "*App.Use",
+      "*App.ViewManager",
       "*Context.All",
       "*Context.App",
       "*Context.Bind",
@@ -889,6 +893,7 @@
       "DefaultEncoder.EncodeError",
       "DefaultEncoder.EncodeSuccess",
       "DefaultErrorHandler.Handle",
+      "DevErrorHandler.Handle",
       "ShutdownStage.String",
       "headWriter.Write"
     ]
@@ -1076,6 +1081,46 @@
       "*Errors.Error",
       "*Errors.Len",
       "*RuleSet.ValidateMap"
+    ]
+  },
+  {
+    "package": "view",
+    "types": [
+      "Config",
+      "ErrorLocation",
+      "Manager",
+      "MissingKeyPolicy",
+      "Renderer",
+      "TemplateInfo"
+    ],
+    "funcs": [
+      "Default",
+      "Location",
+      "New"
+    ],
+    "consts": [
+      "CodeAmbiguousName",
+      "CodeConfigInvalid",
+      "CodeCycle",
+      "CodeDepthExceeded",
+      "CodeDuplicateBlock",
+      "CodeExprType",
+      "CodeFilterType",
+      "CodeFuncInvalid",
+      "CodeMissingKey",
+      "CodeNotFound",
+      "CodeParseFailed",
+      "CodeRenderFailed",
+      "CodeTooLarge",
+      "CodeUnknownBlock",
+      "MissingKeyEmpty",
+      "MissingKeyError"
+    ],
+    "methods": [
+      "*Manager.Check",
+      "*Manager.Compiled",
+      "*Manager.Render",
+      "*Manager.Templates"
     ]
   }
 ]

@@ -179,6 +179,18 @@ func TestScaffoldRunnable(t *testing.T) {
 		t.Fatalf("route:list 应包含 healthz: %v %s", err, out)
 	}
 
+	// api Starter 无页面模板：view:check 跳过、view:list 提示未启用（§14.6）
+	vc := exec.Command(appBin, "view:check")
+	vc.Dir = project
+	if out, err := vc.CombinedOutput(); err != nil || !contains(string(out), "跳过") {
+		t.Fatalf("api 模板 view:check 应跳过: %v %s", err, out)
+	}
+	vl := exec.Command(appBin, "view:list")
+	vl.Dir = project
+	if out, err := vl.CombinedOutput(); err != nil || !contains(string(out), "未启用模板系统") {
+		t.Fatalf("api 模板 view:list 应提示未启用: %v %s", err, out)
+	}
+
 	// doctor 冒烟：doctor 属 rise CLI（脚手架项目内无 DSN → 跳过路径，
 	// 应通过；v1.4.0 A3）
 	runCmd(t, project, bin, "doctor")
@@ -224,6 +236,25 @@ func TestScaffoldWebAdminTemplates(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("web 模板编译失败: %v\n%s", err, out)
 	}
+	if _, err := os.Stat(filepath.Join(web, "resources/view/index/index.html")); err != nil {
+		t.Fatalf("web 模板缺少 index/index.html: %v", err)
+	}
+	// §14.6：web Starter 的 view:check 必须通过
+	webCheck := exec.Command(webBin, "view:check")
+	webCheck.Dir = web
+	if out, err := webCheck.CombinedOutput(); err != nil || !contains(string(out), "view:check 通过") {
+		t.Fatalf("web 模板 view:check 应通过: %v %s", err, out)
+	}
+	webList := exec.Command(webBin, "view:list")
+	webList.Dir = web
+	if out, err := webList.CombinedOutput(); err != nil || !contains(string(out), "index/index") {
+		t.Fatalf("web 模板 view:list 应包含 index/index: %v %s", err, out)
+	}
+	webDump := exec.Command(webBin, "view:check", "--dump")
+	webDump.Dir = web
+	if out, err := webDump.CombinedOutput(); err != nil || !contains(string(out), "--- index/index") {
+		t.Fatalf("web 模板 view:check --dump 应输出编译产物: %v %s", err, out)
+	}
 
 	addr := freeAddr(t)
 	srv := exec.Command(webBin, "serve")
@@ -264,7 +295,40 @@ func TestScaffoldWebAdminTemplates(t *testing.T) {
 	if aout, err := abuild.CombinedOutput(); err != nil {
 		t.Fatalf("admin 模板编译失败: %v\n%s", err, aout)
 	}
-	if _, err := os.Stat(filepath.Join(admin, "resources/view/admin.html")); err != nil {
-		t.Fatalf("admin 模板缺少 admin.html: %v", err)
+	if _, err := os.Stat(filepath.Join(admin, "resources/view/admin/index.html")); err != nil {
+		t.Fatalf("admin 模板缺少 admin/index.html: %v", err)
+	}
+	adminCheck := exec.Command(adminBin, "view:check")
+	adminCheck.Dir = admin
+	if out, err := adminCheck.CombinedOutput(); err != nil || !contains(string(out), "view:check 通过") {
+		t.Fatalf("admin 模板 view:check 应通过: %v %s", err, out)
+	}
+	adminList := exec.Command(adminBin, "view:list")
+	adminList.Dir = admin
+	if out, err := adminList.CombinedOutput(); err != nil || !contains(string(out), "admin/index") {
+		t.Fatalf("admin 模板 view:list 应包含 admin/index: %v %s", err, out)
+	}
+
+	adminAddr := freeAddr(t)
+	asrv := exec.Command(adminBin, "serve")
+	asrv.Dir = admin
+	asrv.Env = append(os.Environ(), "APP_ADDR="+adminAddr)
+	if err := asrv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = asrv.Process.Kill() }()
+
+	deadline = time.Now().Add(10 * time.Second)
+	adminOK := false
+	for time.Now().Before(deadline) {
+		out, err := exec.Command("curl", "-s", "http://"+adminAddr+"/admin").Output()
+		if err == nil && contains(string(out), "后台页面骨架") {
+			adminOK = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !adminOK {
+		t.Fatal("admin 页面未在期限内渲染")
 	}
 }

@@ -137,7 +137,7 @@ type Context struct {
 | `NoContent() error` | 空响应 | 204 | 已定 |
 | `Error(err error) error` | 用错误映射写出（文档 06 §5） | 由错误决定 | 已定 |
 | `Redirect(url string, code ...int) error` | 重定向；目标 MUST 为相对路径或白名单域（S13） | 302 | 已定 |
-| `View(name string, data any) error` | `html/template` 渲染 | 200 | 已定 |
+| `View(name string, data any) error` | `html/template` 渲染；名称支持「去后缀 / 带后缀」双模（ADR-022） | 200 | 已定 |
 | `Download(path, filename string) error` | 文件下载，支持 Range/ETag/RFC 5987 | 200 | 已定 |
 | `Stream(contentType string, fn func(w io.Writer) error) error` | 流式输出，立即 commit | 200 | 已定 |
 | `SSE(fn func(ev *SSEWriter) error) error` | Server-Sent Events，立即 commit | 200 | 已定 |
@@ -359,7 +359,7 @@ func (s *User) Create(ctx context.Context, in CreateUserInput) (*model.User, err
 
 ## 12. API 签名状态总表
 
-M0 退出标准核对依据。共 47 个签名/契约项：**已定 47，待定 0**。延迟实装项（M2/M5/M7）均已在标注列注明，签名本身不变。
+M0 退出标准核对依据。共 48 个签名/契约项：**已定 48，待定 0**。延迟实装项（M2/M5/M7）均已在标注列注明，签名本身不变。
 
 | # | 签名/契约 | 状态 | 备注 |
 | --- | --- | --- | --- |
@@ -384,6 +384,8 @@ M0 退出标准核对依据。共 47 个签名/契约项：**已定 47，待定 
 | 45 | 内置中间件清单 | 已定 | §10.5 |
 | 46 | Service 签名规范 4 条 | 已定 | §11 |
 | 47 | DTO/投影输出规则 | 已定 | §11.4 |
+| 48 | `WithViewConfig` / `WithViewFuncs` / `view.Config` / `view.Renderer` | 已定（v1.6.0 M1–M4 实装） | §5.1、ADR-022 |
+| 49 | `DevErrorHandler` / `App.ViewManager` / `view.TemplateInfo` / `view.ErrorLocation` / `view.Location` / `Manager.Check`·`Templates`·`Compiled` / `view:check`·`view:list` | 已定（v1.6.0 M4 实装） | ADR-023 |
 
 ---
 

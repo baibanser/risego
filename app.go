@@ -19,6 +19,7 @@ import (
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/lang"
+	"github.com/baibanser/risego/view"
 )
 
 // ShutdownStage 停机阶段（总纲 §11.5 顺序固定）：
@@ -75,7 +76,10 @@ type App struct {
 	router                *Router
 	encoder               Encoder
 	errorHandler          ErrorHandler
-	templates             *template.Template // ctx.View 使用
+	templates             *template.Template // ctx.View 使用（WithTemplates 逃生口）
+	viewCfg               *view.Config       // WithViewConfig：view 模板系统配置
+	viewFuncs             template.FuncMap   // WithViewFuncs：与 viewCfg.Funcs 合并
+	views                 *view.Manager      // 构建后的 view 管理器（nil = 未启用）
 	maxUpload             int64              // 上传大小上限，默认 8MB
 	translator            lang.Translator
 	healthChecks          map[string]HealthCheck
@@ -97,6 +101,10 @@ func WithEncoder(e Encoder) Option { return func(a *App) { a.encoder = e } }
 
 // WithErrorHandler 自定义错误映射。
 func WithErrorHandler(h ErrorHandler) Option { return func(a *App) { a.errorHandler = h } }
+
+// ViewManager 返回模板系统管理器（未启用 WithViewConfig/WithViewFuncs 时为 nil）。
+// 供内置子命令 view:check/view:list 等只读诊断使用。
+func (a *App) ViewManager() *view.Manager { return a.views }
 
 // WithAddr 监听地址，默认 :8080。
 func WithAddr(addr string) Option { return func(a *App) { a.addr = addr } }
@@ -145,7 +153,63 @@ func New(opts ...Option) *App {
 	if a.translator == nil {
 		a.translator = lang.NullTranslator{}
 	}
+	a.initViews()
 	return a
+}
+
+// initViews 在启动期构建 view 模板系统（ADR-022）。
+// 配置或编译失败属程序员/部署错误：与 WithTrustedProxies 一致，构造期 panic 快速失败。
+func (a *App) initViews() {
+	if a.viewCfg == nil && len(a.viewFuncs) == 0 {
+		return
+	}
+	if a.templates != nil {
+		panic("risego: WithTemplates 与 WithViewConfig/WithViewFuncs 不能同时使用")
+	}
+	cfg := view.Default()
+	if a.viewCfg != nil {
+		cfg = *a.viewCfg
+	}
+	funcs, err := mergeViewFuncs(cfg.Funcs, a.viewFuncs)
+	if err != nil {
+		panic(err.Error())
+	}
+	cfg.Funcs = funcs
+	m, err := view.New(cfg)
+	if err != nil {
+		panicViewInit(err)
+	}
+	a.views = m
+}
+
+// mergeViewFuncs 合并 Config.Funcs 与 WithViewFuncs；重名为配置错误。
+func mergeViewFuncs(base, extra template.FuncMap) (template.FuncMap, error) {
+	if len(extra) == 0 {
+		return base, nil
+	}
+	out := make(template.FuncMap, len(base)+len(extra))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		if _, dup := out[k]; dup {
+			return nil, fmt.Errorf("risego: 模板函数重复注册: %q", k)
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+// panicViewInit 把模板初始化错误（含 cause 的文件定位）转成便于排查的 panic。
+func panicViewInit(err error) {
+	var e *errs.Error
+	if errors.As(err, &e) {
+		if cause := errors.Unwrap(e); cause != nil {
+			panic(fmt.Sprintf("risego: 模板初始化失败: %v（%v）", e, cause))
+		}
+		panic("risego: 模板初始化失败: " + e.Error())
+	}
+	panic("risego: 模板初始化失败: " + err.Error())
 }
 
 // Use 注册全局中间件（执行顺序 = 全局 → 分组 → 路由）。

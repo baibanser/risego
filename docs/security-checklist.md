@@ -3,7 +3,7 @@
 | # | 安全项 | 状态 | 用例/机制 |
 | --- | --- | --- | --- |
 | S01 | SQL 注入 | ✅ | `database/query_test.go: TestIdentifierRejected/TestWhereRawRequiresArgs`（标识符白名单 + 引号包裹 + 全参数化 + WhereRaw 强制绑定）；集成测试真实 PG |
-| S02 | XSS | ✅ | `m2_http_test.go: TestViewTemplateEscaping`（html/template 自动转义，无 template.HTML 直通） |
+| S02 | XSS | ✅ | `m2_http_test.go: TestViewTemplateEscaping`、`view_integration_test.go: TestViewConfigEscapesUserData`、`view/syntax_test.go: TestSyntaxAutoEscape`、`view/features_test.go: TestSyntaxCrossContextInclude`、`view/filters_test.go: TestFilterJSONEscaped`、`dev_error_test.go: TestDevErrorHandlerViewErrors`、`view/compat/thinkphp51/compat_test.go: TestThinkPHP51UnsupportedAndBoundaries`（html/template 自动转义，无 template.HTML 直通；开发错误页全量转义） |
 | S03 | CSRF | ✅ | `middleware/csrf_test.go`（跨站表单 403/合法放行/Bearer 跳过） |
 | S04 | Cookie | ✅ | `middleware/session_mw_test.go: TestSessionCookieSecurityAttrs`（HttpOnly/Secure/SameSite/__Host- 无 Domain） |
 | S05 | Session 固定 | ✅ | `TestSessionFixationRegenerated`（登录轮换 ID + 旧 ID 失效）+ 双超时用例 |

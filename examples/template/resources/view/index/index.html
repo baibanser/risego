@@ -1,0 +1,15 @@
+{extend name="layout/base" /}
+{block name="title"}{$title|default="首页"} · {$site_name}{/block}
+{block name="main"}
+  <h1>{{ shout .title }} / {$title|upper}</h1>
+  <p>你好，{$user.name|default="游客"}（昵称：{$user.nickname|default="未设置"}）</p>
+  {if condition="$updated_at != nil"}
+    <p>更新时间：{$updated_at|date="Y-m-d H:i"}</p>
+  {/if}
+  {notempty name="articles"}
+    {volist name="articles" id="a" key="k"}
+      <article>{$k}. {$a.title|trim} — {$a.author|lower}（{$a.views|number_format} 次）</article>
+    {/volist}
+  {/notempty}
+  {empty name="articles"}<p>暂无文章</p>{/empty}
+{/block}

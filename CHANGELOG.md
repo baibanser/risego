@@ -2,6 +2,77 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [未发布] — v1.6.0 筹备
+
+### Added
+
+- **`view` 包（ADR-022 M1）**：页面模板的加载、名称解析与渲染层。
+  - `risego.WithViewConfig(view.Config)`：目录/`fs.FS`/后缀/空值策略/`DevReload`/
+    大小上限/`Funcs`；`risego.WithViewFuncs(template.FuncMap)` 可与 `Config.Funcs` 叠加。
+  - 名称 = 相对模板根目录的路径，支持子目录；同时注册「去后缀」与「带后缀」两种写法
+    （`ctx.View("index/index")` 与 `ctx.View("index/index.html")`）。
+  - 启动期编译为不可变模板集合，`atomic.Pointer` 发布；`DevReload` 变更后重建，
+    编译失败保留旧集合并记 warn。
+  - 新增错误码 `view.not_found` / `view.config_invalid` / `view.parse_failed` /
+    `view.render_failed` / `view.ambiguous_name` / `view.too_large` / `view.func_invalid`
+    （全部 `*errs.Error`；文件/行列只进 cause，不进 `Meta`）。
+  - `ctx.View` 签名不变；`WithTemplates` 保留为手工装配逃生口。
+- **ThinkPHP 风格语法层（ADR-022 M2）**：`view/internal/{parser,compiler,tmplerr}` 实现受限语法解析与转译。
+  - 变量输出 `{$title}`/`{$user.name}`/`{$list.0}`/`{$name|default="游客"}`，路径支持 map/struct/切片；
+    `MissingKeyEmpty` 缺失输出空串，`MissingKeyError` 返回 `view.missing_key`（struct 缺字段保持渲染错误）。
+  - 条件 `{if condition="..."}`/`{elseif ... /}`/`{else /}` 与 `{present}`/`{notpresent}`/`{empty}`/`{notempty}`；
+    受限表达式支持比较、`&&`/`||`/`!`、括号、字面量、`$path`、已注册函数调用，禁止任意表达式求值。
+  - 循环 `{volist name="xs" id="item" key="k"}`/`{foreach name="xs" item="item"}`；`key` 切片从 1 起、map 为键本身。
+  - 编译期 include `{include file="partials/header" /}`（共享上下文、双模命名、深度/循环检测）；
+    `{literal}` 原样块、`{{ }}` 原样透传、CSS/JS 大括号按文本处理。
+  - `view.Config` 新增 `MaxIncludeDepth`（默认 32）。
+- **布局继承与错误定位（ADR-022 M3）**：
+  - `{layout name="layout/base" /}` + `{__CONTENT__}`，支持布局嵌套与 `{layout name="" /}` 关闭，layout 与 extend 互斥。
+  - `{extend name="..." /}` + `{block name="..."}`，支持多级继承、默认内容、嵌套 block；
+    重复/未知 block、继承循环与 `MaxExtendDepth`（默认 8）在编译期报错。
+  - AST 驱动逐行转译并维护行映射（`lineMap`），`html/template` 解析错误可回填到原模板文件与源行；
+    include/继承错误在 cause 中附带 `Included from:` 调用链（定位信息仍不进 `Meta`）。
+  - 新增错误码：`view.missing_key`、`view.cycle`、`view.depth_exceeded`、`view.unknown_block`、
+    `view.duplicate_block`、`view.expr_type`。
+  - 测试：`view/testdata/golden/` golden 用例、`view/compat/thinkphp51/` 对照测试、
+    parser fuzz 用例、定位/安全/并发回归；文档新增 `docs/template/` 8 篇。
+- **模板 M4（过滤器/Globals/开发错误页/CLI/基准，ADR-023）**：
+  - 过滤器全集：`default`、`upper`、`lower`、`trim`、`length`（string 按 rune）、
+    `date`（PHP 子集 `Y m d H i s`，编译期校验）、`number_format`（千分位，可选 0..10 位小数，
+    half away from zero）、`json`（仍经 HTML 转义）；不提供 `raw`/`html`（S02）。
+    新增错误码 `view.filter_type`。
+  - `view.Config.Globals`：启动期冻结浅拷贝；渲染时与显式数据合并为新 map（显式数据优先）；
+    `Globals` 为空时 `data` 原样透传，非空时支持 nil/map/struct（struct 转导出字段 map，方法不可用）。
+  - 开发错误页：根包 `risego.DevErrorHandler{}`（`WithErrorHandler` 装配，仅开发）；
+    `view.ErrorLocation`/`view.Location(err)` 提供只读定位；页面全量 HTML 转义，非 view 错误回退默认处理器。
+  - CLI：应用内置子命令 `view:check [--dump]`、`view:list [--tree]`；
+    `view.Manager` 新增 `Templates()`/`Check()`/`Compiled(name)` 与 `TemplateInfo`，根包新增 `App.ViewManager()`。
+  - 新增 `examples/template/` 可运行示例、`view/bench_test.go` 基准并记录于 `docs/performance.md` /
+    `docs/perf-baseline.txt`；文档新增 `architecture/configuration/api/functions/filters/
+    migration-thinkphp51/ai-rules/examples` 等页面。
+
+### Changed
+
+- **Starter 页面模板改为子目录约定**（`rise new --template web|admin`）：
+  - `resources/view/home.html` → `resources/view/index/index.html`；
+    `resources/view/admin.html` → `resources/view/admin/index.html`；
+  - bootstrap 改用 `risego.WithViewConfig(view.Config{Directory: "resources/view"})`，
+    按相对路径命名（`ctx.View("index/index")`）；不再使用 `template.ParseGlob`——它只按
+    文件基名注册，子目录同名模板会静默互相覆盖；
+  - 已有项目模板无需改动：框架同时接受带后缀写法与 `WithTemplates`。
+
+- **行为收紧（非 BREAKING，但需注意）**：
+  - 启用 `WithViewConfig` 时，模板目录不可用/语法错误/注册名冲突在 `risego.New` 期
+    panic（原行为是首次请求返回 500）。
+  - `WithTemplates` 与 `WithViewConfig`/`WithViewFuncs` 同时使用在 `New` 期 panic。
+  - `ctx.View` 的错误码由笼统的 `internal_error` 细分为 `view.*`。
+
+### Docs
+
+- 新增 `docs/template/`（总览 + 模板系统专项设计 V1.1），并入 `mkdocs` 导航与
+  `doctest -strict` 门禁；ADR-022（模板系统能力增强与 API 契约）转为已采纳，
+  M1 范围与后续里程碑在 ADR 头部与设计文档 §19 标注。
+
 ## [v1.5.0] — 生态基础：插件机制、S3 驱动、Skills 门禁与 Starter 模板
 
 ### Added
