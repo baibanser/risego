@@ -167,6 +167,14 @@ func (tx *Tx) ExecObserved(ctx context.Context, table, sqlStr string, args ...an
 	return tag, err
 }
 
+// ExecReturningIDObserved 带指标/慢日志的 INSERT 主键回填（v1.7.5，ADR-030）。
+func (tx *Tx) ExecReturningIDObserved(ctx context.Context, table, sqlStr string, args ...any) (string, error) {
+	start := time.Now()
+	id, err := tx.ExecReturningID(ctx, sqlStr, args...)
+	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
+	return id, err
+}
+
 // Dialect 返回方言（ADR-012：*Tx 实现 Dialecter，orm 断言用）。
 func (tx *Tx) Dialect() Dialect { return tx.dialect }
 

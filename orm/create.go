@@ -54,7 +54,15 @@ func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 			ph[i] = "?"
 		}
 		sql := "INSERT INTO " + r.qIdent(r.meta.table) + " (" + joinColsDialect(cols, r.dialect) + ") VALUES (" + joinCols(ph) + ")"
-		idStr, err := ie.ExecReturningID(ctx, sql, args...)
+		var (
+			idStr string
+			err   error
+		)
+		if oie, ok := r.exec.(database.ObservedIDInsertExecer); ok {
+			idStr, err = oie.ExecReturningIDObserved(ctx, r.meta.table, sql, args...)
+		} else {
+			idStr, err = ie.ExecReturningID(ctx, sql, args...)
+		}
 		if err != nil {
 			return wrapDB(err)
 		}

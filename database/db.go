@@ -41,6 +41,21 @@ type ObservedExecutor interface {
 	ExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error)
 }
 
+// ObservedIDInsertExecer 可选带观测的 INSERT 回填主键入口（v1.7.5，ADR-030）：
+// ORM 在 MySQL/SQLite 等无 RETURNING 方言的 Create 路径经此纳入指标与慢 SQL 日志。
+type ObservedIDInsertExecer interface {
+	ExecReturningIDObserved(ctx context.Context, table, sqlStr string, args ...any) (string, error)
+}
+
+// ExecReturningIDObserved 带指标/慢日志的 INSERT 主键回填（v1.7.5）。
+func (db *DB) ExecReturningIDObserved(ctx context.Context, table, sqlStr string, args ...any) (string, error) {
+	CheckGuard(ctx, db)
+	start := time.Now()
+	id, err := db.ExecReturningID(ctx, sqlStr, args...)
+	observeDB(db.metrics, db.logger, db.slowQueryThreshold, table, sqlStr, time.Since(start))
+	return id, err
+}
+
 // PoolStats 返回连接池使用情况（used/inUse, idle, max）；不支持的后端返回零值。
 func (db *DB) PoolStats() (used, idle, max int) {
 	if db.pool != nil {
