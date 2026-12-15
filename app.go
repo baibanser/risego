@@ -748,7 +748,7 @@ func (a *App) RouteURL(name string, params map[string]string) (string, error) {
 // Run 启动 HTTP 服务，阻塞直至 SIGTERM/SIGINT 或外部 Shutdown（优雅停机顺序见 Shutdown）。
 // 未调用 Routes 或重复 Run 返回明确错误（不再由 Handler 内部 panic）。
 // 启动失败也走统一 Shutdown/cleanup 执行已注册 hooks；signal.Notify 与 signal.Stop 严格配对。
-func (a *App) Run() error { return a.run(nil) }
+func (a *App) Run() error { return a.run(context.Background(), true) }
 
 // RunContext 启动 HTTP 服务并由 ctx 控制生命周期（v1.7.5，ADR-030）：
 // ctx 取消触发的优雅停机使用 ShutdownConfig 总预算，不监听进程信号。
@@ -756,10 +756,10 @@ func (a *App) RunContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.run(ctx)
+	return a.run(ctx, false)
 }
 
-func (a *App) run(runCtx context.Context) error {
+func (a *App) run(runCtx context.Context, withSignals bool) error {
 	a.mu.Lock()
 	if !a.built {
 		a.mu.Unlock()
@@ -790,7 +790,7 @@ func (a *App) run(runCtx context.Context) error {
 	a.state = stateRunning
 	a.mu.Unlock()
 
-	if runCtx == nil { // Run()：信号路径（signal.Notify 与 Stop 严格配对）
+	if withSignals { // Run()：信号路径（signal.Notify 与 Stop 严格配对）
 		sig := make(chan os.Signal, 1)
 		a.signalNotify(sig, syscall.SIGINT, syscall.SIGTERM)
 		defer a.signalStop(sig)

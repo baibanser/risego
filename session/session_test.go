@@ -159,14 +159,13 @@ func TestSessionConcurrentSaveMerges(t *testing.T) {
 
 // conflictingStore 可编程冲突的 VersionedStore（F-06 测试用）。
 type conflictingStore struct {
-	mu          sync.Mutex
-	data        *session.Data
-	ver         int64
-	saveCalls   int
-	destroyed   []string
-	alwaysFail  bool
-	failOnce    bool
-	reloadedVer int64
+	mu         sync.Mutex
+	data       *session.Data
+	ver        int64
+	saveCalls  int
+	destroyed  []string
+	alwaysFail bool
+	failOnce   bool
 }
 
 func (s *conflictingStore) Load(ctx context.Context, id string) (*session.Data, bool, error) {

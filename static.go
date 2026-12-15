@@ -1,8 +1,6 @@
 package risego
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
@@ -11,10 +9,6 @@ import (
 
 	"github.com/baibanser/risego/errs"
 )
-
-func randRead(b []byte) (int, error) { return rand.Read(b) }
-
-func hexEncode(b []byte) string { return hex.EncodeToString(b) }
 
 // Static 注册静态资源服务（总纲 §6.2，S11）：
 // 使用 os.Root 将文件访问限制在 root 目录内（防符号链接逃逸与路径穿越），

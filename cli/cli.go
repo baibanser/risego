@@ -286,7 +286,7 @@ func NewRootCommand(o Options) *cobra.Command {
 				if r.Applied {
 					state = fmt.Sprintf("applied (batch %d, %s)", r.Batch, r.AppliedAt)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%-40s %s\n", r.Name, state)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%-40s %s\n", r.Name, state)
 			}
 			return nil
 		},

@@ -255,7 +255,10 @@ func TestTaskDoesNotOverlapInSameInstance(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	cancel()
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run 返回错误: %v", err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("Run 未退出")
 	}

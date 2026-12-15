@@ -194,9 +194,11 @@ func TestLoginRateLimitDual(t *testing.T) {
 		app.Handler().ServeHTTP(rec, req)
 		return rec.Code
 	}
-	// 同 IP 同账号：账号维度上限 2
-	if do("alice", "198.51.100.1") != 204 || do("alice", "198.51.100.1") != 204 {
-		t.Fatal("alice 前 2 次应通过")
+	// 同 IP 同账号：账号维度上限 2（两次独立调用，避免静态检查误判重复表达式）
+	for i := 1; i <= 2; i++ {
+		if code := do("alice", "198.51.100.1"); code != 204 {
+			t.Fatalf("alice 第 %d 次应通过: %d", i, code)
+		}
 	}
 	if do("alice", "198.51.100.1") != 429 {
 		t.Fatal("alice 第 3 次应被账号桶 429")
