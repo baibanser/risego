@@ -21,6 +21,7 @@
 | plugin | 96.2% | 95.7 | 核心 ≥80% | 达标 |
 | lang | 95.7% | 95.2 | — | 达标 |
 | errs | 90.6% | 80.7 | 核心 ≥80% | 达标 |
+| view（v1.6.0 新增） | 81.9% | 81.4 | 核心 ≥80% | 达标 |
 | schedule | 88.7% | 87.7 | — | 达标 |
 | validate | 87.7% | 87.2 | 核心 ≥80% | 达标 |
 | middleware | 86.7% | 86.1 | 核心 ≥80% | 达标 |
@@ -55,8 +56,11 @@ PG/MySQL 运行时路径（连接池、advisory lock、`queue/postgres.go`、
 quality 同款脚本 `coverage-check.sh` 通过 `COV_FILE`/`BASELINE`/`MIN_COVERAGE`
 环境变量参数化复用。
 
+v1.6.0（2026-12-15）新增 `view` 包：实测 81.94%，登记初始基线 81.4（留 0.5pp 余量）；
+全仓 total 实测 70.2%（阈值 61%）。
+
 ## 结论
 
-23 个顶层包全部纳入分项棘轮；8 个包低于目标值（核心 4：auth/cache/config/
+24 个顶层包全部纳入分项棘轮；8 个包低于目标值（核心 4：auth/cache/config/
 risego；数据层 4：orm/database/migrate/queue），按「先报告、后固化阈值」路径
 逐版本补测上调（总纲 §13.5 #1）。
