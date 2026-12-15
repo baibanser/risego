@@ -105,3 +105,32 @@ func TestStructConcurrentSafe(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// v1.7.5：补齐 Errors/ValidateMap 边界分支覆盖率。
+func TestErrorsFormatAndValidateMapBranches(t *testing.T) {
+	empty := &validate.Errors{}
+	if empty.Error() != "validation failed" || empty.Len() != 0 {
+		t.Fatalf("空错误集文案/长度不符: %q %d", empty.Error(), empty.Len())
+	}
+	one := &validate.Errors{Fields: []validate.FieldError{{Field: "x", Rule: "required", Message: "x 不能为空"}}}
+	if one.Error() != "x 不能为空" || one.Len() != 1 {
+		t.Fatalf("非空错误集文案不符: %q %d", one.Error(), one.Len())
+	}
+	rs := validate.FromRules(map[string]string{
+		"name":  "require|min:3",
+		"email": "email",
+	})
+	// 缺失字段 + 非法邮箱
+	err := rs.ValidateMap(map[string]any{"name": "ab", "email": "bad"})
+	if err == nil {
+		t.Fatal("非法 map 应返回校验错误")
+	}
+	var ve *validate.Errors
+	if !errors.As(err, &ve) || ve.Len() < 2 {
+		t.Fatalf("应包含多条字段错误: %+v", err)
+	}
+	// 合法 map
+	if err := rs.ValidateMap(map[string]any{"name": "alice", "email": "a@b.com"}); err != nil {
+		t.Fatalf("合法 map 应通过: %v", err)
+	}
+}
