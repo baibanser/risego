@@ -1,6 +1,6 @@
 # QueryBuilder 与事务
 
-适用版本：v1.7.0+（ risego）
+适用版本：v1.7.1+（ risego）
 
 ## 模块用途
 标识符白名单 + 参数化；WhereIn 空切片恒假 1=0。

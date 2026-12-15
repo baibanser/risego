@@ -78,6 +78,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.6.0 | 2026-12-16 | 模板系统（`view` M1–M4，ADR-022/023）+ 核心架构加固（App/事务/Session/Queue） | 无移除（新增 34 个导出符号已登记 surface）；行为收紧见 CHANGELOG 升级说明 |
 | v1.6.1 | 2026-12-16 | 可靠性修复与队列租约所有权（ADR-024：FencedBackend/ClaimToken、Redis Lua 原子化、租约尝试次数、Cache/Storage/JWT/View/CLI 加固） | 无移除（新增符号已登记 surface）；签名收紧与行为变更见 CHANGELOG 升级说明 |
 | v1.7.0 | 2026-12-16 | 架构加固与观测边界（ADR-025：Auth Policy、ORM/DB 适配与拆分、ShutdownConfig/OnCommit 池、Session CAS、Plugin/Config、Lease Renewal、Schedule/SMTP） | 无移除（新增 35 个导出符号已登记 surface）；受控变更见 CHANGELOG 升级说明 |
+| v1.7.1 | 2026-12-16 | 查询接口去 pgx（BREAKING）+ 剩余审计项闭环（ADR-026：真实 Redis 集成门禁、OnCommit 自动排空、Plugin 弱引用清理、config:check 输出） | 无符号移除（保留符号名）；查询接口返回类型 BREAKING 见 ADR-026/CHANGELOG 迁移说明 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

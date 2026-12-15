@@ -1,6 +1,6 @@
 # 泛型 ORM
 
-适用版本：v1.7.0+（ risego）
+适用版本：v1.7.1+（ risego）
 
 ## 模块用途
 列名覆盖 ADR-004；Hooks 显式注册；Find 未命中固定 errs.ErrNotFound。

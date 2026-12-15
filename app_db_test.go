@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/baibanser/risego"
 )
@@ -47,5 +49,90 @@ func TestWithDBReadyz(t *testing.T) {
 	app3.Handler().ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if rec3.Code != http.StatusOK {
 		t.Fatalf("自定义同名检查应优先: %d %s", rec3.Code, rec3.Body.String())
+	}
+}
+
+// v1.7.1（ADR-026）：Shutdown 在 StageFlush 前自动排空 WithDB 句柄的 OnCommit 回调。
+type waitDB struct {
+	mu       sync.Mutex
+	order    *[]string
+	waitErr  error
+	block    bool
+	closedMu bool
+}
+
+func (w *waitDB) Ping(ctx context.Context) error { return nil }
+func (w *waitDB) WaitOnCommit(ctx context.Context) error {
+	if w.block {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	w.mu.Lock()
+	*w.order = append(*w.order, "wait-on-commit")
+	w.mu.Unlock()
+	return w.waitErr
+}
+
+func TestWithDBWaitsOnCommitDuringShutdown(t *testing.T) {
+	var order []string
+	db := &waitDB{order: &order}
+	app := risego.New(risego.WithDB(db))
+	app.Routes(func(r *risego.Router) {})
+	app.OnShutdown(risego.StageFlush, "flush", func(ctx context.Context) error {
+		order = append(order, "flush-hook")
+		return nil
+	})
+	app.OnShutdown(risego.StageClose, "close", func(ctx context.Context) error {
+		order = append(order, "close-hook")
+		return nil
+	})
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	want := []string{"wait-on-commit", "flush-hook", "close-hook"}
+	if len(order) != len(want) {
+		t.Fatalf("顺序=%v want %v", order, want)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("顺序=%v want %v", order, want)
+		}
+	}
+}
+
+func TestWithDBWaitOnCommitErrorAggregated(t *testing.T) {
+	var order []string
+	db := &waitDB{order: &order, waitErr: errors.New("oncommit drain timeout")}
+	app := risego.New(risego.WithDB(db))
+	app.Routes(func(r *risego.Router) {})
+	closed := false
+	app.OnShutdown(risego.StageClose, "close", func(ctx context.Context) error {
+		closed = true
+		return nil
+	})
+	err := app.Shutdown(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "oncommit drain timeout") {
+		t.Fatalf("应汇总 OnCommit 排空错误: %v", err)
+	}
+	if !closed {
+		t.Fatal("等待 OnCommit 失败不应阻断 StageClose hook")
+	}
+}
+
+func TestWithDBWaitOnCommitHonorsTotalBudget(t *testing.T) {
+	var order []string
+	db := &waitDB{order: &order, block: true}
+	app := risego.New(
+		risego.WithDB(db),
+		risego.WithShutdownConfig(risego.ShutdownConfig{TotalTimeout: 40 * time.Millisecond}),
+	)
+	app.Routes(func(r *risego.Router) {})
+	start := time.Now()
+	err := app.Shutdown(context.Background())
+	if err == nil {
+		t.Fatal("OnCommit 等待超预算应汇总错误")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Shutdown 未受总预算约束: %v", elapsed)
 	}
 }

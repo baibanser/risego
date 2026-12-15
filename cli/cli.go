@@ -209,7 +209,9 @@ func NewRootCommand(o Options) *cobra.Command {
 
 	root.AddCommand(&cobra.Command{
 		Use:   "config:check",
-		Short: "校验必需环境变量/密钥强度（S20 完整版）",
+		Short: "校验环境变量/密钥强度 + 配置 YAML 语法/存在性（可选类型化 Schema）",
+		Long: "config:check 校验必需环境变量与密钥强度；ConfigDir 非空时校验 7 份 YAML 的语法与存在性" +
+			"（config.Check 不做 typed required 校验）；经 Options.ConfigSchemas 可追加显式类型化校验。",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// S20 校验经 CheckEnv（v1.4.0 A3：与 rise doctor --config 共用）
 			problems := CheckEnv(o.RequiredEnv, o.SecretEnv)
@@ -228,7 +230,22 @@ func NewRootCommand(o Options) *cobra.Command {
 			if len(problems) > 0 {
 				return errs.NewError("invalid_argument", "config:check 未通过: "+strings.Join(problems, "; "))
 			}
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "config:check 通过")
+			schemaN := 0
+			for _, sc := range o.ConfigSchemas {
+				if sc.Validate != nil {
+					schemaN++
+				}
+			}
+			switch {
+			case o.ConfigDir == "":
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "config:check 通过（环境变量/密钥）")
+			case schemaN == 0:
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(),
+					"config:check 通过（YAML 语法/存在性；未注册类型化 Schema，不代表 typed 配置有效）")
+			default:
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(),
+					"config:check 通过（YAML 语法/存在性 + %d 个类型化 Schema）\n", schemaN)
+			}
 			return nil
 		},
 	})

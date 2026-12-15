@@ -4,9 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/orm"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type Post struct {
@@ -16,7 +15,7 @@ type Post struct {
 }
 
 func TestLoadHasMany(t *testing.T) {
-	fe := &fakeExec{queryFn: func(sql string, args []any) (pgx.Rows, error) {
+	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
 		if !contains(sql, `("user_id" IN ($1,$2))`) {
 			t.Fatalf("LoadHasMany 应按外键 IN 查询: %s", sql)
 		}
@@ -24,7 +23,7 @@ func TestLoadHasMany(t *testing.T) {
 			t.Fatalf("子查询应带软删除过滤: %s", sql)
 		}
 		return rowsOf(
-			[]pgconn.FieldDescription{{Name: "id"}, {Name: "user_id"}, {Name: "title"}},
+			[]string{"id", "user_id", "title"},
 			[][]any{
 				{int64(1), int64(100), "p1"},
 				{int64(2), int64(100), "p2"},

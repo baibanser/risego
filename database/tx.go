@@ -7,7 +7,6 @@ import (
 
 	"github.com/baibanser/risego/errs"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // IsolationLevel 事务隔离级别（文档 04 §7.6）。
@@ -63,7 +62,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "database: 开启事务失败")
 	}
-	t := &Tx{q: tx, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, dialect: db.dialect, onCommitExec: db.onCommitExec}
+	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, dialect: db.dialect, onCommitExec: db.onCommitExec}
 	if err := t.run(ctx, fn); err != nil {
 		return err
 	}
@@ -167,13 +166,13 @@ func (tx *Tx) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
 	return tag.RowsAffected(), nil
 }
 
-// Query 事务内原生查询（pgx.Rows）；供 orm 使用。
-func (tx *Tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+// Query 事务内原生查询（Rows）；供 orm 使用。
+func (tx *Tx) Query(ctx context.Context, sql string, args ...any) (Rows, error) {
 	return tx.q.Query(ctx, sql, args...)
 }
 
-// Exec 事务内原生执行；供 orm 使用。
-func (tx *Tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+// Exec 事务内原生执行（Result）；供 orm 使用。
+func (tx *Tx) Exec(ctx context.Context, sql string, args ...any) (Result, error) {
 	return tx.q.Exec(ctx, sql, args...)
 }
 

@@ -1,26 +1,9 @@
 package orm
 
-import (
-	"errors"
+import "github.com/baibanser/risego/database"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/jackc/pgx/v5/pgconn"
-)
-
-// wrapDB 将 pgx 错误映射为 errs.Error（与 database.wrapDB 同语义：
-// 唯一冲突/序列化冲突专用码，其余统一 internal_error 且原文仅日志可见，S17）。
+// wrapDB 委托 database.WrapError，保持唯一冲突/死锁错误码映射一致，
+// 且 ORM 不再直接依赖 pgx/pgconn（v1.7.1，ADR-026）。
 func wrapDB(err error) error {
-	if err == nil {
-		return nil
-	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case "23505":
-			return errs.Wrap(err, "db.unique_violation", "唯一约束冲突")
-		case "40001", "40P01":
-			return errs.Wrap(err, "db.deadlock", "数据库冲突，请重试")
-		}
-	}
-	return errs.Wrap(err, "internal_error", "数据库操作失败")
+	return database.WrapError(err)
 }

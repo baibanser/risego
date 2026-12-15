@@ -18,7 +18,7 @@
 
 ## 1. 包与分层
 
-- `database`：连接池、`Executor`、`Tx`、QueryBuilder、Schema Builder、Migration。依赖仅：`errs`、pgx。
+- `database`：连接池、`Executor`、`Tx`、QueryBuilder、Schema Builder、Migration。依赖仅：`errs`、pgx（PostgreSQL 驱动入口/内部适配）；公开查询接口自 v1.7.1（ADR-026）起返回 `database.Rows`/`Result`，不再暴露 pgx 类型。
 - `orm`：泛型仓储、元数据缓存、Hooks。依赖仅：`errs`、`database`。MUST NOT 依赖根包 `risego`（ADR-001：`Find` 未命中返回 `errs.ErrNotFound`）。
 - PG 首发直写（D07）；方言接口留 stub，MySQL v1.2、SQLite v1.1（仅测试）。
 
@@ -26,14 +26,22 @@
 // 已定
 type Executor interface {
 	Table(name string) *QueryBuilder
-	Raw(ctx context.Context, sql string, args ...any) (*Rows, error)
+	Query(ctx context.Context, sql string, args ...any) (Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (Result, error)
 }
+type Rows interface {
+	Next() bool; Scan(dest ...any) error; Err() error; Close()
+	Columns() []string; Values() ([]any, error)
+}
+type Result interface { RowsAffected() int64 }
 // *database.DB 与 *database.Tx 均实现（D10 的落点）
 ```
 
-> 实现偏差（v1.0.2 记录）：实际 `Executor = Table + Query(pgx.Rows) + Exec(CommandTag)`；
-> Raw 为 Exec 语义（返回受影响行数），行集语义由 `QueryRaw` 提供——比本节草案更贴近
-> migrate/ORM 的实际消费方式。本节以实现为准，M9 文档评审已确认。
+> 实现演进：v1.0.2 记录的实际 `Executor = Table + Query(pgx.Rows) + Exec(CommandTag)` 已于
+> v1.7.1（ADR-026，BREAKING）收敛为 `Rows`/`Result`；`Raw` 保持 Exec 语义（返回受影响行数），
+> 行集语义由 `Query`/`QueryRaw` 提供。SQLite/MySQL 适配器直接实现 `Rows`/`Result`，
+> ORM 不再直接依赖 pgx/pgconn；PG 连接管理入口（Open/New/AfterConnect/Pool/Acquire/TxOption）
+> 仍为显式 PostgreSQL 驱动 API。
 
 ---
 

@@ -162,7 +162,7 @@ func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
-	return mapRows[T](database.AdaptRows(rows), b.repo.meta)
+	return mapRows[T](rows, b.repo.meta)
 }
 
 // First 取单行；未命中返回 errs.ErrNotFound。
@@ -177,7 +177,7 @@ func (b *Builder[T]) First(ctx context.Context) (*T, error) {
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
-	list, err := mapRows[T](database.AdaptRows(rows), b.repo.meta)
+	list, err := mapRows[T](rows, b.repo.meta)
 	if err != nil {
 		// 映射错误（含 Scanner/列上下文）直传——wrapDB 会吞掉非 DB 错误的上下文
 		return nil, err

@@ -412,6 +412,24 @@ func (a *App) OnShutdown(stage ShutdownStage, name string, fn func(ctx context.C
 	a.hooks[stage] = append(a.hooks[stage], shutdownHook{name: name, fn: fn})
 }
 
+// waitOnCommit 在 StageFlush 前自动等待 WithDB 句柄的 OnCommit 回调排空（v1.7.1，ADR-026）。
+// 使用剩余总预算；超时/取消记录错误并继续后续阶段（不阻断 DB Close）。
+func (a *App) waitOnCommit(ctx context.Context, errsList *[]error) {
+	if a.db == nil {
+		return
+	}
+	waiter, ok := a.db.(interface{ WaitOnCommit(context.Context) error })
+	if !ok {
+		return
+	}
+	if err := waiter.WaitOnCommit(ctx); err != nil {
+		*errsList = append(*errsList, err)
+		if a.logger != nil {
+			a.logger.Warn("shutdown_timeout", "stage", "on-commit", "msg", err.Error())
+		}
+	}
+}
+
 // Shutdown 执行优雅停机（Run 的信号路径与测试共用）。
 // 单飞：并发/重复调用只执行一次关闭流程，后续调用返回同一结果；
 // 其他并发调用等待完成，除非其 ctx 先行结束。
@@ -458,6 +476,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 		totalCtx, totalCancel := context.WithTimeout(context.Background(), a.shutdownCfg.totalTimeout())
 		defer totalCancel()
 		for _, stage := range stageOrder {
+			if stage == StageFlush {
+				// v1.7.1（ADR-026）：关闭 DB 前自动排空 OnCommit 回调（若 WithDB 句柄实现 WaitOnCommit）
+				a.waitOnCommit(totalCtx, &errsList)
+			}
 			if len(hooks[stage]) == 0 {
 				continue
 			}

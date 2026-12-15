@@ -10,7 +10,6 @@ import (
 
 	"github.com/baibanser/risego/errs"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -54,11 +53,11 @@ type SingleConnLocker interface {
 	WithLock(ctx context.Context, name string, fn func() error) error
 }
 
-// SQLTx 非 pgx 后端的事务句柄（ADR-014 §1）：适配器的 *sql.Tx 包装实现。
-// Query/Exec 形态与 QueryExecer 一致（pgx.Rows/CommandTag 复用既有 rows 包装）。
+// SQLTx 非 pgx 后端的事务句柄（ADR-014 §1；v1.7.1 起返回 Rows/Result）。
+// Query/Exec 形态与 QueryExecer 一致（不再暴露 pgx.Rows/CommandTag）。
 type SQLTx interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (Result, error)
 	Commit() error
 	Rollback() error
 }
@@ -72,16 +71,17 @@ type TxStarter interface {
 
 // querier 是 DB 与 Tx 共同的最小查询能力。
 type querier interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (Result, error)
 }
 
 // Executor 可执行 SQL 的对象：*DB 与 *Tx 均实现（总纲 P2/D10）。
-// Query/Exec 供 orm 等上层直接执行（MUST 参数化）。
+// Query/Exec 供 orm 等上层直接执行（MUST 参数化）；v1.7.1（ADR-026）起返回 Rows/Result，
+// 不再在公开签名中暴露 pgx。/Tx 实现。
 type Executor interface {
 	Table(name string) *QueryBuilder
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (Result, error)
 }
 
 // MetricsHook 数据库指标钩子（metrics.Metrics 实现；总纲 §11.2）。
@@ -117,11 +117,11 @@ func WithLogger(l *slog.Logger) DBOption { return func(d *DB) { d.logger = l } }
 // WithMetrics 挂接查询指标（risego_db_query_duration_seconds 等）。
 func WithMetrics(h MetricsHook) DBOption { return func(d *DB) { d.metrics = h } }
 
-// QueryExecer 是非 pgx 后端（SQLite 等）需实现的最小接口（ADR-010）。
-// pgx.Rows/CommandTag 由 sqlite 驱动的适配器提供。
+// QueryExecer 是非 pgx 后端（SQLite/MySQL 等）需实现的最小接口（ADR-010/026）。
+// 驱动直接实现 database.Rows/Result，不再模拟 pgx 类型。
 type QueryExecer interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (Result, error)
 }
 
 // NewFromQueryExecer 从非 pgx 后端构造 DB（ADR-010：SQLite 等测试驱动）。
@@ -212,16 +212,31 @@ func (db *DB) Table(name string) *QueryBuilder {
 	return b
 }
 
-// querierOr 返回可用查询器：q 非 nil → q；否则 pool。
+// querierOr 返回可用查询器：q 非 nil → q；否则 pool（经 pgxSessionAdapter 适配）。
 func (db *DB) querierOr() querier {
 	if db.q != nil {
 		return db.q
 	}
-	return db.pool
+	if db.pool == nil {
+		return nil
+	}
+	return pgxSessionAdapter{s: db.pool}
 }
 
-// Close 关闭连接池。
+// Close 关闭连接池。若配置了有界 OnCommit 执行器，先以 5s 宽限期等待回调排空
+// （v1.7.1，ADR-026；超时仅记 warn 后继续关闭），保证回调可安全访问 DB。
 func (db *DB) Close() {
+	if db.onCommitExec != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := db.WaitOnCommit(ctx); err != nil {
+			logger := db.logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+			logger.Warn("database close: OnCommit 回调未在宽限期内排空", "msg", err.Error())
+		}
+		cancel()
+	}
 	if db.pool != nil {
 		db.pool.Close()
 	}
@@ -248,7 +263,7 @@ func (db *DB) QueryRaw(ctx context.Context, sql string, args ...any) ([]map[stri
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
-	return collectRows(AdaptRows(rows))
+	return collectRows(rows)
 }
 
 // Acquire 取一条专用连接（迁移 advisory lock 等场景需要持有连接）。
@@ -284,37 +299,37 @@ func (db *DB) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
 	return tag.RowsAffected(), nil
 }
 
-// Query 原生查询（pgx.Rows）；供 orm 等上层使用，MUST 参数化。
-func (db *DB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+// Query 原生查询（Rows）；供 orm 等上层使用，MUST 参数化。
+func (db *DB) Query(ctx context.Context, sql string, args ...any) (Rows, error) {
 	CheckGuard(ctx, db)
 	return db.query(ctx, sql, args...)
 }
 
-// Exec 原生执行；供 orm 等上层使用，MUST 参数化。
-func (db *DB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+// Exec 原生执行（Result）；供 orm 等上层使用，MUST 参数化。
+func (db *DB) Exec(ctx context.Context, sql string, args ...any) (Result, error) {
 	CheckGuard(ctx, db)
 	return db.execRaw(ctx, sql, args...)
 }
 
-// query/execRaw 统一路由：q 非 nil → q；否则 pool。
-func (db *DB) query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+// query/execRaw 统一路由：q 非 nil → q；否则 pool（经 pgxSessionAdapter 适配为 Rows/Result）。
+func (db *DB) query(ctx context.Context, sql string, args ...any) (Rows, error) {
 	if db.q != nil {
 		return db.q.Query(ctx, sql, args...)
 	}
 	if db.pool == nil {
 		return nil, errs.NewError("internal_error", "database: 无可用后端")
 	}
-	return db.pool.Query(ctx, sql, args...)
+	return pgxSessionAdapter{s: db.pool}.Query(ctx, sql, args...)
 }
 
-func (db *DB) execRaw(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+func (db *DB) execRaw(ctx context.Context, sql string, args ...any) (Result, error) {
 	if db.q != nil {
 		return db.q.Exec(ctx, sql, args...)
 	}
 	if db.pool == nil {
-		return pgconn.CommandTag{}, errs.NewError("internal_error", "database: 无可用后端")
+		return nil, errs.NewError("internal_error", "database: 无可用后端")
 	}
-	return db.pool.Exec(ctx, sql, args...)
+	return pgxSessionAdapter{s: db.pool}.Exec(ctx, sql, args...)
 }
 
 // InTransaction 报告 ctx 是否处于 Transaction 闭包内（诊断用）。

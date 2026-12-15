@@ -3,10 +3,6 @@ package orm
 import (
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // benchRow 20 字段模型（总纲 §13.3 预算：单行映射 < 2µs，< 8 allocs）。
@@ -34,9 +30,9 @@ type benchRow struct {
 	F20 string    `db:"f20"`
 }
 
-// benchRows pgx.Rows 测试实现（内部包）。
+// benchRows database.Rows 测试实现（内部包）。
 type benchRows struct {
-	fds  []pgconn.FieldDescription
+	cols []string
 	data [][]any
 	i    int
 }
@@ -48,23 +44,11 @@ func (r *benchRows) Next() bool {
 	r.i++
 	return true
 }
-func (r *benchRows) Scan(dest ...any) error                       { return nil }
-func (r *benchRows) Values() ([]any, error)                       { return r.data[r.i-1], nil }
-func (r *benchRows) RawValues() [][]byte                          { return nil }
-func (r *benchRows) FieldDescriptions() []pgconn.FieldDescription { return r.fds }
-func (r *benchRows) CommandTag() pgconn.CommandTag                { return pgconn.NewCommandTag("") }
-func (r *benchRows) Connection() *pgx.Conn                        { return nil }
-func (r *benchRows) Err() error                                   { return nil }
-func (r *benchRows) Close()                                       {}
-func (r *benchRows) Conn() *pgx.Conn                              { return nil }
-func (r *benchRows) TypeMap() *pgtype.Map                         { return nil }
-func (r *benchRows) Columns() []string {
-	out := make([]string, len(r.fds))
-	for i, fd := range r.fds {
-		out[i] = string(fd.Name)
-	}
-	return out
-}
+func (r *benchRows) Scan(dest ...any) error { return nil }
+func (r *benchRows) Values() ([]any, error) { return r.data[r.i-1], nil }
+func (r *benchRows) Columns() []string      { return r.cols }
+func (r *benchRows) Err() error             { return nil }
+func (r *benchRows) Close()                 {}
 
 // BenchmarkORMMapRow 映射基准（v0.6.0 退出标准：<2µs，<8 allocs）。
 func BenchmarkORMMapRow(b *testing.B) {
@@ -75,10 +59,6 @@ func BenchmarkORMMapRow(b *testing.B) {
 	names := []string{"id", "created_at", "updated_at",
 		"f01", "f02", "f03", "f04", "f05", "f06", "f07", "f08", "f09", "f10",
 		"f11", "f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20"}
-	fds := make([]pgconn.FieldDescription, len(names))
-	for i, n := range names {
-		fds[i] = pgconn.FieldDescription{Name: n}
-	}
 	now := time.Now()
 	data := [][]any{{
 		int64(1), now, now,
@@ -92,7 +72,7 @@ func BenchmarkORMMapRow(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		rows := &benchRows{fds: fds, data: data}
+		rows := &benchRows{cols: names, data: data}
 		if _, err := mapRows[benchRow](rows, meta); err != nil {
 			b.Fatal(err)
 		}

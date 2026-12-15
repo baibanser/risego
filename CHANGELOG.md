@@ -2,6 +2,65 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.1] — 查询接口去 pgx（BREAKING）与剩余审计项闭环（ADR-026）
+
+### Added
+
+- **真实 Redis 集成门禁（AUD-03）**：新增 `queue/driver/redisbackend/redis_integration_test.go`
+  （`integration` tag，`RISEGO_TEST_REDIS_ADDR`；未配置自动跳过；随机前缀 + SCAN 清理）：
+  真实 Redis 全链路、Fencing/过期 attempts、并发 Claim/Complete 不丢不重、并发 Fail 与
+  RetryFailed 失败归档不丢失。
+- **CI**：`integration` job 增加 `redis:7-alpine` service，注入 `RISEGO_TEST_REDIS_ADDR=127.0.0.1:6379`
+  至 DSN 断言、PG 集成、race 与覆盖率步骤。
+- **`database.ResultFromSQL` / `database.WrapError`**：统一 `database/sql` 结果合成与
+  错误标准化出口（供 SQLite/MySQL 适配器与 ORM 复用，不暴露 pgx）。
+- **自动 OnCommit 排空（AUD-15）**：`App.Shutdown` 在 StageQueue 与 StageFlush 之间自动调用
+  实现 `WaitOnCommit(context.Context) error` 的 WithDB 句柄（`*database.DB`），使用剩余总预算；
+  `DB.Close` 在启用有界执行器时先以 5s 宽限期排空回调再关闭连接池。
+
+### Changed — BREAKING（ADR-026，需人工迁移）
+
+- **公开查询接口去 pgx（AUD-14）**：
+  - `database.SQLTx`、`database.QueryExecer`、`database.Executor`、
+    `(*database.DB).Query/Exec`、`(*database.Tx).Query/Exec` 返回值改为
+    `database.Rows` / `database.Result`，不再出现 `pgx.Rows` / `pgconn.CommandTag`。
+  - `database.CommandTagFromSQL` 返回 `(Result, error)`（保留符号名；请使用 `ResultFromSQL`）。
+  - `database.AdaptRows(v any) Rows` / `database.AdaptResult(v any) Result` 参数改为 `any`
+    （内部兼容 `Rows`/`pgx.Rows` 与 `Result`/`pgconn.CommandTag`，旧调用源码仍可编译）。
+  - `database/sqlite` 与 `database/mysql` 适配器直接实现 `database.Rows`/`Result`，删除
+    `pgx`/`pgconn`/`pgtype` 导入与 pgx 模拟方法；`database` 内部经 `pgxSessionAdapter`
+    适配 PG 池/事务。
+  - `orm` 移除 `pgx`/`pgconn`/`pgtype` 直接依赖：`wrapDB` 委托 `database.WrapError`，
+    行映射改用 `sql.Scanner` 通用路径，查询路径消费 `database.Rows`。
+  - **保留**：`Open/New/Options.AfterConnect/DB.Pool/DB.Acquire/TxOption/Isolation`
+    作为显式 PostgreSQL 驱动入口；`database/decimal` PG codec 扩展保留 pgx。
+- **Plugin 注册状态生命周期（AUD-17）**：`pluginApps` 改为
+  `map[weak.Pointer[risego.App]]struct{}` 并通过 `runtime.AddCleanup` 在 App 回收后清理表项
+  （不阻止 App GC；`Register` 单次调用契约不变）。
+- **config:check 输出明确化（AUD-21）**：`Short`/`Long` 明确环境变量/密钥强度 + YAML
+  语法/存在性（可选类型化 Schema）；成功输出区分无 ConfigDir / 无 Schema / N 个 Schema。
+
+### Fixed
+
+- 清理 `database/sqlite`、`database/mysql` 注释中的旧 pgx 适配描述。
+- 文档同步：`docs/04` 查询接口契约、`docs/02` 停机顺序与 `config:check` 说明。
+
+### 升级说明（v1.7.1 — 含受控 BREAKING）
+
+- **BREAKING（ADR-026，遵循 ADR-015 例外流程）**：查询接口返回类型变更。自定义
+  `QueryExecer`/`Executor`/`SQLTx` 实现与使用 `DB.Query/Exec`、`Tx.Query/Exec` 的代码：
+  - 行集读取改用 `Rows` 的 `Next/Scan/Err/Close/Columns/Values`；过渡期可用
+    `database.AdaptRows(v)` 包装已有 `pgx.Rows`。
+  - 执行结果改用 `Result.RowsAffected()`；`CommandTagFromSQL`（或新名 `ResultFromSQL`）
+    返回值已改为 `Result`。
+  - 导出符号名未移除（`api-surface -diff` 移除 0）；签名变化不在机检范围，按 ADR-026
+    与本节人工迁移。
+- **行为变化**：`App.Shutdown` 自动等待 WithDB 的 OnCommit 排空（超时计入错误汇总但不阻断
+  StageFlush/StageClose）；`DB.Close` 在配置 `WithOnCommitConfig` 时最多额外等待 5s；
+  `config:check` 成功输出文案变化（脚本如匹配旧字符串需更新）。
+- **兼容**：`plugin.Register` 单次调用语义、`ShutdownConfig` 默认预算与 OnCommit 有界池
+  可选语义不变；`AdaptRows/AdaptResult` 旧调用方式继续编译。
+
 ## [v1.7.0] — 架构加固与观测边界（ADR-025）
 
 ### Added

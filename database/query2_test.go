@@ -8,9 +8,6 @@ import (
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // fakeQuerier 捕获 SQL 与参数，供离线断言；Query 返回空集。
@@ -21,34 +18,33 @@ type fakeQuerier struct {
 	execErr  error // 注入执行错误（wrapDB 映射测试用）
 }
 
-func (f *fakeQuerier) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+func (f *fakeQuerier) Query(ctx context.Context, sql string, args ...any) (database.Rows, error) {
 	f.querySQL = append(f.querySQL, sql)
 	return emptyRows{}, nil
 }
 
-func (f *fakeQuerier) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+func (f *fakeQuerier) Exec(ctx context.Context, sql string, args ...any) (database.Result, error) {
 	f.execSQL = append(f.execSQL, sql)
 	f.execArgs = append(f.execArgs, args)
 	if f.execErr != nil {
-		return pgconn.CommandTag{}, f.execErr
+		return nil, f.execErr
 	}
-	return pgconn.NewCommandTag("INSERT 0 1"), nil
+	return fakeResult(1), nil
 }
+
+type fakeResult int64
+
+func (r fakeResult) RowsAffected() int64 { return int64(r) }
 
 // emptyRows 空结果集（聚合空集 → 零值路径）。
 type emptyRows struct{}
 
-func (emptyRows) Next() bool                                   { return false }
-func (emptyRows) Scan(dest ...any) error                       { return pgx.ErrNoRows }
-func (emptyRows) Values() ([]any, error)                       { return nil, nil }
-func (emptyRows) RawValues() [][]byte                          { return nil }
-func (emptyRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
-func (emptyRows) CommandTag() pgconn.CommandTag                { return pgconn.NewCommandTag("") }
-func (emptyRows) Connection() *pgx.Conn                        { return nil }
-func (emptyRows) Err() error                                   { return nil }
-func (emptyRows) Close()                                       {}
-func (emptyRows) Conn() *pgx.Conn                              { return nil }
-func (emptyRows) TypeMap() *pgtype.Map                         { return nil }
+func (emptyRows) Next() bool             { return false }
+func (emptyRows) Scan(dest ...any) error { return errors.New("no rows") }
+func (emptyRows) Values() ([]any, error) { return nil, nil }
+func (emptyRows) Columns() []string      { return nil }
+func (emptyRows) Err() error             { return nil }
+func (emptyRows) Close()                 {}
 
 func TestJoinAndAlias(t *testing.T) {
 	sql, _ := build(t, database.NewQueryBuilder("user").Alias("u").

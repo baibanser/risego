@@ -125,7 +125,7 @@ func (b *Builder[T]) cursorQuery(ctx context.Context, qb *database.QueryBuilder,
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
-	items, err := mapRows[T](database.AdaptRows(rows), b.repo.meta)
+	items, err := mapRows[T](rows, b.repo.meta)
 	if err != nil {
 		return nil, wrapDB(err)
 	}

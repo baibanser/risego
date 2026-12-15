@@ -4,28 +4,24 @@ package database
 
 import (
 	"database/sql"
-	"fmt"
 	"strings"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// CommandTagFromSQL 由 SQL 前缀合成 pgconn.CommandTag（database/sql 后端
-// 的 Exec 不返回完整 CommandTag）。
-func CommandTagFromSQL(sqlStr string, res sql.Result) (pgconn.CommandTag, error) {
+// sqlResult 是 database/sql 后端的最小 Result 实现。
+type sqlResult struct{ affected int64 }
+
+func (r sqlResult) RowsAffected() int64 { return r.affected }
+
+// ResultFromSQL 由 SQL 前缀合成最小 Result（v1.7.1，ADR-026：不再返回 pgconn.CommandTag）。
+func ResultFromSQL(sqlStr string, res sql.Result) (Result, error) {
 	n, _ := res.RowsAffected()
-	var op string
-	switch {
-	case strings.HasPrefix(strings.TrimSpace(sqlStr), "INSERT"):
-		op = "INSERT"
-	case strings.HasPrefix(strings.TrimSpace(sqlStr), "UPDATE"):
-		op = "UPDATE"
-	case strings.HasPrefix(strings.TrimSpace(sqlStr), "DELETE"):
-		op = "DELETE"
-	default:
-		op = "EXEC"
-	}
-	return pgconn.NewCommandTag(fmt.Sprintf("%s 0 %d", op, n)), nil
+	return sqlResult{affected: n}, nil
+}
+
+// CommandTagFromSQL 兼容保留符号名，等价于 ResultFromSQL（返回类型已改为 Result，BREAKING）；
+// 新代码请使用 ResultFromSQL。
+func CommandTagFromSQL(sqlStr string, res sql.Result) (Result, error) {
+	return ResultFromSQL(sqlStr, res)
 }
 
 // NormalizeDriverValue CORE-003：database/sql 文本协议对 VARCHAR/TEXT 等

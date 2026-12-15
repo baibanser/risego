@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
-	"github.com/jackc/pgx/v5/pgtype"
 	"reflect"
 	"strings"
 	"time"
@@ -132,7 +131,7 @@ func setValue(fv reflect.Value, v any) error {
 				}
 			}
 		}
-		if sv.Type().ConvertibleTo(fv.Type()) && sv.Type() != reflect.TypeOf(pgtype.Numeric{}) {
+		if sv.Type().ConvertibleTo(fv.Type()) {
 			fv.Set(sv.Convert(fv.Type()))
 			return nil
 		}

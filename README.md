@@ -7,7 +7,8 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.0（架构加固与观测边界）**：实例级 Auth `Policy`、ORM Hooks 并发安全/文件拆分、Database 内部 `Rows/Result` 适配层、`ShutdownConfig` 总预算与 OnCommit 有界执行器、Session 可选 CAS/版本接口、Plugin/Config 契约完善、Queue Lease Renewal、Schedule/SMTP 修复（ADR-025）；
+- 当前版本：**v1.7.1（查询接口去 pgx 与剩余审计项闭环）**：公开查询接口统一返回 `database.Rows/Result`（BREAKING，ADR-026）、真实 Redis 集成门禁、OnCommit 自动排空（Shutdown/DB.Close）、Plugin 弱引用状态清理、config:check 输出明确化；
+  v1.7.0（架构加固与观测边界）：实例级 Auth `Policy`、ORM Hooks 并发安全/文件拆分、Database 内部 `Rows/Result` 适配层、`ShutdownConfig` 总预算与 OnCommit 有界执行器、Session 可选 CAS/版本接口、Plugin/Config 契约完善、Queue Lease Renewal、Schedule/SMTP 修复（ADR-025）；
   v1.6.1（可靠性修复与队列租约所有权）：队列 Fencing/原子化与租约尝试次数、Cache.Remember 隔离、Memory 过期竞态、Storage `os.Root` 符号链接边界、JWT NumericDate、Worker/Config/CLI/View 加固（ADR-024）；
   v1.6.0（模板系统与核心架构加固）：`view` 包与 ThinkPHP 风格模板
   语法层（语法 / 布局继承 / 过滤器 / `Globals` / 开发错误页 / `view:check`·`view:list`，
@@ -20,7 +21,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.0
+go install github.com/baibanser/risego/cmd/rise@v1.7.1
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -445,16 +446,16 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…025 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…026 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 
 ## 里程碑
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.0**）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.1**）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.7.0）
+## 已知限制（v1.7.1）
 
 - `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
   path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
@@ -485,6 +486,11 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
   建议 `StageClose` 调用 `DB.WaitOnCommit(ctx)`；关键持久事件仍应使用 `DispatchTx`。
 - `auth.SetCanFunc` 与 `middleware.RequirePermission` 保留兼容但已 Deprecated，新代码
   使用 `middleware.RequirePermissionWithPolicy(policy, action)`（ADR-025）。
+- **v1.7.1 BREAKING（ADR-026）**：`database.Executor/SQLTx/QueryExecer`、`DB.Query/Exec`、
+  `Tx.Query/Exec` 返回 `database.Rows/Result`（不再暴露 `pgx.Rows`/`pgconn.CommandTag`），
+  `CommandTagFromSQL` 返回 `Result`（新增 `ResultFromSQL`）；`AdaptRows/AdaptResult`
+  参数为 `any` 并兼容旧调用。PG 连接管理入口（`Open/New/AfterConnect/Pool/Acquire/TxOption`）
+  仍为显式 PostgreSQL 驱动 API。自定义实现与类型声明需按 CHANGELOG 迁移。
 - `plugin.Deps.DB` 为最小接口 `plugin.Database`；`plugin.Register` 同一 App 只允许调用一次。
 - `plugin` 包与插件契约标记**实验性**（v1.5.x 内可能调整）；官方插件
   `storage/s3` 先行验证，契约冻结前不建议第三方大规模接入。

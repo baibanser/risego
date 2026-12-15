@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/orm"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ---- v1.4.0 B3：自定义类型 sql.Scanner 读取支持 ----
@@ -41,8 +40,8 @@ type Scanned struct {
 	BonusPtr *scanMoney `db:"bonus"`
 }
 
-func scannerRows(src any) pgx.Rows {
-	return rowsOf([]pgconn.FieldDescription{{Name: "money"}, {Name: "bonus"}},
+func scannerRows(src any) database.Rows {
+	return rowsOf([]string{"money", "bonus"},
 		[][]any{{src, src}})
 }
 
@@ -59,7 +58,7 @@ func TestScannerValueForms(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fe := &fakeExec{}
 			repo := orm.New[Scanned](fe)
-			fe.queryFn = func(sql string, args []any) (pgx.Rows, error) {
+			fe.queryFn = func(sql string, args []any) (database.Rows, error) {
 				return scannerRows(tc.src), nil
 			}
 			got, err := repo.Query(context.Background()).Where("id", 1).First(context.Background())
@@ -79,7 +78,7 @@ func TestScannerValueForms(t *testing.T) {
 func TestScannerScanFailure(t *testing.T) {
 	fe := &fakeExec{}
 	repo := orm.New[Scanned](fe)
-	fe.queryFn = func(sql string, args []any) (pgx.Rows, error) {
+	fe.queryFn = func(sql string, args []any) (database.Rows, error) {
 		return scannerRows(float64(1.5)), nil // 不支持的驱动值
 	}
 	_, err := repo.Query(context.Background()).First(context.Background())

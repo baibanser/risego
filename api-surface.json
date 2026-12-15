@@ -235,11 +235,13 @@
       "Open",
       "Quote",
       "QuoteIdent",
+      "ResultFromSQL",
       "Sum",
       "WithDebugTxGuard",
       "WithLogger",
       "WithMetrics",
-      "WithOnCommitConfig"
+      "WithOnCommitConfig",
+      "WrapError"
     ],
     "consts": [
       "Asc",
@@ -333,7 +335,10 @@
       "pgRowsAdapter.Err",
       "pgRowsAdapter.Next",
       "pgRowsAdapter.Scan",
-      "pgRowsAdapter.Values"
+      "pgRowsAdapter.Values",
+      "pgxSessionAdapter.Exec",
+      "pgxSessionAdapter.Query",
+      "sqlResult.RowsAffected"
     ]
   },
   {
@@ -361,6 +366,7 @@
       "*mysqlTxer.Query",
       "*mysqlTxer.Rollback",
       "*sqlRows.Close",
+      "*sqlRows.Columns",
       "*sqlRows.CommandTag",
       "*sqlRows.Conn",
       "*sqlRows.Connection",
@@ -392,6 +398,7 @@
       "*sqlTxer.Query",
       "*sqlTxer.Rollback",
       "*sqliteRows.Close",
+      "*sqliteRows.Columns",
       "*sqliteRows.CommandTag",
       "*sqliteRows.Conn",
       "*sqliteRows.Connection",

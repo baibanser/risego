@@ -7,23 +7,20 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // releaseFailQuerier 在 RELEASE SAVEPOINT 时返回错误，验证 release 失败不合并回调。
 type releaseFailQuerier struct{}
 
-func (releaseFailQuerier) Query(context.Context, string, ...any) (pgx.Rows, error) {
+func (releaseFailQuerier) Query(context.Context, string, ...any) (Rows, error) {
 	return nil, errors.New("unexpected query")
 }
 
-func (releaseFailQuerier) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+func (releaseFailQuerier) Exec(_ context.Context, sql string, _ ...any) (Result, error) {
 	if strings.HasPrefix(sql, "RELEASE SAVEPOINT") {
-		return pgconn.CommandTag{}, errors.New("release failed")
+		return nil, errors.New("release failed")
 	}
-	return pgconn.CommandTag{}, nil
+	return sqlResult{}, nil
 }
 
 // TX-02：Savepoint RELEASE 失败时，该层 OnCommit 回调不得合并到外层。

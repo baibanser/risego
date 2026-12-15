@@ -84,3 +84,40 @@ func TestOnCommitBoundedExecutorAndWait(t *testing.T) {
 		t.Fatalf("默认模式 WaitOnCommit 应为 nil: %v", err)
 	}
 }
+
+// v1.7.1（ADR-026）：DB.Close 关闭连接池前等待有界 OnCommit 回调排空（5s 宽限）。
+func TestDBCloseWaitsOnCommit(t *testing.T) {
+	ctx, db := txDBWithOptions(t, database.WithOnCommitConfig(database.OnCommitConfig{Workers: 1, Queue: 1}))
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	if err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		tx.OnCommit(func() {
+			close(started)
+			<-release
+			close(done)
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	closed := make(chan struct{})
+	go func() { db.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("回调未完成前 DB.Close 不应返回")
+	case <-time.After(40 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("回调释放后 DB.Close 应及时返回")
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("回调应已完成")
+	}
+}

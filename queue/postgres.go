@@ -265,7 +265,7 @@ func (b *PostgresBackend) Failed(ctx context.Context, limit int) ([]FailedJob, e
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
-	fds := rows.FieldDescriptions()
+	cols := rows.Columns()
 	out := make([]FailedJob, 0, limit)
 	for rows.Next() {
 		vals, err := rows.Values()
@@ -273,8 +273,8 @@ func (b *PostgresBackend) Failed(ctx context.Context, limit int) ([]FailedJob, e
 			return nil, wrapDB(err)
 		}
 		var fj FailedJob
-		for i, fd := range fds {
-			switch fd.Name {
+		for i, col := range cols {
+			switch col {
 			case "id":
 				if v, ok := vals[i].(int64); ok {
 					fj.ID = fmt.Sprint(v)

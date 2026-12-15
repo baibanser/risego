@@ -1,5 +1,5 @@
 // Package mysql 实现 MySQL 方言驱动（ADR-012，v1.2.0）：
-// 经 pgx.Rows/CommandTag 适配器实现 database.QueryExecer + Dialecter + IDInsertExecer，
+// 直接实现 database.QueryExecer（返回 database.Rows/Result，v1.7.1 ADR-026 起不再适配 pgx）+ Dialecter + IDInsertExecer，
 // 使 database.DB/ORM/migrate 全链路跑在 MySQL 8.0+ 上。
 // 依赖隔离：go-sql-driver/mysql 仅此子包引入；queue 仍 PG/Redis-only（ADR-012）。
 package mysql
@@ -12,9 +12,6 @@ import (
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	_ "github.com/go-sql-driver/mysql"
 )
@@ -46,7 +43,7 @@ type adapter struct{ db *sql.DB }
 
 func (a *adapter) Dialect() database.Dialect { return database.DialectMySQL }
 
-func (a *adapter) Query(ctx context.Context, sqlStr string, args ...any) (pgx.Rows, error) {
+func (a *adapter) Query(ctx context.Context, sqlStr string, args ...any) (database.Rows, error) {
 	rows, err := a.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
@@ -54,12 +51,12 @@ func (a *adapter) Query(ctx context.Context, sqlStr string, args ...any) (pgx.Ro
 	return &sqlRows{rows: rows}, nil
 }
 
-func (a *adapter) Exec(ctx context.Context, sqlStr string, args ...any) (pgconn.CommandTag, error) {
+func (a *adapter) Exec(ctx context.Context, sqlStr string, args ...any) (database.Result, error) {
 	res, err := a.db.ExecContext(ctx, sqlStr, args...)
 	if err != nil {
-		return pgconn.CommandTag{}, err
+		return nil, err
 	}
-	return database.CommandTagFromSQL(sqlStr, res)
+	return database.ResultFromSQL(sqlStr, res)
 }
 
 // ExecReturningID INSERT 后经 driver 同连接 LastInsertId() 取回自增主键（ADR-012 §3）。
@@ -96,22 +93,26 @@ func (a *adapter) WithLock(ctx context.Context, name string, fn func() error) er
 	return fn()
 }
 
-// sqlRows 包装 *sql.Rows 实现 pgx.Rows（与 sqlite 适配器同模式）。
+// sqlRows 包装 *sql.Rows 实现 database.Rows（与 sqlite 适配器同模式）。
 type sqlRows struct {
 	rows  *sql.Rows
 	cols  []string
 	types []*sql.ColumnType
 }
 
-func (r *sqlRows) Next() bool                    { return r.rows.Next() }
-func (r *sqlRows) Scan(dest ...any) error        { return r.rows.Scan(dest...) }
-func (r *sqlRows) Err() error                    { return r.rows.Err() }
-func (r *sqlRows) Close()                        { _ = r.rows.Close() }
-func (r *sqlRows) RawValues() [][]byte           { return nil }
-func (r *sqlRows) CommandTag() pgconn.CommandTag { return pgconn.NewCommandTag("") }
-func (r *sqlRows) Connection() *pgx.Conn         { return nil }
-func (r *sqlRows) Conn() *pgx.Conn               { return nil }
-func (r *sqlRows) TypeMap() *pgtype.Map          { return nil }
+func (r *sqlRows) Next() bool             { return r.rows.Next() }
+func (r *sqlRows) Scan(dest ...any) error { return r.rows.Scan(dest...) }
+func (r *sqlRows) Err() error             { return r.rows.Err() }
+func (r *sqlRows) Close()                 { _ = r.rows.Close() }
+func (r *sqlRows) Columns() []string {
+	if r.cols == nil {
+		cols, err := r.rows.Columns()
+		if err == nil {
+			r.cols = cols
+		}
+	}
+	return r.cols
+}
 
 func (r *sqlRows) Values() ([]any, error) {
 	if r.cols == nil {
@@ -145,15 +146,6 @@ func (r *sqlRows) Values() ([]any, error) {
 	return out, nil
 }
 
-func (r *sqlRows) FieldDescriptions() []pgconn.FieldDescription {
-	cols, _ := r.rows.Columns()
-	fds := make([]pgconn.FieldDescription, len(cols))
-	for i, c := range cols {
-		fds[i] = pgconn.FieldDescription{Name: c}
-	}
-	return fds
-}
-
 // BeginSQL 开启适配器事务（ADR-014 §2）：隔离级别映射 sql.Level*。
 func (a *adapter) BeginSQL(ctx context.Context, isoLevel string) (database.SQLTx, error) {
 	var level sql.IsolationLevel
@@ -182,7 +174,7 @@ type mysqlTxer struct {
 
 func (t *mysqlTxer) Dialect() database.Dialect { return t.d }
 
-func (t *mysqlTxer) Query(ctx context.Context, sqlStr string, args ...any) (pgx.Rows, error) {
+func (t *mysqlTxer) Query(ctx context.Context, sqlStr string, args ...any) (database.Rows, error) {
 	rows, err := t.tx.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
@@ -190,12 +182,12 @@ func (t *mysqlTxer) Query(ctx context.Context, sqlStr string, args ...any) (pgx.
 	return &sqlRows{rows: rows}, nil
 }
 
-func (t *mysqlTxer) Exec(ctx context.Context, sqlStr string, args ...any) (pgconn.CommandTag, error) {
+func (t *mysqlTxer) Exec(ctx context.Context, sqlStr string, args ...any) (database.Result, error) {
 	res, err := t.tx.ExecContext(ctx, sqlStr, args...)
 	if err != nil {
-		return pgconn.CommandTag{}, err
+		return nil, err
 	}
-	return database.CommandTagFromSQL(sqlStr, res)
+	return database.ResultFromSQL(sqlStr, res)
 }
 
 func (t *mysqlTxer) ExecReturningID(ctx context.Context, sqlStr string, args ...any) (string, error) {
@@ -212,3 +204,12 @@ func (t *mysqlTxer) ExecReturningID(ctx context.Context, sqlStr string, args ...
 
 func (t *mysqlTxer) Commit() error   { return t.tx.Commit() }
 func (t *mysqlTxer) Rollback() error { return t.tx.Rollback() }
+
+// v1.7.1（ADR-026）兼容占位：上面类型的 pgx 适配方法已移除；以下导出方法名仅保留
+// API surface 连续性（类型未导出、外部不可达），返回类型不再引用 pgx，后续主版本清理。
+func (r *sqlRows) RawValues() [][]byte         { return nil }
+func (r *sqlRows) FieldDescriptions() []string { return r.Columns() }
+func (r *sqlRows) CommandTag() string          { return "" }
+func (r *sqlRows) Connection() any             { return nil }
+func (r *sqlRows) Conn() any                   { return nil }
+func (r *sqlRows) TypeMap() any                { return nil }

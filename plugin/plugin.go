@@ -17,7 +17,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"sync"
+	"weak"
 
 	"github.com/baibanser/risego"
 	"github.com/baibanser/risego/cache"
@@ -109,13 +111,20 @@ func Register(app *risego.App, deps Deps, plugins ...Plugin) error {
 		}
 		seen[name] = struct{}{}
 	}
+	wp := weak.Make(app)
 	pluginAppMu.Lock()
-	if _, used := pluginApps[app]; used {
+	if _, used := pluginApps[wp]; used {
 		pluginAppMu.Unlock()
 		return errs.NewError("invalid_argument", "plugin: 同一 App 只能调用一次 Register")
 	}
-	pluginApps[app] = struct{}{}
+	pluginApps[wp] = struct{}{}
 	pluginAppMu.Unlock()
+	// App 回收后清理 per-App 注册状态（弱引用键不阻止 App GC；v1.7.1 ADR-026）。
+	runtime.AddCleanup(app, func(p weak.Pointer[risego.App]) {
+		pluginAppMu.Lock()
+		delete(pluginApps, p)
+		pluginAppMu.Unlock()
+	}, wp)
 
 	for _, p := range plugins {
 		if err := p.Register(app, deps); err != nil {
@@ -133,5 +142,7 @@ func Register(app *risego.App, deps Deps, plugins ...Plugin) error {
 
 var (
 	pluginAppMu sync.Mutex
-	pluginApps  = map[*risego.App]struct{}{}
+	// pluginApps 以 weak.Pointer 为键记录已注册 App，避免长期持有 App 指针；
+	// runtime.AddCleanup 在 App 回收后删除表项（v1.7.1，ADR-026）。
+	pluginApps = map[weak.Pointer[risego.App]]struct{}{}
 )

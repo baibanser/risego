@@ -11,9 +11,6 @@ import (
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/orm"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type User struct {
@@ -41,7 +38,7 @@ func (TableNameOverride) TableName() string { return "custom_table" }
 type fakeExec struct {
 	execSQL  []string
 	querySQL []string
-	queryFn  func(sql string, args []any) (pgx.Rows, error)
+	queryFn  func(sql string, args []any) (database.Rows, error)
 }
 
 func (f *fakeExec) Table(name string) *database.QueryBuilder {
@@ -50,46 +47,45 @@ func (f *fakeExec) Table(name string) *database.QueryBuilder {
 	return b
 }
 
-func (f *fakeExec) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+func (f *fakeExec) Query(ctx context.Context, sql string, args ...any) (database.Rows, error) {
 	f.querySQL = append(f.querySQL, sql)
 	if f.queryFn != nil {
 		return f.queryFn(sql, args)
 	}
 	if contains(sql, "RETURNING") {
-		return rowsOf([]pgconn.FieldDescription{{Name: "id"}}, [][]any{{int64(42)}}), nil
+		return rowsOf([]string{"id"}, [][]any{{int64(42)}}), nil
 	}
 	return emptyPGRows{}, nil
 }
 
-func (f *fakeExec) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+func (f *fakeExec) Exec(ctx context.Context, sql string, args ...any) (database.Result, error) {
 	f.execSQL = append(f.execSQL, sql)
-	return pgconn.NewCommandTag("UPDATE 1"), nil
+	return fakeORRes(1), nil
 }
+
+type fakeORRes int64
+
+func (r fakeORRes) RowsAffected() int64 { return int64(r) }
 
 type fakeQ struct{ f *fakeExec }
 
-func (q *fakeQ) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+func (q *fakeQ) Query(ctx context.Context, sql string, args ...any) (database.Rows, error) {
 	return q.f.Query(ctx, sql, args...)
 }
 
-func (q *fakeQ) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+func (q *fakeQ) Exec(ctx context.Context, sql string, args ...any) (database.Result, error) {
 	return q.f.Exec(ctx, sql, args...)
 }
 
 // emptyPGRows 空行集。
 type emptyPGRows struct{}
 
-func (emptyPGRows) Next() bool                                   { return false }
-func (emptyPGRows) Scan(dest ...any) error                       { return pgx.ErrNoRows }
-func (emptyPGRows) Values() ([]any, error)                       { return nil, nil }
-func (emptyPGRows) RawValues() [][]byte                          { return nil }
-func (emptyPGRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
-func (emptyPGRows) CommandTag() pgconn.CommandTag                { return pgconn.NewCommandTag("") }
-func (emptyPGRows) Connection() *pgx.Conn                        { return nil }
-func (emptyPGRows) Err() error                                   { return nil }
-func (emptyPGRows) Close()                                       {}
-func (emptyPGRows) Conn() *pgx.Conn                              { return nil }
-func (emptyPGRows) TypeMap() *pgtype.Map                         { return nil }
+func (emptyPGRows) Next() bool             { return false }
+func (emptyPGRows) Scan(dest ...any) error { return errors.New("no rows") }
+func (emptyPGRows) Values() ([]any, error) { return nil, nil }
+func (emptyPGRows) Columns() []string      { return nil }
+func (emptyPGRows) Err() error             { return nil }
+func (emptyPGRows) Close()                 {}
 
 func TestMetaTableNames(t *testing.T) {
 	if got := orm.New[User](&fakeExec{}).Table(); got != "user" {
@@ -142,7 +138,7 @@ func contains(s, sub string) bool {
 }
 
 func TestCreateFillsIDAndTimestamps(t *testing.T) {
-	fe := &fakeExec{queryFn: func(sql string, args []any) (pgx.Rows, error) {
+	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
 		if !contains(sql, `RETURNING "id"`) {
 			t.Fatalf("INSERT 应 RETURNING id: %s", sql)
 		}
@@ -151,7 +147,7 @@ func TestCreateFillsIDAndTimestamps(t *testing.T) {
 				t.Fatal("软删除列不得出现在插入参数")
 			}
 		}
-		return rowsOf([]pgconn.FieldDescription{{Name: "id"}}, [][]any{{int64(42)}}), nil
+		return rowsOf([]string{"id"}, [][]any{{int64(42)}}), nil
 	}}
 	repo := orm.New[User](fe)
 	u := &User{Username: "tom", Email: "t@x.com"}
@@ -220,8 +216,8 @@ func TestUpdateByIDAndDeleteSoft(t *testing.T) {
 }
 
 func TestHooksOrder(t *testing.T) {
-	fe := &fakeExec{queryFn: func(sql string, args []any) (pgx.Rows, error) {
-		return rowsOf([]pgconn.FieldDescription{{Name: "id"}}, [][]any{{int64(7)}}), nil
+	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
+		return rowsOf([]string{"id"}, [][]any{{int64(7)}}), nil
 	}}
 	var seq []string
 	h := &orm.Hooks[User]{}
@@ -263,13 +259,13 @@ func TestFindNotFoundUnified(t *testing.T) {
 // LIMIT 0（安全空集），必须显式选择读取范围；First 始终单条 LIMIT 1；
 // NoLimit 显式全量。三者均不得产生重复 LIMIT 子句。
 func TestORMDefaultLimitZeroContract(t *testing.T) {
-	fe := &fakeExec{queryFn: func(sql string, args []any) (pgx.Rows, error) {
+	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
 		if contains(sql, "LIMIT 0") {
 			return emptyPGRows{}, nil
 		}
 		// rowsOf 有迭代状态，每次查询必须返回新实例
 		return rowsOf(
-			[]pgconn.FieldDescription{{Name: "id"}, {Name: "username"}},
+			[]string{"id", "username"},
 			[][]any{{int64(1), "tom"}},
 		), nil
 	}}
@@ -305,12 +301,12 @@ func TestORMDefaultLimitZeroContract(t *testing.T) {
 }
 
 func TestPaginateSQLAndResult(t *testing.T) {
-	fe := &fakeExec{queryFn: func(sql string, args []any) (pgx.Rows, error) {
+	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
 		if contains(sql, "count(*)") {
-			return rowsOf([]pgconn.FieldDescription{{Name: "count"}}, [][]any{{int64(23)}}), nil
+			return rowsOf([]string{"count"}, [][]any{{int64(23)}}), nil
 		}
 		return rowsOf(
-			[]pgconn.FieldDescription{{Name: "id"}, {Name: "username"}},
+			[]string{"id", "username"},
 			[][]any{{int64(1), "tom"}, {int64(2), "jerry"}},
 		), nil
 	}}
@@ -335,8 +331,8 @@ func TestPaginateSQLAndResult(t *testing.T) {
 }
 
 func TestTimestampColumnOverrideADR004(t *testing.T) {
-	fe := &fakeExec{queryFn: func(sql string, args []any) (pgx.Rows, error) {
-		return rowsOf([]pgconn.FieldDescription{{Name: "id"}}, [][]any{{int64(1)}}), nil
+	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
+		return rowsOf([]string{"id"}, [][]any{{int64(1)}}), nil
 	}}
 	repo := orm.New[User](fe,
 		orm.WithTimestampColumns[User]("create_time", "update_time"),
@@ -356,12 +352,12 @@ func TestTimestampColumnOverrideADR004(t *testing.T) {
 	}
 }
 
-func rowsOf(fds []pgconn.FieldDescription, data [][]any) pgx.Rows {
-	return &fakeRows{fds: fds, data: data}
+func rowsOf(cols []string, data [][]any) database.Rows {
+	return &fakeRows{cols: cols, data: data}
 }
 
 type fakeRows struct {
-	fds  []pgconn.FieldDescription
+	cols []string
 	data [][]any
 	i    int
 }
@@ -397,20 +393,15 @@ func (r *fakeRows) Scan(dest ...any) error {
 	}
 	return nil
 }
-func (r *fakeRows) Values() ([]any, error)                       { return r.data[r.i-1], nil }
-func (r *fakeRows) RawValues() [][]byte                          { return nil }
-func (r *fakeRows) FieldDescriptions() []pgconn.FieldDescription { return r.fds }
-func (r *fakeRows) CommandTag() pgconn.CommandTag                { return pgconn.NewCommandTag("") }
-func (r *fakeRows) Connection() *pgx.Conn                        { return nil }
-func (r *fakeRows) Err() error                                   { return nil }
-func (r *fakeRows) Close()                                       {}
-func (r *fakeRows) Conn() *pgx.Conn                              { return nil }
-func (r *fakeRows) TypeMap() *pgtype.Map                         { return nil }
+func (r *fakeRows) Values() ([]any, error) { return r.data[r.i-1], nil }
+func (r *fakeRows) Columns() []string      { return r.cols }
+func (r *fakeRows) Err() error             { return nil }
+func (r *fakeRows) Close()                 {}
 
 // v1.7.0（ADR-025）：Hooks 并发注册/执行安全，回调内再注册不死锁。
 func TestHooksConcurrentRegistrationAndExecution(t *testing.T) {
-	fe := &fakeExec{queryFn: func(sql string, args []any) (pgx.Rows, error) {
-		return rowsOf([]pgconn.FieldDescription{{Name: "id"}}, [][]any{{int64(9)}}), nil
+	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
+		return rowsOf([]string{"id"}, [][]any{{int64(9)}}), nil
 	}}
 	h := &orm.Hooks[User]{}
 	repo := orm.New[User](fe, orm.WithHooks(h))

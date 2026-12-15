@@ -25,6 +25,6 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.7.0（架构加固与观测边界：Auth Policy、ORM/DB 适配与拆分、Shutdown/OnCommit 预算、Session CAS、Plugin/Config 契约、Queue Lease Renewal，ADR-025）。
+当前：v1.7.1（查询接口去 pgx 与剩余审计项闭环：Rows/Result 公开查询契约 [BREAKING]、真实 Redis 集成门禁、OnCommit 自动排空、Plugin 弱引用清理、config:check 输出明确化，ADR-026）。
 文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`
 （仅 major 版本冻结，策略见[发布清单](release-checklist.md)）。

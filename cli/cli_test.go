@@ -270,3 +270,46 @@ func TestConfigCheckWithSchemas(t *testing.T) {
 		t.Fatalf("类型化校验通过应成功: %v", err)
 	}
 }
+
+// v1.7.1（ADR-026）：config:check 输出明确校验范围与类型化 Schema 数量。
+func TestConfigCheckOutputClarity(t *testing.T) {
+	root := cli.NewRootCommand(cli.Options{App: testApp()})
+	root.SetArgs([]string{"config:check"})
+	var sb strings.Builder
+	root.SetOut(&sb)
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sb.String(), "环境变量/密钥") {
+		t.Fatalf("无 ConfigDir 输出应说明仅环境变量/密钥: %q", sb.String())
+	}
+
+	dir := t.TempDir()
+	for _, name := range []string{"app", "database", "cache", "queue", "log", "session", "auth"} {
+		if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte("name: ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root2 := cli.NewRootCommand(cli.Options{App: testApp(), ConfigDir: dir})
+	root2.SetArgs([]string{"config:check"})
+	var sb2 strings.Builder
+	root2.SetOut(&sb2)
+	if err := root2.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sb2.String(), "未注册类型化 Schema") {
+		t.Fatalf("无 Schema 输出应说明仅语法/存在性: %q", sb2.String())
+	}
+
+	schema := config.Schema{Name: "app", Validate: func(dir string) []string { return nil }}
+	root3 := cli.NewRootCommand(cli.Options{App: testApp(), ConfigDir: dir, ConfigSchemas: []config.Schema{schema}})
+	root3.SetArgs([]string{"config:check"})
+	var sb3 strings.Builder
+	root3.SetOut(&sb3)
+	if err := root3.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sb3.String(), "1 个类型化 Schema") {
+		t.Fatalf("Schema 输出应包含类型化数量: %q", sb3.String())
+	}
+}

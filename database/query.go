@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/baibanser/risego/errs"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -727,13 +726,13 @@ func (b *QueryBuilder) guardCheck(ctx context.Context) {
 	}
 }
 
-func (b *QueryBuilder) exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+func (b *QueryBuilder) exec(ctx context.Context, sql string, args ...any) (Result, error) {
 	b.guardCheck(ctx)
 	if b.err != nil {
-		return pgconn.CommandTag{}, b.err
+		return nil, b.err
 	}
 	if b.q == nil {
-		return pgconn.CommandTag{}, errNoExecutor()
+		return nil, errNoExecutor()
 	}
 	start := time.Now()
 	tag, err := b.q.Exec(ctx, toSQLDialect(sql, b.dialect), args...)
@@ -741,7 +740,7 @@ func (b *QueryBuilder) exec(ctx context.Context, sql string, args ...any) (pgcon
 	return tag, err
 }
 
-func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (pgx.Rows, error) {
+func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (Rows, error) {
 	b.guardCheck(ctx)
 	if b.q == nil {
 		return nil, errNoExecutor()
@@ -787,7 +786,7 @@ func (b *QueryBuilder) Get(ctx context.Context) ([]map[string]any, error) {
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
-	return collect(AdaptRows(rows))
+	return collect(rows)
 }
 
 // First 取单行；未命中返回 errs.ErrNotFound（与 orm.Find 语义一致）。
@@ -801,7 +800,7 @@ func (b *QueryBuilder) First(ctx context.Context) (map[string]any, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	got, err := collect(AdaptRows(rows))
+	got, err := collect(rows)
 	if err != nil {
 		return nil, wrapDB(err)
 	}
@@ -1070,6 +1069,9 @@ func collectRows(rows Rows) ([]map[string]any, error) {
 	}
 	return out, rows.Err()
 }
+
+// WrapError 导出错误标准化入口（供 orm 等上层复用，不暴露 pgx 类型；v1.7.1，ADR-026）。
+func WrapError(err error) error { return wrapDB(err) }
 
 func wrapDB(err error) error {
 	if err == nil {
