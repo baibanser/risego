@@ -4,7 +4,8 @@ package mail
 
 import (
 	"context"
-	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,8 +77,8 @@ func (c SMTPConfig) ValidateConfig() error {
 	return nil
 }
 
-// Addr SMTP 地址。
-func (c SMTPConfig) Addr() string { return fmt.Sprintf("%s:%d", c.Host, c.Port) }
+// Addr SMTP 地址（使用 net.JoinHostPort 兼容 IPv6 字面量）。
+func (c SMTPConfig) Addr() string { return net.JoinHostPort(c.Host, strconv.Itoa(c.Port)) }
 
 // SendTimeout 发送超时（默认 10s）。
 func (c SMTPConfig) SendTimeout() time.Duration {

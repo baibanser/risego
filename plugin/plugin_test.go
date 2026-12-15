@@ -93,3 +93,20 @@ func TestRegisterStopsOnFailure(t *testing.T) {
 		t.Fatal("注册失败后不应继续执行后续插件")
 	}
 }
+
+// v1.7.0（ADR-025）：同一 App 只能调用一次 Register（单次调用契约）。
+func TestRegisterSingleCallPerApp(t *testing.T) {
+	app := risego.New()
+	p1 := plugin.Func("a", "v1", func(*risego.App, plugin.Deps) error { return nil })
+	if err := plugin.Register(app, plugin.Deps{}, p1); err != nil {
+		t.Fatalf("首次 Register 应成功: %v", err)
+	}
+	p2 := plugin.Func("b", "v1", func(*risego.App, plugin.Deps) error { return nil })
+	if err := plugin.Register(app, plugin.Deps{}, p2); codeOf(err) != "invalid_argument" {
+		t.Fatalf("同一 App 第二次 Register 应 invalid_argument: %v", err)
+	}
+	// 新 App 不受影响
+	if err := plugin.Register(risego.New(), plugin.Deps{}, p2); err != nil {
+		t.Fatalf("新 App 应可注册: %v", err)
+	}
+}

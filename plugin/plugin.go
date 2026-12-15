@@ -13,9 +13,11 @@
 package plugin
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/baibanser/risego"
 	"github.com/baibanser/risego/cache"
@@ -34,10 +36,27 @@ type Plugin interface {
 	Register(app *risego.App, deps Deps) error
 }
 
+// Database 插件可用的最小数据库能力接口（v1.7.0，ADR-025）：
+// 统一 Deps 字段类型并避免插件依赖具体驱动实现；*database.DB 实现该接口。
+type Database interface {
+	database.Executor
+	database.Dialecter
+	Raw(ctx context.Context, sql string, args ...any) (int64, error)
+	QueryRaw(ctx context.Context, sql string, args ...any) ([]map[string]any, error)
+	Transaction(ctx context.Context, fn func(context.Context, *database.Tx) error, opts ...database.TxOption) error
+	Ping(ctx context.Context) error
+	Close()
+	Lock(ctx context.Context, name string, fn func() error) error
+	ExecReturningID(ctx context.Context, sql string, args ...any) (string, error)
+}
+
+var _ Database = (*database.DB)(nil)
+
 // Deps 应用级依赖（请求级 Context 不进插件注册）。
 // 字段均可为 nil；Logger 为 nil 时由 Register 注入 slog.Default。
+// v1.7.0（ADR-025）：DB 字段类型收紧为最小接口 Database。
 type Deps struct {
-	DB     *database.DB
+	DB     Database
 	Cache  cache.Store
 	Queue  queue.Backend
 	Logger *slog.Logger
@@ -66,7 +85,9 @@ func (p funcPlugin) Register(app *risego.App, deps Deps) error {
 
 // Register 按顺序装配插件：Name 为空/重复、插件为 nil、注册失败均返回错误
 // （快速失败；已注册的插件不回滚）。失败后调用方 MUST 丢弃当前 App，不再继续
-// 后续插件注册，也不得对该 App 调用 Run。
+// 后续插件注册，也不得对当前 App 调用 Run。
+// v1.7.0（ADR-025）：单次调用契约——同一 App 实例只允许成功进入一次 Register，
+// 重复调用返回 invalid_argument（失败时该 App 同样应丢弃）。
 func Register(app *risego.App, deps Deps, plugins ...Plugin) error {
 	if app == nil {
 		return errs.NewError("invalid_argument", "plugin: app 不能为 nil")
@@ -87,6 +108,16 @@ func Register(app *risego.App, deps Deps, plugins ...Plugin) error {
 			return errs.NewError("invalid_argument", fmt.Sprintf("plugin: 插件 %q 重复注册", name))
 		}
 		seen[name] = struct{}{}
+	}
+	pluginAppMu.Lock()
+	if _, used := pluginApps[app]; used {
+		pluginAppMu.Unlock()
+		return errs.NewError("invalid_argument", "plugin: 同一 App 只能调用一次 Register")
+	}
+	pluginApps[app] = struct{}{}
+	pluginAppMu.Unlock()
+
+	for _, p := range plugins {
 		if err := p.Register(app, deps); err != nil {
 			// 插件已给出业务错误码（invalid_argument 等）时保留，不降级为
 			// internal_error；仅未知错误补插件名上下文。
@@ -94,8 +125,13 @@ func Register(app *risego.App, deps Deps, plugins ...Plugin) error {
 			if errors.As(err, &e) {
 				return e
 			}
-			return errs.Wrap(err, "internal_error", fmt.Sprintf("plugin: %q 注册失败", name))
+			return errs.Wrap(err, "internal_error", fmt.Sprintf("plugin: %q 注册失败", p.Name()))
 		}
 	}
 	return nil
 }
+
+var (
+	pluginAppMu sync.Mutex
+	pluginApps  = map[*risego.App]struct{}{}
+)

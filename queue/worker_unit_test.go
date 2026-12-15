@@ -456,3 +456,138 @@ func TestWorkerUnitSnapshotsHandlers(t *testing.T) {
 		t.Fatalf("修改原 handlers 不应影响 Worker 快照: complete=%v failed=%v", complete, failed)
 	}
 }
+
+// ---- v1.7.0（ADR-025）：Lease Renewal 与租约失效取消 Handler ctx ----
+
+type renewingFakeBackend struct {
+	*fakeBackend
+	mu          sync.Mutex
+	renewCalls  int
+	renewErr    error
+	completed   []queue.Claimed
+	failedClaim []queue.Claimed
+}
+
+func (r *renewingFakeBackend) CompleteClaimed(ctx context.Context, c queue.Claimed) error {
+	r.mu.Lock()
+	r.completed = append(r.completed, c)
+	r.mu.Unlock()
+	return nil
+}
+func (r *renewingFakeBackend) FailClaimed(ctx context.Context, c queue.Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
+	r.mu.Lock()
+	r.failedClaim = append(r.failedClaim, c)
+	r.mu.Unlock()
+	return nil
+}
+func (r *renewingFakeBackend) RenewLease(ctx context.Context, c queue.Claimed, lease time.Duration) error {
+	r.mu.Lock()
+	r.renewCalls++
+	err := r.renewErr
+	r.mu.Unlock()
+	return err
+}
+func (r *renewingFakeBackend) snapshotRenew() (completed, failed []queue.Claimed, calls int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]queue.Claimed(nil), r.completed...), append([]queue.Claimed(nil), r.failedClaim...), r.renewCalls
+}
+
+type leaseJob struct {
+	started  chan struct{}
+	canceled chan struct{}
+	runFor   time.Duration
+}
+
+func (j *leaseJob) Name() string { return "lease" }
+func (j *leaseJob) Handle(ctx context.Context) error {
+	if j.started != nil {
+		close(j.started)
+	}
+	if j.runFor > 0 {
+		select {
+		case <-time.After(j.runFor):
+			return nil
+		case <-ctx.Done():
+			if j.canceled != nil {
+				close(j.canceled)
+			}
+			return ctx.Err()
+		}
+	}
+	<-ctx.Done()
+	if j.canceled != nil {
+		close(j.canceled)
+	}
+	return ctx.Err()
+}
+
+func TestWorkerUnitLeaseLostCancelsHandler(t *testing.T) {
+	b := &fakeBackend{}
+	setScript(b, []*queue.Claimed{
+		{ID: "ls1", Name: "lease", Payload: []byte("{}"), ClaimToken: "tok-1", MaxAttempts: 5},
+	})
+	rb := &renewingFakeBackend{fakeBackend: b, renewErr: errs.NewError("conflict", "queue: 租约已失效")}
+	started, canceled := make(chan struct{}), make(chan struct{})
+	w := queue.NewWorker(rb, queue.HandlerRegistry{
+		"lease": func([]byte) (queue.Job, error) {
+			return &leaseJob{started: started, canceled: canceled}, nil
+		},
+	}, queue.WithPollInterval(5*time.Millisecond), queue.WithLease(30*time.Millisecond))
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+	<-started
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("租约失效应取消 Handler ctx")
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Fatalf("租约失效应记 warn 并忽略结果，Run 应返回 nil: %v", err)
+	}
+	completed, failed, calls := rb.snapshotRenew()
+	if calls == 0 {
+		t.Fatal("RenewLease 应被调用")
+	}
+	if len(completed) != 0 || len(failed) != 0 {
+		t.Fatalf("租约失效后不应再 Complete/Fail: completed=%v failed=%v", completed, failed)
+	}
+}
+
+func TestWorkerUnitLeaseRenewalKeepsLongTaskAlive(t *testing.T) {
+	b := &fakeBackend{}
+	setScript(b, []*queue.Claimed{
+		{ID: "lr1", Name: "lease", Payload: []byte("{}"), ClaimToken: "tok-2", MaxAttempts: 5},
+	})
+	rb := &renewingFakeBackend{fakeBackend: b}
+	w := queue.NewWorker(rb, queue.HandlerRegistry{
+		"lease": func([]byte) (queue.Job, error) {
+			// 运行时长超过 lease（30ms），依赖续期避免被租约超时取消
+			return &leaseJob{runFor: 120 * time.Millisecond}, nil
+		},
+	}, queue.WithPollInterval(5*time.Millisecond), queue.WithLease(30*time.Millisecond))
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		completed, _, _ := rb.snapshotRenew()
+		if len(completed) > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	completed, failed, calls := rb.snapshotRenew()
+	if len(completed) != 1 || len(failed) != 0 {
+		t.Fatalf("续期成功后长任务应完成: completed=%v failed=%v", completed, failed)
+	}
+	if calls == 0 {
+		t.Fatal("续期应至少调用一次")
+	}
+}

@@ -290,3 +290,42 @@ func TestLifecycleShutdownFinishJoinErrors(t *testing.T) {
 		t.Fatalf("汇总错误应包含两阶段错误: %v", err)
 	}
 }
+
+// v1.7.0（ADR-025）：ShutdownConfig 总/阶段/hook 预算：忽略 ctx 的 hook 不阻塞停机。
+func TestLifecycleShutdownConfigBudget(t *testing.T) {
+	app := New(WithShutdownConfig(ShutdownConfig{
+		TotalTimeout: 120 * time.Millisecond,
+		StageTimeout: map[ShutdownStage]time.Duration{
+			StageAfterRequests: 40 * time.Millisecond,
+			StageClose:         40 * time.Millisecond,
+		},
+		HookTimeout: 35 * time.Millisecond,
+	}))
+	app.Routes(func(r *Router) {})
+	block := make(chan struct{})
+	defer close(block)
+	app.OnShutdown(StageAfterRequests, "ignore-ctx", func(ctx context.Context) error {
+		<-block // 故意不尊重 ctx
+		return nil
+	})
+	app.OnShutdown(StageClose, "second", func(ctx context.Context) error {
+		select {
+		case <-block:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	start := time.Now()
+	err := app.Shutdown(context.Background())
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("超时 hook 应汇总错误")
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("Shutdown 超过总预算: %v", elapsed)
+	}
+	if !strings.Contains(err.Error(), "ignore-ctx") {
+		t.Fatalf("错误应包含超时 hook 名: %v", err)
+	}
+}

@@ -2,6 +2,61 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.0] — 架构加固与观测边界（ADR-025）
+
+### Added
+
+- **Auth 实例级策略（AUD-09）**：新增 `auth.Policy` / `auth.PolicyFunc` / `auth.DefaultPolicy()` 与
+  `middleware.RequirePermissionWithPolicy(policy, action)`；`SetCanFunc` 保留但 Deprecated
+  并改为 RWMutex 并发安全（nil 恢复默认）。
+- **Database 内部适配层（AUD-14）**：新增 `database.Rows` / `database.Result` 最小接口与
+  `AdaptRows` / `AdaptResult`；database 内部 collect 与 orm mapRows/cursor 迁移至适配层，
+  公开 `Executor`/`SQLTx`/`QueryExecer` 签名保持至 v2.0。
+- **Shutdown 预算与 OnCommit 有界执行器（AUD-15）**：新增 `risego.ShutdownConfig` 与
+  `WithShutdownConfig`（总预算默认 60s、阶段/hook 超时）；新增
+  `database.OnCommitConfig`、`WithOnCommitConfig`、`DB.WaitOnCommit(ctx)`（可选有界
+  worker pool，队列满丢弃记日志，未配置保持旧语义）。
+- **Session CAS（AUD-16）**：新增可选 `session.VersionedStore`（`LoadVersion`/`SaveVersion`）；
+  memory/redis（Lua 原子）/database（version 列 CAS）内置实现，版本冲突返回 `conflict`。
+- **Plugin / Config 契约（AUD-17/21）**：新增 `plugin.Database` 最小接口，`Deps.DB` 收紧；
+  `plugin.Register` 同一 App 单次调用契约；新增 `config.Schema` 与
+  `config.CheckWithSchemas`，CLI `Options.ConfigSchemas` 接入 `config:check`。
+- **Queue Lease Renewal（§9.2 遗留）**：新增可选 `queue.RenewingBackend`（`RenewLease`），
+  PG/Redis 实现；Worker 新增 `WithLeaseRenewal(bool)`（默认启用，lease/3 续期，失效取消
+  Handler ctx）。
+
+### Fixed
+
+- **ORM Hooks 并发安全（AUD-10）**：`Hooks[T]` 注册加锁、执行前快照无锁调用，`New` 始终
+  初始化 hooks 消除惰性初始化竞态。
+- **ORM 文件拆分（AUD-23）**：`orm/repository.go` 按职责拆分为 hooks/repository/query/
+  create/update/delete/restore/mapping，公开 API 与行为不变。
+- **Schedule（AUD-24）**：`Run` 校验 tick/lockTTL；重复/并发 `Run` 返回 `conflict`；
+  `Add` 拒绝同名任务。
+- **SMTP（AUD-25）**：`SMTPConfig.Addr()` 使用 `net.JoinHostPort` 支持 IPv6；隐式 TLS 改用
+  `tls.Dialer.DialContext` 响应 ctx，host/ServerName 直接取配置 Host。
+- **观测与注释（AUD-22/26）**：`docs/observability.md` 增加异步交付语义矩阵与统一字段，
+  Event/OnCommit 日志标注 `delivery=in-process`；清理 Context 池化陈旧注释（Context 不再池化）。
+- **Queue Deprecated 标注**：`Backend.Complete(ctx,id)` / `Fail` 标注 Deprecated（v2.0 移除），
+  内置驱动继续通过 `FencedBackend` 提供所有权校验。
+
+### 升级说明（v1.7.0）
+
+- **无移除 BREAKING**：`api-surface -diff` 相对 v1.6.1 移除 0、新增 35；受控变更：
+  - `plugin.Deps.DB` 由 `*database.DB` 收紧为 `plugin.Database` 接口（`*database.DB`
+    实现，读取常用方法源码兼容；将字段直接赋给 `*database.DB` 变量需类型断言）。
+  - `plugin.Register` 对同一 App 重复调用返回 `invalid_argument`（App 应启动期一次性注册）。
+  - `Shutdown` 默认总预算 60s（原逐 hook 独立超时无总量上限）；忽略 ctx 的 hook 超时后
+    不阻塞后续阶段，建议 hook 尊重 ctx。
+  - Session 内置驱动启用 CAS：同一会话并发保存时后保存返回 `conflict`；自定义外部 Store
+    未实现 `VersionedStore` 保持旧语义。
+  - `OnCommit` 仅显式配置 `WithOnCommitConfig` 时启用有界池，队列满丢弃并记日志；关键
+    持久事件继续使用 `queue.DispatchTx`。
+  - `config.Check` 仍仅语法/存在性校验；类型化校验经 `CheckWithSchemas`/`ConfigSchemas` 显式注入。
+  - Worker 默认续期对实现 `RenewingBackend` 且带 ClaimToken 的后端生效；`WithLeaseRenewal(false)`
+    恢复固定 lease 超时语义。
+- **覆盖率**：发布准备实测与分项基线见 `docs/coverage.md`；minor 版本不冻结 snapshots。
+
 ## [v1.6.1] — 可靠性修复与队列租约所有权（ADR-024）
 
 ### Added

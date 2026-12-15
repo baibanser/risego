@@ -496,3 +496,39 @@ func TestFailClaimedArchiveRoundTrip(t *testing.T) {
 		t.Fatalf("重投后任务不符: %v %+v", err, c2)
 	}
 }
+
+// v1.7.0（ADR-025）：Lease Renewal 续期有效租约，旧 token 返回 conflict。
+func TestRenewLease(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "renew", Payload: []byte("x"), MaxAttempts: 5}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v %v", err, c)
+	}
+	// 将 running score 置为过去，续期应拉回未来
+	expireRunning(t, client, c.ID)
+	if err := b.RenewLease(ctx, *c, time.Minute); err != nil {
+		t.Fatalf("RenewLease: %v", err)
+	}
+	score, err := client.ZScore(ctx, "rise:jobs:running", c.ID).Result()
+	if err != nil || score <= float64(time.Now().Unix()) {
+		t.Fatalf("续期后 running score 应指向未来: %v score=%v", err, score)
+	}
+	// 重新过期并重投后，旧 token 续期必须 conflict
+	expireRunning(t, client, c.ID)
+	if n, err := b.RequeueExpired(ctx); err != nil || n != 1 {
+		t.Fatalf("RequeueExpired=%d,%v", n, err)
+	}
+	if _, err := b.Claim(ctx, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RenewLease(ctx, *c, time.Minute); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("旧 token 续期应 conflict: %v", err)
+	}
+	if err := b.RenewLease(ctx, queue.Claimed{ID: c.ID}, time.Minute); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("空 token 续期应 conflict: %v", err)
+	}
+}

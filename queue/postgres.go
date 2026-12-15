@@ -145,6 +145,24 @@ func (b *PostgresBackend) CompleteClaimed(ctx context.Context, c Claimed) error 
 	return nil
 }
 
+// RenewLease 续期当前租约（v1.7.0，ADR-025）：仅当 token 仍匹配时延长 lease_until。
+func (b *PostgresBackend) RenewLease(ctx context.Context, c Claimed, lease time.Duration) error {
+	if c.ClaimToken == "" {
+		return errLeaseLost()
+	}
+	n, err := b.db.Raw(ctx, `UPDATE "rise_jobs"
+SET lease_until = now() + make_interval(secs => $3)
+WHERE id = $1 AND claim_token = $2 AND status = 'running'`,
+		c.ID, c.ClaimToken, lease.Seconds())
+	if err != nil {
+		return wrapDB(err)
+	}
+	if n == 0 {
+		return errLeaseLost()
+	}
+	return nil
+}
+
 func (b *PostgresBackend) Fail(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
 	// 带 token 的 Claimed 走所有权校验；零 token 保留旧调用方兼容语义。
 	if c.ClaimToken != "" {

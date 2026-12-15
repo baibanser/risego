@@ -327,6 +327,19 @@ end
 return 1
 `
 
+// renewLua 校验租约所有权并续期 running score（v1.7.0，ADR-025）。
+// ARGV: 1=id, 2=token, 3=leaseUntilUnix；返回 1 成功 / 0 租约失效。
+const renewLua = `
+local id = ARGV[1]
+local token = ARGV[2]
+if redis.call('hexists', KEYS[4], id) == 0 then return 0 end
+local cur = redis.call('hget', KEYS[4], id .. ':claim_token')
+if (not cur) or cur == '' or cur ~= token then return 0 end
+if not redis.call('zscore', KEYS[3], id) then return 0 end
+redis.call('zadd', KEYS[3], ARGV[3], id)
+return 1
+`
+
 // retryFailedLua 原子重投失败列表中的指定 ID（就地过滤并重建 failed list，
 // 不会丢失并发 Fail 在新脚本执行前追加的失败记录——脚本本身串行原子）。
 // ARGV: failed job ids
@@ -454,6 +467,22 @@ func (b *RedisBackend) Complete(ctx context.Context, id string) error {
 // CompleteClaimed 带租约所有权校验的完成（ADR-024）。
 func (b *RedisBackend) CompleteClaimed(ctx context.Context, c queue.Claimed) error {
 	return b.complete(ctx, c.ID, c.ClaimToken, true)
+}
+
+// RenewLease 续期当前租约（v1.7.0，ADR-025）：Lua 校验 token 与 running 后更新 score。
+func (b *RedisBackend) RenewLease(ctx context.Context, c queue.Claimed, lease time.Duration) error {
+	if c.ClaimToken == "" {
+		return errLeaseLost()
+	}
+	leaseUntil := time.Now().Add(lease).Unix()
+	res, err := b.client.Eval(ctx, renewLua, b.scriptKeys(), c.ID, c.ClaimToken, leaseUntil).Int()
+	if err != nil {
+		return errs.Wrap(err, "internal_error", "queue: RenewLease 失败")
+	}
+	if res == 0 {
+		return errLeaseLost()
+	}
+	return nil
 }
 
 func (b *RedisBackend) complete(ctx context.Context, id, token string, check bool) error {

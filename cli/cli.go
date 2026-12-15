@@ -48,16 +48,17 @@ func CheckEnv(required []string, secrets map[string]int) []string {
 // Options 装配内置子命令所需的运行时组件。
 // 全部可选：未注入的组件对应命令执行时报错提示（显式优于隐式，D03）。
 type Options struct {
-	App         *risego.App                     // serve/route:list 必需
-	DB          *database.DB                    // migrate*/db:seed
-	Migrations  []migrate.Migration             // migrate*
-	Worker      *queue.Worker                   // queue:work
-	Scheduler   *schedule.Runner                // schedule:run
-	RequiredEnv []string                        // config:check 校验的环境变量
-	SecretEnv   map[string]int                  // config:check 校验密钥：变量名 → 最小长度（S20）
-	ConfigDir   string                          // config:check 校验的配置目录（非空时逐 yaml 校验）
-	Seeder      func(ctx context.Context) error // db:seed
-	Logger      *slog.Logger
+	App           *risego.App                     // serve/route:list 必需
+	DB            *database.DB                    // migrate*/db:seed
+	Migrations    []migrate.Migration             // migrate*
+	Worker        *queue.Worker                   // queue:work
+	Scheduler     *schedule.Runner                // schedule:run
+	RequiredEnv   []string                        // config:check 校验的环境变量
+	SecretEnv     map[string]int                  // config:check 校验密钥：变量名 → 最小长度（S20）
+	ConfigDir     string                          // config:check 校验的配置目录（非空时逐 yaml 校验）
+	ConfigSchemas []config.Schema                 // config:check 显式类型化配置校验扩展（ADR-025）
+	Seeder        func(ctx context.Context) error // db:seed
+	Logger        *slog.Logger
 }
 
 // Execute 构建并执行应用命令行（阻塞至命令结束）。
@@ -220,8 +221,9 @@ func NewRootCommand(o Options) *cobra.Command {
 			}
 			// D16：配置目录 yaml 校验（config.Check，ConfigDir 非空时启用）
 			if o.ConfigDir != "" {
-				problems = append(problems, config.Check(o.ConfigDir, "app", "database", "cache",
-					"queue", "log", "session", "auth")...)
+				problems = append(problems, config.CheckWithSchemas(o.ConfigDir,
+					[]string{"app", "database", "cache", "queue", "log", "session", "auth"},
+					o.ConfigSchemas...)...)
 			}
 			if len(problems) > 0 {
 				return errs.NewError("invalid_argument", "config:check 未通过: "+strings.Join(problems, "; "))

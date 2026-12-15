@@ -26,6 +26,7 @@
 | ADR-022 | 模板系统能力增强与 API 契约（View 签名不变；双模命名；新建 `view` 包） | 已采纳（v1.6.0 M1–M4 落地） | 2026-12-13 | 02、03、05、06、docs/template、starter 模板 |
 | ADR-023 | M4 模板 API 边界与诊断扩展（DevErrorHandler 归属、Globals 合并、view CLI 与过滤器） | 已采纳（v1.6.0 M4 落地） | 2026-12-15 | 02、03、06、docs/template、api-surface、cli |
 | ADR-024 | 队列租约所有权与 v1.6.1 可靠性修复（FencedBackend/ClaimToken、Redis Lua 原子化、WithDB 收紧等） | 已采纳（v1.6.1） | 2026-12-16 | 02、04、queue、cache、storage、auth、config、view、docs/queue-contract、api-surface |
+| ADR-025 | v1.7.0 架构加固与受控 API 变更（Policy、Rows/Result、ShutdownConfig/OnCommit 池、Session CAS、Plugin/Config 扩展、Lease Renewal 等） | 已采纳（v1.7.0） | 2026-12-16 | 02、03、04、auth、middleware、database、orm、queue、session、plugin、config、cli、schedule、mail、observability、api-surface |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

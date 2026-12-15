@@ -1,0 +1,86 @@
+package database_test
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/baibanser/risego/database"
+)
+
+// v1.7.0（ADR-025）：OnCommit 有界执行器：队列满丢弃不阻塞提交，WaitOnCommit 排空。
+func TestOnCommitBoundedExecutorAndWait(t *testing.T) {
+	ctx, db := txDBWithOptions(t, database.WithOnCommitConfig(database.OnCommitConfig{Workers: 1, Queue: 1}))
+	var ran1, ran2, ran3 atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	if err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		tx.OnCommit(func() {
+			once.Do(func() { close(started) })
+			<-release
+			ran1.Add(1)
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("首个回调应开始执行")
+	}
+	// 第二条进入队列（Queue=1）
+	if err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		tx.OnCommit(func() { ran2.Add(1) })
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 第三条队列已满：提交路径不应阻塞
+	start := time.Now()
+	if err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		tx.OnCommit(func() { ran3.Add(1) })
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("队列满时提交路径不应阻塞: %v", elapsed)
+	}
+	// WaitOnCommit 尊重 ctx 超时
+	wctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	if err := db.WaitOnCommit(wctx); err == nil {
+		t.Fatal("回调未完成时 WaitOnCommit 应超时")
+	}
+	cancel()
+	close(release)
+	wctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	if err := db.WaitOnCommit(wctx2); err != nil {
+		t.Fatalf("释放后 WaitOnCommit 应排空: %v", err)
+	}
+	var count2, count3 int32
+	if err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		tx.OnCommit(func() { atomic.AddInt32(&count2, 1) })
+		tx.OnCommit(func() { atomic.AddInt32(&count3, 1) })
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wctx3, cancel3 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel3()
+	if err := db.WaitOnCommit(wctx3); err != nil {
+		t.Fatalf("WaitOnCommit 失败: %v", err)
+	}
+	if count2 != 1 || count3 != 1 {
+		t.Fatalf("批量回调应全部执行: %d %d", count2, count3)
+	}
+	// 未启用有界执行器时 WaitOnCommit 立即返回
+	plainCtx, plainDB := txDBWithOptions(t)
+	if err := plainDB.WaitOnCommit(plainCtx); err != nil {
+		t.Fatalf("默认模式 WaitOnCommit 应为 nil: %v", err)
+	}
+}

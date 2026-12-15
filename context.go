@@ -18,7 +18,7 @@ import (
 )
 
 // Context 是请求级上下文（文档 03 §4）：
-// 内嵌 context.Context 可直接传给 Service；由框架池化管理，handler 返回后不得持有。
+// 内嵌 context.Context 可直接传给 Service；生命周期仅限单请求，handler 返回后不得持有（SEC-004 起不再池化）。
 type Context struct {
 	context.Context
 

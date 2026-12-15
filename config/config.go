@@ -140,6 +140,35 @@ func Check(dir string, names ...string) []string {
 	return problems
 }
 
+// Schema 应用显式注册的类型化配置校验扩展（v1.7.0，ADR-025）。
+// Name 为标识（如配置名），Validate 返回问题列表（空 = 通过）；由 Bootstrap/CLI
+// 显式传入，不使用全局注册表。
+type Schema struct {
+	Name     string
+	Validate func(dir string) []string
+}
+
+// CheckWithSchemas 在 Check（语法/存在性）基础上追加应用类型化校验。
+func CheckWithSchemas(dir string, names []string, schemas ...Schema) []string {
+	problems := Check(dir, names...)
+	for _, s := range schemas {
+		if s.Validate == nil {
+			continue
+		}
+		label := s.Name
+		if label == "" {
+			label = "schema"
+		}
+		for _, p := range s.Validate(dir) {
+			if p == "" {
+				continue
+			}
+			problems = append(problems, label+": "+p)
+		}
+	}
+	return problems
+}
+
 // setFromString 环境变量字符串 → 字段值（string/int/int64/bool/float）。
 func setFromString(fv reflect.Value, s, name string) error {
 	switch fv.Kind() {

@@ -525,3 +525,58 @@ VALUES ('poison', '{}', 2)`); err != nil {
 		t.Fatalf("失败归档不符: %v %+v", err, failed)
 	}
 }
+
+// v1.7.0（ADR-025）：PG Lease Renewal 与旧 token 失效。
+func TestPGQueueLeaseRenew(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	ctx := context.Background()
+	if err := queue.DispatchDB(ctx, db, &countedJob{Name_: "renew", Counter: new(atomic.Int64)}); err != nil {
+		t.Fatal(err)
+	}
+	b := queue.NewPostgresBackend(db)
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil || c.ClaimToken == "" {
+		t.Fatalf("Claim: %v %+v", err, c)
+	}
+	if _, err := db.Raw(ctx, `UPDATE "rise_jobs" SET lease_until = now() - interval '1 minute' WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RenewLease(ctx, *c, time.Minute); err != nil {
+		t.Fatalf("RenewLease: %v", err)
+	}
+	var future bool
+	rows, err := db.Query(ctx, `SELECT lease_until > now() FROM "rise_jobs" WHERE id = $1`, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows.Next() {
+		if err := rows.Scan(&future); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows.Close()
+	if !future {
+		t.Fatal("续期后 lease_until 应在未来")
+	}
+	// 再次过期重投，新 Worker 重新认领后旧 token 续期必须 conflict
+	if _, err := db.Raw(ctx, `UPDATE "rise_jobs" SET lease_until = now() - interval '1 minute' WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := b.RequeueExpired(ctx); err != nil || n != 1 {
+		t.Fatalf("RequeueExpired=%d,%v", n, err)
+	}
+	c2, err := b.Claim(ctx, time.Minute)
+	if err != nil || c2 == nil {
+		t.Fatalf("Claim#2: %v %+v", err, c2)
+	}
+	if err := b.RenewLease(ctx, *c, time.Minute); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("旧 token 续期应 conflict: %v", err)
+	}
+	if err := b.RenewLease(ctx, *c2, time.Minute); err != nil {
+		t.Fatalf("新 token 续期应成功: %v", err)
+	}
+	if err := b.CompleteClaimed(ctx, *c2); err != nil {
+		t.Fatalf("清理测试任务失败: %v", err)
+	}
+}

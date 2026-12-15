@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -24,6 +25,17 @@ type Store interface {
 	Save(ctx context.Context, id string, d *Data) error
 	// Destroy 删除会话。
 	Destroy(ctx context.Context, id string) error
+}
+
+// VersionedStore 可选 CAS 能力（v1.7.0，ADR-025）：内置 memory/redis/database
+// 驱动实现，session 保存时以版本号条件写入，避免并发请求整对象覆盖导致丢失更新；
+// 版本不匹配返回业务码 conflict。未实现该接口的外部 Store 保持旧 Save 语义。
+type VersionedStore interface {
+	// LoadVersion 读取会话与当前版本；不存在返回 (nil, 0, false, nil)。
+	LoadVersion(ctx context.Context, id string) (*Data, int64, bool, error)
+	// SaveVersion 条件写入：expectedVersion 须等于当前版本（新键为 0），
+	// 成功后返回新版本号；版本不匹配返回 conflict。
+	SaveVersion(ctx context.Context, id string, d *Data, expectedVersion int64) (int64, error)
 }
 
 // Data 会话数据（序列化为 JSON 存储）。
@@ -149,6 +161,7 @@ type Session struct {
 	loaded    bool
 	destroyed bool
 	dirty     bool
+	version   int64 // VersionedStore 读取到的版本号；新会话为 0
 }
 
 // ID 当前会话 ID。
@@ -207,6 +220,7 @@ func (s *Session) Regenerate() {
 		s.oldID = s.id
 	}
 	s.id = newID()
+	s.version = 0
 	s.dirty = true
 }
 
@@ -271,7 +285,15 @@ func loadAndBuild(ctx context.Context, store Store, cfg Config, cookieID string,
 	if cookieID == "" {
 		return s, nil
 	}
-	d, ok, err := store.Load(ctx, cookieID)
+	var d *Data
+	var ok bool
+	var err error
+	var ver int64
+	if vs, versioned := store.(VersionedStore); versioned {
+		d, ver, ok, err = vs.LoadVersion(ctx, cookieID)
+	} else {
+		d, ok, err = store.Load(ctx, cookieID)
+	}
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "session: 读取失败")
 	}
@@ -286,6 +308,7 @@ func loadAndBuild(ctx context.Context, store Store, cfg Config, cookieID string,
 	s.id = cookieID
 	s.data = d
 	s.loaded = true
+	s.version = ver
 	s.data.LastSeen = now
 	s.dirty = true // 续期 LastSeen
 	return s, nil
@@ -320,7 +343,16 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 		s.data = newData(time.Now().UTC())
 	}
 	s.data.LastSeen = time.Now().UTC()
-	if err := s.store.Save(ctx, s.id, s.data); err != nil {
+	if vs, ok := s.store.(VersionedStore); ok {
+		nv, err := vs.SaveVersion(ctx, s.id, s.data, s.version)
+		if err != nil {
+			if errors.Is(err, errs.ErrConflict) {
+				return err
+			}
+			return errs.Wrap(err, "internal_error", "session: 保存失败")
+		}
+		s.version = nv
+	} else if err := s.store.Save(ctx, s.id, s.data); err != nil {
 		return errs.Wrap(err, "internal_error", "session: 保存失败")
 	}
 	maxAge := cfg.AbsoluteTimeout

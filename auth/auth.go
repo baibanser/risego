@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baibanser/risego/errs"
@@ -45,16 +46,59 @@ func CurrentUser(ctx context.Context) *Principal {
 	return p
 }
 
-// CanFunc 自定义策略钩子（默认内置集合判定）。
-var canFunc = defaultCan
+// Policy 授权策略接口（v1.7.0，ADR-025）：实例级策略由 bootstrap 显式注入中间件，
+// 避免多 App/测试共享全局可变状态。默认实现为 Permissions 集合（含 "*" 通配）。
+type Policy interface {
+	Can(ctx context.Context, action string) bool
+}
 
-// SetCanFunc 注入自定义策略（bootstrap 启动期调用一次）。
-func SetCanFunc(fn func(ctx context.Context, action string) bool) { canFunc = fn }
+// PolicyFunc 函数式策略适配器。
+type PolicyFunc func(ctx context.Context, action string) bool
+
+// Can 实现 Policy。
+func (f PolicyFunc) Can(ctx context.Context, action string) bool {
+	if f == nil {
+		return false
+	}
+	return f(ctx, action)
+}
+
+type permissionPolicy struct{}
+
+func (permissionPolicy) Can(ctx context.Context, action string) bool { return defaultCan(ctx, action) }
+
+// DefaultPolicy 返回内置 Permissions 集合判定策略（新代码推荐显式传入中间件）。
+func DefaultPolicy() Policy { return permissionPolicy{} }
+
+var (
+	canPolicyMu sync.RWMutex
+	canPolicy   Policy = permissionPolicy{}
+)
+
+// SetCanFunc 注入全局自定义策略（兼容旧 API，bootstrap 启动期调用一次）。
+// Deprecated: 使用 middleware.RequirePermissionWithPolicy(policy, action) 显式注入实例级
+// auth.Policy（v1.7.0，ADR-025）；本函数保留至主版本移除，内部以读写锁保证并发安全。
+func SetCanFunc(fn func(ctx context.Context, action string) bool) {
+	canPolicyMu.Lock()
+	defer canPolicyMu.Unlock()
+	if fn == nil {
+		canPolicy = permissionPolicy{}
+		return
+	}
+	canPolicy = PolicyFunc(fn)
+}
 
 // Can 授权判定（总纲 §10）：默认按 Permissions 集合（含 "*" 通配）；
-// 项目可经 SetCanFunc 自定义策略。
+// 兼容路径经 SetCanFunc 自定义全局策略（并发安全）。
+// Deprecated: 新代码优先使用 middleware.RequirePermissionWithPolicy 注入实例级策略。
 func Can(ctx context.Context, action string) bool {
-	return canFunc(ctx, action)
+	canPolicyMu.RLock()
+	p := canPolicy
+	canPolicyMu.RUnlock()
+	if p == nil {
+		p = permissionPolicy{}
+	}
+	return p.Can(ctx, action)
 }
 
 func defaultCan(ctx context.Context, action string) bool {

@@ -31,7 +31,7 @@ func (r *Response) SetBody(b []byte) { r.body = b }
 // Header 返回缓冲 Header，中间件可在 next 返回后改写。
 func (r *Response) Header() http.Header { return r.header }
 
-// Reset 重置缓冲（Context 池化复用）。
+// reset 重置缓冲（Context 非池化、每请求新建，随请求释放）。
 func (r *Response) reset() {
 	r.status = http.StatusOK
 	r.header = make(http.Header)

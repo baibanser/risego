@@ -4,12 +4,33 @@ package redis
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/session"
 	goredis "github.com/redis/go-redis/v9"
 )
+
+const saveVersionLua = `
+local dataKey = KEYS[1]
+local verKey = KEYS[2]
+local cur = tonumber(redis.call('get', verKey) or '0') or 0
+local expected = tonumber(ARGV[2])
+if expected >= 0 then
+  local exists = redis.call('exists', dataKey)
+  if exists == 1 then
+    if cur ~= expected then return 0 end
+  else
+    if expected ~= 0 then return 0 end
+    cur = 0
+  end
+end
+local nv = cur + 1
+redis.call('set', dataKey, ARGV[1], 'PX', ARGV[3])
+redis.call('set', verKey, nv)
+return nv
+`
 
 // Store Redis 会话驱动。
 type Store struct {
@@ -23,7 +44,8 @@ func New(client *goredis.Client, ttl time.Duration) *Store {
 	return &Store{client: client, prefix: "risego:sess:", ttl: ttl}
 }
 
-func (s *Store) key(id string) string { return s.prefix + id }
+func (s *Store) key(id string) string    { return s.prefix + id }
+func (s *Store) verKey(id string) string { return s.prefix + id + ":ver" }
 
 func (s *Store) Load(ctx context.Context, id string) (*session.Data, bool, error) {
 	raw, err := s.client.Get(ctx, s.key(id)).Bytes()
@@ -40,23 +62,59 @@ func (s *Store) Load(ctx context.Context, id string) (*session.Data, bool, error
 	return &d, true, nil
 }
 
-func (s *Store) Save(ctx context.Context, id string, d *session.Data) error {
+// LoadVersion 实现 session.VersionedStore；旧数据无版本键视为 0。
+func (s *Store) LoadVersion(ctx context.Context, id string) (*session.Data, int64, bool, error) {
+	d, ok, err := s.Load(ctx, id)
+	if err != nil || !ok {
+		return d, 0, ok, err
+	}
+	ver, err := s.client.Get(ctx, s.verKey(id)).Int64()
+	if err != nil {
+		if err == goredis.Nil {
+			return d, 0, true, nil
+		}
+		return nil, 0, false, errs.Wrap(err, "internal_error", "session: Redis 读取版本失败")
+	}
+	return d, ver, true, nil
+}
+
+func (s *Store) saveRaw(ctx context.Context, id string, d *session.Data, expected int64) (int64, error) {
 	raw, err := json.Marshal(d)
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "session: 序列化失败")
+		return 0, errs.Wrap(err, "internal_error", "session: 序列化失败")
 	}
 	ttl := s.ttl
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
-	if err := s.client.Set(ctx, s.key(id), raw, ttl).Err(); err != nil {
-		return errs.Wrap(err, "internal_error", "session: Redis 写入失败")
+	ms := ttl.Milliseconds()
+	if ms <= 0 {
+		ms = 1
 	}
-	return nil
+	nv, err := s.client.Eval(ctx, saveVersionLua,
+		[]string{s.key(id), s.verKey(id)},
+		string(raw), strconv.FormatInt(expected, 10), strconv.FormatInt(ms, 10)).Int64()
+	if err != nil {
+		return 0, errs.Wrap(err, "internal_error", "session: Redis 写入失败")
+	}
+	if expected >= 0 && nv == 0 {
+		return 0, errs.NewError("conflict", "session: 并发更新冲突（版本已变化）")
+	}
+	return nv, nil
+}
+
+func (s *Store) Save(ctx context.Context, id string, d *session.Data) error {
+	_, err := s.saveRaw(ctx, id, d, -1)
+	return err
+}
+
+// SaveVersion 实现 session.VersionedStore 的 Lua 原子 CAS 写入。
+func (s *Store) SaveVersion(ctx context.Context, id string, d *session.Data, expectedVersion int64) (int64, error) {
+	return s.saveRaw(ctx, id, d, expectedVersion)
 }
 
 func (s *Store) Destroy(ctx context.Context, id string) error {
-	if err := s.client.Del(ctx, s.key(id)).Err(); err != nil && err != goredis.Nil {
+	if err := s.client.Del(ctx, s.key(id), s.verKey(id)).Err(); err != nil && err != goredis.Nil {
 		return errs.Wrap(err, "internal_error", "session: Redis 删除失败")
 	}
 	return nil

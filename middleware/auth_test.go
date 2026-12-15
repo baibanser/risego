@@ -139,3 +139,40 @@ func TestLoginRateLimit(t *testing.T) {
 		t.Fatal("不同用户不受影响")
 	}
 }
+
+// v1.7.0（ADR-025）：实例级 Policy 中间件与全局策略隔离。
+func TestRequirePermissionWithPolicy(t *testing.T) {
+	allowPolicy := auth.PolicyFunc(func(ctx context.Context, action string) bool {
+		return action == "post.read"
+	})
+	denyPolicy := auth.PolicyFunc(func(ctx context.Context, action string) bool { return false })
+
+	app := risego.New()
+	app.Routes(func(r *risego.Router) {
+		r.Get("/allow", middleware.RequirePermissionWithPolicy(allowPolicy, "post.read")(func(c *risego.Context) error {
+			return c.NoContent()
+		}))
+		r.Get("/deny", middleware.RequirePermissionWithPolicy(allowPolicy, "post.update")(func(c *risego.Context) error {
+			return c.NoContent()
+		}))
+		r.Get("/nil", middleware.RequirePermissionWithPolicy(nil, "post.read")(func(c *risego.Context) error {
+			return c.NoContent()
+		}))
+	})
+	do := func(path string) int {
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		return rec.Code
+	}
+	if code := do("/allow"); code != 204 {
+		t.Fatalf("授权策略应放行: %d", code)
+	}
+	if code := do("/deny"); code != 403 {
+		t.Fatalf("授权策略应拒绝: %d", code)
+	}
+	// nil policy 回退全局 auth.Can（无主体 → 403）
+	if code := do("/nil"); code != 403 {
+		t.Fatalf("nil policy 应回退全局策略并拒绝: %d", code)
+	}
+	_ = denyPolicy
+}

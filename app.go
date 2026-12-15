@@ -44,6 +44,48 @@ func (s ShutdownStage) timeout() time.Duration {
 	return 15 * time.Second
 }
 
+// ShutdownConfig 优雅停机时间预算（v1.7.0，ADR-025）。
+// 零值：TotalTimeout 默认 60s；StageTimeout 缺失阶段使用原默认（15s / Queue 30s）；
+// HookTimeout 为 0 表示单 hook 预算取阶段剩余预算。
+type ShutdownConfig struct {
+	TotalTimeout time.Duration
+	StageTimeout map[ShutdownStage]time.Duration
+	HookTimeout  time.Duration
+}
+
+func (c ShutdownConfig) totalTimeout() time.Duration {
+	if c.TotalTimeout > 0 {
+		return c.TotalTimeout
+	}
+	return 60 * time.Second
+}
+
+func (c ShutdownConfig) stageTimeout(s ShutdownStage) time.Duration {
+	if d, ok := c.StageTimeout[s]; ok && d > 0 {
+		return d
+	}
+	return s.timeout()
+}
+
+func (c ShutdownConfig) hookTimeout(stage time.Duration) time.Duration {
+	if c.HookTimeout > 0 && c.HookTimeout < stage {
+		return c.HookTimeout
+	}
+	return stage
+}
+
+// WithShutdownConfig 配置停机总/阶段/hook 时间预算（v1.7.0，ADR-025）。
+func WithShutdownConfig(cfg ShutdownConfig) Option {
+	if len(cfg.StageTimeout) > 0 {
+		cp := make(map[ShutdownStage]time.Duration, len(cfg.StageTimeout))
+		for k, v := range cfg.StageTimeout {
+			cp[k] = v
+		}
+		cfg.StageTimeout = cp
+	}
+	return func(a *App) { a.shutdownCfg = cfg }
+}
+
 func (s ShutdownStage) String() string {
 	switch s {
 	case StageAfterRequests:
@@ -121,6 +163,7 @@ type App struct {
 	trailingSlashRedirect bool           // 尾部斜杠 301 重定向（默认关闭，文档 03 §7.2.4）
 	srv                   *http.Server
 	hooks                 map[ShutdownStage][]shutdownHook
+	shutdownCfg           ShutdownConfig
 	built                 bool
 	routing               bool // Routes 构建中，防止并发重复调用
 
@@ -412,17 +455,33 @@ func (a *App) Shutdown(ctx context.Context) error {
 				}
 			}
 		}
+		totalCtx, totalCancel := context.WithTimeout(context.Background(), a.shutdownCfg.totalTimeout())
+		defer totalCancel()
 		for _, stage := range stageOrder {
+			if len(hooks[stage]) == 0 {
+				continue
+			}
+			stageBudget := a.shutdownCfg.stageTimeout(stage)
+			stageCtx, stageCancel := context.WithTimeout(totalCtx, stageBudget)
 			for _, h := range hooks[stage] {
-				hctx, cancel := context.WithTimeout(context.Background(), stage.timeout())
-				if err := h.fn(hctx); err != nil {
-					errsList = append(errsList, err)
-					if a.logger != nil {
-						a.logger.Warn("shutdown_timeout", "stage", stage.String(), "hook", h.name, "msg", err.Error())
-					}
+				hctx, cancel := context.WithTimeout(stageCtx, a.shutdownCfg.hookTimeout(stageBudget))
+				ch := make(chan error, 1)
+				go func(h shutdownHook) { ch <- h.fn(hctx) }(h)
+				var herr error
+				select {
+				case herr = <-ch:
+				case <-hctx.Done():
+					herr = fmt.Errorf("shutdown hook %s/%s: %w", stage.String(), h.name, hctx.Err())
 				}
 				cancel()
+				if herr != nil {
+					errsList = append(errsList, herr)
+					if a.logger != nil {
+						a.logger.Warn("shutdown_timeout", "stage", stage.String(), "hook", h.name, "msg", herr.Error())
+					}
+				}
 			}
+			stageCancel()
 		}
 		err := errorsJoin(errsList...)
 

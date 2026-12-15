@@ -59,10 +59,23 @@ func parseBearer(c *risego.Context, issuer *auth.TokenIssuer) (*auth.Principal, 
 // RequirePermission 授权中间件（总纲 §10 授权 v1 只有 Policy）：
 // auth.Can(ctx, action) 不过 → 403 forbidden。
 // ctx 取 c.Context（TokenAuth 已将主体装配于此），非 Request().Context()。
+// Deprecated: 使用 RequirePermissionWithPolicy 显式注入实例级策略（v1.7.0，ADR-025）。
 func RequirePermission(action string) risego.Middleware {
+	return RequirePermissionWithPolicy(nil, action)
+}
+
+// RequirePermissionWithPolicy 授权中间件（v1.7.0，ADR-025）：显式注入实例级
+// auth.Policy，多 App/多测试环境互不共享策略状态；policy 为 nil 时回退全局 auth.Can。
+func RequirePermissionWithPolicy(policy auth.Policy, action string) risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
-			if !auth.Can(c, action) {
+			allowed := false
+			if policy != nil {
+				allowed = policy.Can(c, action)
+			} else {
+				allowed = auth.Can(c, action)
+			}
+			if !allowed {
 				return errs.ErrForbidden
 			}
 			return next(c)

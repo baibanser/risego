@@ -70,7 +70,8 @@ func (b *Bus) Dispatch(ctx context.Context, e any) error {
 	for _, h := range entries {
 		if err := safeCall(h.fn, ctx, e); err != nil {
 			if b.continueOnError {
-				b.logger.Warn("事件监听器失败（ContinueOnError）", "type", t.String(), "msg", err.Error())
+				b.logger.Warn("事件监听器失败（ContinueOnError）",
+					"event", t.String(), "delivery", "in-process", "msg", err.Error())
 				continue
 			}
 			return err
@@ -102,7 +103,8 @@ func DispatchAfterCommit[T any](ctx context.Context, tx *database.Tx, b *Bus, e 
 		b.mu.RUnlock()
 		for _, h := range entries {
 			if err := safeCall(h.fn, fireCtx, eAny); err != nil {
-				b.logger.Error("事务后事件监听器失败", "type", t.String(), "msg", err.Error())
+				b.logger.Error("事务后事件监听器失败",
+					"event", t.String(), "delivery", "in-process", "msg", err.Error())
 			}
 		}
 	})

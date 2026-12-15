@@ -63,6 +63,9 @@ type Runner struct {
 	lockTTL  time.Duration   // 锁 TTL（Q4：持锁期间自动续期，长任务不再受 TTL 上限约束）
 	recorder Recorder
 	tick     time.Duration
+
+	runMu   sync.Mutex
+	running bool
 }
 
 // New 构造调度器。
@@ -106,6 +109,11 @@ func (r *Runner) Add(t Task) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for _, existing := range r.tasks {
+		if existing.Name == t.Name {
+			return errs.NewError("invalid_argument", fmt.Sprintf("schedule: 任务名 %q 重复", t.Name))
+		}
+	}
 	r.tasks = append(r.tasks, t)
 	return nil
 }
@@ -133,6 +141,24 @@ func WithTimezone(loc *time.Location) func(*Task) {
 // 此前 ctx.Done 直接 return，不等待 goroutine）。
 // 错过执行：每次 tick 检查「上次应运行时间」，缺多次只补一次（默认补偿）。
 func (r *Runner) Run(ctx context.Context) error {
+	if r.tick <= 0 {
+		return errs.NewError("invalid_argument", "schedule: tick interval 必须 > 0")
+	}
+	if r.locker != nil && r.lockTTL <= 0 {
+		return errs.NewError("invalid_argument", "schedule: lock TTL 必须 > 0")
+	}
+	r.runMu.Lock()
+	if r.running {
+		r.runMu.Unlock()
+		return errs.NewError("conflict", "schedule: Runner 已在运行，不能重复启动")
+	}
+	r.running = true
+	r.runMu.Unlock()
+	defer func() {
+		r.runMu.Lock()
+		r.running = false
+		r.runMu.Unlock()
+	}()
 	last := map[string]time.Time{}
 	ticker := time.NewTicker(r.tick)
 	defer ticker.Stop()

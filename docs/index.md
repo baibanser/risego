@@ -25,6 +25,6 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.6.1（可靠性修复与队列租约所有权：Fencing/Redis 原子化/租约尝试次数、Cache/Storage/JWT/View/CLI 加固，ADR-024）。
+当前：v1.7.0（架构加固与观测边界：Auth Policy、ORM/DB 适配与拆分、Shutdown/OnCommit 预算、Session CAS、Plugin/Config 契约、Queue Lease Renewal，ADR-025）。
 文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`
 （仅 major 版本冻结，策略见[发布清单](release-checklist.md)）。

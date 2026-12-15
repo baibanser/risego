@@ -49,7 +49,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 		if err != nil {
 			return errs.Wrap(err, "internal_error", "database: 开启事务失败")
 		}
-		t := &Tx{q: stx, stx: stx, depth: 1, logger: db.logger, metrics: db.metrics, dialect: db.dialect}
+		t := &Tx{q: stx, stx: stx, depth: 1, logger: db.logger, metrics: db.metrics, dialect: db.dialect, onCommitExec: db.onCommitExec}
 		if err := t.run(ctx, fn); err != nil {
 			return err
 		}
@@ -63,7 +63,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "database: 开启事务失败")
 	}
-	t := &Tx{q: tx, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, dialect: db.dialect}
+	t := &Tx{q: tx, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, dialect: db.dialect, onCommitExec: db.onCommitExec}
 	if err := t.run(ctx, fn); err != nil {
 		return err
 	}
@@ -92,11 +92,22 @@ func (tx *Tx) fireOnCommit() {
 	}
 	fns := tx.onCommit
 	tx.onCommit = nil
-	go func() {
+	task := func() {
 		for _, fn := range fns {
 			tx.runOnCommitCallback(fn)
 		}
-	}()
+	}
+	if tx.onCommitExec != nil {
+		if !tx.onCommitExec.submit(task) {
+			logger := tx.logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+			logger.Error("OnCommit 有界队列已满，丢弃回调批次")
+		}
+		return
+	}
+	go task()
 }
 
 // runOnCommitCallback 在独立 recover 边界执行单个 OnCommit 回调。
@@ -107,7 +118,7 @@ func (tx *Tx) runOnCommitCallback(fn func()) {
 			if logger == nil {
 				logger = slog.Default()
 			}
-			logger.Error("OnCommit 回调 panic", "panic", r)
+			logger.Error("OnCommit 回调 panic", "delivery", "in-process", "panic", r)
 		}
 	}()
 	fn()
@@ -123,6 +134,8 @@ type Tx struct {
 	logger   *slog.Logger
 	metrics  MetricsHook
 	onCommit []func()
+
+	onCommitExec *onCommitExecutor // 可选有界执行器（ADR-025；嵌套 tx 继承）
 }
 
 func (tx *Tx) Table(name string) *QueryBuilder {
@@ -214,7 +227,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if _, err := tx.q.Exec(ctx, "SAVEPOINT "+sp); err != nil {
 		return errs.Wrap(err, "internal_error", "database: SAVEPOINT 失败")
 	}
-	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, dialect: tx.dialect}
+	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, dialect: tx.dialect, onCommitExec: tx.onCommitExec}
 	err := inner.run(ctx, fn)
 	if err != nil {
 		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+sp)

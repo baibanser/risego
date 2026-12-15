@@ -1,9 +1,13 @@
 package smtp
 
 import (
+	"context"
 	"errors"
+	"net"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/mail"
@@ -72,5 +76,55 @@ func TestBuildMIME(t *testing.T) {
 	// base64 附件内容可还原（摘要性验证）
 	if !strings.Contains(s, "YXR0YWNo") { // base64("attach")
 		t.Fatal("附件 base64 缺失")
+	}
+}
+
+// v1.7.0（ADR-025）：IPv6 地址与 TLS 隐式连接 ctx 取消。
+func TestSMTPAddrIPv6(t *testing.T) {
+	cfg := mail.SMTPConfig{Host: "::1", Port: 587}
+	if got := cfg.Addr(); got != "[::1]:587" {
+		t.Fatalf("IPv6 地址应以方括号包裹: %q", got)
+	}
+	if got := (mail.SMTPConfig{Host: "smtp.example.com", Port: 465}).Addr(); got != "smtp.example.com:465" {
+		t.Fatalf("域名地址不符: %q", got)
+	}
+}
+
+func TestSMTPImplicitTLSCanceledContext(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		// 接受连接但不进行 TLS 握手，等待客户端超时/取消
+		time.Sleep(2 * time.Second)
+	}()
+	host, portStr, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(mail.SMTPConfig{Host: host, Port: port, From: "f@x.com", UseTLS: true, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := mail.Message{To: []string{"a@x.com"}, Subject: "s", Text: "t"}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := m.Send(ctx, msg); err == nil {
+		t.Fatal("TLS 握手未响应 ctx 取消，应返回错误")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("TLS 隐式连接未响应 ctx 超时: %v", elapsed)
 	}
 }

@@ -17,9 +17,12 @@ type Backend interface {
 	// Claim 认领一条可执行任务（SKIP LOCKED / 原子弹出）；无任务返回 (nil, nil)。
 	Claim(ctx context.Context, lease time.Duration) (*Claimed, error)
 	// Complete 标记任务完成（删除队列行）。
-	// 兼容旧语义：仅按 id 删除，不校验租约所有权；新代码应优先使用 FencedBackend。
+	// Deprecated: 仅按 id 删除、不校验租约所有权，保留用于旧自定义 Backend 兼容，
+	// 计划在 v2.0 移除；内置驱动请使用 FencedBackend.CompleteClaimed（ADR-024/025）。
 	Complete(ctx context.Context, id string) error
 	// Fail 处理失败：attempts < max → 重排（runAt）；耗尽 → 归档。
+	// Deprecated: 对带 ClaimToken 的 Claimed 会校验所有权，但新代码应使用
+	// FencedBackend.FailClaimed；旧签名计划在 v2.0 移除（ADR-024/025）。
 	Fail(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error
 	// RequeueExpired 租约过期的 running 任务重投，返回数量。
 	RequeueExpired(ctx context.Context) (int64, error)
@@ -54,6 +57,13 @@ type FencedBackend interface {
 	CompleteClaimed(ctx context.Context, c Claimed) error
 	// FailClaimed 仅当 c.ClaimToken 仍匹配当前租约时重排或归档任务。
 	FailClaimed(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error
+}
+
+// RenewingBackend 可选租约续期能力（v1.7.0，ADR-025）：Worker 默认对实现该
+// 接口且带 ClaimToken 的内置后端按 lease/3 周期续期；续期失败（conflict）时
+// 取消 Handler ctx。租约已失效返回业务码 conflict。
+type RenewingBackend interface {
+	RenewLease(ctx context.Context, c Claimed, lease time.Duration) error
 }
 
 // Claimed 一条被认领的任务。

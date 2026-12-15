@@ -117,7 +117,7 @@ type Context struct {
 
 ### 4.3 生命周期规则
 
-1. `*Context` 由框架池化管理；handler 返回、响应写出后 MUST NOT 继续持有。
+1. `*Context` 生命周期仅限单请求（SEC-004 起不再池化）；handler 返回、响应写出后 MUST NOT 继续持有。
 2. 异步任务 MUST 用 `context.WithoutCancel(ctx)` 派生新的标准库 `context.Context`，禁止把 `*Context` 传入后台 goroutine。
 3. Service 层签名一律声明标准库 `context.Context`（D11），Controller 直接传 `ctx`（`*Context` 满足接口）。
 

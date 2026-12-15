@@ -58,6 +58,13 @@ func (r *benchRows) Err() error                                   { return nil }
 func (r *benchRows) Close()                                       {}
 func (r *benchRows) Conn() *pgx.Conn                              { return nil }
 func (r *benchRows) TypeMap() *pgtype.Map                         { return nil }
+func (r *benchRows) Columns() []string {
+	out := make([]string, len(r.fds))
+	for i, fd := range r.fds {
+		out[i] = string(fd.Name)
+	}
+	return out
+}
 
 // BenchmarkORMMapRow 映射基准（v0.6.0 退出标准：<2µs，<8 allocs）。
 func BenchmarkORMMapRow(b *testing.B) {

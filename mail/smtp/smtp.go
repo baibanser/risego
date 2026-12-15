@@ -39,12 +39,15 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	}
 	body, _ := buildMIME(msg, m.cfg.From)
 	dialer := &net.Dialer{Timeout: m.cfg.SendTimeout()}
+	host := m.cfg.Host
+	addr := m.cfg.Addr()
 	var conn net.Conn
 	var err error
 	if m.cfg.UseTLS {
-		conn, err = tls.DialWithDialer(dialer, "tcp", m.cfg.Addr(), &tls.Config{ServerName: m.cfg.Host})
+		td := &tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: host}}
+		conn, err = td.DialContext(ctx, "tcp", addr)
 	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", m.cfg.Addr())
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
 		return errs.Wrap(err, "mail.unavailable", "SMTP 连接失败")
@@ -60,7 +63,6 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	}()
 	defer close(done)
 
-	host, _, _ := strings.Cut(m.cfg.Addr(), ":")
 	cl, err := smtp.NewClient(conn, host)
 	if err != nil {
 		return errs.Wrap(err, "mail.unavailable", "SMTP 握手失败")

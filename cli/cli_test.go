@@ -10,6 +10,7 @@ import (
 
 	"github.com/baibanser/risego"
 	"github.com/baibanser/risego/cli"
+	"github.com/baibanser/risego/config"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/view"
 )
@@ -245,5 +246,27 @@ func TestSeedReceivesCanceledContext(t *testing.T) {
 	}
 	if !errors.Is(gotErr, context.Canceled) {
 		t.Fatalf("命令 context 未传递给 Seeder: %v", gotErr)
+	}
+}
+
+// v1.7.0（ADR-025）：config:check 显式类型化 Schema 扩展。
+func TestConfigCheckWithSchemas(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"app", "database", "cache", "queue", "log", "session", "auth"} {
+		if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte("name: ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail := config.Schema{Name: "app", Validate: func(dir string) []string { return []string{"缺少 DSN"} }}
+	root := cli.NewRootCommand(cli.Options{App: testApp(), ConfigDir: dir, ConfigSchemas: []config.Schema{fail}})
+	root.SetArgs([]string{"config:check"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "app: 缺少 DSN") {
+		t.Fatalf("类型化校验失败应报错: %v", err)
+	}
+	pass := config.Schema{Name: "app", Validate: func(dir string) []string { return nil }}
+	root2 := cli.NewRootCommand(cli.Options{App: testApp(), ConfigDir: dir, ConfigSchemas: []config.Schema{pass}})
+	root2.SetArgs([]string{"config:check"})
+	if err := root2.Execute(); err != nil {
+		t.Fatalf("类型化校验通过应成功: %v", err)
 	}
 }

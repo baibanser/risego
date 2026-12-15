@@ -100,6 +100,8 @@ type DB struct {
 	logger  *slog.Logger
 	guard   bool
 	metrics MetricsHook
+
+	onCommitExec *onCommitExecutor // 可选有界 OnCommit 执行器（ADR-025）
 }
 
 // DBOption DB 构造选项。
@@ -246,7 +248,7 @@ func (db *DB) QueryRaw(ctx context.Context, sql string, args ...any) ([]map[stri
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
-	return collectRows(rows)
+	return collectRows(AdaptRows(rows))
 }
 
 // Acquire 取一条专用连接（迁移 advisory lock 等场景需要持有连接）。

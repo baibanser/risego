@@ -124,3 +124,21 @@ func TestLoadPointerTypeRejected(t *testing.T) {
 		t.Fatalf("指针泛型应返回 invalid_argument: %v", err)
 	}
 }
+
+// v1.7.0（ADR-025）：CheckWithSchemas 追加应用类型化校验。
+func TestCheckWithSchemas(t *testing.T) {
+	dir := setupDir(t, map[string]string{"app.yaml": "name: ok\n"})
+	fail := config.Schema{Name: "app", Validate: func(dir string) []string { return []string{"缺少 DSN"} }}
+	problems := config.CheckWithSchemas(dir, []string{"app"}, fail)
+	if len(problems) != 1 || !strings.Contains(problems[0], "app: 缺少 DSN") {
+		t.Fatalf("类型化校验问题未追加: %v", problems)
+	}
+	pass := config.Schema{Name: "app", Validate: func(dir string) []string { return nil }}
+	if p := config.CheckWithSchemas(dir, []string{"app"}, pass); len(p) != 0 {
+		t.Fatalf("通过 schema 不应报错: %v", p)
+	}
+	// nil Validate 与空问题被忽略
+	if p := config.CheckWithSchemas(dir, []string{"app"}, config.Schema{Name: "empty"}); len(p) != 0 {
+		t.Fatalf("nil schema 应跳过: %v", p)
+	}
+}

@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -94,5 +95,58 @@ func TestCacheDatabaseStore(t *testing.T) {
 	}
 	if _, err := s.Get(ctx, "k1"); !errors.Is(err, errs.ErrMiss) {
 		t.Fatalf("删除后应 ErrMiss: %v", err)
+	}
+}
+
+// v1.7.0（ADR-025）：session/database VersionedStore CAS 语义。
+func TestSessionDatabaseSaveVersionCAS(t *testing.T) {
+	ctx, db := sqliteDB(t)
+	s := sessiondatabase.New(db, time.Hour)
+	if err := s.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	d := &session.Data{Values: map[string]any{"k": "v1"}, CreatedAt: now, LastSeen: now}
+	v, err := s.SaveVersion(ctx, "sess-cas", d, 0)
+	if err != nil || v != 1 {
+		t.Fatalf("首次 SaveVersion=%d,%v", v, err)
+	}
+	if _, err := s.SaveVersion(ctx, "sess-cas", d, 0); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("过期版本应 conflict: %v", err)
+	}
+	d.Values["k"] = "v2"
+	v, err = s.SaveVersion(ctx, "sess-cas", d, 1)
+	if err != nil || v != 2 {
+		t.Fatalf("SaveVersion expected=1 => %d,%v", v, err)
+	}
+	got, ver, ok, err := s.LoadVersion(ctx, "sess-cas")
+	if err != nil || !ok || ver != 2 || got.Values["k"] != "v2" {
+		t.Fatalf("LoadVersion: ok=%v ver=%d err=%v data=%v", ok, ver, err, got)
+	}
+}
+
+// 旧表记录 version=0 时 expected=0 首次版本化写入应成功（CAS 兼容旧数据）。
+func TestSessionDatabaseLegacyVersionZero(t *testing.T) {
+	ctx, db := sqliteDB(t)
+	s := sessiondatabase.New(db, time.Hour)
+	if err := s.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	d := &session.Data{Values: map[string]any{"old": true}, CreatedAt: now, LastSeen: now}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Raw(ctx, `INSERT INTO "rise_sessions" (id, data, created_at, last_seen, version)
+VALUES ('legacy-row', $1, $2, $3, 0)`, string(raw), now, now); err != nil {
+		t.Fatal(err)
+	}
+	got, ver, ok, err := s.LoadVersion(ctx, "legacy-row")
+	if err != nil || !ok || ver != 0 || got.Values["old"] != true {
+		t.Fatalf("legacy LoadVersion: ok=%v ver=%d err=%v", ok, ver, err)
+	}
+	if v, err := s.SaveVersion(ctx, "legacy-row", got, 0); err != nil || v != 1 {
+		t.Fatalf("legacy 首次版本化写入=%d,%v", v, err)
 	}
 }

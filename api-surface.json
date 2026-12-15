@@ -4,12 +4,15 @@
     "types": [
       "Claims",
       "JWTAlg",
+      "Policy",
+      "PolicyFunc",
       "Principal",
       "TokenIssuer"
     ],
     "funcs": [
       "Can",
       "CurrentUser",
+      "DefaultPolicy",
       "NewHS256",
       "NewRS256",
       "SetCanFunc",
@@ -24,7 +27,9 @@
       "*Claims.UnmarshalJSON",
       "*TokenIssuer.Issue",
       "*TokenIssuer.Parse",
-      "Claims.MarshalJSON"
+      "Claims.MarshalJSON",
+      "PolicyFunc.Can",
+      "permissionPolicy.Can"
     ]
   },
   {
@@ -157,10 +162,12 @@
     "package": "config",
     "types": [
       "Option",
-      "Options"
+      "Options",
+      "Schema"
     ],
     "funcs": [
       "Check",
+      "CheckWithSchemas",
       "Load",
       "MustLoad",
       "WithDir",
@@ -198,9 +205,12 @@
       "IsolationLevel",
       "JoinOn",
       "MetricsHook",
+      "OnCommitConfig",
       "Options",
       "QueryBuilder",
       "QueryExecer",
+      "Result",
+      "Rows",
       "SQLTx",
       "SingleConnLocker",
       "Tx",
@@ -208,6 +218,8 @@
       "TxStarter"
     ],
     "funcs": [
+      "AdaptResult",
+      "AdaptRows",
       "Avg",
       "CheckGuard",
       "CommandTagFromSQL",
@@ -226,7 +238,8 @@
       "Sum",
       "WithDebugTxGuard",
       "WithLogger",
-      "WithMetrics"
+      "WithMetrics",
+      "WithOnCommitConfig"
     ],
     "consts": [
       "Asc",
@@ -255,6 +268,7 @@
       "*DB.Raw",
       "*DB.Table",
       "*DB.Transaction",
+      "*DB.WaitOnCommit",
       "*DB.WithRetry",
       "*QueryBuilder.Alias",
       "*QueryBuilder.AllowFullTable",
@@ -312,7 +326,14 @@
       "*Tx.Raw",
       "*Tx.Table",
       "*Tx.Transaction",
-      "aggOp.String"
+      "aggOp.String",
+      "commandTagResult.RowsAffected",
+      "pgRowsAdapter.Close",
+      "pgRowsAdapter.Columns",
+      "pgRowsAdapter.Err",
+      "pgRowsAdapter.Next",
+      "pgRowsAdapter.Scan",
+      "pgRowsAdapter.Values"
     ]
   },
   {
@@ -543,6 +564,7 @@
       "RequestID",
       "RequestTimeout",
       "RequirePermission",
+      "RequirePermissionWithPolicy",
       "SecurityHeaders",
       "Session",
       "TokenAuth",
@@ -671,6 +693,7 @@
   {
     "package": "plugin",
     "types": [
+      "Database",
       "Deps",
       "Plugin"
     ],
@@ -696,6 +719,7 @@
       "HandlerRegistry",
       "Job",
       "PostgresBackend",
+      "RenewingBackend",
       "Worker",
       "WorkerOption"
     ],
@@ -714,6 +738,7 @@
       "WithConcurrency",
       "WithDispatchMetrics",
       "WithLease",
+      "WithLeaseRenewal",
       "WithLogger",
       "WithMetrics",
       "WithPollInterval",
@@ -731,6 +756,7 @@
       "*PostgresBackend.FailClaimed",
       "*PostgresBackend.Failed",
       "*PostgresBackend.Lag",
+      "*PostgresBackend.RenewLease",
       "*PostgresBackend.RequeueExpired",
       "*PostgresBackend.RetryFailed",
       "*Worker.Failed",
@@ -762,6 +788,7 @@
       "Router",
       "SSEWriter",
       "SaveOption",
+      "ShutdownConfig",
       "ShutdownStage",
       "UploadedFile"
     ],
@@ -779,6 +806,7 @@
       "WithLogger",
       "WithMaxSize",
       "WithMaxUpload",
+      "WithShutdownConfig",
       "WithTemplates",
       "WithTrailingSlashRedirect",
       "WithTranslator",
@@ -973,7 +1001,8 @@
       "Config",
       "Data",
       "Session",
-      "Store"
+      "Store",
+      "VersionedStore"
     ],
     "funcs": [
       "Load"
@@ -1007,9 +1036,11 @@
       "*Store.Destroy",
       "*Store.Ensure",
       "*Store.Load",
+      "*Store.LoadVersion",
       "*Store.Purge",
       "*Store.RegisterPurge",
-      "*Store.Save"
+      "*Store.Save",
+      "*Store.SaveVersion"
     ]
   },
   {
@@ -1023,7 +1054,9 @@
     "methods": [
       "*Store.Destroy",
       "*Store.Load",
+      "*Store.LoadVersion",
       "*Store.Save",
+      "*Store.SaveVersion",
       "*Store.SetTTL"
     ]
   },
@@ -1038,7 +1071,9 @@
     "methods": [
       "*Store.Destroy",
       "*Store.Load",
-      "*Store.Save"
+      "*Store.LoadVersion",
+      "*Store.Save",
+      "*Store.SaveVersion"
     ]
   },
   {

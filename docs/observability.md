@@ -20,6 +20,20 @@
 | `name` / `id` / `panic` | queue worker | 任务日志（v1.4.0 E2 起带 trace_id） |
 | `task` / `started_at` / `error` | schedule | 调度记录 |
 | `stage` / `hook` | app 停机钩子 | 优雅停机日志 |
+| `event` / `delivery` | event（v1.7.0） | 事件类型与交付语义（进程内 `in-process`） |
+
+### 异步交付语义与统一观测字段（v1.7.0，ADR-025）
+
+不同异步机制的可靠性边界必须明确区分，**Event Bus / OnCommit 派发成功不等于消息已持久化**：
+
+| 机制 | 可靠性 | 进程退出丢失 | 统一观测字段 |
+| --- | --- | --- | --- |
+| `tx.OnCommit` | 进程内、提交后尽力执行（可配有界执行器） | 是 | delivery=in-process, callback panic |
+| `event.Bus` / `DispatchAfterCommit` | 进程内同步/提交后派发 | 是 | event, delivery=in-process, error |
+| `queue.Dispatch` | 持久化至少一次（PG/Redis） | 否 | queue, job id, name, trace_id, attempts, duration, result |
+| `queue.DispatchTx` | 与业务写同事务原子投递（PG） | 否 | 同上 + 事务提交语义 |
+
+统一字段约定：Event/Job Name、Queue Name、Job ID、Trace ID、Attempt、Execution Duration、Failure Reason、Delivery Status（`in-process` / `persisted` / `enqueued`）。需要持久化保证的业务事件 MUST 使用 `queue.DispatchTx`（PG Outbox 语义），不得依赖 OnCommit/Event Bus。
 
 ### 级别约定
 

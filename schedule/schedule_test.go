@@ -130,3 +130,33 @@ func TestLockMutualExclusion(t *testing.T) {
 		t.Fatal("锁被其他实例持有时应记 Skipped（多实例互斥）")
 	}
 }
+
+// v1.7.0（ADR-025）：Runner 参数校验、重名任务拒绝与重复 Run 保护。
+func TestRunValidationAndReentry(t *testing.T) {
+	if err := schedule.New().WithTickInterval(0).Run(context.Background()); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("非法 tick 应 invalid_argument: %v", err)
+	}
+	if err := schedule.New().WithLocker(memory.New()).WithLockTTL(0).Run(context.Background()); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("配置 locker 时非法 lockTTL 应 invalid_argument: %v", err)
+	}
+	r := schedule.New()
+	fn := func(context.Context) error { return nil }
+	if err := r.Add(schedule.Task{Name: "dup", Fn: fn, Interval: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Add(schedule.Task{Name: "dup", Fn: fn, Interval: time.Hour}); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("重名任务应 invalid_argument: %v", err)
+	}
+	running := schedule.New().WithTickInterval(5 * time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- running.Run(ctx) }()
+	time.Sleep(20 * time.Millisecond)
+	if err := running.Run(context.Background()); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("重复 Run 应 conflict: %v", err)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("首个 Run 应正常退出: %v", err)
+	}
+}

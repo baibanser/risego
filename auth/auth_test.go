@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -258,5 +259,51 @@ func TestJWT_NewHS256CopiesSecret(t *testing.T) {
 	}
 	if _, err := mutated.Parse(token); err == nil {
 		t.Fatal("对调用方 secret 切片的后续修改不应影响已构造签发器")
+	}
+}
+
+// v1.7.0（ADR-025）：实例级 Policy 与并发安全全局 SetCanFunc。
+func TestPolicyInstanceIsolation(t *testing.T) {
+	ctx := context.Background()
+	p1 := auth.PolicyFunc(func(ctx context.Context, action string) bool { return action == "a" })
+	p2 := auth.PolicyFunc(func(ctx context.Context, action string) bool { return action == "b" })
+	if !p1.Can(ctx, "a") || p1.Can(ctx, "b") || !p2.Can(ctx, "b") || p2.Can(ctx, "a") {
+		t.Fatal("两个独立 Policy 不应互相影响")
+	}
+	var nilPolicy auth.PolicyFunc
+	if nilPolicy.Can(ctx, "a") {
+		t.Fatal("nil PolicyFunc 应拒绝")
+	}
+	// DefaultPolicy 复用 Permissions 集合判定
+	p := &auth.Principal{ID: 1, Permissions: []string{"user.read"}}
+	ctx2 := auth.WithUser(ctx, p)
+	if !auth.DefaultPolicy().Can(ctx2, "user.read") || auth.DefaultPolicy().Can(ctx2, "user.update") {
+		t.Fatal("DefaultPolicy 应按 Permissions 集合判定")
+	}
+}
+
+func TestSetCanFuncConcurrentSafe(t *testing.T) {
+	defer auth.SetCanFunc(nil)
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				auth.SetCanFunc(func(context.Context, string) bool { return true })
+				auth.SetCanFunc(nil)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				_ = auth.Can(context.Background(), "user.update")
+			}
+		}()
+	}
+	wg.Wait()
+	auth.SetCanFunc(nil)
+	if auth.Can(context.Background(), "user.update") {
+		t.Fatal("SetCanFunc(nil) 应恢复默认策略")
 	}
 }

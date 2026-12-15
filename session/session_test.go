@@ -2,10 +2,12 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/session"
 	"github.com/baibanser/risego/session/memory"
 )
@@ -109,5 +111,44 @@ func TestDestroy(t *testing.T) {
 	_ = s.Save(context.Background(), noopWriter())
 	if _, ok, _ := store.Load(context.Background(), s.ID()); ok {
 		t.Fatal("Destroy 后应不可读")
+	}
+}
+
+// v1.7.0（ADR-025）：同一会话并发修改不同字段，后保存者版本冲突（不静默丢失更新）。
+func TestSessionLostUpdateReturnsConflict(t *testing.T) {
+	ctx := context.Background()
+	store := memory.New()
+	cfg := session.Config{}.WithDefaults()
+	now := time.Now().UTC()
+
+	s0, err := session.Load(ctx, store, cfg, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s0.Set("seed", "1")
+	if err := s0.Save(ctx, noopWriter()); err != nil {
+		t.Fatal(err)
+	}
+	id := s0.ID()
+
+	s1, err := session.Load(ctx, store, cfg, id, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := session.Load(ctx, store, cfg, id, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1.Set("a", "from-1")
+	s2.Set("b", "from-2")
+	if err := s1.Save(ctx, noopWriter()); err != nil {
+		t.Fatalf("首次保存应成功: %v", err)
+	}
+	if err := s2.Save(ctx, noopWriter()); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("并发保存应返回 conflict: %v", err)
+	}
+	loaded, _ := session.Load(ctx, store, cfg, id, now)
+	if loaded.GetString("a") != "from-1" || loaded.GetString("b") != "" {
+		t.Fatalf("冲突保存不应覆盖已提交修改: a=%q b=%q", loaded.GetString("a"), loaded.GetString("b"))
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/baibanser/risego/errs"
@@ -20,13 +21,14 @@ type HandlerRegistry map[string]func(payload []byte) (Job, error)
 // 并发认领、租约超时重投、指数退避重试、失败入档、优雅停机。
 // 经 Backend 抽象支持 PG（D13 默认）与 Redis（v1.1）驱动（ADR-008）。
 type Worker struct {
-	backend     Backend
-	handlers    HandlerRegistry
-	concurrency int
-	lease       time.Duration
-	pollEvery   time.Duration
-	logger      *slog.Logger
-	metrics     *metrics.Metrics
+	backend      Backend
+	handlers     HandlerRegistry
+	concurrency  int
+	lease        time.Duration
+	pollEvery    time.Duration
+	logger       *slog.Logger
+	metrics      *metrics.Metrics
+	leaseRenewal bool
 
 	runMu   sync.Mutex
 	running bool
@@ -41,6 +43,12 @@ func WithPollInterval(d time.Duration) WorkerOption { return func(w *Worker) { w
 func WithLogger(l *slog.Logger) WorkerOption        { return func(w *Worker) { w.logger = l } }
 func WithMetrics(m *metrics.Metrics) WorkerOption   { return func(w *Worker) { w.metrics = m } }
 
+// WithLeaseRenewal 控制是否对实现了 RenewingBackend 且带 ClaimToken 的后端
+// 自动续期（v1.7.0，ADR-025）；默认启用，显式 false 时保留 lease 超时语义。
+func WithLeaseRenewal(enabled bool) WorkerOption {
+	return func(w *Worker) { w.leaseRenewal = enabled }
+}
+
 // NewWorker 构造消费进程（ADR-008：经 Backend 抽象支持 PG/Redis）。
 // handlers 在构造时复制快照，调用方后续修改原 map 不影响已创建 Worker。
 func NewWorker(backend Backend, handlers HandlerRegistry, opts ...WorkerOption) *Worker {
@@ -49,12 +57,13 @@ func NewWorker(backend Backend, handlers HandlerRegistry, opts ...WorkerOption) 
 		hs[k] = v
 	}
 	w := &Worker{
-		backend:     backend,
-		handlers:    hs,
-		concurrency: 4,
-		lease:       5 * time.Minute,
-		pollEvery:   500 * time.Millisecond,
-		logger:      slog.Default(),
+		backend:      backend,
+		handlers:     hs,
+		concurrency:  4,
+		lease:        5 * time.Minute,
+		pollEvery:    500 * time.Millisecond,
+		logger:       slog.Default(),
+		leaseRenewal: true,
 	}
 	for _, f := range opts {
 		f(w)
@@ -165,8 +174,48 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 		w.incQueueJob(c.Name, "failed")
 		return w.fail(context.WithoutCancel(ctx), c, c.MaxAttempts, time.Now(), "payload 还原失败: "+err.Error())
 	}
-	runCtx, cancel := context.WithTimeout(WithTraceIDValue(ctx, c.TraceID), w.lease)
+	baseCtx := WithTraceIDValue(ctx, c.TraceID)
+	renewer, canRenew := w.backend.(RenewingBackend)
+	renewActive := w.leaseRenewal && canRenew && c.ClaimToken != ""
+	var runCtx context.Context
+	var cancel context.CancelFunc
+	if renewActive {
+		runCtx, cancel = context.WithCancel(baseCtx)
+	} else {
+		runCtx, cancel = context.WithTimeout(baseCtx, w.lease)
+	}
 	defer cancel()
+	var leaseLost atomic.Bool
+	if renewActive {
+		done := make(chan struct{})
+		interval := w.lease / 3
+		if interval <= 0 {
+			interval = w.lease
+		}
+		go func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if err := renewer.RenewLease(ctx, c, w.lease); err != nil {
+						if errors.Is(err, errs.ErrConflict) {
+							logger.Warn("queue lease lost during handling", "name", c.Name, "id", c.ID, "msg", err.Error())
+							leaseLost.Store(true)
+							cancel()
+							return
+						}
+						logger.Warn("queue lease renew failed", "name", c.Name, "id", c.ID, "msg", err.Error())
+					}
+				}
+			}
+		}()
+		defer close(done)
+	}
 	started := time.Now()
 	runErr := func() (err error) {
 		defer func() {
@@ -178,6 +227,10 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 		return job.Handle(runCtx)
 	}()
 	duration := time.Since(started)
+	if leaseLost.Load() {
+		logger.Warn("queue lease lost: 放弃本次处理结果", "name", c.Name, "id", c.ID)
+		return nil
+	}
 	if runErr != nil {
 		if ctx.Err() != nil {
 			logger.Warn("shutdown: 任务将由租约重投", "name", c.Name, "id", c.ID)

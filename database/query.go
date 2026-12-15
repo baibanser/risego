@@ -787,7 +787,7 @@ func (b *QueryBuilder) Get(ctx context.Context) ([]map[string]any, error) {
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
-	return collect(rows)
+	return collect(AdaptRows(rows))
 }
 
 // First 取单行；未命中返回 errs.ErrNotFound（与 orm.Find 语义一致）。
@@ -801,7 +801,7 @@ func (b *QueryBuilder) First(ctx context.Context) (map[string]any, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	got, err := collect(rows)
+	got, err := collect(AdaptRows(rows))
 	if err != nil {
 		return nil, wrapDB(err)
 	}
@@ -1047,21 +1047,24 @@ func (b *QueryBuilder) clone() *QueryBuilder {
 	return &nb
 }
 
-func collect(rows pgx.Rows) ([]map[string]any, error) {
+func collect(rows Rows) ([]map[string]any, error) {
 	return collectRows(rows)
 }
 
-func collectRows(rows pgx.Rows) ([]map[string]any, error) {
-	fds := rows.FieldDescriptions()
+func collectRows(rows Rows) ([]map[string]any, error) {
+	if rows == nil {
+		return nil, errs.NewError("internal_error", "database: 行集为空")
+	}
+	cols := rows.Columns()
 	out := make([]map[string]any, 0, 8)
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
 			return nil, err
 		}
-		m := make(map[string]any, len(fds))
-		for i, fd := range fds {
-			m[string(fd.Name)] = vals[i]
+		m := make(map[string]any, len(cols))
+		for i, name := range cols {
+			m[name] = vals[i]
 		}
 		out = append(out, m)
 	}

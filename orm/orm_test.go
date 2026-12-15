@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -405,3 +406,50 @@ func (r *fakeRows) Err() error                                   { return nil }
 func (r *fakeRows) Close()                                       {}
 func (r *fakeRows) Conn() *pgx.Conn                              { return nil }
 func (r *fakeRows) TypeMap() *pgtype.Map                         { return nil }
+
+// v1.7.0（ADR-025）：Hooks 并发注册/执行安全，回调内再注册不死锁。
+func TestHooksConcurrentRegistrationAndExecution(t *testing.T) {
+	fe := &fakeExec{queryFn: func(sql string, args []any) (pgx.Rows, error) {
+		return rowsOf([]pgconn.FieldDescription{{Name: "id"}}, [][]any{{int64(9)}}), nil
+	}}
+	h := &orm.Hooks[User]{}
+	repo := orm.New[User](fe, orm.WithHooks(h))
+	ctx := context.Background()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					h.AfterCreate(func(context.Context, *User) error { return nil })
+				}
+			}
+		}()
+	}
+	for i := 0; i < 50; i++ {
+		if err := repo.Create(ctx, &User{Username: "u"}); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+
+	// 回调内注册新钩子：快照执行不应持锁阻塞
+	h2 := &orm.Hooks[User]{}
+	var once sync.Once
+	h2.BeforeCreate(func(context.Context, *User) error {
+		once.Do(func() {
+			h2.AfterCreate(func(context.Context, *User) error { return nil })
+		})
+		return nil
+	})
+	repo2 := orm.New[User](fe, orm.WithHooks(h2))
+	if err := repo2.Create(ctx, &User{Username: "x"}); err != nil {
+		t.Fatalf("回调内再注册应无死锁: %v", err)
+	}
+}
