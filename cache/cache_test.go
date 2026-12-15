@@ -211,7 +211,7 @@ func TestRememberSameKeyDifferentStore(t *testing.T) {
 				return "store-2", nil
 			})
 		})
-	if !((v1 == "store-1" && v2 == "store-2") || (v1 == "store-2" && v2 == "store-1")) {
+	if (v1 != "store-1" || v2 != "store-2") && (v1 != "store-2" || v2 != "store-1") {
 		t.Fatalf("不同 Store 同 key 不应共享结果: %v / %v", v1, v2)
 	}
 	if calls.Load() != 2 {
@@ -238,7 +238,7 @@ func TestRememberSameKeyDifferentType(t *testing.T) {
 				return "text", nil
 			})
 		})
-	if !((v1 == 42 && v2 == "text") || (v1 == "text" && v2 == 42)) {
+	if (v1 != 42 || v2 != "text") && (v1 != "text" || v2 != 42) {
 		t.Fatalf("不同泛型类型同 key 不应共享结果: %v / %v", v1, v2)
 	}
 }
@@ -263,7 +263,7 @@ func TestRememberSameKeyDifferentCodec(t *testing.T) {
 				return "two", nil
 			}, cache.WithCodec(c2))
 		})
-	if !((v1 == "one" && v2 == "two") || (v1 == "two" && v2 == "one")) {
+	if (v1 != "one" || v2 != "two") && (v1 != "two" || v2 != "one") {
 		t.Fatalf("不同 Codec 同 key 不应共享结果: %v / %v", v1, v2)
 	}
 }

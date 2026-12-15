@@ -136,9 +136,8 @@ func TestDeleteAndGetThroughSymlink(t *testing.T) {
 	if _, err := store.Get(ctx, "link/secret.txt"); err == nil {
 		t.Fatal("经符号链接读取外部文件必须拒绝")
 	}
-	if err := store.Delete(ctx, "link/secret.txt"); err == nil {
-		// 允许把“删除失败但未越界”视为安全结果，但外部文件仍在才是关键
-	}
+	// 允许把“删除失败但未越界”视为安全结果，但外部文件仍在才是关键
+	_ = store.Delete(ctx, "link/secret.txt")
 	if _, err := os.Stat(filepath.Join(outside, "secret.txt")); err != nil {
 		t.Fatal("外部文件被删除（符号链接逃逸）")
 	}

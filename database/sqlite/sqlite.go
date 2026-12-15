@@ -76,18 +76,27 @@ func (r *sqliteRows) Next() bool { return r.rows.Next() }
 
 func (r *sqliteRows) Scan(dest ...any) error { return r.rows.Scan(dest...) }
 
-func (r *sqliteRows) Values() ([]any, error) {
+func (r *sqliteRows) ensureMeta() error {
 	if r.cols == nil {
 		cols, err := r.rows.Columns()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		r.cols = cols
+	}
+	if r.types == nil {
 		types, err := r.rows.ColumnTypes()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		r.types = types
+	}
+	return nil
+}
+
+func (r *sqliteRows) Values() ([]any, error) {
+	if err := r.ensureMeta(); err != nil {
+		return nil, err
 	}
 	n := len(r.cols)
 	ptrs := make([]any, n)
@@ -109,12 +118,7 @@ func (r *sqliteRows) Values() ([]any, error) {
 }
 
 func (r *sqliteRows) Columns() []string {
-	if r.cols == nil {
-		cols, err := r.rows.Columns()
-		if err == nil {
-			r.cols = cols
-		}
-	}
+	_ = r.ensureMeta()
 	return r.cols
 }
 

@@ -54,11 +54,10 @@ func TestWithDBReadyz(t *testing.T) {
 
 // v1.7.1（ADR-026）：Shutdown 在 StageFlush 前自动排空 WithDB 句柄的 OnCommit 回调。
 type waitDB struct {
-	mu       sync.Mutex
-	order    *[]string
-	waitErr  error
-	block    bool
-	closedMu bool
+	mu      sync.Mutex
+	order   *[]string
+	waitErr error
+	block   bool
 }
 
 func (w *waitDB) Ping(ctx context.Context) error { return nil }
