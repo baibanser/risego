@@ -112,11 +112,17 @@ func (r *Runner) withAdvisoryLock(ctx context.Context, fn func() error) error {
 	for {
 		conn, err := r.db.Pool().Acquire(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				return waitLockCanceledErr(ctx, start)
+			}
 			return errs.Wrap(err, "internal_error", "migrate: 获取连接失败")
 		}
 		var locked bool
 		if qerr := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", advisoryKey).Scan(&locked); qerr != nil {
 			conn.Release()
+			if ctx.Err() != nil {
+				return waitLockCanceledErr(ctx, start)
+			}
 			return errs.Wrap(qerr, "internal_error", "migrate: 获取迁移锁失败")
 		}
 		if locked {
@@ -132,11 +138,21 @@ func (r *Runner) withAdvisoryLock(ctx context.Context, fn func() error) error {
 		conn.Release() // 未得锁立即归还连接，不长期占用池资源
 		select {
 		case <-ctx.Done():
-			return errs.Wrap(ctx.Err(), "internal_error",
-				fmt.Sprintf("migrate: 等待迁移锁被取消（已等待 %s）", time.Since(start).Round(time.Millisecond)))
+			return waitLockCanceledErr(ctx, start)
 		case <-time.After(retryInterval):
 		}
 	}
+}
+
+// waitLockCanceledErr 统一等待迁移锁期间的 ctx 取消/超时诊断，
+// 覆盖取消恰好发生在 Acquire/QueryRow 内部（底层返回 context 错误）的窗口。
+func waitLockCanceledErr(ctx context.Context, start time.Time) error {
+	err := ctx.Err()
+	if err == nil {
+		err = context.Canceled
+	}
+	return errs.Wrap(err, "internal_error",
+		fmt.Sprintf("migrate: 等待迁移锁被取消（已等待 %s）", time.Since(start).Round(time.Millisecond)))
 }
 
 // Acquire/Exec 适配 database.DB 的原始执行（migrate 内部使用）。
