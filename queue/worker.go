@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -26,6 +27,9 @@ type Worker struct {
 	pollEvery   time.Duration
 	logger      *slog.Logger
 	metrics     *metrics.Metrics
+
+	runMu   sync.Mutex
+	running bool
 }
 
 // WorkerOption Worker 选项。
@@ -38,10 +42,15 @@ func WithLogger(l *slog.Logger) WorkerOption        { return func(w *Worker) { w
 func WithMetrics(m *metrics.Metrics) WorkerOption   { return func(w *Worker) { w.metrics = m } }
 
 // NewWorker 构造消费进程（ADR-008：经 Backend 抽象支持 PG/Redis）。
+// handlers 在构造时复制快照，调用方后续修改原 map 不影响已创建 Worker。
 func NewWorker(backend Backend, handlers HandlerRegistry, opts ...WorkerOption) *Worker {
+	hs := make(HandlerRegistry, len(handlers))
+	for k, v := range handlers {
+		hs[k] = v
+	}
 	w := &Worker{
 		backend:     backend,
-		handlers:    handlers,
+		handlers:    hs,
 		concurrency: 4,
 		lease:       5 * time.Minute,
 		pollEvery:   500 * time.Millisecond,
@@ -55,6 +64,22 @@ func NewWorker(backend Backend, handlers HandlerRegistry, opts ...WorkerOption) 
 
 // Run 主循环：ctx 取消后停止取新任务，等待当前任务完成（优雅停机）。
 func (w *Worker) Run(ctx context.Context) error {
+	if err := w.validate(); err != nil {
+		return err
+	}
+	w.runMu.Lock()
+	if w.running {
+		w.runMu.Unlock()
+		return errs.NewError("conflict", "queue: Worker 已在运行，不能重复启动")
+	}
+	w.running = true
+	w.runMu.Unlock()
+	defer func() {
+		w.runMu.Lock()
+		w.running = false
+		w.runMu.Unlock()
+	}()
+
 	var wg sync.WaitGroup
 	jobs := make(chan Claimed)
 	var workerErr error
@@ -108,6 +133,21 @@ func (w *Worker) Run(ctx context.Context) error {
 	return workerErr
 }
 
+// validate 启动前校验配置，避免运行期 panic/空消费者。
+func (w *Worker) validate() error {
+	switch {
+	case w.backend == nil:
+		return errs.NewError("invalid_argument", "queue: Worker backend 不能为 nil")
+	case w.concurrency <= 0:
+		return errs.NewError("invalid_argument", "queue: Worker concurrency 必须 > 0")
+	case w.lease <= 0:
+		return errs.NewError("invalid_argument", "queue: Worker lease 必须 > 0")
+	case w.pollEvery <= 0:
+		return errs.NewError("invalid_argument", "queue: Worker poll interval 必须 > 0")
+	}
+	return nil
+}
+
 func (w *Worker) logError(err error) { w.logger.Error("queue worker", "msg", err.Error()) }
 
 func (w *Worker) process(ctx context.Context, c Claimed) error {
@@ -118,12 +158,12 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 	build, ok := w.handlers[c.Name]
 	if !ok {
 		w.incQueueJob(c.Name, "failed")
-		return w.backend.Fail(ctx, c, c.MaxAttempts, time.Now(), "未注册的任务处理器: "+c.Name)
+		return w.fail(context.WithoutCancel(ctx), c, c.MaxAttempts, time.Now(), "未注册的任务处理器: "+c.Name)
 	}
 	job, err := build(c.Payload)
 	if err != nil {
 		w.incQueueJob(c.Name, "failed")
-		return w.backend.Fail(ctx, c, c.MaxAttempts, time.Now(), "payload 还原失败: "+err.Error())
+		return w.fail(context.WithoutCancel(ctx), c, c.MaxAttempts, time.Now(), "payload 还原失败: "+err.Error())
 	}
 	runCtx, cancel := context.WithTimeout(WithTraceIDValue(ctx, c.TraceID), w.lease)
 	defer cancel()
@@ -147,11 +187,45 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 		w.incQueueJob(c.Name, "retry")
 		next := c.Attempts + 1
 		logger.Warn("job failed", "name", c.Name, "id", c.ID, "error", runErr.Error())
-		return w.backend.Fail(ctx, c, next, time.Now().UTC().Add(backoff(next)), runErr.Error())
+		return w.fail(ctx, c, next, time.Now().UTC().Add(backoff(next)), runErr.Error())
 	}
 	w.observeQueueJobDuration(c.Name, "done", duration)
 	w.incQueueJob(c.Name, "done")
-	return w.backend.Complete(ctx, c.ID)
+	return w.complete(ctx, c)
+}
+
+// complete/fail 在 FencedBackend 上执行带租约 token 的操作，旧 Backend 回退旧方法。
+func (w *Worker) complete(ctx context.Context, c Claimed) error {
+	var err error
+	if fb, ok := w.backend.(FencedBackend); ok {
+		err = fb.CompleteClaimed(ctx, c)
+	} else {
+		err = w.backend.Complete(ctx, c.ID)
+	}
+	return w.handleLeaseResult("complete", c, err)
+}
+
+func (w *Worker) fail(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
+	var err error
+	if fb, ok := w.backend.(FencedBackend); ok {
+		err = fb.FailClaimed(ctx, c, nextAttempt, runAt, lastErr)
+	} else {
+		err = w.backend.Fail(ctx, c, nextAttempt, runAt, lastErr)
+	}
+	return w.handleLeaseResult("fail", c, err)
+}
+
+// handleLeaseResult 租约失效属于可预期竞态（旧 Worker 已被重投接管），
+// 记 warn 并视为已处理，不中断 Worker 主循环。
+func (w *Worker) handleLeaseResult(op string, c Claimed, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errs.ErrConflict) {
+		w.logger.Warn("queue lease lost", "op", op, "name", c.Name, "id", c.ID, "msg", err.Error())
+		return nil
+	}
+	return err
 }
 
 func (w *Worker) incQueueJob(queueName, result string) {

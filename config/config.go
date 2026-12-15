@@ -56,8 +56,12 @@ func Load[T any](name string, opts ...Option) (T, error) {
 		return zero, errs.NewError("invalid_argument", fmt.Sprintf("config: 非法配置名 %q", name))
 	}
 	rt := reflect.TypeOf(zero)
-	for rt.Kind() == reflect.Pointer {
-		rt = rt.Elem()
+	if rt == nil {
+		return zero, errs.NewError("invalid_argument", "config: 配置类型必须为结构体值类型")
+	}
+	if rt.Kind() == reflect.Pointer {
+		return zero, errs.NewError("invalid_argument",
+			fmt.Sprintf("config: 不支持指针泛型 %s，请使用结构体值类型", rt))
 	}
 	if rt.Kind() != reflect.Struct {
 		return zero, errs.NewError("invalid_argument",

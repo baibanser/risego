@@ -88,10 +88,12 @@ func (c Config) normalize() (Config, error) {
 		c.MaxExtendDepth = defaultMaxExtendDepth
 	}
 	if len(c.Globals) > 0 {
-		// 冻结浅拷贝，防止调用方后续修改 map 影响已构建的 Manager。
+		// 深冻结：对 map/slice/array 等容器递归复制，防止调用方后续修改嵌套值影响
+		// 已构建的 Manager（v1.6.1，ADR-024）。指针/自定义结构按文档约定须只读。
+		budget := 10000
 		g := make(map[string]any, len(c.Globals))
 		for k, v := range c.Globals {
-			g[k] = v
+			g[k] = cloneGlobalsValue(v, 64, &budget)
 		}
 		c.Globals = g
 	}
@@ -117,6 +119,78 @@ func (c Config) openFS() (fs.FS, error) {
 		return nil, errConfigInvalid("模板目录/FS 不可用", err)
 	}
 	return fsys, nil
+}
+
+// cloneGlobalsValue 递归复制 Globals 中受支持的容器类型（map/slice/array/interface）。
+// 深度或节点预算耗尽、或遇到指针/结构体/函数等类型时原样保留，由文档的
+// “启动后只读” 契约约束（避免反射克隆任意对象与循环引用风险）。
+func cloneGlobalsValue(v any, depth int, budget *int) any {
+	if v == nil || depth <= 0 || *budget <= 0 {
+		return v
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Map:
+		if rv.Type().Key().Kind() != reflect.String {
+			return v
+		}
+		*budget--
+		out := reflect.MakeMapWithSize(rv.Type(), rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			if *budget <= 0 {
+				return v
+			}
+			val := cloneGlobalsValue(iter.Value().Interface(), depth-1, budget)
+			valRV := reflect.ValueOf(val)
+			if !valRV.IsValid() { // nil
+				valRV = reflect.Zero(rv.Type().Elem())
+			} else if !valRV.Type().AssignableTo(rv.Type().Elem()) {
+				valRV = reflect.Zero(rv.Type().Elem())
+			}
+			out.SetMapIndex(iter.Key(), valRV)
+		}
+		return out.Interface()
+	case reflect.Slice:
+		if rv.IsNil() {
+			return v
+		}
+		*budget--
+		out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			if *budget <= 0 {
+				return v
+			}
+			val := cloneGlobalsValue(rv.Index(i).Interface(), depth-1, budget)
+			valRV := reflect.ValueOf(val)
+			if !valRV.IsValid() {
+				valRV = reflect.Zero(rv.Type().Elem())
+			} else if !valRV.Type().AssignableTo(rv.Type().Elem()) {
+				valRV = reflect.Zero(rv.Type().Elem())
+			}
+			out.Index(i).Set(valRV)
+		}
+		return out.Interface()
+	case reflect.Array:
+		*budget--
+		out := reflect.New(rv.Type()).Elem()
+		for i := 0; i < rv.Len(); i++ {
+			if *budget <= 0 {
+				return v
+			}
+			val := cloneGlobalsValue(rv.Index(i).Interface(), depth-1, budget)
+			valRV := reflect.ValueOf(val)
+			if !valRV.IsValid() {
+				valRV = reflect.Zero(rv.Type().Elem())
+			} else if !valRV.Type().AssignableTo(rv.Type().Elem()) {
+				valRV = reflect.Zero(rv.Type().Elem())
+			}
+			out.Index(i).Set(valRV)
+		}
+		return out.Interface()
+	default:
+		return v
+	}
 }
 
 var funcNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

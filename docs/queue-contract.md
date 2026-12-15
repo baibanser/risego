@@ -29,11 +29,13 @@
 
 | 机制 | 行为 |
 | --- | --- |
-| 租约（lease） | Claim 时设置 `lease_until`；Worker 默认 5m，`queue.WithLease` 可调 |
-| 租约过期 | `RequeueExpired` 周期重投并返回真实数量；进程崩溃/kill -9 后任务重投（失败矩阵 #3） |
+| 租约（lease） | Claim 时设置 `lease_until` 与 `claim_token`；Worker 默认 5m，`queue.WithLease` 可调 |
+| 租约所有权（v1.6.1，ADR-024） | 内置 PG/Redis 驱动实现可选 `queue.FencedBackend`：Complete/Fail 校验 `ClaimToken`，旧 Worker 的迟到操作返回 `conflict` 且不影响新租约任务；Worker 自动启用，外部自定义 Backend 回退旧语义 |
+| 租约过期 | `RequeueExpired` 周期重投并返回重投数量；**过期视为一次尝试**（`attempts+1`），达到 `max_attempts` 原子移入失败归档；PG/Redis Lua 一致 |
 | 重试退避 | `Fail` 按 attempts/max_attempts 重排：5s 起步 ×2，封顶 10min |
-| 归档 | 达到 MaxAttempts（默认 5）→ `rise_failed_jobs`；`RetryFailed` 还原 attempts=0 并保留 max/priority |
+| 归档 | 达到 MaxAttempts（默认 5）→ `rise_failed_jobs`（PG 单条 CTE 原子归档；Redis Lua）；`RetryFailed` 还原 attempts=0 并保留 max/priority（Redis 单条 Lua 原子重建失败列表） |
 | Handler 超时 | worker 以租约时长派生 ctx——**Handle 应尊重 ctx 取消**（长任务超租约将被重投，需幂等） |
+| Redis 原子性（v1.6.1） | Enqueue（unique + 写入）/Claim（弹出 + 写 token + 登记 running）/Complete/Fail/promote/RetryFailed 均为单条 Lua 脚本，消除崩溃丢任务窗口 |
 
 ## 4. 失败管理
 
@@ -56,6 +58,7 @@
 | --- | --- | --- |
 | 投递 | DispatchTx 同事务原子（PG） | 业务写与投递放同一事务 |
 | 执行次数 | at-least-once | **幂等消费** |
+| 租约所有权 | 内置 PG/Redis 实现 FencedBackend（旧 Worker 不能删除/修改新租约任务） | 外部自定义 Backend 需实现 FencedBackend 才具备该保护（v2.0 强制） |
 | payload | JSON 编组校验 | Job 必须可 JSON 序列化还原 |
 | 超时 | 租约 ctx 派生 | Handle 遵守 ctx；长任务调大 lease |
 | 重试/归档 | backoff + max_attempts + rise_failed_jobs | MaxAttempts 按业务容忍度设置 |

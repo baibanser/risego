@@ -2,10 +2,12 @@ package redisbackend_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/queue"
 	"github.com/baibanser/risego/queue/driver/redisbackend"
 	goredis "github.com/redis/go-redis/v9"
@@ -344,5 +346,153 @@ func TestClaimLegacyFormat(t *testing.T) {
 	}
 	if c.Name != "legacy" || c.Attempts != 2 || c.MaxAttempts != 4 {
 		t.Fatalf("旧格式解析不符: %+v", c)
+	}
+}
+
+// ---- v1.6.1（ADR-024）：Fencing、原子 Claim 与租约尝试次数 ----
+
+// expireRunning 将任务的 running 租约 score 改为过去时间。
+func expireRunning(t *testing.T, client *goredis.Client, id string) {
+	t.Helper()
+	if err := client.ZAdd(context.Background(), "rise:jobs:running", goredis.Z{
+		Score: float64(time.Now().Add(-time.Minute).Unix()), Member: id,
+	}).Err(); err != nil {
+		t.Fatalf("伪造租约过期: %v", err)
+	}
+}
+
+// 旧 Worker 的 CompleteClaimed/FailClaimed 不得删除/修改新租约任务。
+func TestFencedStaleClaimRejected(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "mail", Payload: []byte(`{"to":"a"}`), MaxAttempts: 5}); err != nil {
+		t.Fatal(err)
+	}
+	oldClaim, err := b.Claim(ctx, time.Minute)
+	if err != nil || oldClaim == nil || oldClaim.ClaimToken == "" {
+		t.Fatalf("Claim: %v %+v", err, oldClaim)
+	}
+	expireRunning(t, client, oldClaim.ID)
+	if _, err := b.RequeueExpired(ctx); err != nil {
+		t.Fatalf("RequeueExpired: %v", err)
+	}
+	newClaim, err := b.Claim(ctx, time.Minute)
+	if err != nil || newClaim == nil {
+		t.Fatalf("重投后 Claim: %v %v", err, newClaim)
+	}
+	if newClaim.ClaimToken == oldClaim.ClaimToken {
+		t.Fatal("重新认领必须生成新的 ClaimToken")
+	}
+	if err := b.CompleteClaimed(ctx, *oldClaim); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("旧 token Complete 应 conflict: %v", err)
+	}
+	if err := b.FailClaimed(ctx, *oldClaim, 1, time.Now(), "old"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("旧 token Fail 应 conflict: %v", err)
+	}
+	// 新租约任务仍存在，且可被新 token 正常完成
+	if n := zcard(t, client, "rise:jobs:running"); n != 1 {
+		t.Fatalf("旧 Worker 操作后 running=%d, want 1", n)
+	}
+	if err := b.CompleteClaimed(ctx, *newClaim); err != nil {
+		t.Fatalf("新 token Complete 应成功: %v", err)
+	}
+	if n := zcard(t, client, "rise:jobs:running"); n != 0 {
+		t.Fatalf("完成后 running=%d, want 0", n)
+	}
+}
+
+// 租约过期累计 attempts；达到 MaxAttempts 后进入失败归档。
+func TestLeaseExpiryAttemptsAndArchive(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "poison", Payload: []byte(`{"x":1}`), MaxAttempts: 2}); err != nil {
+		t.Fatal(err)
+	}
+	c1, err := b.Claim(ctx, time.Minute)
+	if err != nil || c1 == nil {
+		t.Fatalf("Claim#1: %v %v", err, c1)
+	}
+	if c1.Attempts != 0 {
+		t.Fatalf("首次 attempts=%d, want 0", c1.Attempts)
+	}
+	expireRunning(t, client, c1.ID)
+	n, err := b.RequeueExpired(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("RequeueExpired#1 = %d, %v; want 1", n, err)
+	}
+	c2, err := b.Claim(ctx, time.Minute)
+	if err != nil || c2 == nil {
+		t.Fatalf("Claim#2: %v %v", err, c2)
+	}
+	if c2.Attempts != 1 {
+		t.Fatalf("过期重投后 attempts=%d, want 1", c2.Attempts)
+	}
+	expireRunning(t, client, c2.ID)
+	n, err = b.RequeueExpired(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("RequeueExpired#2 = %d, %v; want 0（达到上限归档）", n, err)
+	}
+	failed, err := b.Failed(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failed) != 1 || failed[0].Name != "poison" || string(failed[0].Payload) != `{"x":1}` ||
+		failed[0].MaxAttempts != 2 || failed[0].Error == "" {
+		t.Fatalf("归档内容不符: %+v", failed)
+	}
+	if _, err := b.Claim(ctx, time.Minute); err != nil {
+		t.Fatalf("归档后不应再有可认领任务: %v", err)
+	}
+}
+
+// Claim 原子跳过 data 缺失的孤儿 ready 成员并继续认领下一条任务。
+func TestClaimSkipsOrphanAndClaimsNext(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+	if err := client.ZAdd(ctx, "rise:jobs:ready", goredis.Z{Score: 0, Member: "999"}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "real", Payload: []byte("p"), MaxAttempts: 5}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil || c.Name != "real" {
+		t.Fatalf("应跳过孤儿并认领 real: %v %+v", err, c)
+	}
+	if n := zcard(t, client, "rise:jobs:ready"); n != 0 {
+		t.Fatalf("ready 残留 %d", n)
+	}
+}
+
+// FailClaimed 归档保留 payload/failedAt 等字段，重投后可恢复。
+func TestFailClaimedArchiveRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	b, _ := newTestBackend(t)
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "job", Payload: []byte(`{"a":"b"}`), MaxAttempts: 1, Priority: 3}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v %v", err, c)
+	}
+	if err := b.FailClaimed(ctx, *c, 1, time.Now(), "boom"); err != nil {
+		t.Fatalf("FailClaimed: %v", err)
+	}
+	failed, err := b.Failed(ctx, 10)
+	if err != nil || len(failed) != 1 {
+		t.Fatalf("Failed: %v %+v", err, failed)
+	}
+	if failed[0].Name != "job" || string(failed[0].Payload) != `{"a":"b"}` || failed[0].Error != "boom" {
+		t.Fatalf("归档字段不符: %+v", failed[0])
+	}
+	if failed[0].FailedAt.IsZero() {
+		t.Fatal("FailedAt 不应为零值")
+	}
+	if n, err := b.RetryFailed(ctx, []string{c.ID}); err != nil || n != 1 {
+		t.Fatalf("RetryFailed: %d %v", n, err)
+	}
+	c2, err := b.Claim(ctx, time.Minute)
+	if err != nil || c2 == nil || string(c2.Payload) != `{"a":"b"}` || c2.MaxAttempts != 1 {
+		t.Fatalf("重投后任务不符: %v %+v", err, c2)
 	}
 }

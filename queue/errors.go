@@ -26,3 +26,8 @@ func wrapDB(err error) error {
 }
 
 var _ = errs.ErrNotFound
+
+// errLeaseLost 租约所有权校验失败（旧 Worker / 已过期租约）；业务码 conflict。
+func errLeaseLost() error {
+	return errs.NewError("conflict", "queue: 租约已失效（任务已被重新认领、完成或归档）")
+}

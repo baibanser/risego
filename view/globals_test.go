@@ -152,3 +152,27 @@ func TestGlobalsVariablesDocsExample(t *testing.T) {
 		t.Fatalf("输出 = %q", out)
 	}
 }
+
+// v1.6.1（ADR-024）：Globals 嵌套 map/slice 也应冻结，外部修改不影响已构建 Manager。
+func TestGlobalsNestedValuesFrozen(t *testing.T) {
+	nested := map[string]any{"site": "A"}
+	list := []any{"x"}
+	globals := map[string]any{"nested": nested, "list": list}
+	fsys := map[string]string{"a.html": `{$nested.site}|{$list.0}`}
+	cfg := view.Default()
+	cfg.FS = fstestMap(fsys)
+	cfg.Globals = globals
+	m, err := view.New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	nested["site"] = "B"
+	list[0] = "y"
+	out, err := renderVar(m, "a", map[string]any{})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if out != "A|x" {
+		t.Fatalf("嵌套 Globals 未被冻结: %q", out)
+	}
+}

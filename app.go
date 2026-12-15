@@ -62,6 +62,12 @@ func (s ShutdownStage) String() string {
 // HealthCheck 就绪检查（/readyz 用；DB/Redis Ping 等）。
 type HealthCheck func(ctx context.Context) error
 
+// DatabasePinger 根包所需的最小数据库健康能力（v1.6.1，ADR-024）；
+// *database.DB 实现了 Ping，业务依赖仍应经 bootstrap 显式注入。
+type DatabasePinger interface {
+	Ping(ctx context.Context) error
+}
+
 type shutdownHook struct {
 	name string
 	fn   func(ctx context.Context) error
@@ -95,11 +101,11 @@ func (s appState) name() string {
 }
 
 // App 应用实例（总纲 §4.3）：持有配置、路由表与生命周期。
-// App.db 仅供框架内部使用（migrate/healthz/WithTxGuard），业务依赖经 bootstrap 注入。
+// App.db 仅用于框架内部健康检查（/readyz），业务依赖经 bootstrap 注入。
 type App struct {
 	logger                *slog.Logger
 	addr                  string
-	db                    any // *database.DB，用 any 避免 App→database 依赖反转（分层规则 2）
+	db                    DatabasePinger // WithDB：/readyz 数据库 Ping 检查（ADR-024）
 	global                []Middleware
 	router                *Router
 	encoder               Encoder
@@ -129,8 +135,9 @@ type App struct {
 // Option 应用选项。
 type Option func(*App)
 
-// WithDB 注册框架内部使用的数据库句柄（迁移/健康检查）。
-func WithDB(db any) Option { return func(a *App) { a.db = db } }
+// WithDB 注册框架内部健康检查使用的数据库句柄（/readyz Ping）。
+// 参数收紧为最小接口 DatabasePinger（*database.DB 可直接传入；v1.6.1，ADR-024）。
+func WithDB(db DatabasePinger) Option { return func(a *App) { a.db = db } }
 
 // WithEncoder 自定义包络编码（文档 03 §5.2）。
 func WithEncoder(e Encoder) Option { return func(a *App) { a.encoder = e } }
@@ -275,7 +282,7 @@ func (a *App) Routes(fn func(r *Router)) {
 
 	a.router = newRouter(a)
 	// 健康检查先于业务路由注册（独立于业务路由与鉴权，总纲 §11.4）
-	if len(a.healthChecks) > 0 {
+	if len(a.healthChecks) > 0 || a.db != nil {
 		a.router.register(http.MethodGet, "/healthz", a.healthzHandler(), nil, "")
 		a.router.register(http.MethodGet, "/readyz", a.readyzHandler(), nil, "")
 	}
@@ -325,6 +332,15 @@ func (a *App) readyzHandler() Handler {
 				failed = append(failed, name+": "+err.Error())
 			}
 			cancel()
+		}
+		if a.db != nil {
+			if _, has := a.healthChecks["database"]; !has {
+				cctx, cancel := context.WithTimeout(c.Context, 500*time.Millisecond)
+				if err := a.db.Ping(cctx); err != nil {
+					failed = append(failed, "database: "+err.Error())
+				}
+				cancel()
+			}
 		}
 		if len(failed) > 0 {
 			return errs.NewError("internal_error", "readyz: "+strings.Join(failed, "; "),

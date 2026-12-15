@@ -88,6 +88,8 @@ func EnsureTables(ctx context.Context, db *database.DB) error {
 )`,
 		// v1.4.0 E2：trace 贯穿列（存量表兼容——ADD COLUMN IF NOT EXISTS）
 		`ALTER TABLE "rise_jobs" ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64)`,
+		// v1.6.1：租约所有权令牌（ADR-024；存量表兼容）
+		`ALTER TABLE "rise_jobs" ADD COLUMN IF NOT EXISTS claim_token TEXT`,
 	} {
 		if _, err := db.Raw(ctx, ddl); err != nil {
 			return errs.Wrap(err, "internal_error", "queue: 建表失败")

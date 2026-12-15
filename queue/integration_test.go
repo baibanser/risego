@@ -434,3 +434,94 @@ func (j *traceCaptureJob) Handle(ctx context.Context) error {
 	}
 	return nil
 }
+
+// ---- v1.6.1（ADR-024）：PG 租约所有权与过期尝试次数 ----
+
+// 旧 Worker 的 CompleteClaimed/FailClaimed 不得删除/修改新租约任务。
+func TestPGQueueFencedStaleClaim(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	ctx := context.Background()
+	if err := queue.DispatchDB(ctx, db, &countedJob{Name_: "fenced", Counter: new(atomic.Int64)}); err != nil {
+		t.Fatal(err)
+	}
+	b := queue.NewPostgresBackend(db)
+	oldClaim, err := b.Claim(ctx, time.Minute)
+	if err != nil || oldClaim == nil || oldClaim.ClaimToken == "" {
+		t.Fatalf("Claim: %v %+v", err, oldClaim)
+	}
+	if _, err := db.Raw(ctx, `UPDATE "rise_jobs" SET lease_until = now() - interval '1 minute' WHERE id = $1`, oldClaim.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := b.RequeueExpired(ctx); err != nil || n != 1 {
+		t.Fatalf("RequeueExpired=%d,%v want 1,nil", n, err)
+	}
+	newClaim, err := b.Claim(ctx, time.Minute)
+	if err != nil || newClaim == nil {
+		t.Fatalf("重投后 Claim: %v %v", err, newClaim)
+	}
+	if newClaim.ClaimToken == oldClaim.ClaimToken {
+		t.Fatal("重新认领必须生成新 token")
+	}
+	if err := b.CompleteClaimed(ctx, *oldClaim); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("旧 token Complete 应 conflict: %v", err)
+	}
+	if err := b.FailClaimed(ctx, *oldClaim, 1, time.Now(), "old"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("旧 token Fail 应 conflict: %v", err)
+	}
+	n, err := db.Table("rise_jobs").Count(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("旧 Worker 操作后任务数=%d, err=%v; want 1", n, err)
+	}
+	nf, err := db.Table("rise_failed_jobs").Count(ctx)
+	if err != nil || nf != 0 {
+		t.Fatalf("旧 Worker Fail 不应归档，failed=%d err=%v", nf, err)
+	}
+	if err := b.CompleteClaimed(ctx, *newClaim); err != nil {
+		t.Fatalf("新 token Complete 应成功: %v", err)
+	}
+	n, err = db.Table("rise_jobs").Count(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("完成后任务数=%d err=%v", n, err)
+	}
+}
+
+// 租约过期累计 attempts；达到 max_attempts 后进入失败归档。
+func TestPGQueueLeaseExpiryAttemptsArchive(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	ctx := context.Background()
+	if _, err := db.Raw(ctx, `INSERT INTO "rise_jobs" (name, payload, max_attempts)
+VALUES ('poison', '{}', 2)`); err != nil {
+		t.Fatal(err)
+	}
+	b := queue.NewPostgresBackend(db)
+	c1, err := b.Claim(ctx, time.Minute)
+	if err != nil || c1 == nil || c1.Attempts != 0 {
+		t.Fatalf("Claim#1: %v %+v", err, c1)
+	}
+	if _, err := db.Raw(ctx, `UPDATE "rise_jobs" SET lease_until = now() - interval '1 minute' WHERE id = $1`, c1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := b.RequeueExpired(ctx); err != nil || n != 1 {
+		t.Fatalf("RequeueExpired#1=%d,%v want 1", n, err)
+	}
+	c2, err := b.Claim(ctx, time.Minute)
+	if err != nil || c2 == nil || c2.Attempts != 1 {
+		t.Fatalf("Claim#2: %v %+v (attempts want 1)", err, c2)
+	}
+	if _, err := db.Raw(ctx, `UPDATE "rise_jobs" SET lease_until = now() - interval '1 minute' WHERE id = $1`, c2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := b.RequeueExpired(ctx); err != nil || n != 0 {
+		t.Fatalf("RequeueExpired#2=%d,%v want 0（达到上限归档）", n, err)
+	}
+	n, err := db.Table("rise_jobs").Count(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("毒任务应归档删除，jobs=%d err=%v", n, err)
+	}
+	failed, err := b.Failed(ctx, 10)
+	if err != nil || len(failed) != 1 || failed[0].Name != "poison" {
+		t.Fatalf("失败归档不符: %v %+v", err, failed)
+	}
+}

@@ -17,6 +17,7 @@ type Backend interface {
 	// Claim 认领一条可执行任务（SKIP LOCKED / 原子弹出）；无任务返回 (nil, nil)。
 	Claim(ctx context.Context, lease time.Duration) (*Claimed, error)
 	// Complete 标记任务完成（删除队列行）。
+	// 兼容旧语义：仅按 id 删除，不校验租约所有权；新代码应优先使用 FencedBackend。
 	Complete(ctx context.Context, id string) error
 	// Fail 处理失败：attempts < max → 重排（runAt）；耗尽 → 归档。
 	Fail(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error
@@ -44,11 +45,23 @@ type EnqueueSpec struct {
 	TraceID     string // 可选（WithTraceID）；PG 落 rise_jobs.trace_id，Redis 落 data hash id:trace（v1.4.0 E2）
 }
 
+// FencedBackend 可选租约所有权能力（v1.6.1，ADR-024）：
+// 内置 Postgres/Redis 驱动实现；Worker 检测到后使用带 ClaimToken 的
+// Complete/Fail，防止租约过期的旧 Worker 操作已被新 Worker 认领的任务。
+// 保留为可选接口以维持 Backend 公开签名兼容。
+type FencedBackend interface {
+	// CompleteClaimed 仅当 c.ClaimToken 仍匹配当前租约时完成任务。
+	CompleteClaimed(ctx context.Context, c Claimed) error
+	// FailClaimed 仅当 c.ClaimToken 仍匹配当前租约时重排或归档任务。
+	FailClaimed(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error
+}
+
 // Claimed 一条被认领的任务。
 type Claimed struct {
 	ID          string
 	Name        string
 	Payload     []byte
+	ClaimToken  string // 每次认领生成的租约所有权令牌（v1.6.1，ADR-024）
 	Attempts    int
 	MaxAttempts int
 	TraceID     string // PG/Redis 均回填（v1.4.0 E2）；RetryFailed 重投不保留 trace

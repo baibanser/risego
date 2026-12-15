@@ -7,7 +7,8 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.6.0（模板系统与核心架构加固）**：`view` 包与 ThinkPHP 风格模板
+- 当前版本：**v1.6.1（可靠性修复与队列租约所有权）**：队列 Fencing/原子化与租约尝试次数、Cache.Remember 隔离、Memory 过期竞态、Storage `os.Root` 符号链接边界、JWT NumericDate、Worker/Config/CLI/View 加固（ADR-024）；
+  v1.6.0（模板系统与核心架构加固）：`view` 包与 ThinkPHP 风格模板
   语法层（语法 / 布局继承 / 过滤器 / `Globals` / 开发错误页 / `view:check`·`view:list`，
   ADR-022/023）、Starter 子目录模板约定、App 生命周期 / 事务回调 / Session / Queue
   加固；
@@ -18,7 +19,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.6.0
+go install github.com/baibanser/risego/cmd/rise@v1.6.1
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -443,16 +444,16 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…023 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…024 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 
 ## 里程碑
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.6 已交付（**当前 v1.6.0**）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.6 已交付（**当前 v1.6.1**）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.6.0）
+## 已知限制（v1.6.1）
 
 - `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
   path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
@@ -470,13 +471,18 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
   `schedule.Runner`（每分钟执行，多实例互斥由 Runner 的 LockStore 保证）。
 - `queue.DispatchTx` 事务内投递仅 PostgreSQL（SQLite/Redis 场景按
   ADR-010/008 边界排除）；Redis 队列后端携带 trace_id（与 PG 一致）。
+- 队列租约所有权（`Claimed.ClaimToken` + 可选 `queue.FencedBackend`）由内置
+  PG/Redis 驱动实现并经 Worker 使用；外部自定义 `Backend` 未实现
+  `FencedBackend` 时仍走旧语义、不具备旧 Worker 隔离保护（ADR-024，v2.0 统一）。
+  租约过期计一次尝试，达到 `max_attempts` 自动归档。
 - `plugin` 包与插件契约标记**实验性**（v1.5.x 内可能调整）；官方插件
   `storage/s3` 先行验证，契约冻结前不建议第三方大规模接入。
 - `storage/s3` 的单测基于 S3 兼容模拟端点；真实 AWS/MinIO 的签名与错误码
   差异建议先在预发环境联调。
 - `view` 模板渲染基于 `html/template`，不提供渲染中强制取消/超时；不开放
   `raw`/`SafeHTML`/`template.HTML` 直通（S02）；编译产物/依赖图持久化不在
-  v1.6.0，调用方需控制模板复杂度与数据规模。
+  v1.6.x，调用方需控制模板复杂度与数据规模。`Globals` 的 map/slice/array
+  在 `New` 时递归冻结，其他指针/自定义结构按“启动后只读”契约使用。
 
 ## 安全与支持
 

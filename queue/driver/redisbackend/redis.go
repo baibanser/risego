@@ -2,18 +2,23 @@
 // 键设计（v1.3.4 修订：attempts 持久化、unique 生命周期、promote 保留优先级）：
 //
 //	rise:jobs:data      hash    id → payload JSON
-//	                            辅助字段 id:attempts / id:max / id:prio / id:unique / id:trace
-//	                            （id:trace 为 v1.4.0 E2 的 Redis 侧贯通通道）
+//	                            辅助字段 id:attempts / id:max / id:prio / id:unique / id:trace / id:claim_token
+//	                            （id:trace 为 v1.4.0 E2 的 Redis 侧贯通通道；id:claim_token 为 v1.6.1 ADR-024）
 //	rise:jobs:ready     zset    score = -(priority*1e15) + seq（最低分先出）
 //	rise:jobs:delayed   zset    score = runAt unix（到期提升到 ready，保留优先级）
 //	rise:jobs:running   zset    score = leaseUntil unix（过期恢复到 ready）
 //	rise:jobs:unique    set     unique_key（任务 pending/running 期间持有，
 //	                                    Complete/归档时释放，重排保留）
 //	rise:jobs:failed    list    JSON(FailedJob)
+//
+// v1.6.1（ADR-024）：Claim/Complete/Fail/过期提升/失败重试均通过单条 Lua 脚本
+// 原子执行，避免进程崩溃窗口与并发丢失；租约过期计一次尝试，耗尽进入失败归档。
 package redisbackend
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -49,13 +54,14 @@ func WithPrefix(p string) Option { return func(b *RedisBackend) { b.prefix = p }
 
 func (b *RedisBackend) key(suffix string) string { return b.prefix + suffix }
 
-// jobFields 任务在 data hash 中的辅助字段名。
-func jobFields(id string) (attemptsKey, maxKey, prioKey, uniqueKey string) {
-	return id + ":attempts", id + ":max", id + ":prio", id + ":unique"
+// scriptKeys 所有队列 Lua 脚本统一使用的 KEYS 顺序：
+// ready, delayed, running, data, unique, failed。
+func (b *RedisBackend) scriptKeys() []string {
+	return []string{
+		b.key("ready"), b.key("delayed"), b.key("running"),
+		b.key("data"), b.key("unique"), b.key("failed"),
+	}
 }
-
-// traceKey trace 字段名（v1.4.0 E2 Redis 侧；仅非空 trace 写入）。
-func traceKey(id string) string { return id + ":trace" }
 
 // jobScore ready zset 的排序分：-(priority*1e15) + seq（与 Enqueue 公式一致）。
 func jobScore(priority int, id string) float64 {
@@ -71,6 +77,294 @@ func jobSeq(id string) float64 {
 	return float64(n)
 }
 
+func newClaimToken() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+func errLeaseLost() error {
+	return errs.NewError("conflict", "queue: 租约已失效（任务已被重新认领、完成或归档）")
+}
+
+// luaHelpers 所有脚本共享的辅助函数（Lua 5.1/Redis 沙箱兼容）：
+// job 元数据读取、ready score 计算、base64 编解码（对齐 Go []byte JSON 编码）
+// 与归档写入（FailedJob JSON 字段名与 queue.FailedJob 结构一致）。
+const luaHelpers = `
+local B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+local B64MAP = {}
+for i = 1, 64 do B64MAP[string.sub(B64, i, i)] = i - 1 end
+local function b64enc(s)
+  local out = {}
+  local n = #s
+  local i = 1
+  while i <= n do
+    local b1 = string.byte(s, i)
+    local b2 = i + 1 <= n and string.byte(s, i + 1) or 0
+    local b3 = i + 2 <= n and string.byte(s, i + 2) or 0
+    local c1 = math.floor(b1 / 4)
+    local c2 = (b1 % 4) * 16 + math.floor(b2 / 16)
+    local c3 = (b2 % 16) * 4 + math.floor(b3 / 64)
+    local c4 = b3 % 64
+    out[#out + 1] = string.sub(B64, c1 + 1, c1 + 1)
+    out[#out + 1] = string.sub(B64, c2 + 1, c2 + 1)
+    if i + 1 <= n then out[#out + 1] = string.sub(B64, c3 + 1, c3 + 1) else out[#out + 1] = '=' end
+    if i + 2 <= n then out[#out + 1] = string.sub(B64, c4 + 1, c4 + 1) else out[#out + 1] = '=' end
+    i = i + 3
+  end
+  return table.concat(out)
+end
+local function b64dec(s)
+  local out = {}
+  local n = #s
+  local i = 1
+  while i <= n do
+    local a = B64MAP[string.sub(s, i, i)] or 0
+    local b = B64MAP[string.sub(s, i + 1, i + 1)] or 0
+    local c = B64MAP[string.sub(s, i + 2, i + 2)] or 0
+    local d = B64MAP[string.sub(s, i + 3, i + 3)] or 0
+    local x = a * 4 + math.floor(b / 16)
+    local y = (b % 16) * 16 + math.floor(c / 4)
+    local z = (c % 4) * 64 + d
+    out[#out + 1] = string.char(x)
+    local c3 = string.sub(s, i + 2, i + 2)
+    local c4 = string.sub(s, i + 3, i + 3)
+    if c3 ~= '' and c3 ~= '=' then out[#out + 1] = string.char(y) end
+    if c4 ~= '' and c4 ~= '=' then out[#out + 1] = string.char(z) end
+    i = i + 4
+  end
+  return table.concat(out)
+end
+local function decode_job(dataKey, id)
+  local blob = redis.call('hget', dataKey, id)
+  if not blob then return nil end
+  local ok, obj = pcall(cjson.decode, blob)
+  if not ok or type(obj) ~= 'table' then return nil end
+  return obj
+end
+local function job_prio(dataKey, id)
+  local p = redis.call('hget', dataKey, id .. ':prio')
+  return tonumber(p) or 0
+end
+local function job_attempts(dataKey, id, obj)
+  local v = redis.call('hget', dataKey, id .. ':attempts')
+  if v then return tonumber(v) or 0 end
+  return tonumber(obj.attempts) or 0
+end
+local function job_max(dataKey, id, obj)
+  local v = redis.call('hget', dataKey, id .. ':max')
+  local n = tonumber(v)
+  if n and n > 0 then return n end
+  return tonumber(obj.max) or 5
+end
+local function ready_score(prio, id)
+  return -(tonumber(prio) or 0) * 1e15 + (tonumber(id) or 0)
+end
+local function release_job(runningKey, dataKey, uniqueKey, id)
+  local uk = redis.call('hget', dataKey, id .. ':unique')
+  if uk and uk ~= '' then redis.call('srem', uniqueKey, uk) end
+  redis.call('zrem', runningKey, id)
+  redis.call('hdel', dataKey, id, id .. ':attempts', id .. ':max', id .. ':prio',
+    id .. ':unique', id .. ':trace', id .. ':claim_token')
+end
+local function archive_job(runningKey, dataKey, uniqueKey, failedKey, id, errText, failedAt)
+  local obj = decode_job(dataKey, id)
+  if not obj then
+    redis.call('zrem', runningKey, id)
+    return 0
+  end
+  local fj = {
+    ID = id,
+    Name = obj.name or '',
+    Payload = b64enc(obj.payload or ''),
+    Error = errText,
+    FailedAt = failedAt,
+    MaxAttempts = job_max(dataKey, id, obj),
+    Priority = job_prio(dataKey, id),
+  }
+  local raw = cjson.encode(fj)
+  release_job(runningKey, dataKey, uniqueKey, id)
+  redis.call('rpush', failedKey, raw)
+  return 1
+end
+`
+
+// enqueueLua 原子完成 unique 预留与任务写入（失败不会残留 unique 占位）。
+// ARGV: 1=uniqueKey, 2=id, 3=blob, 4=maxAttempts, 5=priority, 6=score, 7=traceID, 8=delayed("1"/"0")
+const enqueueLua = luaHelpers + `
+local uniqueKey = ARGV[1]
+if uniqueKey ~= '' then
+  local added = redis.call('sadd', KEYS[5], uniqueKey)
+  if added == 0 then return 0 end
+end
+local id = ARGV[2]
+redis.call('hset', KEYS[4],
+  id, ARGV[3],
+  id .. ':attempts', 0,
+  id .. ':max', ARGV[4],
+  id .. ':prio', ARGV[5],
+  id .. ':unique', uniqueKey)
+if ARGV[7] ~= '' then
+  redis.call('hset', KEYS[4], id .. ':trace', ARGV[7])
+end
+if ARGV[8] == '1' then
+  redis.call('zadd', KEYS[2], ARGV[6], id)
+else
+  redis.call('zadd', KEYS[1], ARGV[6], id)
+end
+return 1
+`
+
+// promoteLua 将到期 delayed 与过期 running 提升/重投：
+// - 到期 delayed → ready（保留优先级）
+// - 过期 running → attempts+1；达到 maxAttempts 则归档失败任务，否则回 ready
+// ARGV: 1=nowUnix, 2=failedAt(RFC3339), 3=archiveErrorText
+// 返回 {due, requeued, archived}
+const promoteLua = luaHelpers + `
+local due = redis.call('zrangebyscore', KEYS[2], '-inf', ARGV[1])
+for _, id in ipairs(due) do
+  if redis.call('hexists', KEYS[4], id) == 0 then
+    redis.call('zrem', KEYS[2], id)
+  else
+    redis.call('zadd', KEYS[1], ready_score(job_prio(KEYS[4], id), id), id)
+    redis.call('zrem', KEYS[2], id)
+  end
+end
+local expired = redis.call('zrangebyscore', KEYS[3], '-inf', ARGV[1])
+local requeued = 0
+local archived = 0
+for _, id in ipairs(expired) do
+  local obj = decode_job(KEYS[4], id)
+  if not obj then
+    redis.call('zrem', KEYS[3], id)
+  else
+    local attempts = job_attempts(KEYS[4], id, obj) + 1
+    local maxAttempts = job_max(KEYS[4], id, obj)
+    if attempts >= maxAttempts then
+      archived = archived + archive_job(KEYS[3], KEYS[4], KEYS[5], KEYS[6], id, ARGV[3], ARGV[2])
+    else
+      redis.call('hset', KEYS[4], id .. ':attempts', attempts)
+      redis.call('hdel', KEYS[4], id .. ':claim_token')
+      redis.call('zrem', KEYS[3], id)
+      redis.call('zadd', KEYS[1], ready_score(job_prio(KEYS[4], id), id), id)
+      requeued = requeued + 1
+    end
+  end
+end
+return {#due, requeued, archived}
+`
+
+// claimLua 原子认领：弹出 ready 最小项、读取 data、写入 claim_token 与 running 租约，
+// 全部在一次脚本内完成（消除 ZPopMin 与登记 running 之间的崩溃丢任务窗口）。
+// ARGV: 1=claimToken, 2=leaseUntilUnix
+// 返回 {id, name, payload, attempts, max, trace, token} 或 {}
+const claimLua = luaHelpers + `
+while true do
+  local items = redis.call('zrange', KEYS[1], 0, 0)
+  if #items == 0 then return {} end
+  local id = items[1]
+  redis.call('zrem', KEYS[1], id)
+  local obj = decode_job(KEYS[4], id)
+  if obj then
+    local attempts = job_attempts(KEYS[4], id, obj)
+    local maxAttempts = job_max(KEYS[4], id, obj)
+    local trace = redis.call('hget', KEYS[4], id .. ':trace') or ''
+    local token = ARGV[1]
+    redis.call('hset', KEYS[4], id .. ':claim_token', token)
+    redis.call('zadd', KEYS[3], ARGV[2], id)
+    return {id, obj.name or '', obj.payload or '', tostring(attempts), tostring(maxAttempts), trace, token}
+  end
+end
+return {}
+`
+
+// completeLua 原子完成任务；ARGV: 1=id, 2=token, 3=check("1"/"0")。
+// 返回 1 成功；0 表示租约失效/任务不存在（带校验时）。
+const completeLua = luaHelpers + `
+local id = ARGV[1]
+local token = ARGV[2]
+local check = ARGV[3]
+if redis.call('hexists', KEYS[4], id) == 0 then
+  if check == '1' then return 0 end
+  return 1
+end
+if check == '1' then
+  local cur = redis.call('hget', KEYS[4], id .. ':claim_token')
+  if (not cur) or cur == '' or cur ~= token then return 0 end
+  if not redis.call('zscore', KEYS[3], id) then return 0 end
+end
+release_job(KEYS[3], KEYS[4], KEYS[5], id)
+return 1
+`
+
+// failLua 原子处理失败：校验租约、归档或重排。
+// ARGV: 1=id, 2=token, 3=check("1"/"0"), 4=nextAttempt, 5=runAtUnix,
+//
+//	6=maxAttempts, 7=failedJSON（仅归档时非空）
+//
+// 返回 1 成功；0 租约失效/任务不存在。
+const failLua = luaHelpers + `
+local id = ARGV[1]
+local token = ARGV[2]
+local check = ARGV[3]
+if redis.call('hexists', KEYS[4], id) == 0 then return 0 end
+if check == '1' then
+  local cur = redis.call('hget', KEYS[4], id .. ':claim_token')
+  if (not cur) or cur == '' or cur ~= token then return 0 end
+  if not redis.call('zscore', KEYS[3], id) then return 0 end
+end
+if tonumber(ARGV[4]) >= tonumber(ARGV[6]) then
+  release_job(KEYS[3], KEYS[4], KEYS[5], id)
+  redis.call('rpush', KEYS[6], ARGV[7])
+else
+  redis.call('zrem', KEYS[3], id)
+  redis.call('hset', KEYS[4], id .. ':attempts', ARGV[4])
+  redis.call('hdel', KEYS[4], id .. ':claim_token')
+  redis.call('zadd', KEYS[2], ARGV[5], id)
+end
+return 1
+`
+
+// retryFailedLua 原子重投失败列表中的指定 ID（就地过滤并重建 failed list，
+// 不会丢失并发 Fail 在新脚本执行前追加的失败记录——脚本本身串行原子）。
+// ARGV: failed job ids
+// 返回重投数量。
+const retryFailedLua = luaHelpers + `
+local ids = {}
+for i = 1, #ARGV do ids[ARGV[i]] = true end
+local raws = redis.call('lrange', KEYS[6], 0, -1)
+local kept = {}
+local n = 0
+for _, raw in ipairs(raws) do
+  local ok, fj = pcall(cjson.decode, raw)
+  if ok and type(fj) == 'table' and fj.ID and ids[tostring(fj.ID)] then
+    local maxAttempts = tonumber(fj.MaxAttempts) or 0
+    if maxAttempts <= 0 then maxAttempts = 5 end
+    local prio = tonumber(fj.Priority) or 0
+    local blob = cjson.encode({name = fj.Name or '', payload = b64dec(fj.Payload or '')})
+    local id = tostring(fj.ID)
+    redis.call('hset', KEYS[4], id, blob,
+      id .. ':attempts', 0,
+      id .. ':max', maxAttempts,
+      id .. ':prio', prio,
+      id .. ':unique', '')
+    redis.call('zadd', KEYS[1], ready_score(prio, id), id)
+    n = n + 1
+  else
+    kept[#kept + 1] = raw
+  end
+end
+if n > 0 then
+  redis.call('del', KEYS[6])
+  for _, raw in ipairs(kept) do
+    redis.call('rpush', KEYS[6], raw)
+  end
+end
+return n
+`
+
 func (b *RedisBackend) Ensure(ctx context.Context) error { return nil }
 
 func (b *RedisBackend) Enqueue(ctx context.Context, spec queue.EnqueueSpec) error {
@@ -82,203 +376,152 @@ func (b *RedisBackend) Enqueue(ctx context.Context, spec queue.EnqueueSpec) erro
 	if err != nil {
 		return errs.Wrap(err, "invalid_argument", "queue: payload 序列化失败")
 	}
-	// unique 检查必须独立执行：管道命令未 Exec 前 Result() 不可读（v1.3.3 前的实现
-	// 在 Exec 前调用 Result()，恒得零值，带 UniqueKey 的投递实际总是被丢弃）。
-	if spec.UniqueKey != "" {
-		added, err := b.client.SAdd(ctx, b.key("unique"), spec.UniqueKey).Result()
-		if err != nil {
-			return errs.Wrap(err, "internal_error", "queue: unique 检查失败")
-		}
-		if added == 0 {
-			return nil // 唯一冲突 → DO NOTHING
-		}
-	}
-	attemptsKey, maxKey, prioKey, uniqueKey := jobFields(id)
-	pipe := b.client.Pipeline()
-	fields := []any{id, raw,
-		attemptsKey, 0, maxKey, spec.MaxAttempts, prioKey, spec.Priority, uniqueKey, spec.UniqueKey}
-	if spec.TraceID != "" {
-		// trace 仅非空时写入（Hash 字段缺省即空串，Claim 侧按空处理）。
-		fields = append(fields, traceKey(id), spec.TraceID)
-	}
-	pipe.HSet(ctx, b.key("data"), fields...)
+	delayed := "0"
+	score := jobScore(spec.Priority, id)
 	if spec.RunAt.After(time.Now()) {
-		pipe.ZAdd(ctx, b.key("delayed"), goredis.Z{Score: float64(spec.RunAt.Unix()), Member: id})
-	} else {
-		pipe.ZAdd(ctx, b.key("ready"), goredis.Z{Score: jobScore(spec.Priority, id), Member: id})
+		delayed = "1"
+		score = float64(spec.RunAt.Unix())
 	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		// 投递失败回滚 unique 占位，避免键泄漏阻塞后续同键投递。
-		if spec.UniqueKey != "" {
-			_ = b.client.SRem(ctx, b.key("unique"), spec.UniqueKey).Err()
-		}
+	_, err = b.client.Eval(ctx, enqueueLua, b.scriptKeys(),
+		spec.UniqueKey, id, string(raw), spec.MaxAttempts, spec.Priority, score, spec.TraceID, delayed).Result()
+	if err != nil {
 		return errs.Wrap(err, "internal_error", "queue: Redis 投递失败")
 	}
 	return nil
 }
 
-// promote 将到期 delayed 与过期 running 搬回 ready（Lua 原子）。
-// 返回 (due, expired) 计数；score 按 data hash 中的 prio 重算，保留优先级
-// （旧实现统一 zadd 0，导致重投任务插队）。prio 字段缺失回退 0（兼容存量数据）。
-const promoteLua = `
-local due = redis.call('zrangebyscore', KEYS[2], '-inf', ARGV[1])
-for _, id in ipairs(due) do
-  local p = redis.call('hget', KEYS[4], id .. ':prio')
-  if not p then p = 0 end
-  redis.call('zadd', KEYS[1], -tonumber(p) * 1e15 + tonumber(id), id)
-  redis.call('zrem', KEYS[2], id)
-end
-local expired = redis.call('zrangebyscore', KEYS[3], '-inf', ARGV[1])
-for _, id in ipairs(expired) do
-  local p = redis.call('hget', KEYS[4], id .. ':prio')
-  if not p then p = 0 end
-  redis.call('zadd', KEYS[1], -tonumber(p) * 1e15 + tonumber(id), id)
-  redis.call('zrem', KEYS[3], id)
-end
-return {#due, #expired}
-`
-
-func (b *RedisBackend) promote(ctx context.Context, now time.Time) (due, expired int64, err error) {
-	res, err := b.client.Eval(ctx, promoteLua,
-		[]string{b.key("ready"), b.key("delayed"), b.key("running"), b.key("data")},
-		now.Unix()).Result()
+// promote 将到期 delayed 与过期 running 提升/重投（Lua 原子）。
+// 返回 (due, requeued, archived)。
+func (b *RedisBackend) promote(ctx context.Context, now time.Time) (due, requeued, archived int64, err error) {
+	res, err := b.client.Eval(ctx, promoteLua, b.scriptKeys(),
+		now.Unix(), now.UTC().Format(time.RFC3339Nano), "租约过期且达到最大尝试次数").Result()
 	if err != nil {
-		return 0, 0, errs.Wrap(err, "internal_error", "queue: Redis promote 失败")
+		return 0, 0, 0, errs.Wrap(err, "internal_error", "queue: Redis promote 失败")
 	}
 	arr, ok := res.([]interface{})
-	if !ok || len(arr) != 2 {
-		return 0, 0, nil
+	if !ok || len(arr) != 3 {
+		return 0, 0, 0, nil
 	}
 	d, _ := arr[0].(int64)
-	e, _ := arr[1].(int64)
-	return d, e, nil
+	r, _ := arr[1].(int64)
+	a, _ := arr[2].(int64)
+	return d, r, a, nil
 }
 
 func (b *RedisBackend) Claim(ctx context.Context, lease time.Duration) (*queue.Claimed, error) {
-	if _, _, err := b.promote(ctx, time.Now()); err != nil {
+	if _, _, _, err := b.promote(ctx, time.Now()); err != nil {
 		return nil, err
 	}
-	res, err := b.client.ZPopMin(ctx, b.key("ready"), 1).Result()
+	token, err := newClaimToken()
+	if err != nil {
+		return nil, errs.Wrap(err, "internal_error", "queue: Claim token 生成失败")
+	}
+	leaseUntil := time.Now().Add(lease).Unix()
+	res, err := b.client.Eval(ctx, claimLua, b.scriptKeys(), token, leaseUntil).Result()
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "queue: Claim 失败")
 	}
-	if len(res) == 0 {
+	arr, ok := res.([]interface{})
+	if !ok || len(arr) == 0 {
 		return nil, nil
 	}
-	id := fmt.Sprint(res[0].Member)
-	attemptsKey, maxKey, _, _ := jobFields(id)
-	vals, err := b.client.HMGet(ctx, b.key("data"), id, attemptsKey, maxKey, traceKey(id)).Result()
+	if len(arr) != 7 {
+		return nil, errs.NewError("internal_error", "queue: Claim 返回格式异常")
+	}
+	attempts, err := strconv.Atoi(fmt.Sprint(arr[3]))
 	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "queue: 读取任务失败")
+		return nil, errs.Wrap(err, "internal_error", "queue: attempts 解析失败")
 	}
-	if vals[0] == nil {
-		// data 被删（异常），清理 ready 残留
-		b.client.ZRem(ctx, b.key("ready"), id)
-		return nil, nil
-	}
-	// attempts/max 优先取辅助字段；旧格式（字段内嵌 JSON）作为回退，兼容升级中的存量任务。
-	var data struct {
-		Name     string `json:"name"`
-		Payload  string `json:"payload"`
-		Attempts int    `json:"attempts"`
-		Max      int    `json:"max"`
-	}
-	if err := json.Unmarshal([]byte(fmt.Sprint(vals[0])), &data); err != nil {
-		return nil, errs.Wrap(err, "internal_error", "queue: payload 解析失败")
-	}
-	attempts := data.Attempts
-	if v := vals[1]; v != nil {
-		if n, err := strconv.Atoi(fmt.Sprint(v)); err == nil {
-			attempts = n
-		}
-	}
-	max := data.Max
-	if v := vals[2]; v != nil {
-		if n, err := strconv.Atoi(fmt.Sprint(v)); err == nil {
-			max = n
-		}
-	}
-	traceID := ""
-	if v := vals[3]; v != nil {
-		traceID = fmt.Sprint(v)
-	}
-	leaseUntil := time.Now().Add(lease).Unix()
-	if err := b.client.ZAdd(ctx, b.key("running"), goredis.Z{Score: float64(leaseUntil), Member: id}).Err(); err != nil {
-		return nil, errs.Wrap(err, "internal_error", "queue: 认领失败")
+	maxAttempts, err := strconv.Atoi(fmt.Sprint(arr[4]))
+	if err != nil {
+		return nil, errs.Wrap(err, "internal_error", "queue: max_attempts 解析失败")
 	}
 	return &queue.Claimed{
-		ID:          id,
-		Name:        data.Name,
-		Payload:     []byte(data.Payload),
+		ID:          fmt.Sprint(arr[0]),
+		Name:        fmt.Sprint(arr[1]),
+		Payload:     []byte(fmt.Sprint(arr[2])),
+		ClaimToken:  fmt.Sprint(arr[6]),
 		Attempts:    attempts,
-		MaxAttempts: max,
-		TraceID:     traceID,
+		MaxAttempts: maxAttempts,
+		TraceID:     fmt.Sprint(arr[5]),
 	}, nil
 }
 
-// releasePipe 组装任务清理命令（ZRem running + HDel data 辅助字段 + SRem unique）。
-func (b *RedisBackend) releasePipe(ctx context.Context, pipe goredis.Pipeliner, id string) {
-	attemptsKey, maxKey, prioKey, uniqueKey := jobFields(id)
-	pipe.ZRem(ctx, b.key("running"), id)
-	pipe.HDel(ctx, b.key("data"), id, attemptsKey, maxKey, prioKey, uniqueKey, traceKey(id))
-	if uk, err := b.client.HGet(ctx, b.key("data"), uniqueKey).Result(); err == nil && uk != "" {
-		pipe.SRem(ctx, b.key("unique"), uk)
-	}
+func (b *RedisBackend) Complete(ctx context.Context, id string) error {
+	return b.complete(ctx, id, "", false)
 }
 
-func (b *RedisBackend) Complete(ctx context.Context, id string) error {
-	pipe := b.client.Pipeline()
-	b.releasePipe(ctx, pipe, id)
-	if _, err := pipe.Exec(ctx); err != nil {
+// CompleteClaimed 带租约所有权校验的完成（ADR-024）。
+func (b *RedisBackend) CompleteClaimed(ctx context.Context, c queue.Claimed) error {
+	return b.complete(ctx, c.ID, c.ClaimToken, true)
+}
+
+func (b *RedisBackend) complete(ctx context.Context, id, token string, check bool) error {
+	checkArg := "0"
+	if check {
+		checkArg = "1"
+	}
+	res, err := b.client.Eval(ctx, completeLua, b.scriptKeys(), id, token, checkArg).Int()
+	if err != nil {
 		return errs.Wrap(err, "internal_error", "queue: Complete 失败")
+	}
+	if check && res == 0 {
+		return errLeaseLost()
 	}
 	return nil
 }
 
 func (b *RedisBackend) Fail(ctx context.Context, c queue.Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
+	if c.ClaimToken != "" {
+		return b.FailClaimed(ctx, c, nextAttempt, runAt, lastErr)
+	}
+	return b.fail(ctx, c, nextAttempt, runAt, lastErr, false)
+}
+
+// FailClaimed 带租约所有权校验的失败重排/归档（ADR-024）。
+func (b *RedisBackend) FailClaimed(ctx context.Context, c queue.Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
+	return b.fail(ctx, c, nextAttempt, runAt, lastErr, true)
+}
+
+func (b *RedisBackend) fail(ctx context.Context, c queue.Claimed, nextAttempt int, runAt time.Time, lastErr string, check bool) error {
+	failedJSON := ""
 	if nextAttempt >= c.MaxAttempts {
-		prioKey, _, _, _ := jobFields(c.ID)
-		prio := 0
-		if v, err := b.client.HGet(ctx, b.key("data"), prioKey).Int(); err == nil {
-			prio = v
+		priority := 0
+		if v, err := b.client.HGet(ctx, b.key("data"), c.ID+":prio").Int(); err == nil {
+			priority = v
 		}
-		fj := queue.FailedJob{
+		raw, err := json.Marshal(queue.FailedJob{
 			ID:          c.ID,
 			Name:        c.Name,
 			Payload:     c.Payload,
 			Error:       lastErr,
-			FailedAt:    time.Now(),
+			FailedAt:    time.Now().UTC(),
 			MaxAttempts: c.MaxAttempts,
-			Priority:    prio,
-		}
-		raw, err := json.Marshal(fj)
+			Priority:    priority,
+		})
 		if err != nil {
 			return errs.Wrap(err, "internal_error", "queue: 失败任务序列化失败")
 		}
-		pipe := b.client.Pipeline()
-		b.releasePipe(ctx, pipe, c.ID)
-		pipe.RPush(ctx, b.key("failed"), raw)
-		if _, err := pipe.Exec(ctx); err != nil {
-			return errs.Wrap(err, "internal_error", "queue: 归档失败")
-		}
-		return nil
+		failedJSON = string(raw)
 	}
-	// 重排到 delayed：attempts 必须持久化，否则 nextAttempt 丢失、
-	// 任务无限重试、永不入档（v1.3.3 前缺陷，对齐 PG postgres.go Fail 语义）。
-	attemptsKey, _, _, _ := jobFields(c.ID)
-	pipe := b.client.Pipeline()
-	pipe.ZRem(ctx, b.key("running"), c.ID)
-	pipe.HSet(ctx, b.key("data"), attemptsKey, nextAttempt)
-	pipe.ZAdd(ctx, b.key("delayed"), goredis.Z{Score: float64(runAt.Unix()), Member: c.ID})
-	if _, err := pipe.Exec(ctx); err != nil {
-		return errs.Wrap(err, "internal_error", "queue: 重排失败")
+	checkArg := "0"
+	if check {
+		checkArg = "1"
+	}
+	res, err := b.client.Eval(ctx, failLua, b.scriptKeys(),
+		c.ID, c.ClaimToken, checkArg, nextAttempt, runAt.Unix(), c.MaxAttempts, failedJSON).Int()
+	if err != nil {
+		return errs.Wrap(err, "internal_error", "queue: Fail 失败")
+	}
+	if check && res == 0 {
+		return errLeaseLost()
 	}
 	return nil
 }
 
 func (b *RedisBackend) RequeueExpired(ctx context.Context) (int64, error) {
-	_, expired, err := b.promote(ctx, time.Now())
-	return expired, err
+	_, requeued, _, err := b.promote(ctx, time.Now())
+	return requeued, err
 }
 
 func (b *RedisBackend) Failed(ctx context.Context, limit int) ([]queue.FailedJob, error) {
@@ -300,62 +543,16 @@ func (b *RedisBackend) Failed(ctx context.Context, limit int) ([]queue.FailedJob
 }
 
 func (b *RedisBackend) RetryFailed(ctx context.Context, ids []string) (int64, error) {
-	raws, err := b.client.LRange(ctx, b.key("failed"), 0, -1).Result()
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	args := make([]interface{}, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	n, err := b.client.Eval(ctx, retryFailedLua, b.scriptKeys(), args...).Int64()
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "queue: 读取失败任务失败")
-	}
-	var n int64
-	var keep []string
-	for _, raw := range raws {
-		var fj queue.FailedJob
-		if err := json.Unmarshal([]byte(raw), &fj); err != nil {
-			keep = append(keep, raw)
-			continue
-		}
-		matched := false
-		for _, id := range ids {
-			if fj.ID == id {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			keep = append(keep, raw)
-			continue
-		}
-		max := fj.MaxAttempts
-		if max <= 0 {
-			max = 5 // 与 Dispatch 默认一致（queue.go MaxAttempts 默认 5）；兼容旧归档数据
-		}
-		blob, err := json.Marshal(map[string]string{
-			"name":    fj.Name,
-			"payload": string(fj.Payload),
-		})
-		if err != nil {
-			keep = append(keep, raw)
-			continue
-		}
-		attemptsKey, maxKey, prioKey, uniqueKey := jobFields(fj.ID)
-		pipe := b.client.Pipeline()
-		pipe.HSet(ctx, b.key("data"), fj.ID, blob,
-			attemptsKey, 0, maxKey, max, prioKey, fj.Priority, uniqueKey, "")
-		pipe.ZAdd(ctx, b.key("ready"), goredis.Z{Score: jobScore(fj.Priority, fj.ID), Member: fj.ID})
-		if _, err := pipe.Exec(ctx); err != nil {
-			keep = append(keep, raw)
-			continue
-		}
-		n++
-	}
-	if n > 0 {
-		// 重建 failed list：TxPipeline 保证 Del 与 RPush 一起生效，降低并发归档丢数据窗口。
-		pipe := b.client.TxPipeline()
-		pipe.Del(ctx, b.key("failed"))
-		for _, raw := range keep {
-			pipe.RPush(ctx, b.key("failed"), raw)
-		}
-		if _, err := pipe.Exec(ctx); err != nil {
-			return n, errs.Wrap(err, "internal_error", "queue: 失败列表重建失败")
-		}
+		return 0, errs.Wrap(err, "internal_error", "queue: 失败任务重投失败")
 	}
 	return n, nil
 }

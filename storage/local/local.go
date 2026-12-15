@@ -4,6 +4,8 @@ package local
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -14,9 +16,11 @@ import (
 	"github.com/baibanser/risego/storage"
 )
 
-// Store 本地驱动。
+// Store 本地驱动。rootFS 经 os.Root 绑定根目录，所有文件操作在根目录约束内完成，
+// 符号链接不得逃逸出根目录，且不受路径检查与打开之间的并发替换影响（v1.6.1，ADR-024）。
 type Store struct {
-	root string
+	root   string // 解析后的绝对根路径（用于 URL 输出）
+	rootFS *os.Root
 }
 
 // New 构造本地驱动（root 必须为已存在的绝对目录）。
@@ -32,56 +36,88 @@ func New(root string) (*Store, error) {
 		}
 		real = abs
 	}
-	return &Store{root: real}, nil
+	rootFS, err := os.OpenRoot(real)
+	if err != nil {
+		return nil, errs.Wrap(err, "internal_error", "storage: 打开根目录失败")
+	}
+	return &Store{root: real, rootFS: rootFS}, nil
 }
 
-// resolve 校验并解析路径（防穿越/符号链接逃逸，S11）。
-// 允许目标尚不存在（Put 场景）；已存在的路径必须经 EvalSymlinks 确认未逃逸。
-func (s *Store) resolve(key string) (string, error) {
+// relPath 校验 key 并转换为 os.Root 相对路径。
+func relPath(key string) (string, error) {
 	if err := storage.ValidateKey(key); err != nil {
 		return "", err
 	}
-	full := filepath.Clean(filepath.Join(s.root, filepath.FromSlash(key)))
-	if full != s.root && !strings.HasPrefix(full, s.root+string(os.PathSeparator)) {
-		return "", errs.NewError("invalid_argument", "storage: 路径逃逸被拒绝")
+	return filepath.FromSlash(key), nil
+}
+
+func isEscape(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "escapes from parent")
+}
+
+func tempName(dir string) string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	name := ".risego-" + hex.EncodeToString(b[:]) + ".tmp"
+	if dir == "." {
+		return name
 	}
-	if real, err := filepath.EvalSymlinks(full); err == nil {
-		if real != s.root && !strings.HasPrefix(real, s.root+string(os.PathSeparator)) {
-			return "", errs.NewError("invalid_argument", "storage: 符号链接逃逸被拒绝")
-		}
-		return real, nil
-	}
-	return full, nil
+	return filepath.Join(dir, name)
 }
 
 func (s *Store) Put(ctx context.Context, key string, r io.Reader, opts ...storage.PutOption) error {
-	full, err := s.resolve(key)
+	rel, err := relPath(key)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return errs.Wrap(err, "internal_error", "storage: 创建目录失败")
+	dir := filepath.Dir(rel)
+	if dir != "." {
+		if err := s.rootFS.MkdirAll(dir, 0o755); err != nil {
+			if isEscape(err) {
+				return errs.NewError("invalid_argument", "storage: 符号链接逃逸被拒绝")
+			}
+			return errs.Wrap(err, "internal_error", "storage: 创建目录失败")
+		}
 	}
-	f, err := os.Create(full)
+	tmp := tempName(dir)
+	f, err := s.rootFS.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
+		if isEscape(err) {
+			return errs.NewError("invalid_argument", "storage: 符号链接逃逸被拒绝")
+		}
 		return errs.Wrap(err, "internal_error", "storage: 写入失败")
 	}
-	defer func() { _ = f.Close() }()
 	if _, err := io.Copy(f, r); err != nil {
+		_ = f.Close()
+		_ = s.rootFS.Remove(tmp)
+		return errs.Wrap(err, "internal_error", "storage: 写入失败")
+	}
+	if err := f.Close(); err != nil {
+		_ = s.rootFS.Remove(tmp)
+		return errs.Wrap(err, "internal_error", "storage: 写入失败")
+	}
+	if err := s.rootFS.Rename(tmp, rel); err != nil {
+		_ = s.rootFS.Remove(tmp)
+		if isEscape(err) {
+			return errs.NewError("invalid_argument", "storage: 符号链接逃逸被拒绝")
+		}
 		return errs.Wrap(err, "internal_error", "storage: 写入失败")
 	}
 	return nil
 }
 
 func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, error) {
-	full, err := s.resolve(key)
+	rel, err := relPath(key)
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(full)
+	f, err := s.rootFS.Open(rel)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, errs.NewError("storage.not_found", "对象不存在")
+		}
+		if isEscape(err) {
+			return nil, errs.NewError("invalid_argument", "storage: 符号链接逃逸被拒绝")
 		}
 		return nil, errs.Wrap(err, "internal_error", "storage: 读取失败")
 	}
@@ -89,11 +125,14 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 }
 
 func (s *Store) Delete(ctx context.Context, key string) error {
-	full, err := s.resolve(key)
+	rel, err := relPath(key)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+	if err := s.rootFS.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if isEscape(err) {
+			return errs.NewError("invalid_argument", "storage: 符号链接逃逸被拒绝")
+		}
 		return errs.Wrap(err, "internal_error", "storage: 删除失败")
 	}
 	return nil
@@ -114,20 +153,19 @@ func (s *Store) URL(ctx context.Context, key string, opts ...storage.URLOption) 
 }
 
 func (s *Store) Exists(ctx context.Context, key string) (bool, error) {
-	full, err := s.resolve(key)
+	rel, err := relPath(key)
 	if err != nil {
-		var e *errs.Error
-		if errors.As(err, &e) && e.Code == "storage.not_found" {
-			return false, nil
-		}
 		return false, err
 	}
-	_, err = os.Stat(full)
+	_, err = s.rootFS.Stat(rel)
 	if err == nil {
 		return true, nil
 	}
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
+	}
+	if isEscape(err) {
+		return false, errs.NewError("invalid_argument", "storage: 符号链接逃逸被拒绝")
 	}
 	return false, errs.Wrap(err, "internal_error", "storage: 状态检查失败")
 }

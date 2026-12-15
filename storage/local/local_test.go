@@ -3,7 +3,11 @@ package local_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/baibanser/risego/errs"
@@ -71,5 +75,120 @@ func TestLocalTraversalRejected(t *testing.T) {
 		if _, err := store.Get(ctx, bad); err == nil {
 			t.Fatalf("S11: 非法 key %q Get 必须拒绝", bad)
 		}
+	}
+}
+
+// ---- v1.6.1（ADR-024）：os.Root 符号链接边界 ----
+
+func requireSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 符号链接权限受环境限制")
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("当前环境不支持创建符号链接: %v", err)
+	}
+}
+
+func TestPutThroughSymlinkToOutside(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	requireSymlink(t, outside, filepath.Join(root, "link"))
+	store, err := local.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := store.Put(ctx, "link/file.txt", strings.NewReader("escape")); err == nil {
+		t.Fatal("通过父目录符号链接写入外部目录必须拒绝")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "file.txt")); err == nil {
+		t.Fatal("外部目录被写入文件（符号链接逃逸）")
+	}
+}
+
+func TestPutNestedPathThroughSymlink(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	requireSymlink(t, outside, filepath.Join(root, "sub"))
+	store, err := local.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := store.Put(ctx, "sub/deep/file.txt", strings.NewReader("escape")); err == nil {
+		t.Fatal("嵌套路径经父目录符号链接写入外部目录必须拒绝")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "deep", "file.txt")); err == nil {
+		t.Fatal("外部嵌套目录被写入文件（符号链接逃逸）")
+	}
+}
+
+func TestDeleteAndGetThroughSymlink(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	requireSymlink(t, outside, filepath.Join(root, "link"))
+	store, err := local.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := store.Get(ctx, "link/secret.txt"); err == nil {
+		t.Fatal("经符号链接读取外部文件必须拒绝")
+	}
+	if err := store.Delete(ctx, "link/secret.txt"); err == nil {
+		// 允许把“删除失败但未越界”视为安全结果，但外部文件仍在才是关键
+	}
+	if _, err := os.Stat(filepath.Join(outside, "secret.txt")); err != nil {
+		t.Fatal("外部文件被删除（符号链接逃逸）")
+	}
+	if ok, err := store.Exists(ctx, "link/secret.txt"); err == nil && ok {
+		t.Fatal("经符号链接 Exists 不应返回存在")
+	}
+}
+
+func TestConcurrentSymlinkReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 符号链接权限受环境限制")
+	}
+	root, outside := t.TempDir(), t.TempDir()
+	inside := filepath.Join(root, "inside")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "race")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Skipf("当前环境不支持创建符号链接: %v", err)
+	}
+	store, err := local.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			_ = os.Remove(link)
+			_ = os.Symlink(outside, link)
+			_ = os.Remove(link)
+			_ = os.Symlink(inside, link)
+		}
+	}()
+	ctx := context.Background()
+	for i := 0; i < 200; i++ {
+		_ = store.Put(ctx, "race/file.txt", strings.NewReader("x"))
+		_ = store.Delete(ctx, "race/file.txt")
+	}
+	close(stop)
+	wg.Wait()
+	if _, err := os.Stat(filepath.Join(outside, "file.txt")); err == nil {
+		t.Fatal("并发替换符号链接期间发生根目录外写入")
 	}
 }

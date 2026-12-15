@@ -100,3 +100,15 @@ func TestMemoryReleaseLockConflict(t *testing.T) {
 		t.Fatalf("重复释放应 conflict: %v", err)
 	}
 }
+
+// v1.6.1（ADR-024）：非法存量值 Incr 应报错（对齐 Redis INCR），不再静默当 0。
+func TestMemoryIncrInvalidValueErrors(t *testing.T) {
+	ctx := context.Background()
+	s := memory.New()
+	if err := s.Set(ctx, "bad", []byte("not-a-number"), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Incr(ctx, "bad", 1); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("非法存量值 Incr 应报 invalid_argument: %v", err)
+	}
+}

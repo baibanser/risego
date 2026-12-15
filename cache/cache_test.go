@@ -3,7 +3,9 @@ package cache_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -132,4 +134,136 @@ func TestLockMemory(t *testing.T) {
 	}
 	release2()
 	release2() // 幂等
+}
+
+// ---- v1.6.1（ADR-024）：Remember 去重隔离 ----
+
+type prefixedCodec struct{ prefix string }
+
+func (c *prefixedCodec) Encode(v any) ([]byte, error) {
+	return []byte(c.prefix + v.(string)), nil
+}
+
+func (c *prefixedCodec) Decode(data []byte, dst any) error {
+	p, ok := dst.(*string)
+	if !ok {
+		return errors.New("prefixedCodec: dst 必须为 *string")
+	}
+	*p = strings.TrimPrefix(string(data), c.prefix)
+	return nil
+}
+
+// blockingRemember 并发发起两路 Remember，每路 fn 进入时发 started 信号并等待 release；
+// 若两路被错误去重，只会有一个 fn 进入，等待第二路信号会超时。
+func blockingRemember(t *testing.T, runA, runB func(started chan<- struct{}, release <-chan struct{}) (any, error)) (any, any) {
+	t.Helper()
+	startedA := make(chan struct{}, 1)
+	startedB := make(chan struct{}, 1)
+	release := make(chan struct{})
+	type result struct {
+		v   any
+		err error
+	}
+	resCh := make(chan result, 2)
+	go func() {
+		v, err := runA(startedA, release)
+		resCh <- result{v, err}
+	}()
+	go func() {
+		v, err := runB(startedB, release)
+		resCh <- result{v, err}
+	}()
+	for _, ch := range []chan struct{}{startedA, startedB} {
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+			t.Fatal("等待两路计算超时（被错误地去重合并）")
+		}
+	}
+	close(release)
+	r1 := <-resCh
+	r2 := <-resCh
+	if r1.err != nil || r2.err != nil {
+		t.Fatalf("Remember 失败: %v / %v", r1.err, r2.err)
+	}
+	return r1.v, r2.v
+}
+
+func TestRememberSameKeyDifferentStore(t *testing.T) {
+	ctx := context.Background()
+	s1, s2 := memory.New(), memory.New()
+	key := cache.MustKey("iso", "store")
+	var calls atomic.Int32
+	v1, v2 := blockingRemember(t,
+		func(started chan<- struct{}, release <-chan struct{}) (any, error) {
+			return cache.Remember[string](ctx, s1, key, time.Minute, func(context.Context) (string, error) {
+				started <- struct{}{}
+				<-release
+				calls.Add(1)
+				return "store-1", nil
+			})
+		},
+		func(started chan<- struct{}, release <-chan struct{}) (any, error) {
+			return cache.Remember[string](ctx, s2, key, time.Minute, func(context.Context) (string, error) {
+				started <- struct{}{}
+				<-release
+				calls.Add(1)
+				return "store-2", nil
+			})
+		})
+	if !((v1 == "store-1" && v2 == "store-2") || (v1 == "store-2" && v2 == "store-1")) {
+		t.Fatalf("不同 Store 同 key 不应共享结果: %v / %v", v1, v2)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("两路 Store 应各自计算一次: calls=%d", calls.Load())
+	}
+}
+
+func TestRememberSameKeyDifferentType(t *testing.T) {
+	ctx := context.Background()
+	store := memory.New()
+	key := cache.MustKey("iso", "type")
+	v1, v2 := blockingRemember(t,
+		func(started chan<- struct{}, release <-chan struct{}) (any, error) {
+			return cache.Remember[int](ctx, store, key, time.Minute, func(context.Context) (int, error) {
+				started <- struct{}{}
+				<-release
+				return 42, nil
+			})
+		},
+		func(started chan<- struct{}, release <-chan struct{}) (any, error) {
+			return cache.Remember[string](ctx, store, key, time.Minute, func(context.Context) (string, error) {
+				started <- struct{}{}
+				<-release
+				return "text", nil
+			})
+		})
+	if !((v1 == 42 && v2 == "text") || (v1 == "text" && v2 == 42)) {
+		t.Fatalf("不同泛型类型同 key 不应共享结果: %v / %v", v1, v2)
+	}
+}
+
+func TestRememberSameKeyDifferentCodec(t *testing.T) {
+	ctx := context.Background()
+	store := memory.New()
+	key := cache.MustKey("iso", "codec")
+	c1, c2 := &prefixedCodec{prefix: "A:"}, &prefixedCodec{prefix: "B:"}
+	v1, v2 := blockingRemember(t,
+		func(started chan<- struct{}, release <-chan struct{}) (any, error) {
+			return cache.Remember[string](ctx, store, key, time.Minute, func(context.Context) (string, error) {
+				started <- struct{}{}
+				<-release
+				return "one", nil
+			}, cache.WithCodec(c1))
+		},
+		func(started chan<- struct{}, release <-chan struct{}) (any, error) {
+			return cache.Remember[string](ctx, store, key, time.Minute, func(context.Context) (string, error) {
+				started <- struct{}{}
+				<-release
+				return "two", nil
+			}, cache.WithCodec(c2))
+		})
+	if !((v1 == "one" && v2 == "two") || (v1 == "two" && v2 == "one")) {
+		t.Fatalf("不同 Codec 同 key 不应共享结果: %v / %v", v1, v2)
+	}
 }

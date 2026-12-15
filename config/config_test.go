@@ -115,3 +115,12 @@ func TestCheck(t *testing.T) {
 		t.Fatalf("问题应含文件名: %v", problems)
 	}
 }
+
+// v1.6.1（ADR-024）：Load 指针泛型必须返回明确错误而不是反射 panic。
+func TestLoadPointerTypeRejected(t *testing.T) {
+	dir := setupDir(t, map[string]string{"database.yaml": "dsn: x\n"})
+	_, err := config.Load[*databaseCfg]("database", config.WithDir(dir))
+	if !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("指针泛型应返回 invalid_argument: %v", err)
+	}
+}

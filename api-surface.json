@@ -21,8 +21,10 @@
       "RS256"
     ],
     "methods": [
+      "*Claims.UnmarshalJSON",
       "*TokenIssuer.Issue",
-      "*TokenIssuer.Parse"
+      "*TokenIssuer.Parse",
+      "Claims.MarshalJSON"
     ]
   },
   {
@@ -690,6 +692,7 @@
       "DispatchOption",
       "EnqueueSpec",
       "FailedJob",
+      "FencedBackend",
       "HandlerRegistry",
       "Job",
       "PostgresBackend",
@@ -720,10 +723,12 @@
     "methods": [
       "*PostgresBackend.Claim",
       "*PostgresBackend.Complete",
+      "*PostgresBackend.CompleteClaimed",
       "*PostgresBackend.Enqueue",
       "*PostgresBackend.EnqueueTx",
       "*PostgresBackend.Ensure",
       "*PostgresBackend.Fail",
+      "*PostgresBackend.FailClaimed",
       "*PostgresBackend.Failed",
       "*PostgresBackend.Lag",
       "*PostgresBackend.RequeueExpired",
@@ -738,6 +743,7 @@
     "types": [
       "App",
       "Context",
+      "DatabasePinger",
       "DefaultEncoder",
       "DefaultErrorHandler",
       "DevErrorHandler",

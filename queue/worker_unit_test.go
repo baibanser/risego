@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/metrics"
 	"github.com/baibanser/risego/queue"
 )
@@ -283,5 +284,175 @@ func TestWorkerUnitGracefulShutdown(t *testing.T) {
 	}
 	if b.requeueN == 0 {
 		t.Fatal("RequeueExpired 应被周期调用")
+	}
+}
+
+// ---- v1.6.1（ADR-024）新增：Fencing、参数校验、重复 Run、注册表快照 ----
+
+type fencedFakeBackend struct {
+	*fakeBackend
+	mu          sync.Mutex
+	completed   []queue.Claimed
+	failedClaim []queue.Claimed
+	completeErr error
+}
+
+func (f *fencedFakeBackend) CompleteClaimed(ctx context.Context, c queue.Claimed) error {
+	f.mu.Lock()
+	f.completed = append(f.completed, c)
+	err := f.completeErr
+	f.mu.Unlock()
+	return err
+}
+
+func (f *fencedFakeBackend) FailClaimed(ctx context.Context, c queue.Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
+	f.mu.Lock()
+	f.failedClaim = append(f.failedClaim, c)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fencedFakeBackend) completedSnapshot() []queue.Claimed {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]queue.Claimed(nil), f.completed...)
+}
+
+func TestWorkerUnitFencedUsesClaimToken(t *testing.T) {
+	b := &fakeBackend{}
+	setScript(b, []*queue.Claimed{
+		{ID: "f1", Name: "ok", Payload: []byte("{}"), ClaimToken: "tok-1", MaxAttempts: 5},
+	})
+	fb := &fencedFakeBackend{fakeBackend: b}
+	var ran []string
+	w := queue.NewWorker(fb, queue.HandlerRegistry{
+		"ok": func(p []byte) (queue.Job, error) { return okJob{marker: &ran}, nil },
+	}, queue.WithPollInterval(5*time.Millisecond), queue.WithLease(5*time.Second))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && len(fb.completedSnapshot()) == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run 应干净返回: %v", err)
+	}
+	completed := fb.completedSnapshot()
+	if len(completed) != 1 || completed[0].ClaimToken != "tok-1" {
+		t.Fatalf("应通过 CompleteClaimed 携带租约 token: %+v", completed)
+	}
+}
+
+func TestWorkerUnitStaleLeaseConflictIgnored(t *testing.T) {
+	b := &fakeBackend{}
+	setScript(b, []*queue.Claimed{
+		{ID: "f2", Name: "ok", Payload: []byte("{}"), ClaimToken: "tok-old", MaxAttempts: 5},
+	})
+	fb := &fencedFakeBackend{
+		fakeBackend: b,
+		completeErr: errs.NewError("conflict", "queue: 租约已失效"),
+	}
+	w := queue.NewWorker(fb, queue.HandlerRegistry{
+		"ok": func(p []byte) (queue.Job, error) { return okJob{marker: new([]string)}, nil },
+	}, queue.WithPollInterval(5*time.Millisecond), queue.WithLease(5*time.Second))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && len(fb.completedSnapshot()) == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("租约失效应记 warn 并视为已处理，不应中断 Worker: %v", err)
+	}
+	if len(fb.completedSnapshot()) != 1 {
+		t.Fatal("应调用 CompleteClaimed")
+	}
+}
+
+func TestWorkerUnitRejectsInvalidOptions(t *testing.T) {
+	handler := queue.HandlerRegistry{}
+	cases := []struct {
+		name string
+		w    *queue.Worker
+	}{
+		{"nil backend", queue.NewWorker(nil, handler)},
+		{"concurrency zero", queue.NewWorker(&fakeBackend{}, handler, queue.WithConcurrency(0))},
+		{"lease zero", queue.NewWorker(&fakeBackend{}, handler, queue.WithLease(0))},
+		{"poll zero", queue.NewWorker(&fakeBackend{}, handler, queue.WithPollInterval(0))},
+	}
+	for _, tc := range cases {
+		err := tc.w.Run(context.Background())
+		if !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("%s: 应返回 invalid_argument，实际 %v", tc.name, err)
+		}
+	}
+}
+
+type signalBackend struct {
+	fakeBackend
+	once    sync.Once
+	started chan struct{}
+}
+
+func (s *signalBackend) RequeueExpired(ctx context.Context) (int64, error) {
+	s.once.Do(func() { close(s.started) })
+	return 0, nil
+}
+
+func TestWorkerUnitSecondRunRejected(t *testing.T) {
+	b := &signalBackend{started: make(chan struct{})}
+	w := queue.NewWorker(b, queue.HandlerRegistry{}, queue.WithPollInterval(5*time.Millisecond))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- w.Run(ctx) }()
+	select {
+	case <-b.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("第一个 Run 未启动")
+	}
+	err := w.Run(context.Background())
+	if !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("重复 Run 应返回 conflict: %v", err)
+	}
+	cancel()
+	if err := <-firstDone; err != nil {
+		t.Fatalf("首个 Run 应正常退出: %v", err)
+	}
+}
+
+func TestWorkerUnitSnapshotsHandlers(t *testing.T) {
+	b := &fakeBackend{}
+	setScript(b, []*queue.Claimed{
+		{ID: "h1", Name: "ok", Payload: []byte("{}"), MaxAttempts: 5},
+	})
+	handlers := queue.HandlerRegistry{
+		"ok": func(p []byte) (queue.Job, error) { return okJob{marker: new([]string)}, nil },
+	}
+	w := queue.NewWorker(b, handlers, queue.WithPollInterval(5*time.Millisecond))
+	// 构造后修改调用方 map：Worker 应使用构造时快照
+	delete(handlers, "ok")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		complete, failed := b.snapshot()
+		if len(complete)+len(failed) >= 1 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	complete, failed := b.snapshot()
+	if len(complete) != 1 || len(failed) != 0 {
+		t.Fatalf("修改原 handlers 不应影响 Worker 快照: complete=%v failed=%v", complete, failed)
 	}
 }

@@ -82,9 +82,11 @@ ON CONFLICT (unique_key) WHERE unique_key IS NOT NULL DO NOTHING`,
 }
 
 // claimSQL 认领一条任务：FOR UPDATE SKIP LOCKED（多 worker 安全）；
-// v1.4.0 E2：RETURNING 增补 trace_id（贯穿通道，见 docs/queue-contract.md）。
+// v1.4.0 E2：RETURNING 增补 trace_id（贯穿通道，见 docs/queue-contract.md）；
+// v1.6.1（ADR-024）：生成本次认领的 claim_token 并回填。
 const claimSQL = `UPDATE "rise_jobs" SET status = 'running', claimed_at = now(),
-  lease_until = now() + make_interval(secs => $1)
+  lease_until = now() + make_interval(secs => $1),
+  claim_token = gen_random_uuid()::text
 WHERE id = (
   SELECT id FROM "rise_jobs"
   WHERE status = 'pending' AND run_at <= now()
@@ -92,7 +94,7 @@ WHERE id = (
   LIMIT 1
   FOR UPDATE SKIP LOCKED
 )
-RETURNING id, name, payload, attempts, max_attempts, trace_id`
+RETURNING id, name, payload, attempts, max_attempts, trace_id, claim_token`
 
 func (b *PostgresBackend) Claim(ctx context.Context, lease time.Duration) (*Claimed, error) {
 	rows, err := b.db.Query(ctx, claimSQL, lease.Seconds())
@@ -109,14 +111,17 @@ func (b *PostgresBackend) Claim(ctx context.Context, lease time.Duration) (*Clai
 	var c Claimed
 	var id int64
 	var payload string
-	var traceID *string // NULL → 空串（旧行/未带 trace 的任务）
-	if err := rows.Scan(&id, &c.Name, &payload, &c.Attempts, &c.MaxAttempts, &traceID); err != nil {
+	var traceID, claimToken *string // NULL → 空串（旧行/未带 trace 的任务）
+	if err := rows.Scan(&id, &c.Name, &payload, &c.Attempts, &c.MaxAttempts, &traceID, &claimToken); err != nil {
 		return nil, wrapDB(err)
 	}
 	c.ID = fmt.Sprint(id)
 	c.Payload = []byte(payload)
 	if traceID != nil {
 		c.TraceID = *traceID
+	}
+	if claimToken != nil {
+		c.ClaimToken = *claimToken
 	}
 	return &c, nil
 }
@@ -126,7 +131,61 @@ func (b *PostgresBackend) Complete(ctx context.Context, id string) error {
 	return wrapDB(err)
 }
 
+// CompleteClaimed 带租约所有权校验的完成（ADR-024）。
+func (b *PostgresBackend) CompleteClaimed(ctx context.Context, c Claimed) error {
+	n, err := b.db.Raw(ctx,
+		`DELETE FROM "rise_jobs" WHERE id = $1 AND claim_token = $2 AND status = 'running'`,
+		c.ID, c.ClaimToken)
+	if err != nil {
+		return wrapDB(err)
+	}
+	if n == 0 {
+		return errLeaseLost()
+	}
+	return nil
+}
+
 func (b *PostgresBackend) Fail(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
+	// 带 token 的 Claimed 走所有权校验；零 token 保留旧调用方兼容语义。
+	if c.ClaimToken != "" {
+		return b.FailClaimed(ctx, c, nextAttempt, runAt, lastErr)
+	}
+	return b.failUnfenced(ctx, c, nextAttempt, runAt, lastErr)
+}
+
+// FailClaimed 带租约所有权校验的失败重排/归档（ADR-024）。
+func (b *PostgresBackend) FailClaimed(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
+	if nextAttempt >= c.MaxAttempts {
+		// 单条 CTE：仅当 token/status 匹配时删除并归档，原子且防旧 Worker 归档新租约任务。
+		n, err := b.db.Raw(ctx, `WITH del AS (
+  DELETE FROM "rise_jobs"
+  WHERE id = $1 AND claim_token = $2 AND status = 'running'
+  RETURNING name, payload
+)
+INSERT INTO "rise_failed_jobs" (name, payload, error)
+SELECT name, payload, $3 FROM del`, c.ID, c.ClaimToken, lastErr)
+		if err != nil {
+			return wrapDB(err)
+		}
+		if n == 0 {
+			return errLeaseLost()
+		}
+		return nil
+	}
+	n, err := b.db.Raw(ctx, `UPDATE "rise_jobs" SET status = 'pending', attempts = $2,
+run_at = $3, last_error = $4, lease_until = NULL, claim_token = NULL
+WHERE id = $1 AND claim_token = $5 AND status = 'running'`,
+		c.ID, nextAttempt, runAt, lastErr, c.ClaimToken)
+	if err != nil {
+		return wrapDB(err)
+	}
+	if n == 0 {
+		return errLeaseLost()
+	}
+	return nil
+}
+
+func (b *PostgresBackend) failUnfenced(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
 	if nextAttempt >= c.MaxAttempts {
 		// 超过最大次数 → rise_failed_jobs（总纲 §9.2）
 		if _, err := b.db.Raw(ctx, `INSERT INTO "rise_failed_jobs" (name, payload, error)
@@ -141,9 +200,38 @@ run_at = $3, last_error = $4 WHERE id = $1`, c.ID, nextAttempt, runAt, lastErr)
 	return wrapDB(err)
 }
 
+// RequeueExpired 租约过期的 running 任务重投（v1.6.1，ADR-024）：
+// 租约过期视为一次尝试：attempts+1，达到 max_attempts 的毒任务移入失败归档；
+// 其余置回 pending 并清空 lease/claim_token。返回实际重投数量。
 func (b *PostgresBackend) RequeueExpired(ctx context.Context) (int64, error) {
-	return b.db.Raw(ctx, `UPDATE "rise_jobs" SET status = 'pending', lease_until = NULL
-WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()`)
+	var requeued int64
+	err := b.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		// 过期且耗尽 → 归档
+		if _, err := tx.Raw(ctx, `INSERT INTO "rise_failed_jobs" (name, payload, error)
+SELECT name, payload, $1 FROM "rise_jobs"
+WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()
+  AND attempts + 1 >= max_attempts`, "租约过期且达到最大尝试次数"); err != nil {
+			return err
+		}
+		if _, err := tx.Raw(ctx, `DELETE FROM "rise_jobs"
+WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()
+  AND attempts + 1 >= max_attempts`); err != nil {
+			return err
+		}
+		n, err := tx.Raw(ctx, `UPDATE "rise_jobs"
+SET status = 'pending', attempts = attempts + 1, lease_until = NULL, claim_token = NULL
+WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()
+  AND attempts + 1 < max_attempts`)
+		if err != nil {
+			return err
+		}
+		requeued = n
+		return nil
+	})
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return requeued, nil
 }
 
 func (b *PostgresBackend) Failed(ctx context.Context, limit int) ([]FailedJob, error) {

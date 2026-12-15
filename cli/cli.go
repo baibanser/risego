@@ -63,7 +63,9 @@ type Options struct {
 // Execute 构建并执行应用命令行（阻塞至命令结束）。
 func Execute(o Options) error {
 	root := NewRootCommand(o)
-	return root.Execute()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return root.ExecuteContext(ctx)
 }
 
 // NewRootCommand 构建应用命令树（测试可复用）。
@@ -234,7 +236,7 @@ func NewRootCommand(o Options) *cobra.Command {
 		Short:             "执行未应用的迁移",
 		PersistentPreRunE: requireDB,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return migrate.NewRunner(o.DB, logger).Migrate(context.Background(), o.Migrations)
+			return migrate.NewRunner(o.DB, logger).Migrate(cmd.Context(), o.Migrations)
 		},
 	}
 	root.AddCommand(migrateCmd)
@@ -245,7 +247,7 @@ func NewRootCommand(o Options) *cobra.Command {
 		Short:             "回滚最近批次的迁移",
 		PersistentPreRunE: requireDB,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return migrate.NewRunner(o.DB, logger).Rollback(context.Background(), o.Migrations, step)
+			return migrate.NewRunner(o.DB, logger).Rollback(cmd.Context(), o.Migrations, step)
 		},
 	}
 	rollbackCmd.Flags().IntVar(&step, "step", 1, "回滚批次数")
@@ -256,7 +258,7 @@ func NewRootCommand(o Options) *cobra.Command {
 		Short:             "查看迁移状态",
 		PersistentPreRunE: requireDB,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			rows, err := migrate.NewRunner(o.DB, logger).Status(context.Background(), o.Migrations)
+			rows, err := migrate.NewRunner(o.DB, logger).Status(cmd.Context(), o.Migrations)
 			if err != nil {
 				return err
 			}
@@ -281,7 +283,7 @@ func NewRootCommand(o Options) *cobra.Command {
 				fmt.Println("migrate:fresh 为破坏性操作；生产环境必须显式 --force（文档 04 §8）")
 				return errs.NewError("conflict", "migrate:fresh 需要 --force")
 			}
-			return migrate.NewRunner(o.DB, logger).Fresh(context.Background(), o.Migrations)
+			return migrate.NewRunner(o.DB, logger).Fresh(cmd.Context(), o.Migrations)
 		},
 	}
 	freshCmd.Flags().BoolVar(&force, "force", false, "确认执行破坏性回滚")
@@ -320,7 +322,7 @@ func NewRootCommand(o Options) *cobra.Command {
 			if o.Seeder == nil {
 				return errs.NewError("internal_error", "db:seed 需要 cli.Options.Seeder")
 			}
-			return o.Seeder(context.Background())
+			return o.Seeder(cmd.Context())
 		},
 	})
 

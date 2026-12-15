@@ -12,8 +12,7 @@ import (
 	"github.com/baibanser/risego/errs"
 )
 
-func parseInt(s string) int64 { n, _ := strconv.ParseInt(s, 10, 64); return n }
-func itoa(n int64) string     { return strconv.FormatInt(n, 10) }
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 func newToken() string {
 	var b [16]byte
@@ -24,8 +23,9 @@ func newToken() string {
 // Store 内存缓存驱动（测试/单实例；生产用 cache/redis）。
 type Store struct {
 	mu    sync.RWMutex
-	items map[string]memItem
+	items map[string]*memItem
 	locks map[string]*memLock // key → 锁（token + 到期清理计时器）
+	ops   int                 // 写入/修改计数（摊还过期清扫）
 }
 
 // memLock 记录 token 与到期清理计时器（Q4：ExtendLock 需重置计时器）。
@@ -39,32 +39,83 @@ type memItem struct {
 	expiresAt time.Time // zero = 永久
 }
 
+// sweepEvery 每 N 次修改做一次全量过期清扫（摊还 O(1)/操作，无常驻 goroutine）。
+const sweepEvery = 256
+
 // New 构造内存驱动。
 func New() *Store {
-	return &Store{items: map[string]memItem{}, locks: map[string]*memLock{}}
+	return &Store{items: map[string]*memItem{}, locks: map[string]*memLock{}}
 }
 
-func (s *Store) expired(i memItem) bool {
-	return !i.expiresAt.IsZero() && time.Now().After(i.expiresAt)
+func (s *Store) expired(i *memItem) bool {
+	return s.expiredAt(i, time.Now())
+}
+
+func (s *Store) expiredAt(i *memItem, now time.Time) bool {
+	return i != nil && !i.expiresAt.IsZero() && now.After(i.expiresAt)
+}
+
+// noteMutationLocked 记录修改并在到达阈值时清扫过期键（调用方持写锁）。
+func (s *Store) noteMutationLocked() {
+	s.ops++
+	if s.ops%sweepEvery == 0 {
+		s.sweepLocked(time.Now())
+	}
+}
+
+func (s *Store) sweepLocked(now time.Time) {
+	for k, i := range s.items {
+		if s.expiredAt(i, now) {
+			delete(s.items, k)
+		}
+	}
 }
 
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 	s.mu.RLock()
 	i, ok := s.items[key]
 	s.mu.RUnlock()
-	if !ok || s.expired(i) {
-		if ok {
-			_ = s.Delete(ctx, key)
-		}
+	if !ok {
 		return nil, errs.ErrMiss
 	}
-	out := make([]byte, len(i.val))
-	copy(out, i.val)
-	return out, nil
+	if !s.expired(i) {
+		return cloneBytes(i.val), nil
+	}
+	// 过期：写锁下重新确认同一条目再删除，避免误删并发 Set 写入的新值。
+	s.mu.Lock()
+	cur, still := s.items[key]
+	if still && !s.expired(cur) {
+		out := cloneBytes(cur.val)
+		s.mu.Unlock()
+		return out, nil
+	}
+	if still && cur == i {
+		s.deleteExpiredIfSameLocked(key, i)
+	}
+	s.noteMutationLocked()
+	s.mu.Unlock()
+	return nil, errs.ErrMiss
+}
+
+// deleteExpiredIfSameLocked 仅当 key 仍指向 seen 且已过期时删除，避免误删新值。
+func (s *Store) deleteExpiredIfSameLocked(key string, seen *memItem) {
+	cur, ok := s.items[key]
+	if ok && cur == seen && s.expired(cur) {
+		delete(s.items, key)
+	}
+}
+
+func cloneBytes(b []byte) []byte {
+	if len(b) == 0 {
+		return []byte{}
+	}
+	out := make([]byte, len(b))
+	copy(out, b)
+	return out
 }
 
 func (s *Store) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
-	i := memItem{val: append([]byte(nil), val...)}
+	i := &memItem{val: append([]byte(nil), val...)}
 	if ttl != cache.Forever {
 		if ttl <= 0 {
 			return errs.NewError("invalid_argument", "cache: TTL 必须显式为正数或 cache.Forever")
@@ -74,6 +125,7 @@ func (s *Store) Set(ctx context.Context, key string, val []byte, ttl time.Durati
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.items[key] = i
+	s.noteMutationLocked()
 	return nil
 }
 
@@ -81,6 +133,7 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.items, key)
+	s.noteMutationLocked()
 	return nil
 }
 
@@ -99,17 +152,23 @@ func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error
 	defer s.mu.Unlock()
 	i, ok := s.items[key]
 	if !ok || s.expired(i) {
-		i = memItem{} // 键不存在/已过期：从 0 起算，新键无 TTL（对齐 Redis）
+		i = &memItem{} // 键不存在/已过期：从 0 起算，新键无 TTL（对齐 Redis）
 	}
 	var cur int64
 	// 内存驱动存储原始字节：约定为整数的十进制文本（与 Redis INCR 语义一致）
 	if len(i.val) > 0 {
-		cur = parseInt(string(i.val))
+		n, err := strconv.ParseInt(string(i.val), 10, 64)
+		if err != nil {
+			return 0, errs.NewError("invalid_argument",
+				"cache: Incr 存量值不是十进制整数（对齐 Redis INCR 报错）")
+		}
+		cur = n
 	}
 	cur += delta
 	// 保留既有 TTL（对齐 Redis INCRBY 不改变过期时间；Q3 修复前此处丢 TTL）
 	i.val = []byte(itoa(cur))
 	s.items[key] = i
+	s.noteMutationLocked()
 	return cur, nil
 }
 
@@ -130,7 +189,7 @@ func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool
 		// 保留旧 TTL，未清除，Q3 修复）
 		i.expiresAt = time.Time{}
 	}
-	s.items[key] = i
+	s.noteMutationLocked()
 	return true, nil
 }
 

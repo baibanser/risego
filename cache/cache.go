@@ -10,12 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"sync"
 	"time"
 
 	"github.com/baibanser/risego/errs"
-	"golang.org/x/sync/singleflight"
 )
 
 // Forever 显式永久常量：Set 传此值表示不过期。
@@ -135,30 +135,72 @@ func Set[T any](ctx context.Context, store Store, key string, val T, ttl time.Du
 
 // Remember 防击穿读取（singleflight）：未命中时调用 fn 计算并缓存。
 // fn 返回错误 → 向上返回且不缓存错误值。
+// v1.6.1（ADR-024）：去重键隔离 Store/类型/Codec；类型断言失败显式报错；
+// 共享计算 context 仅在全部等待者退出后取消，首个调用方取消不毒化其他等待者。
 func Remember[T any](ctx context.Context, store Store, key string, ttl time.Duration, fn func(ctx context.Context) (T, error), opts ...CodecOption) (T, error) {
-	v, err, _ := rememberGroup.Do(key, func() (any, error) {
-		cached, err := Get[T](ctx, store, key, opts...)
-		if err == nil {
-			return cached, nil
-		}
-		if !errors.Is(err, errs.ErrMiss) {
-			return nil, err // Redis 故障：报错不静默（文档 05 §2.2）
-		}
-		computed, err := fn(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if err := Set(ctx, store, key, computed, ttl, opts...); err != nil {
-			return nil, err
-		}
-		return computed, nil
-	})
-	if err != nil {
-		var zero T
-		return zero, err
+	codec := codecOf(opts)
+	flightKey := rememberKey[T](store, key, codec)
+
+	rememberMu.Lock()
+	f := rememberFlights[flightKey]
+	if f == nil {
+		f = &rememberFlight{done: make(chan struct{})}
+		rememberFlights[flightKey] = f
+		f.waiters = 1
+		base := context.WithoutCancel(ctx)
+		computeCtx, cancel := context.WithCancel(base)
+		f.cancel = cancel
+		rememberMu.Unlock()
+		go f.run(computeCtx, flightKey, func(c context.Context) (any, error) {
+			cached, err := Get[T](c, store, key, opts...)
+			if err == nil {
+				return cached, nil
+			}
+			if !errors.Is(err, errs.ErrMiss) {
+				return nil, err // Redis 故障：报错不静默（文档 05 §2.2）
+			}
+			computed, err := fn(c)
+			if err != nil {
+				return nil, err
+			}
+			if err := Set(c, store, key, computed, ttl, opts...); err != nil {
+				return nil, err
+			}
+			return computed, nil
+		})
+	} else {
+		f.waiters++
+		rememberMu.Unlock()
 	}
-	out, _ := v.(T)
-	return out, nil
+	defer func() {
+		rememberMu.Lock()
+		f.waiters--
+		if f.waiters <= 0 && f.cancel != nil {
+			f.cancel()
+			f.cancel = nil
+			if rememberFlights[flightKey] == f {
+				delete(rememberFlights, flightKey)
+			}
+		}
+		rememberMu.Unlock()
+	}()
+
+	select {
+	case <-f.done:
+		if f.err != nil {
+			var zero T
+			return zero, f.err
+		}
+		out, ok := f.val.(T)
+		if !ok {
+			var zero T
+			return zero, errs.NewError("internal_error", "cache: Remember 结果类型不匹配")
+		}
+		return out, nil
+	case <-ctx.Done():
+		var zero T
+		return zero, ctx.Err()
+	}
 }
 
 // Lock 分布式锁：store 须实现 LockStore。
@@ -177,5 +219,57 @@ func Lock(ctx context.Context, store LockStore, key string, ttl time.Duration) (
 	}, nil
 }
 
-// rememberGroup 进程内单飞组（防缓存击穿）。
-var rememberGroup singleflight.Group
+// rememberFlight 一次进行中的 Remember 计算（进程内单飞，防缓存击穿）。
+type rememberFlight struct {
+	waiters int
+	cancel  context.CancelFunc
+	done    chan struct{}
+	val     any
+	err     error
+}
+
+func (f *rememberFlight) run(ctx context.Context, key string, compute func(context.Context) (any, error)) {
+	val, err := compute(ctx)
+	rememberMu.Lock()
+	f.val, f.err = val, err
+	close(f.done)
+	if rememberFlights[key] == f {
+		delete(rememberFlights, key)
+	}
+	f.cancel = nil
+	rememberMu.Unlock()
+}
+
+var (
+	rememberMu      sync.Mutex
+	rememberFlights = map[string]*rememberFlight{}
+)
+
+// rememberKey 构造隔离去重键：Store 身份 + 泛型类型 + Codec 身份 + key。
+func rememberKey[T any](store Store, key string, codec Codec) string {
+	t := reflect.TypeFor[T]()
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%s",
+		valueIdentity(store), t.String(), codecIdentity(codec), key)
+}
+
+func valueIdentity(v any) string {
+	if v == nil {
+		return "nil"
+	}
+	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Pointer && !rv.IsNil() {
+		return fmt.Sprintf("%T@%x", v, rv.Pointer())
+	}
+	return fmt.Sprintf("%T", v)
+}
+
+func codecIdentity(c Codec) string {
+	if c == nil {
+		return "nil"
+	}
+	rv := reflect.ValueOf(c)
+	if rv.Kind() == reflect.Pointer && !rv.IsNil() {
+		return fmt.Sprintf("%T@%x", c, rv.Pointer())
+	}
+	return fmt.Sprintf("%T", c)
+}

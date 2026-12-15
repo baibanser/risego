@@ -2,9 +2,12 @@ package auth_test
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -159,5 +162,101 @@ func TestPolicyCan(t *testing.T) {
 func TestForbiddenSentinel(t *testing.T) {
 	if errs.ErrForbidden.Status != 403 {
 		t.Fatal("forbidden 应映射 403")
+	}
+}
+
+// ---- v1.6.1（ADR-024）：JWT NumericDate / aud 数组 / secret 副本 ----
+
+func signHS256Token(payload string) string {
+	secret := []byte(strings.Repeat("k", 32))
+	header := b64Encode([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	body := b64Encode([]byte(payload))
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(header + "." + body))
+	return header + "." + body + "." + b64Encode(mac.Sum(nil))
+}
+
+func TestJWT_ClaimsNumericDate(t *testing.T) {
+	issuer := hs256(t)
+	token, err := issuer.Issue("100", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(token, ".")
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(payload, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"exp", "iat"} {
+		v, ok := m[k].(float64)
+		if !ok || v <= 1e9 {
+			t.Fatalf("%s 应为 NumericDate 秒数字，实际 %T %v", k, m[k], m[k])
+		}
+	}
+	c, err := issuer.Parse(token)
+	if err != nil || c.Subject != "100" || c.Audience != "risego-api" {
+		t.Fatalf("解析失败: %v %+v", err, c)
+	}
+}
+
+func TestJWT_ParseStandardNumericTokenAndAudArray(t *testing.T) {
+	issuer := hs256(t)
+	exp := time.Now().Add(time.Hour).Unix()
+	payload := `{"sub":"7","exp":` + jsonNumbers(exp) + `,"iat":` +
+		jsonNumbers(exp-60) + `,"aud":["other","risego-api"]}`
+	c, err := issuer.Parse(signHS256Token(payload))
+	if err != nil || c.Subject != "7" {
+		t.Fatalf("应解析标准 NumericDate token（含 aud 数组）: %v %+v", err, c)
+	}
+	badAud := `{"sub":"7","exp":` + jsonNumbers(exp) + `,"aud":["other"]}`
+	if _, err := issuer.Parse(signHS256Token(badAud)); err == nil {
+		t.Fatal("aud 数组不含配置 audience 必须拒绝")
+	}
+}
+
+func jsonNumbers(n int64) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+// 旧 RFC3339 字符串声明仍应兼容。
+func TestJWT_ParseLegacyRFC3339Token(t *testing.T) {
+	issuer := hs256(t)
+	payload := `{"sub":"8","exp":"2099-01-01T00:00:00Z","iat":"2026-01-01T00:00:00Z","aud":"risego-api"}`
+	c, err := issuer.Parse(signHS256Token(payload))
+	if err != nil || c.Subject != "8" || c.ExpiresAt.IsZero() {
+		t.Fatalf("应兼容旧 RFC3339 字符串声明: %v %+v", err, c)
+	}
+}
+
+func TestJWT_NewHS256CopiesSecret(t *testing.T) {
+	secret := []byte(strings.Repeat("a", 32))
+	issuer, err := auth.NewHS256(secret, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := strings.Repeat("a", 32)
+	secret[0] = 'b'
+	token, err := issuer.Issue("1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := auth.NewHS256([]byte(original), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fresh.Parse(token); err != nil {
+		t.Fatalf("Key 副本应保持构造时原值: %v", err)
+	}
+	mutated, err := auth.NewHS256(secret, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mutated.Parse(token); err == nil {
+		t.Fatal("对调用方 secret 切片的后续修改不应影响已构造签发器")
 	}
 }

@@ -2,6 +2,65 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.6.1] — 可靠性修复与队列租约所有权（ADR-024）
+
+### Added
+
+- **队列租约所有权（ADR-024）**：`queue.Claimed` 新增 `ClaimToken string`；新增可选接口
+  `queue.FencedBackend`（`CompleteClaimed` / `FailClaimed`）；内置 PG/Redis 驱动实现，
+  Worker 自动检测启用，旧自定义 Backend 保持原 `Backend` 接口可编译（旧语义、无所有权保护）。
+  租约失效返回业务码 `conflict`，Worker 记 warn 并视为已处理。
+- **`risego.DatabasePinger`** 最小接口（`Ping(ctx) error`）与 `WithDB(db DatabasePinger)`：
+  接入实际使用者——非 nil 时为 `/readyz` 增加 `database` 检查并注册健康路由
+  （自定义同名 `WithHealthChecks` 检查优先）。
+- **Redis 队列原子性**：`Enqueue`（unique 预留 + 写入）、`Claim`（弹出 + 读取 data + 写入
+  claim_token + 登记 running）、`Complete`、`Fail`、`promote/RequeueExpired`、`RetryFailed`
+  全部改为单条 Lua 脚本（cjson/base64 辅助），消除 Claim 崩溃丢任务、归档并发丢失窗口。
+- **租约过期尝试次数**：PG `RequeueExpired` 与 Redis promote 对过期 running 任务
+  `attempts+1`；达到 `max_attempts` 原子归档失败任务，其余重投。
+- **PG 失败归档原子化**：`FailClaimed` 用单条 CTE/事务校验 `claim_token + status='running'`
+  后归档或重排，先 INSERT 后 DELETE 的非原子窗口消除。
+
+### Fixed
+
+- **Queue**：`Worker.Run` 前置校验 backend/concurrency/lease/pollInterval（非法返回
+  `invalid_argument` 而非 panic）；重复并发 `Run` 返回 `conflict`；`NewWorker` 复制
+  `HandlerRegistry` 快照。
+- **Cache.Remember**：去重键隔离 Store 身份、泛型类型、Codec 身份与 key；类型断言失败
+  返回 `internal_error`；共享计算 context 在全部等待者退出后才取消，首调用方取消不毒化
+  其他等待者。
+- **Cache.Memory**：过期清理在写锁下按条目身份重新确认，避免 TOCTOU 误删并发新值；
+  `Incr` 对非法存量值返回 `invalid_argument`（对齐 Redis INCR）；增加每 256 次修改的
+  摊还过期清扫。
+- **Storage.local**：改用 `os.Root` 约束根目录操作，`Put` 临时文件 + `Rename` 原子替换；
+  父目录/嵌套符号链接逃逸、Delete/Get/Exists 逃逸与并发替换全部拒绝。
+- **Auth JWT**：`Claims` 自定义 JSON 编解码——`exp`/`iat` 按 RFC 7519 NumericDate 输出
+  秒数字、解析兼容数字与旧版 RFC3339 字符串；`aud` 解析支持字符串或数组；`NewHS256`
+  复制 secret 切片（外部修改不影响已构造签发器）。
+- **Config**：`Load[T]` 对指针泛型返回 `invalid_argument` 明确错误（`Load[*MyConfig]`
+  不再反射 panic），推荐结构体值类型。
+- **View**：`Config.Globals` 对 map/slice/array 递归冻结（深度 64/节点预算 10000，超限
+  按只读契约），外部修改嵌套值不再影响已构建 Manager；文档明确 `DevReload` 生产禁用。
+- **CLI**：`migrate`/`migrate:rollback`/`migrate:status`/`migrate:fresh`/`db:seed`
+  使用 `cmd.Context()`；`cli.Execute` 建立 signal-aware root context，取消可传递。
+
+### 升级说明（v1.6.1）
+
+- **无 BREAKING**（公开 API 仅新增 + 签名收紧）：新增 `queue.FencedBackend`、
+  `Claimed.ClaimToken`、`risego.DatabasePinger`；`WithDB` 参数由 `any` 收紧为
+  `DatabasePinger`（`*database.DB` 已实现 Ping，现有调用方源码兼容）。
+- **行为变更**：
+  - 队列租约过期现在计一次尝试，达到 `max_attempts` 会进入失败归档（此前可能无限重投）；
+    外部自定义 `Backend` 若未实现 `FencedBackend` 仍按旧语义运行。
+  - `WithDB` 现在会注册 `/readyz` 的 `database` 检查（此前仅保存字段无读取方）；若同时
+    传入同名 `WithHealthChecks` 检查则以自定义为准。
+  - JWT 签发线格式改为 NumericDate 数字（解析仍兼容旧 RFC3339 字符串 token）。
+  - `config.Load[*T]` 由运行期 panic 改为返回 `invalid_argument` 错误。
+  - 内存缓存 `Incr` 遇到非十进制整数存量值改为报错（对齐 Redis）。
+  - View `Globals` 嵌套 map/slice 变化不再影响已构建 Manager（此前仅顶层冻结）。
+  - `Worker` 启动配置非法时返回明确错误；Redis 失败列表重投改为 Lua 原子重建。
+- **覆盖率**：发布准备实测与分项基线见 `docs/coverage.md`；minor/patch 不冻结 snapshots。
+
 ## [v1.6.0] — 模板系统（ADR-022/023）与核心架构加固
 
 ### Added

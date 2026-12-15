@@ -228,3 +228,22 @@ func TestViewCommandsWithoutViewSystem(t *testing.T) {
 		t.Fatal("缺少 App 应报错")
 	}
 }
+
+// v1.6.1（ADR-024）：CLI 长时间命令继承 Cobra/信号 context。
+func TestSeedReceivesCanceledContext(t *testing.T) {
+	var gotErr error
+	root := cli.NewRootCommand(cli.Options{App: testApp(), Seeder: func(ctx context.Context) error {
+		gotErr = ctx.Err()
+		return ctx.Err()
+	}})
+	root.SetArgs([]string{"db:seed"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := root.ExecuteContext(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Seeder 应收到取消 context: err=%v got=%v", err, gotErr)
+	}
+	if !errors.Is(gotErr, context.Canceled) {
+		t.Fatalf("命令 context 未传递给 Seeder: %v", gotErr)
+	}
+}

@@ -25,6 +25,6 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.6.0（模板系统：ThinkPHP 风格语法层 / 布局继承 / 过滤器与开发错误页；核心生命周期与事务回调加固）。
+当前：v1.6.1（可靠性修复与队列租约所有权：Fencing/Redis 原子化/租约尝试次数、Cache/Storage/JWT/View/CLI 加固，ADR-024）。
 文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`
 （仅 major 版本冻结，策略见[发布清单](release-checklist.md)）。

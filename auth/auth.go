@@ -5,6 +5,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rsa"
@@ -82,11 +83,124 @@ const (
 )
 
 // Claims 最小声明集。
+// v1.6.1（ADR-024）：exp/iat 按 RFC 7519 NumericDate 输出 Unix 秒数字，
+// 解析兼容数字与旧版 RFC3339 字符串；aud 解析支持字符串或字符串数组。
 type Claims struct {
 	Subject   string    `json:"sub"`
 	ExpiresAt time.Time `json:"exp"`
 	IssuedAt  time.Time `json:"iat"`
 	Audience  string    `json:"aud,omitempty"`
+
+	audiences []string // 解析得到的受众列表（字符串或数组）
+}
+
+type claimsWire struct {
+	Subject   string `json:"sub"`
+	ExpiresAt int64  `json:"exp"`
+	IssuedAt  int64  `json:"iat,omitempty"`
+	Audience  any    `json:"aud,omitempty"`
+}
+
+// MarshalJSON 以 NumericDate 输出 exp/iat。
+func (c Claims) MarshalJSON() ([]byte, error) {
+	w := claimsWire{Subject: c.Subject, ExpiresAt: c.ExpiresAt.Unix()}
+	if !c.IssuedAt.IsZero() {
+		w.IssuedAt = c.IssuedAt.Unix()
+	}
+	if len(c.audiences) > 0 {
+		w.Audience = c.audiences
+	} else if c.Audience != "" {
+		w.Audience = c.Audience
+	}
+	return json.Marshal(w)
+}
+
+// UnmarshalJSON 接受 NumericDate 数字与旧版 RFC3339 字符串，aud 接受字符串/数组。
+func (c *Claims) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Subject   string          `json:"sub"`
+		ExpiresAt json.RawMessage `json:"exp"`
+		IssuedAt  json.RawMessage `json:"iat"`
+		Audience  json.RawMessage `json:"aud"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	c.Subject = raw.Subject
+	c.Audience = ""
+	c.audiences = nil
+	var err error
+	if c.ExpiresAt, err = parseDateClaim(raw.ExpiresAt); err != nil {
+		return err
+	}
+	if c.IssuedAt, err = parseDateClaim(raw.IssuedAt); err != nil {
+		return err
+	}
+	if len(raw.Audience) > 0 && string(raw.Audience) != "null" {
+		var s string
+		if err := json.Unmarshal(raw.Audience, &s); err == nil {
+			c.Audience = s
+			c.audiences = []string{s}
+		} else {
+			var list []string
+			if err := json.Unmarshal(raw.Audience, &list); err != nil {
+				return err
+			}
+			c.audiences = list
+			if len(list) > 0 {
+				c.Audience = list[0]
+			}
+		}
+	}
+	return nil
+}
+
+// parseDateClaim 解析 NumericDate（秒数字）或旧版 RFC3339 字符串。
+func parseDateClaim(raw json.RawMessage) (time.Time, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return time.Time{}, nil
+	}
+	if raw[0] == '"' {
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return time.Time{}, err
+		}
+		if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+			return t.UTC(), nil
+		}
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			return t.UTC(), nil
+		}
+		// 兼容字符串形式的 Unix 秒
+		var n int64
+		if _, err := fmt.Sscan(s, &n); err == nil {
+			if n <= 0 {
+				return time.Time{}, nil
+			}
+			return time.Unix(n, 0).UTC(), nil
+		}
+		return time.Time{}, fmt.Errorf("auth: 非法日期声明 %q", s)
+	}
+	var f float64
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return time.Time{}, err
+	}
+	if f <= 0 {
+		return time.Time{}, nil
+	}
+	return time.Unix(int64(f), 0).UTC(), nil
+}
+
+func (c *Claims) hasAudience(aud string) bool {
+	if c.Audience == aud {
+		return true
+	}
+	for _, a := range c.audiences {
+		if a == aud {
+			return true
+		}
+	}
+	return false
 }
 
 // TokenIssuer JWT 签发/校验器。
@@ -107,7 +221,8 @@ func NewHS256(secret []byte, audience string) (*TokenIssuer, error) {
 		return nil, errs.NewError("internal_error",
 			fmt.Sprintf("auth: HS256 密钥必须 ≥%d 字节，实际 %d", MinSecretLen, len(secret)))
 	}
-	return &TokenIssuer{alg: HS256, secret: secret, audience: audience}, nil
+	secretCopy := bytes.Clone(secret)
+	return &TokenIssuer{alg: HS256, secret: secretCopy, audience: audience}, nil
 }
 
 // NewRS256 构造 RSA 签发器。
@@ -201,7 +316,7 @@ func (t *TokenIssuer) Parse(token string) (*Claims, error) {
 	if c.ExpiresAt.IsZero() || time.Now().After(c.ExpiresAt) {
 		return nil, unauth("token 已过期")
 	}
-	if t.audience != "" && c.Audience != t.audience {
+	if t.audience != "" && !c.hasAudience(t.audience) {
 		return nil, unauth("audience 不匹配")
 	}
 	return &c, nil
