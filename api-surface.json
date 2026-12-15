@@ -7,25 +7,35 @@
       "Policy",
       "PolicyFunc",
       "Principal",
-      "TokenIssuer"
+      "TokenIssuer",
+      "TokenOption"
     ],
     "funcs": [
       "Can",
       "CurrentUser",
       "DefaultPolicy",
       "NewHS256",
+      "NewHS256WithOptions",
       "NewRS256",
+      "NewRS256WithOptions",
       "SetCanFunc",
-      "WithUser"
+      "WithKeyID",
+      "WithMaxTokenLength",
+      "WithRevocationCheck",
+      "WithTokenLeeway",
+      "WithUser",
+      "WithVerificationKey"
     ],
     "consts": [
       "HS256",
+      "MinRSAKeyBits",
       "MinSecretLen",
       "RS256"
     ],
     "methods": [
       "*Claims.UnmarshalJSON",
       "*TokenIssuer.Issue",
+      "*TokenIssuer.IssueWithClaims",
       "*TokenIssuer.Parse",
       "Claims.MarshalJSON",
       "PolicyFunc.Can",
@@ -494,6 +504,7 @@
       "Message.Validate",
       "SMTPConfig.Addr",
       "SMTPConfig.AttachLimit",
+      "SMTPConfig.RequireTLSEnabled",
       "SMTPConfig.SendTimeout",
       "SMTPConfig.ValidateConfig"
     ]
@@ -563,6 +574,7 @@
       "Compress",
       "Locale",
       "LoginRateLimit",
+      "LoginRateLimitDual",
       "MaxBytesErr",
       "Metrics",
       "RateLimit",
@@ -797,6 +809,7 @@
       "Router",
       "SSEWriter",
       "SaveOption",
+      "ServerConfig",
       "ShutdownConfig",
       "ShutdownStage",
       "UploadedFile"
@@ -815,6 +828,7 @@
       "WithLogger",
       "WithMaxSize",
       "WithMaxUpload",
+      "WithServerConfig",
       "WithShutdownConfig",
       "WithTemplates",
       "WithTrailingSlashRedirect",
@@ -854,6 +868,7 @@
       "*Context.All",
       "*Context.App",
       "*Context.Bind",
+      "*Context.BodyError",
       "*Context.ClientIP",
       "*Context.Cookie",
       "*Context.Created",

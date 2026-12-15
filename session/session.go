@@ -59,6 +59,7 @@ type Config struct {
 	Domain          string        // __Host- 前缀下 MUST 为空
 	IdleTimeout     time.Duration // 空闲超时，默认 30m
 	AbsoluteTimeout time.Duration // 绝对超时，默认 24h
+	AllowInsecure   bool          // 显式允许非 __Host- Cookie 关闭 Secure（仅本地 HTTP 开发，v1.7.3）
 }
 
 // WithDefaults 填充配置默认值并做 S04 强制项（HttpOnly 强制开启）。
@@ -108,6 +109,9 @@ func (c Config) Validate() error {
 			return errs.NewError("invalid_argument",
 				"session 配置非法: __Host- 前缀 Cookie 不能设置 Domain")
 		}
+	} else if !c.Secure && !c.AllowInsecure {
+		return errs.NewError("invalid_argument",
+			"session 配置非法: 非 __Host- Cookie 关闭 Secure 必须显式设置 AllowInsecure=true（仅本地 HTTP 开发）")
 	}
 	switch c.SameSite {
 	case "Strict", "Lax":

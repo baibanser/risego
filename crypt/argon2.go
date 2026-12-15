@@ -80,19 +80,43 @@ func (h *Hasher) Verify(hash, password string) (bool, error) {
 	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil {
 		return false, fmt.Errorf("crypt: 版本解析失败: %w", err)
 	}
+	if version != argon2.Version {
+		return false, fmt.Errorf("crypt: 不支持的 argon2 版本 %d", version)
+	}
 	var m uint32
 	var t uint32
 	var p uint8
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil {
 		return false, fmt.Errorf("crypt: 参数解析失败: %w", err)
 	}
+	// 外部/导入哈希参数上限（S-02）：拒绝构造超大内存/线程参数导致 OOM 或线程风暴。
+	const (
+		maxMemoryKiB = 1 << 20 // 1 GiB
+		maxTime      = 10
+		maxThreads   = 16
+	)
+	if m == 0 || m > maxMemoryKiB {
+		return false, fmt.Errorf("crypt: argon2 m 参数不在安全范围: %d", m)
+	}
+	if t == 0 || t > maxTime {
+		return false, fmt.Errorf("crypt: argon2 t 参数不在安全范围: %d", t)
+	}
+	if p == 0 || p > maxThreads {
+		return false, fmt.Errorf("crypt: argon2 p 参数不在安全范围: %d", p)
+	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil {
 		return false, fmt.Errorf("crypt: 盐解码失败: %w", err)
 	}
+	if len(salt) < 8 || len(salt) > 1024 {
+		return false, fmt.Errorf("crypt: 盐长度不在安全范围: %d", len(salt))
+	}
 	want, err := base64.RawStdEncoding.DecodeString(parts[5])
 	if err != nil {
 		return false, fmt.Errorf("crypt: 哈希解码失败: %w", err)
+	}
+	if len(want) < 16 || len(want) > 1024 {
+		return false, fmt.Errorf("crypt: 哈希长度不在安全范围: %d", len(want))
 	}
 	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1, nil

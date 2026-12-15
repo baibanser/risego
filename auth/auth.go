@@ -129,11 +129,15 @@ const (
 // Claims 最小声明集。
 // v1.6.1（ADR-024）：exp/iat 按 RFC 7519 NumericDate 输出 Unix 秒数字，
 // 解析兼容数字与旧版 RFC3339 字符串；aud 解析支持字符串或字符串数组。
+// v1.7.3（S-02）：新增 nbf（NotBefore）、jti（ID）与 Extra 自定义声明透传。
 type Claims struct {
-	Subject   string    `json:"sub"`
-	ExpiresAt time.Time `json:"exp"`
-	IssuedAt  time.Time `json:"iat"`
-	Audience  string    `json:"aud,omitempty"`
+	Subject   string         `json:"sub"`
+	ExpiresAt time.Time      `json:"exp"`
+	IssuedAt  time.Time      `json:"iat"`
+	NotBefore time.Time      `json:"nbf,omitempty"`
+	ID        string         `json:"jti,omitempty"`
+	Audience  string         `json:"aud,omitempty"`
+	Extra     map[string]any `json:"-"` // 非标准声明透传（解码时收集）
 
 	audiences []string // 解析得到的受众列表（字符串或数组）
 }
@@ -142,52 +146,80 @@ type claimsWire struct {
 	Subject   string `json:"sub"`
 	ExpiresAt int64  `json:"exp"`
 	IssuedAt  int64  `json:"iat,omitempty"`
+	NotBefore int64  `json:"nbf,omitempty"`
+	ID        string `json:"jti,omitempty"`
 	Audience  any    `json:"aud,omitempty"`
 }
 
-// MarshalJSON 以 NumericDate 输出 exp/iat。
+// MarshalJSON 以 NumericDate 输出 exp/iat/nbf。
 func (c Claims) MarshalJSON() ([]byte, error) {
-	w := claimsWire{Subject: c.Subject, ExpiresAt: c.ExpiresAt.Unix()}
+	w := claimsWire{Subject: c.Subject, ExpiresAt: c.ExpiresAt.Unix(), ID: c.ID}
 	if !c.IssuedAt.IsZero() {
 		w.IssuedAt = c.IssuedAt.Unix()
+	}
+	if !c.NotBefore.IsZero() {
+		w.NotBefore = c.NotBefore.Unix()
 	}
 	if len(c.audiences) > 0 {
 		w.Audience = c.audiences
 	} else if c.Audience != "" {
 		w.Audience = c.Audience
 	}
-	return json.Marshal(w)
+	base, err := json.Marshal(w)
+	if err != nil || len(c.Extra) == 0 {
+		return base, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(base, &m); err != nil {
+		return nil, err
+	}
+	for k, v := range c.Extra {
+		switch k {
+		case "sub", "exp", "iat", "nbf", "aud", "jti":
+			continue // 标准声明以字段为准，禁止 Extra 覆盖
+		}
+		m[k] = v
+	}
+	return json.Marshal(m)
 }
 
-// UnmarshalJSON 接受 NumericDate 数字与旧版 RFC3339 字符串，aud 接受字符串/数组。
+// UnmarshalJSON 接受 NumericDate 数字与旧版 RFC3339 字符串，aud 接受字符串/数组；
+// 未知声明收集到 Extra（标准声明不放 Extra）。
 func (c *Claims) UnmarshalJSON(data []byte) error {
-	var raw struct {
-		Subject   string          `json:"sub"`
-		ExpiresAt json.RawMessage `json:"exp"`
-		IssuedAt  json.RawMessage `json:"iat"`
-		Audience  json.RawMessage `json:"aud"`
-	}
+	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	c.Subject = raw.Subject
+	if b := raw["sub"]; len(b) > 0 && string(b) != "null" {
+		if err := json.Unmarshal(b, &c.Subject); err != nil {
+			return err
+		}
+	}
+	if b := raw["jti"]; len(b) > 0 && string(b) != "null" {
+		if err := json.Unmarshal(b, &c.ID); err != nil {
+			return err
+		}
+	}
 	c.Audience = ""
 	c.audiences = nil
 	var err error
-	if c.ExpiresAt, err = parseDateClaim(raw.ExpiresAt); err != nil {
+	if c.ExpiresAt, err = parseDateClaim(raw["exp"]); err != nil {
 		return err
 	}
-	if c.IssuedAt, err = parseDateClaim(raw.IssuedAt); err != nil {
+	if c.IssuedAt, err = parseDateClaim(raw["iat"]); err != nil {
 		return err
 	}
-	if len(raw.Audience) > 0 && string(raw.Audience) != "null" {
+	if c.NotBefore, err = parseDateClaim(raw["nbf"]); err != nil {
+		return err
+	}
+	if b := raw["aud"]; len(b) > 0 && string(b) != "null" {
 		var s string
-		if err := json.Unmarshal(raw.Audience, &s); err == nil {
+		if err := json.Unmarshal(b, &s); err == nil {
 			c.Audience = s
 			c.audiences = []string{s}
 		} else {
 			var list []string
-			if err := json.Unmarshal(raw.Audience, &list); err != nil {
+			if err := json.Unmarshal(b, &list); err != nil {
 				return err
 			}
 			c.audiences = list
@@ -195,6 +227,21 @@ func (c *Claims) UnmarshalJSON(data []byte) error {
 				c.Audience = list[0]
 			}
 		}
+	}
+	c.Extra = nil
+	for k, b := range raw {
+		switch k {
+		case "sub", "exp", "iat", "nbf", "aud", "jti":
+			continue
+		}
+		var v any
+		if err := json.Unmarshal(b, &v); err != nil {
+			return err
+		}
+		if c.Extra == nil {
+			c.Extra = map[string]any{}
+		}
+		c.Extra[k] = v
 	}
 	return nil
 }
@@ -249,42 +296,142 @@ func (c *Claims) hasAudience(aud string) bool {
 
 // TokenIssuer JWT 签发/校验器。
 type TokenIssuer struct {
-	alg      JWTAlg
-	secret   []byte          // HS256
-	rsaKey   *rsa.PrivateKey // RS256
-	rsaPub   *rsa.PublicKey
-	audience string
+	alg         JWTAlg
+	secret      []byte          // HS256
+	rsaKey      *rsa.PrivateKey // RS256
+	rsaPub      *rsa.PublicKey
+	audience    string
+	leeway      time.Duration             // 时钟偏差容忍（默认 30s；负数选项可禁用）
+	maxTokenLen int                       // token 最大长度（默认 16KB）
+	keyID       string                    // 签发 header kid
+	verifyKeys  map[string]*rsa.PublicKey // 可选 kid → 验签公钥环
+	revoked     func(jti string) bool     // 可选 jti 吊销检查
 }
+
+// TokenOption 签发/校验器选项（v1.7.3 S-02，ADR-028）。
+type TokenOption func(*TokenIssuer)
+
+// WithTokenLeeway 时钟偏差容忍；d < 0 表示禁用容忍（要求严格时间）。
+func WithTokenLeeway(d time.Duration) TokenOption {
+	return func(t *TokenIssuer) {
+		if d < 0 {
+			t.leeway = 0
+			return
+		}
+		t.leeway = d
+	}
+}
+
+// WithMaxTokenLength token 最大字节数（n>0 生效，默认 16KB）。
+func WithMaxTokenLength(n int) TokenOption {
+	return func(t *TokenIssuer) {
+		if n > 0 {
+			t.maxTokenLen = n
+		}
+	}
+}
+
+// WithKeyID 签发时在 header 写入 kid（密钥轮换标识）。
+func WithKeyID(kid string) TokenOption { return func(t *TokenIssuer) { t.keyID = kid } }
+
+// WithVerificationKey 注册 kid 对应的 RS256 验签公钥（支持多钥轮换）。
+func WithVerificationKey(kid string, pub *rsa.PublicKey) TokenOption {
+	return func(t *TokenIssuer) {
+		if t.verifyKeys == nil {
+			t.verifyKeys = map[string]*rsa.PublicKey{}
+		}
+		t.verifyKeys[kid] = pub
+	}
+}
+
+// WithRevocationCheck 注册 jti 吊销检查（返回 true 表示已吊销）。
+func WithRevocationCheck(fn func(jti string) bool) TokenOption {
+	return func(t *TokenIssuer) { t.revoked = fn }
+}
+
+func (t *TokenIssuer) defaults() {
+	t.leeway = 30 * time.Second
+	t.maxTokenLen = 16 << 10
+}
+
+// MinRSAKeyBits RS256 私钥/公钥最小位数（S-02）。
+const MinRSAKeyBits = 2048
 
 // MinSecretLen HS256 密钥最小长度（S07：密钥最小长度校验）。
 const MinSecretLen = 32
 
 // NewHS256 构造 HMAC 签发器；密钥 MUST ≥32 字节（S07）。
 func NewHS256(secret []byte, audience string) (*TokenIssuer, error) {
+	return NewHS256WithOptions(secret, audience)
+}
+
+// NewHS256WithOptions 构造 HS256 签发器并应用选项（v1.7.3）。
+func NewHS256WithOptions(secret []byte, audience string, opts ...TokenOption) (*TokenIssuer, error) {
 	if len(secret) < MinSecretLen {
 		return nil, errs.NewError("internal_error",
 			fmt.Sprintf("auth: HS256 密钥必须 ≥%d 字节，实际 %d", MinSecretLen, len(secret)))
 	}
 	secretCopy := bytes.Clone(secret)
-	return &TokenIssuer{alg: HS256, secret: secretCopy, audience: audience}, nil
+	t := &TokenIssuer{alg: HS256, secret: secretCopy, audience: audience}
+	t.defaults()
+	for _, f := range opts {
+		f(t)
+	}
+	return t, nil
 }
 
-// NewRS256 构造 RSA 签发器。
+// NewRS256 构造 RSA 签发器；私钥位数必须 ≥2048（v1.7.3 S-02）。
 func NewRS256(key *rsa.PrivateKey, audience string) (*TokenIssuer, error) {
+	return NewRS256WithOptions(key, audience)
+}
+
+// NewRS256WithOptions 构造 RS256 签发器并应用选项（v1.7.3）。
+func NewRS256WithOptions(key *rsa.PrivateKey, audience string, opts ...TokenOption) (*TokenIssuer, error) {
 	if key == nil || key.N == nil {
 		return nil, errs.NewError("internal_error", "auth: RS256 私钥不能为空")
 	}
-	return &TokenIssuer{alg: RS256, rsaKey: key, rsaPub: &key.PublicKey, audience: audience}, nil
+	if key.N.BitLen() < MinRSAKeyBits {
+		return nil, errs.NewError("internal_error",
+			fmt.Sprintf("auth: RS256 私钥位数必须 ≥%d，实际 %d", MinRSAKeyBits, key.N.BitLen()))
+	}
+	t := &TokenIssuer{alg: RS256, rsaKey: key, rsaPub: &key.PublicKey, audience: audience}
+	t.defaults()
+	for _, f := range opts {
+		f(t)
+	}
+	for kid, pub := range t.verifyKeys {
+		if pub == nil || pub.N == nil || pub.N.BitLen() < MinRSAKeyBits {
+			return nil, errs.NewError("internal_error",
+				fmt.Sprintf("auth: 验签公钥 %q 位数必须 ≥%d", kid, MinRSAKeyBits))
+		}
+	}
+	return t, nil
 }
 
 // Issue 签发 Token：exp 必填（S07）。
 func (t *TokenIssuer) Issue(sub string, ttl time.Duration) (string, error) {
+	return t.IssueWithClaims(Claims{Subject: sub}, ttl)
+}
+
+// IssueWithClaims 按自定义声明签发 Token（v1.7.3）：ttl>0 必填，exp 由 ttl 决定；
+// nbf/jti/Extra 透传；未指定 audience 时使用签发器默认 audience。
+func (t *TokenIssuer) IssueWithClaims(base Claims, ttl time.Duration) (string, error) {
 	if ttl <= 0 {
 		return "", errs.NewError("invalid_argument", "auth: TTL 必须 > 0")
 	}
 	now := time.Now()
-	c := Claims{Subject: sub, ExpiresAt: now.Add(ttl), IssuedAt: now, Audience: t.audience}
+	c := base
+	c.ExpiresAt = now.Add(ttl)
+	if c.IssuedAt.IsZero() {
+		c.IssuedAt = now
+	}
+	if c.Audience == "" && len(c.audiences) == 0 && t.audience != "" {
+		c.Audience = t.audience
+	}
 	header := map[string]string{"alg": string(t.alg), "typ": "JWT"}
+	if t.keyID != "" {
+		header["kid"] = t.keyID
+	}
 	return t.encode(header, c)
 }
 
@@ -320,8 +467,12 @@ func (t *TokenIssuer) sign(payload []byte) ([]byte, error) {
 
 // Parse 校验并解析 Token（S07）：
 // alg 必须与配置一致（none/算法混用即拒绝——防 alg 混淆）；
-// exp 必须存在且未过期；aud 配置了就必须匹配。
+// exp 必须存在且未过期（容忍 leeway 内偏差）；nbf 不得晚于当前+leeway；
+// aud 配置了就必须匹配；kid 在配置密钥环时用于选择验签公钥；jti 可经吊销回调拒绝。
 func (t *TokenIssuer) Parse(token string) (*Claims, error) {
+	if len(token) == 0 || len(token) > t.maxTokenLen {
+		return nil, unauth("token 长度非法")
+	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return nil, unauth("token 格式非法")
@@ -329,6 +480,7 @@ func (t *TokenIssuer) Parse(token string) (*Claims, error) {
 	var header struct {
 		Alg string `json:"alg"`
 		Typ string `json:"typ"`
+		Kid string `json:"kid"`
 	}
 	hb, err := base64Decode(parts[0])
 	if err != nil {
@@ -341,12 +493,23 @@ func (t *TokenIssuer) Parse(token string) (*Claims, error) {
 	if JWTAlg(header.Alg) != t.alg {
 		return nil, unauth("算法不在白名单")
 	}
+	var verifyPub *rsa.PublicKey
+	if t.alg == RS256 {
+		verifyPub = t.rsaPub
+		if header.Kid != "" {
+			pub, ok := t.verifyKeys[header.Kid]
+			if !ok || pub == nil {
+				return nil, unauth("未知密钥标识 kid")
+			}
+			verifyPub = pub
+		}
+	}
 	sig, err := base64Decode(parts[2])
 	if err != nil {
 		return nil, unauth("token 签名非法")
 	}
 	payload := parts[0] + "." + parts[1]
-	if err := t.verify([]byte(payload), sig); err != nil {
+	if err := t.verify([]byte(payload), sig, verifyPub); err != nil {
 		return nil, err
 	}
 	cb, err := base64Decode(parts[1])
@@ -357,8 +520,15 @@ func (t *TokenIssuer) Parse(token string) (*Claims, error) {
 	if err := json.Unmarshal(cb, &c); err != nil {
 		return nil, unauth("token payload 非法")
 	}
-	if c.ExpiresAt.IsZero() || time.Now().After(c.ExpiresAt) {
+	now := time.Now()
+	if c.ExpiresAt.IsZero() || now.After(c.ExpiresAt.Add(t.leeway)) {
 		return nil, unauth("token 已过期")
+	}
+	if !c.NotBefore.IsZero() && now.Add(t.leeway).Before(c.NotBefore) {
+		return nil, unauth("token 尚未生效")
+	}
+	if t.revoked != nil && c.ID != "" && t.revoked(c.ID) {
+		return nil, unauth("token 已吊销")
 	}
 	if t.audience != "" && !c.hasAudience(t.audience) {
 		return nil, unauth("audience 不匹配")
@@ -366,7 +536,7 @@ func (t *TokenIssuer) Parse(token string) (*Claims, error) {
 	return &c, nil
 }
 
-func (t *TokenIssuer) verify(payload, sig []byte) error {
+func (t *TokenIssuer) verify(payload, sig []byte, pub *rsa.PublicKey) error {
 	switch t.alg {
 	case HS256:
 		mac := hmac.New(sha256.New, t.secret)
@@ -378,7 +548,7 @@ func (t *TokenIssuer) verify(payload, sig []byte) error {
 		return nil
 	case RS256:
 		digest := sha256.Sum256(payload)
-		if !rsaVerify(t.rsaPub, digest[:], sig) {
+		if pub == nil || !rsaVerify(pub, digest[:], sig) {
 			return unauth("签名校验失败")
 		}
 		return nil

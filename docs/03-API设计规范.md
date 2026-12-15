@@ -329,7 +329,7 @@ func WrapHTTP(h http.Handler) Middleware       // 已定：标准库 handler 转
 > `WrapHTTP` 单方向；Middleware + Handler → http.Handler 场景经 `(*App).Handler()`
 > 与全局中间件注册达成。
 
-5. v1 内置中间件清单（均已定，M2 实装）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`、`CORS`、`RateLimit(n, window)`、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5）、`Auth`（M5）。
+5. v1 内置中间件清单（均已定，M2 实装）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`（v1.7.3 默认含 HSTS/Permissions-Policy/CSP，可覆盖/禁用）、`CORS`（v1.7.3 `AllowHeaders` 白名单与 `ExposeHeaders`）、`RateLimit(n, window)`、`LoginRateLimitDual`（v1.7.3 纯 IP + IP+账号双层）、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5；v1.7.3：仅已验证主体跳过，JSON 仅接受 `X-Csrf-Token` 头）、`Auth`（M5）。
 6. panic 恢复边界：`Recover` MUST 覆盖 handler、中间件、监听器三个位置；Job 内 panic 由 worker 恢复（文档 05 失败矩阵）。
 
 ---

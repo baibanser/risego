@@ -29,6 +29,7 @@
 | ADR-025 | v1.7.0 架构加固与受控 API 变更（Policy、Rows/Result、ShutdownConfig/OnCommit 池、Session CAS、Plugin/Config 扩展、Lease Renewal 等） | 已采纳（v1.7.0） | 2026-12-16 | 02、03、04、auth、middleware、database、orm、queue、session、plugin、config、cli、schedule、mail、observability、api-surface |
 | ADR-026 | v1.7.1 查询接口去 pgx（BREAKING）、真实 Redis 集成门禁、OnCommit 自动排空、Plugin 弱引用清理、config:check 输出明确化 | 已采纳（v1.7.1，受控 BREAKING） | 2026-12-16 | 02、03、04、database、sqlite、mysql、orm、cli、plugin、queue、docs/queue-contract、ci.yml、api-surface |
 | ADR-027 | v1.7.2 正确性修复、请求体上限与游标查询扩展（Fresh 单锁、Redis 全局 seq、CursorPaginate 保留条件、占位符构建期化、Session 冲突合并、WithMaxUpload 总上限） | 已采纳（v1.7.2） | 2026-12-16 | 02、03、04、06、migrate、queue、database、orm、session、middleware、docs/db-dialects、docs/queue-contract、api-surface |
+| ADR-028 | v1.7.3 安全基线：ServerConfig/安全头/CORS、双层登录限流、JWT 校验与轮换、Argon2 参数边界、CSRF/Session/readyz、上传/静态/SMTP 加固 | 已采纳（v1.7.3） | 2026-12-16 | 02、03、06、middleware、auth、crypt、session、mail、static、docs/security-checklist、docs/observability、api-surface |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

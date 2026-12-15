@@ -26,6 +26,7 @@ func TestConfigValidateHostPrefix(t *testing.T) {
 		{"非法 SameSite", Config{Secure: true, SameSite: "none; Domain=x"}},
 		{"小写 SameSite", Config{Secure: true, SameSite: "lax"}},
 		{"None 缺 Secure", Config{CookieName: "sid", Secure: false, SameSite: "None"}},
+		{"非 __Host- 关闭 Secure 未声明 AllowInsecure", Config{CookieName: "sid", Secure: false, SameSite: "Lax"}},
 	}
 	for _, tc := range cases {
 		if err := tc.cfg.WithDefaults().Validate(); !errors.Is(err, errs.ErrInvalid) {
@@ -36,7 +37,7 @@ func TestConfigValidateHostPrefix(t *testing.T) {
 
 func TestConfigValidateLocalHTTP(t *testing.T) {
 	// 本地 HTTP 开发：显式非 __Host- 名称 + 关闭 Secure，必须可用。
-	c := Config{CookieName: "session", Secure: false, SameSite: "Lax"}.WithDefaults()
+	c := Config{CookieName: "session", Secure: false, SameSite: "Lax", AllowInsecure: true}.WithDefaults()
 	if err := c.Validate(); err != nil {
 		t.Fatalf("本地 HTTP 配置应可用: %v", err)
 	}
@@ -84,7 +85,7 @@ func TestCookieHeadersShareAttributes(t *testing.T) {
 		},
 		{
 			name: "本地 HTTP 无 Domain",
-			cfg:  Config{CookieName: "session", Secure: false, SameSite: "Lax"}.WithDefaults(),
+			cfg:  Config{CookieName: "session", Secure: false, SameSite: "Lax", AllowInsecure: true}.WithDefaults(),
 		},
 	}
 	for _, tc := range cases {

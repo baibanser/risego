@@ -1,6 +1,7 @@
 package smtp
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"net"
@@ -126,5 +127,92 @@ func TestSMTPImplicitTLSCanceledContext(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("TLS 隐式连接未响应 ctx 超时: %v", elapsed)
+	}
+}
+
+// startPlainSMTP 启动不宣告 STARTTLS 的最小 SMTP 假服务器（S-04 测试用）。
+func startPlainSMTP(t *testing.T) (string, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+				_, _ = conn.Write([]byte("220 fake SMTP ready\r\n"))
+				sc := bufio.NewScanner(conn)
+				inData := false
+				for sc.Scan() {
+					line := sc.Text()
+					if inData {
+						if line == "." {
+							inData = false
+							_, _ = conn.Write([]byte("250 OK\r\n"))
+						}
+						continue
+					}
+					upper := strings.ToUpper(line)
+					switch {
+					case strings.HasPrefix(upper, "EHLO"), strings.HasPrefix(upper, "HELO"):
+						_, _ = conn.Write([]byte("250-fake\r\n250 NO PIPELINING\r\n"))
+					case strings.HasPrefix(upper, "MAIL FROM"):
+						_, _ = conn.Write([]byte("250 OK\r\n"))
+					case strings.HasPrefix(upper, "RCPT TO"):
+						_, _ = conn.Write([]byte("250 OK\r\n"))
+					case strings.HasPrefix(upper, "DATA"):
+						inData = true
+						_, _ = conn.Write([]byte("354 End data with <CR><LF>.<CR><LF>\r\n"))
+					case strings.HasPrefix(upper, "QUIT"):
+						_, _ = conn.Write([]byte("221 Bye\r\n"))
+						return
+					default:
+						_, _ = conn.Write([]byte("250 OK\r\n"))
+					}
+				}
+			}(conn)
+		}
+	}()
+	host, portStr, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return host, port
+}
+
+// S-04：非隐式 TLS 默认强制 STARTTLS，服务器未宣告时失败；显式 RequireTLS=false 允许旧行为。
+func TestSMTPRequireSTARTTLS(t *testing.T) {
+	host, port := startPlainSMTP(t)
+	msg := mail.Message{To: []string{"a@example.com"}, Subject: "s", Text: "body"}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	m, err := New(mail.SMTPConfig{Host: host, Port: port, From: "f@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = m.Send(ctx, msg)
+	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
+		t.Fatalf("默认应拒绝无 STARTTLS 的明文发送: %v", err)
+	}
+
+	allow := false
+	m2, err := New(mail.SMTPConfig{Host: host, Port: port, From: "f@example.com", RequireTLS: &allow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.Send(ctx, msg); err != nil {
+		t.Fatalf("显式 RequireTLS=false 应允许机会性明文: %v", err)
 	}
 }

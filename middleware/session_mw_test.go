@@ -57,7 +57,7 @@ func TestSessionCookieSecurityAttrs(t *testing.T) {
 // S05：会话固定攻击——登录后 Regenerate 更换 ID 并销毁攻击者预置 ID。
 func TestSessionFixationRegenerated(t *testing.T) {
 	store := memory.New()
-	cfg := session.Config{CookieName: "sid"}
+	cfg := session.Config{CookieName: "sid", AllowInsecure: true}
 	app := risego.New()
 	app.Use(middleware.Session(store, cfg))
 	app.Routes(func(r *risego.Router) {
@@ -121,7 +121,7 @@ func extractCookieValue(setCookie, name string) string {
 // 双超时：空闲超时后会话数据不再可见（session.Load 校验 LastSeen）。
 func TestSessionIdleExpiry(t *testing.T) {
 	store := memory.New()
-	cfg := session.Config{CookieName: "sid", IdleTimeout: 10 * time.Millisecond}
+	cfg := session.Config{CookieName: "sid", IdleTimeout: 10 * time.Millisecond, AllowInsecure: true}
 	app := risego.New()
 	app.Use(middleware.Session(store, cfg))
 	app.Routes(func(r *risego.Router) {

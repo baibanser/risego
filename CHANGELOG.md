@@ -2,6 +2,36 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.3] — 安全基线：传输/认证/输入加固（ADR-028）
+
+### Added
+
+- **ServerConfig / WithServerConfig（S-01）**：`ReadHeaderTimeout`（默认 10s）、`ReadTimeout`（30s）、`WriteTimeout`（默认 0 兼容流式）、`IdleTimeout`（60s）、`MaxHeaderBytes`（1MB）；负值关闭对应超时；`http.Server.ErrorLog` 桥接 `slog`。
+- **安全头与 CORS（S-01）**：`SecurityHeadersOptions` 新增 `FrameOptions`/`HSTS`/`PermissionsPolicy`（默认安全值，字段 `"-"` 禁用），`CSP` 默认 `default-src 'self'`；`CORS` 的 `AllowHeaders` 白名单过滤生效、新增 `CORSOptions.ExposeHeaders`。
+- **`LoginRateLimitDual`（S-02）**：叠加「纯 IP」与「IP+账号」两层限流，阻止变换用户名绕过单 IP 上限。
+- **JWT 加固（S-02）**：`Claims` 新增 `NotBefore`(nbf)/`ID`(jti)/`Extra` 自定义声明；`TokenIssuer` 默认 30s leeway、16KB 长度上限、`Parse` 校验 nbf/长度/吊销回调；`NewRS256` 校验密钥 ≥2048 位；新增 `TokenOption`（`WithTokenLeeway`/`WithMaxTokenLength`/`WithKeyID`/`WithVerificationKey`/`WithRevocationCheck`）、`NewHS256WithOptions`/`NewRS256WithOptions`、`IssueWithClaims`。
+- **`Session.Config.AllowInsecure`（S-03）**：非 `__Host-` Cookie 关闭 Secure 必须显式声明。
+- **`Context.BodyError()`（S-04/F-07）**：暴露 `Post` 等读取器的 JSON/表单解析错误。
+- **测试**：ServerConfig/安全头/CORS；JWT nbf/leeway/长度/RSA 位数/kid 轮换/jti 吊销/Extra；Argon2 版本与参数边界；双层限流；CSRF 已验证 Bearer 与 JSON 仅头；Session AllowInsecure/readyz 并行脱敏；上传危险扩展/嗅探/权限；Redirect 反斜杠；static os.Root/Cache-Control；SMTP STARTTLS 强制；form tag 选项；View 状态保留；body 缓存。
+
+### Fixed
+
+- **S-01**：`http.Server` 补齐超时/请求头上限/ErrorLog；安全头默认下发 HSTS、Permissions-Policy、CSP；CORS 使用 `AllowHeaders` 白名单并支持 `Expose-Headers`。
+- **S-02**：`TokenIssuer.Parse` 增加 nbf/leeway/长度/kid/吊销校验；`crypt.Hasher.Verify` 校验 argon2 版本、`m ≤ 1GiB`、`t ≤ 10`、`p ≤ 16` 与盐/哈希长度。
+- **S-03**：CSRF 仅对 `ctx.User()!=nil`（TokenAuth 已验证）跳过；JSON 请求不再读取 body 中的 `_csrf`；`readyz` 并行检查（整体 1s）且失败响应仅返回 `status=unavailable` 与失败项名称，底层错误写日志；`Regenerate` 旧 ID 在新会话保存成功后才销毁。
+- **S-04 / F-07**：`UploadedFile.Save` 默认拒绝危险扩展名与嗅探不符、目录 `0700` 文件 `0600` `O_EXCL`；`Redirect` 拒绝任何含 `\` 目标；`static` 改用 `os.Root` 并设置 `Cache-Control: public, max-age=3600`；`SMTPConfig.RequireTLS`（nil=true）默认强制 STARTTLS；表单绑定剥离 tag 选项（`,omitempty`）；`Context.View` 保留既有状态码；`Context` 缓存请求体，`Post` 后 `Bind` 不再 EOF。
+
+### 升级说明（v1.7.3）
+
+- **CSRF**：仅经 `middleware.TokenAuth` 验证通过（`ctx.User()!=nil`）的请求跳过；仅带 `Authorization: Bearer` 前缀不再跳过。JSON 请求只接受 `X-Csrf-Token` 请求头，表单字段 `_csrf` 仍可用于非 JSON 表单。
+- **Session**：非 `__Host-` Cookie 名称且 `Secure=false` 必须显式设置 `AllowInsecure: true`（仅本地 HTTP 开发），否则启动配置校验失败。
+- **SMTP**：`SMTPConfig.RequireTLS` 为 nil 时默认 true——非隐式 TLS 且服务器不宣告 STARTTLS 将返回 `mail.unavailable` 错误，不再明文降级；兼容旧行为请显式设为 false。
+- **上传**：默认拒绝可执行/可渲染扩展名（`.html/.htm/.svg/.js/.php/.sh` 等）与内容嗅探/MIME 不符；文件权限 0600、目录 0700。
+- **静态资源**：改为 `os.Root` 限定访问并新增 `Cache-Control: public, max-age=3600`。
+- **安全头**：`middleware.SecurityHeaders()` 默认下发 CSP(`default-src 'self'`)、HSTS、Permissions-Policy；需要旧行为可用选项字段 `"-"` 关闭。
+- **readyz**：失败响应不再包含底层错误文本，仅 `data: {status:"unavailable", failed:[...]}`；检查并行执行。
+- **兼容**：无导出符号移除/改名；新增 15 个导出符号已登记 `api-surface.json`。
+
 ## [v1.7.2] — 正确性修复、请求体上限与游标查询扩展（ADR-027）
 
 ### Added

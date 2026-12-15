@@ -176,3 +176,46 @@ func TestRequirePermissionWithPolicy(t *testing.T) {
 	}
 	_ = denyPolicy
 }
+
+// S-02：LoginRateLimitDual 同时限制账号维度与纯 IP 维度，切换用户名无法绕过 IP 上限。
+func TestLoginRateLimitDual(t *testing.T) {
+	app := risego.New()
+	app.Use(middleware.LoginRateLimitDual(2, 3, time.Minute, func(c *risego.Context) string {
+		return c.Post("username")
+	}))
+	app.Routes(func(r *risego.Router) {
+		r.Post("/login", func(c *risego.Context) error { return c.NoContent() })
+	})
+	do := func(user, ip string) int {
+		req := httptest.NewRequest("POST", "/login", strings.NewReader("username="+user))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.RemoteAddr = ip + ":12345"
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	// 同 IP 同账号：账号维度上限 2
+	if do("alice", "198.51.100.1") != 204 || do("alice", "198.51.100.1") != 204 {
+		t.Fatal("alice 前 2 次应通过")
+	}
+	if do("alice", "198.51.100.1") != 429 {
+		t.Fatal("alice 第 3 次应被账号桶 429")
+	}
+	// 同 IP 换用户：纯 IP 桶总上限 3（前两次 alice 已占用；此前的第 3 次是否消耗 IP 桶取决于实现）
+	// 账号桶拒绝时 IP 桶可能已扣减，因此 bob 首次尝试可能即触达 IP 上限或再通过一次。
+	// 关键断言：该 IP 无法无限换用户名绕过。
+	blocked := 0
+	for i := 0; i < 5; i++ {
+		u := "spray" + string(rune('a'+i))
+		if do(u, "198.51.100.1") == 429 {
+			blocked++
+		}
+	}
+	if blocked == 0 {
+		t.Fatal("同 IP 变换用户名应触达纯 IP 上限被限流")
+	}
+	// 不同 IP 互不影响
+	if do("alice", "198.51.100.2") != 204 {
+		t.Fatal("不同 IP 不应受其他 IP 限流影响")
+	}
+}

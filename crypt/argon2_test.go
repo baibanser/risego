@@ -87,3 +87,36 @@ func TestDummyNeverSucceeds(t *testing.T) {
 		t.Fatal("dummy 路径不得认证成功")
 	}
 }
+
+// S-02：verify 校验版本与 m/t/p 上限、盐/哈希长度，拒绝外部构造的超大参数。
+func TestArgon2VerifyParameterBounds(t *testing.T) {
+	h := crypt.NewHasher(crypt.TestParams())
+	validSalt := "c2FsdHNhbHQ"            // "saltsalt" (8 bytes)
+	validHash := "aGFzaGhhc2hoYXNoaGFzaA" // 16 bytes
+	bad := []struct {
+		name string
+		hash string
+	}{
+		{"bad-version", "$argon2id$v=18$m=1024,t=1,p=1$" + validSalt + "$" + validHash},
+		{"memory-too-large", "$argon2id$v=19$m=2000000,t=1,p=1$" + validSalt + "$" + validHash},
+		{"time-too-large", "$argon2id$v=19$m=1024,t=11,p=1$" + validSalt + "$" + validHash},
+		{"threads-too-large", "$argon2id$v=19$m=1024,t=1,p=17$" + validSalt + "$" + validHash},
+		{"memory-zero", "$argon2id$v=19$m=0,t=1,p=1$" + validSalt + "$" + validHash},
+		{"salt-too-short", "$argon2id$v=19$m=1024,t=1,p=1$YWJj$" + validHash},
+		{"hash-too-short", "$argon2id$v=19$m=1024,t=1,p=1$" + validSalt + "$aGFzaGhhc2g"},
+		{"salt-empty", "$argon2id$v=19$m=1024,t=1,p=1$$" + validHash},
+	}
+	for _, tc := range bad {
+		if ok, err := h.Verify(tc.hash, "x"); err == nil || ok {
+			t.Fatalf("%s 应返回参数错误且不通过: ok=%v err=%v", tc.name, ok, err)
+		}
+	}
+	// 正常哈希仍可通过
+	hash, err := h.Hash("pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := h.Verify(hash, "pw"); err != nil || !ok {
+		t.Fatalf("正常哈希回归失败: %v %v", ok, err)
+	}
+}

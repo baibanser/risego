@@ -56,14 +56,23 @@ type Mailer interface {
 
 // SMTPConfig SMTP 驱动配置。
 type SMTPConfig struct {
-	Host        string
-	Port        int // 25/465(隐式 TLS)/587(STARTTLS)
-	Username    string
-	Password    string
-	From        string // 发件人 MUST 显式
-	UseTLS      bool   // 隐式 TLS（465）
+	Host     string
+	Port     int // 25/465(隐式 TLS)/587(STARTTLS)
+	Username string
+	Password string
+	From     string // 发件人 MUST 显式
+	UseTLS   bool   // 隐式 TLS（465）
+	// RequireTLS 非隐式 TLS 时强制 STARTTLS（v1.7.3 S-04）：
+	// nil 视为 true（服务器不宣告 STARTTLS 即失败，不再明文降级）；
+	// 仅显式指向 false 的指针才允许机会性明文（兼容旧行为）。
+	RequireTLS  *bool
 	Timeout     time.Duration
 	MaxAttachMB int64
+}
+
+// RequireTLSEnabled 是否强制 STARTTLS（默认 true）。
+func (c SMTPConfig) RequireTLSEnabled() bool {
+	return c.RequireTLS == nil || *c.RequireTLS
 }
 
 // ValidateConfig SMTP 配置校验。

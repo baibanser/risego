@@ -49,7 +49,7 @@ func TestSessionConflictDoesNotOverrideSuccess(t *testing.T) {
 	store := &alwaysConflictVersionedStore{data: &session.Data{
 		Values: map[string]any{"seed": "1"}, CreatedAt: now, LastSeen: now,
 	}}
-	cfg := session.Config{CookieName: "sid"}
+	cfg := session.Config{CookieName: "sid", AllowInsecure: true}
 	app := risego.New()
 	app.Use(middleware.Session(store, cfg))
 	app.Routes(func(r *risego.Router) {

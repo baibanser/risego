@@ -329,3 +329,61 @@ func TestLifecycleShutdownConfigBudget(t *testing.T) {
 		t.Fatalf("错误应包含超时 hook 名: %v", err)
 	}
 }
+
+// v1.7.3 S-01：WithServerConfig 应用于 http.Server，ErrorLog 桥接 slog。
+func TestLifecycleServerConfigApplied(t *testing.T) {
+	cfg := ServerConfig{
+		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       4 * time.Second,
+		WriteTimeout:      5 * time.Second,
+		IdleTimeout:       6 * time.Second,
+		MaxHeaderBytes:    8192,
+	}
+	app := internalLifecycleApp(t, WithServerConfig(cfg))
+	sigCh := make(chan chan<- os.Signal, 1)
+	app.notifySignals = func(ch chan<- os.Signal, _ ...os.Signal) { sigCh <- ch }
+	app.stopSignals = func(ch chan<- os.Signal) {}
+	done := make(chan error, 1)
+	go func() { done <- app.Run() }()
+	var ch chan<- os.Signal
+	select {
+	case ch = <-sigCh:
+	case <-time.After(time.Second):
+		t.Fatal("Run 未启动")
+	}
+	app.mu.Lock()
+	srv := app.srv
+	app.mu.Unlock()
+	if srv == nil {
+		t.Fatal("srv 未创建")
+	}
+	if srv.ReadHeaderTimeout != cfg.ReadHeaderTimeout || srv.ReadTimeout != cfg.ReadTimeout ||
+		srv.WriteTimeout != cfg.WriteTimeout || srv.IdleTimeout != cfg.IdleTimeout ||
+		srv.MaxHeaderBytes != cfg.MaxHeaderBytes {
+		t.Fatalf("ServerConfig 未生效: %+v", srv)
+	}
+	if srv.ErrorLog == nil {
+		t.Fatal("ErrorLog 应桥接 slog")
+	}
+	ch <- syscall.SIGTERM
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("停机失败: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run 未退出")
+	}
+
+	// 零值默认：ReadHeaderTimeout 10s / ReadTimeout 30s / IdleTimeout 60s / MaxHeaderBytes 1MB / WriteTimeout 0
+	def := ServerConfig{}.withDefaults()
+	if def.ReadHeaderTimeout != 10*time.Second || def.ReadTimeout != 30*time.Second ||
+		def.IdleTimeout != 60*time.Second || def.MaxHeaderBytes != 1<<20 || def.WriteTimeout != 0 {
+		t.Fatalf("默认 ServerConfig 不符: %+v", def)
+	}
+	// 负数禁用
+	off := ServerConfig{ReadTimeout: -1, WriteTimeout: -1, IdleTimeout: -1}.withDefaults()
+	if off.ReadTimeout != 0 || off.WriteTimeout != 0 || off.IdleTimeout != 0 {
+		t.Fatalf("负数应禁用超时: %+v", off)
+	}
+}

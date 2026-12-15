@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/baibanser/risego/errs"
@@ -79,6 +80,14 @@ func fillForm(src map[string][]string, dst any) error {
 }
 
 // fillStruct 递归填充结构体字段；prefix 为错误消息中的字段路径（嵌套用 A.B）。
+// formTagName 取 struct tag 的键名部分，剥离 ,omitempty 等选项（v1.7.3）。
+func formTagName(tag string) string {
+	if i := strings.IndexByte(tag, ','); i >= 0 {
+		tag = tag[:i]
+	}
+	return strings.TrimSpace(tag)
+}
+
 func fillStruct(src map[string][]string, rv reflect.Value, prefix string) error {
 	t := rv.Type()
 	for i := 0; i < t.NumField(); i++ {
@@ -86,9 +95,9 @@ func fillStruct(src map[string][]string, rv reflect.Value, prefix string) error 
 		if !f.IsExported() {
 			continue
 		}
-		key := f.Tag.Get("form")
+		key := formTagName(f.Tag.Get("form"))
 		if key == "" {
-			key = f.Tag.Get("json")
+			key = formTagName(f.Tag.Get("json"))
 		}
 		if key == "" {
 			key = lower(f.Name)

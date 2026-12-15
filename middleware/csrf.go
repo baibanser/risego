@@ -9,14 +9,15 @@ import (
 )
 
 // CSRF CSRF 中间件（S03，总纲 §6.4 的关键规则）：
-// 仅作用于「Cookie 认证的写请求」；Bearer Token 请求跳过（不可被第三方页面自动携带）。
-// 双提交模式：会话中存储令牌，写请求须在 X-Csrf-Token 头或 _csrf 表单字段回传一致值。
-// 该规则必须写入使用文档，否则前后端会互相踩。
+// 仅作用于「Cookie 认证的写请求」；仅在 TokenAuth 已实际验证通过（ctx.User()!=nil）
+// 时跳过（v1.7.3 S-03：不再仅凭 Authorization 头前缀跳过）。
+// 双提交模式：会话中存储令牌，写请求须在 X-Csrf-Token 头回传一致值；
+// 非 JSON 请求可回退读取 _csrf 表单字段（v1.7.3：JSON 请求只接受请求头，避免消费 body）。
 func CSRF() risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
-			// Bearer Token 跳过（文档约定）
-			if strings.HasPrefix(strings.ToLower(c.Header("Authorization")), "bearer ") {
+			// 仅已验证的 Token 认证主体跳过（不可被第三方页面自动携带）
+			if c.User() != nil {
 				return next(c)
 			}
 			// 安全方法跳过
@@ -26,15 +27,16 @@ func CSRF() risego.Middleware {
 			}
 			s := c.Session()
 			if s == nil {
-				return errs.NewError("internal_error", "CSRF 需要先启用 middleware.Session")
+				return errs.NewError("internal_error", "CSRF 需要先启用 middleware.Session", errs.WithStatus(http.StatusInternalServerError))
 			}
 			// 无 Cookie 会话的写请求：视为跨站（无会话即无合法来源）
 			// ——仍要求令牌：新会话令牌与请求携带必不一致
 			expected := s.CSRFToken()
 			got := c.Header("X-Csrf-Token")
-			if got == "" {
-				got = c.Post("_csrf")
-				if got == "" && !isJSONContentType(c) {
+			if got == "" && !isJSONContentType(c) {
+				if fv := c.Post("_csrf"); fv != "" {
+					got = fv
+				} else {
 					got = c.Request().PostFormValue("_csrf")
 				}
 			}

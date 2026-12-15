@@ -7,25 +7,51 @@ import (
 	"github.com/baibanser/risego"
 )
 
-// SecurityHeadersOptions 安全头配置（S16）。
+// SecurityHeadersOptions 安全头配置（S16；v1.7.3 可配置默认安全值）。
+// 字段为空使用安全默认值；显式 "-" 表示不发送该头。
 type SecurityHeadersOptions struct {
-	CSP string // 可选 Content-Security-Policy；空则不发送
+	CSP               string // 默认 "default-src 'self'"；"-" 不发送
+	HSTS              string // 默认 "max-age=31536000; includeSubDomains"；"-" 不发送
+	PermissionsPolicy string // 默认 "camera=(), microphone=(), geolocation=()"；"-" 不发送
+	FrameOptions      string // 默认 "DENY"；"-" 不发送
 }
 
-// SecurityHeaders 设置 S16 要求的安全响应头。
+func headerValue(v, def string) string {
+	if v == "-" {
+		return ""
+	}
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+// SecurityHeaders 设置 S16 要求的安全响应头（默认含 HSTS/Permissions-Policy/CSP）。
 func SecurityHeaders(opts ...SecurityHeadersOptions) risego.Middleware {
 	var o SecurityHeadersOptions
 	if len(opts) > 0 {
 		o = opts[0]
 	}
+	csp := headerValue(o.CSP, "default-src 'self'")
+	hsts := headerValue(o.HSTS, "max-age=31536000; includeSubDomains")
+	perms := headerValue(o.PermissionsPolicy, "camera=(), microphone=(), geolocation=()")
+	frame := headerValue(o.FrameOptions, "DENY")
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
 			h := c.Response().Header()
 			h.Set("X-Content-Type-Options", "nosniff")
-			h.Set("X-Frame-Options", "DENY")
+			if frame != "" {
+				h.Set("X-Frame-Options", frame)
+			}
 			h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-			if o.CSP != "" {
-				h.Set("Content-Security-Policy", o.CSP)
+			if csp != "" {
+				h.Set("Content-Security-Policy", csp)
+			}
+			if hsts != "" {
+				h.Set("Strict-Transport-Security", hsts)
+			}
+			if perms != "" {
+				h.Set("Permissions-Policy", perms)
 			}
 			return next(c)
 		}
@@ -36,7 +62,8 @@ func SecurityHeaders(opts ...SecurityHeadersOptions) risego.Middleware {
 type CORSOptions struct {
 	AllowOrigins     []string // 空 = 不放行跨域；含 "*" = 全放行
 	AllowMethods     []string // 默认 GET/POST/PUT/PATCH/DELETE
-	AllowHeaders     []string // 默认回显请求头
+	AllowHeaders     []string // 预检允许的请求头白名单；空 = 回显请求头（需文档说明）
+	ExposeHeaders    []string // 实际响应 Access-Control-Expose-Headers（v1.7.3）
 	AllowCredentials bool
 	MaxAge           int // 预检缓存秒数，默认 600
 }
@@ -72,6 +99,9 @@ func CORS(opts CORSOptions) risego.Middleware {
 			if opts.AllowCredentials {
 				h.Set("Access-Control-Allow-Credentials", "true")
 			}
+			if len(opts.ExposeHeaders) > 0 {
+				h.Set("Access-Control-Expose-Headers", strings.Join(opts.ExposeHeaders, ", "))
+			}
 			if c.Request().Method == http.MethodOptions {
 				reqMethod := c.Request().Header.Get("Access-Control-Request-Method")
 				if reqMethod != "" && !containsFold(methods, reqMethod) {
@@ -79,7 +109,23 @@ func CORS(opts CORSOptions) risego.Middleware {
 				}
 				reqHeaders := c.Request().Header.Get("Access-Control-Request-Headers")
 				if reqHeaders != "" {
-					h.Set("Access-Control-Allow-Headers", reqHeaders) // 回显（默认放行全部声明的头）
+					if len(opts.AllowHeaders) == 0 {
+						h.Set("Access-Control-Allow-Headers", reqHeaders) // 未配置：回显请求头（文档说明）
+					} else {
+						var allowedHeaders []string
+						for _, rh := range strings.Split(reqHeaders, ",") {
+							rh = strings.TrimSpace(rh)
+							if rh == "" {
+								continue
+							}
+							if containsFold(opts.AllowHeaders, "*") || containsFold(opts.AllowHeaders, rh) {
+								allowedHeaders = append(allowedHeaders, rh)
+							}
+						}
+						if len(allowedHeaders) > 0 {
+							h.Set("Access-Control-Allow-Headers", strings.Join(allowedHeaders, ", "))
+						}
+					}
 				}
 				h.Set("Access-Control-Allow-Methods", strings.Join(methods, ", "))
 				h.Set("Access-Control-Max-Age", itoa(maxAge))

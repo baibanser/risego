@@ -72,12 +72,14 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	if err := cl.Hello(host); err != nil {
 		return errs.Wrap(err, "mail.unavailable", "SMTP Hello 失败")
 	}
-	// STARTTLS（非隐式 TLS 时尝试）
+	// STARTTLS（非隐式 TLS 时强制；S-04：默认不再明文降级）
 	if !m.cfg.UseTLS {
 		if ok, _ := cl.Extension("STARTTLS"); ok {
 			if err := cl.StartTLS(&tls.Config{ServerName: host}); err != nil {
 				return errs.Wrap(err, "mail.unavailable", "STARTTLS 失败")
 			}
+		} else if m.cfg.RequireTLSEnabled() {
+			return errs.NewError("mail.unavailable", "SMTP 服务器未提供 STARTTLS，已拒绝明文发送")
 		}
 	}
 	if m.cfg.Username != "" {

@@ -1,10 +1,12 @@
 package risego
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -33,8 +35,12 @@ type Context struct {
 	locale     string
 	logger     *slog.Logger
 	formParsed bool
+	formErr    error
 	jsonBody   map[string]any
 	jsonErr    error
+	bodyRead   bool
+	bodyBytes  []byte
+	bodyErr    error
 	sess       *session.Session
 	user       any
 }
@@ -51,8 +57,12 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 	c.resp.reset()
 	c.requestID = requestID
 	c.formParsed = false
+	c.formErr = nil
 	c.jsonBody = nil
 	c.jsonErr = nil
+	c.bodyRead = false
+	c.bodyBytes = nil
+	c.bodyErr = nil
 	c.sess = nil
 	c.user = nil
 	c.pattern = ""
@@ -242,14 +252,52 @@ func (c *Context) PostInt64(key string) int64 {
 	return 0
 }
 
+// readBody 读取并缓存请求体字节（受 runRoute 的 MaxBytesReader 上限约束）；
+// 之后 Post/Bind/CSRF/LoginRateLimit 复用同一份字节，避免 body 被提前消费或重复读取。
+func (c *Context) readBody() ([]byte, error) {
+	if c.bodyRead {
+		return c.bodyBytes, c.bodyErr
+	}
+	c.bodyRead = true
+	if c.req == nil || c.req.Body == nil || c.req.Body == http.NoBody {
+		return nil, nil
+	}
+	b, err := io.ReadAll(c.req.Body)
+	_ = c.req.Body.Close()
+	if err != nil {
+		c.bodyErr = err
+		return nil, err
+	}
+	c.bodyBytes = b
+	// 回填可重读 body，保持第三方/直接读取 Request().Body 的兼容语义。
+	c.req.Body = io.NopCloser(bytes.NewReader(b))
+	return b, nil
+}
+
+// BodyError 返回请求体解码/表单解析错误（v1.7.3：Post 等读取器不再静默吞错）。
+func (c *Context) BodyError() error {
+	if c.jsonErr != nil {
+		return c.jsonErr
+	}
+	if c.formErr != nil {
+		return c.formErr
+	}
+	return c.bodyErr
+}
+
 func (c *Context) bodyMap() map[string]any {
 	if c.jsonBody != nil || c.jsonErr != nil {
 		return c.jsonBody
 	}
 	switch contentTypeOf(c.req) {
 	case "application/json":
+		b, err := c.readBody()
+		if err != nil {
+			c.jsonErr = err
+			return nil
+		}
 		var m map[string]any
-		if err := json.NewDecoder(c.req.Body).Decode(&m); err != nil {
+		if err := json.Unmarshal(b, &m); err != nil {
 			c.jsonErr = err
 		} else {
 			c.jsonBody = m
@@ -270,11 +318,10 @@ func (c *Context) bodyMap() map[string]any {
 
 func (c *Context) parseForm() error {
 	if !c.formParsed {
-		err := c.req.ParseForm()
+		c.formErr = c.req.ParseForm()
 		c.formParsed = true
-		return err
 	}
-	return nil
+	return c.formErr
 }
 
 // bodyReadError 统一把读取/解码阶段错误映射为 API 错误：
@@ -296,7 +343,12 @@ func bodyReadError(err error, msg string) error {
 func (c *Context) Bind(dst any) error {
 	switch contentTypeOf(c.req) {
 	case "application/json":
-		if err := json.NewDecoder(c.req.Body).Decode(dst); err != nil {
+		b, err := c.readBody()
+		if err != nil {
+			return bodyReadError(err, "请求体 JSON 解析失败")
+		}
+		if err := json.Unmarshal(b, dst); err != nil {
+			c.jsonErr = err
 			return bodyReadError(err, "请求体 JSON 解析失败")
 		}
 	case "application/x-www-form-urlencoded", "multipart/form-data":

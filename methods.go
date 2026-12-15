@@ -55,7 +55,7 @@ func (c *Context) Error(err error) error {
 func (c *Context) Redirect(target string, code ...int) error {
 	u, err := url.Parse(target)
 	if err != nil || u.IsAbs() || strings.HasPrefix(target, "//") ||
-		strings.HasPrefix(target, "\\\\") || strings.Contains(target, "\r") || strings.Contains(target, "\n") {
+		strings.Contains(target, "\\") || strings.Contains(target, "\r") || strings.Contains(target, "\n") {
 		return errInvalid("Redirect 目标必须为相对路径")
 	}
 	status := http.StatusFound

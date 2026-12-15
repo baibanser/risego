@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -237,4 +238,20 @@ func readAll2(res *http.Response) string {
 	n, _ := res.Body.Read(b)
 	_ = res.Body.Close()
 	return string(b[:n])
+}
+
+// v1.7.3 S-04：Redirect 拒绝任何含反斜杠的目标（含 /\evil.com 变体）。
+func TestRedirectRejectsBackslash(t *testing.T) {
+	app := risego.New()
+	app.Routes(func(r *risego.Router) {
+		r.Get("/go", func(c *risego.Context) error { return c.Redirect(c.Query("to")) })
+	})
+	for _, bad := range []string{`/\evil.example.net`, `/\\evil.example.net`, "/safe\\evil"} {
+		req := httptest.NewRequest("GET", "/go?to="+url.QueryEscape(bad), nil)
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		if rec.Code == 302 || rec.Code == 301 {
+			t.Fatalf("含反斜杠 Redirect 目标必须拒绝: %q → %d", bad, rec.Code)
+		}
+	}
 }

@@ -1,12 +1,15 @@
 package middleware_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/auth"
 	"github.com/baibanser/risego/middleware"
 	"github.com/baibanser/risego/session"
 	"github.com/baibanser/risego/session/memory"
@@ -17,7 +20,7 @@ func csrfApp(t *testing.T) (*risego.App, func() string) {
 	t.Helper()
 	var token string
 	app := risego.New()
-	app.Use(middleware.Session(memory.New(), session.Config{CookieName: "sid"}))
+	app.Use(middleware.Session(memory.New(), session.Config{CookieName: "sid", AllowInsecure: true}))
 	app.Use(middleware.CSRF())
 	app.Routes(func(r *risego.Router) {
 		r.Get("/token", func(c *risego.Context) error {
@@ -62,7 +65,7 @@ func TestCSRFCrossSiteFormRejected(t *testing.T) {
 func TestCSRFLegitFormPasses(t *testing.T) {
 	var issuedToken string
 	app := risego.New()
-	app.Use(middleware.Session(memory.New(), session.Config{CookieName: "sid"}))
+	app.Use(middleware.Session(memory.New(), session.Config{CookieName: "sid", AllowInsecure: true}))
 	app.Use(middleware.CSRF())
 	app.Routes(func(r *risego.Router) {
 		r.Get("/token", func(c *risego.Context) error {
@@ -92,26 +95,103 @@ func TestCSRFLegitFormPasses(t *testing.T) {
 	}
 }
 
-// S03：Bearer Token 认证跳过（不可被第三方页面自动携带）。
+// S03：仅已验证的 Bearer Token 认证跳过 CSRF（v1.7.3：不再凭 Authorization 前缀盲跳）。
 func TestCSRFBearerSkipped(t *testing.T) {
+	issuer, err := auth.NewHS256([]byte(strings.Repeat("k", 32)), "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := issuer.Issue("1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 经 TokenAuth 验证通过后跳过 CSRF
 	app := risego.New()
-	app.Use(middleware.CSRF())
+	app.Use(middleware.TokenAuth(issuer), middleware.CSRF())
 	app.Routes(func(r *risego.Router) {
 		r.Post("/api", func(c *risego.Context) error { return c.Success("ok", nil) })
 		r.Get("/api", func(c *risego.Context) error { return c.Success("ok", nil) })
 	})
 	req := httptest.NewRequest("POST", "/api", nil)
-	req.Header.Set("Authorization", "Bearer some-token")
+	req.Header.Set("Authorization", "Bearer "+tok)
 	rec := httptest.NewRecorder()
 	app.Handler().ServeHTTP(rec, req)
 	if rec.Code != 200 {
-		t.Fatalf("S03: Bearer 请求应跳过 CSRF，实际 %d", rec.Code)
+		t.Fatalf("已验证 Bearer 请求应跳过 CSRF，实际 %d %s", rec.Code, rec.Body.String())
 	}
-	// GET 亦跳过
+	// GET 始终跳过（含未认证/无会话安全方法）
+	app2 := risego.New()
+	app2.Use(middleware.Session(memory.New(), session.Config{CookieName: "sid", AllowInsecure: true}), middleware.CSRF())
+	app2.Routes(func(r *risego.Router) {
+		r.Post("/api", func(c *risego.Context) error { return c.Success("ok", nil) })
+		r.Get("/api", func(c *risego.Context) error { return c.Success("ok", nil) })
+	})
 	req2 := httptest.NewRequest("GET", "/api", nil)
 	rec2 := httptest.NewRecorder()
-	app.Handler().ServeHTTP(rec2, req2)
+	app2.Handler().ServeHTTP(rec2, req2)
 	if rec2.Code != 200 {
 		t.Fatalf("安全方法应跳过: %d", rec2.Code)
+	}
+
+	// 仅伪造 Authorization 前缀（未经 TokenAuth 验证）不得跳过
+	req3 := httptest.NewRequest("POST", "/api", nil)
+	req3.Header.Set("Authorization", "Bearer some-token")
+	rec3 := httptest.NewRecorder()
+	app2.Handler().ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusForbidden {
+		t.Fatalf("未验证 Bearer 前缀不得跳过 CSRF: %d", rec3.Code)
+	}
+}
+
+// S-03：JSON 请求只接受 X-Csrf-Token 头；body 中的 _csrf 不被接受且 body 不被消费。
+func TestCSRFJSONOnlyHeaderAndBodyPreserved(t *testing.T) {
+	var token string
+	app := risego.New()
+	app.Use(middleware.Session(memory.New(), session.Config{CookieName: "sid", AllowInsecure: true}))
+	app.Use(middleware.CSRF())
+	type payload struct {
+		Name string `json:"name"`
+	}
+	app.Routes(func(r *risego.Router) {
+		r.Get("/token", func(c *risego.Context) error {
+			token = c.Session().CSRFToken()
+			return c.Success("ok", nil)
+		})
+		r.Post("/json", func(c *risego.Context) error {
+			var in payload
+			if err := c.Bind(&in); err != nil {
+				return err
+			}
+			return c.Success("ok", map[string]any{"name": in.Name})
+		})
+	})
+	req := httptest.NewRequest("GET", "/token", nil)
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	sid := extractCookieValue(rec.Header().Get("Set-Cookie"), "sid")
+	if sid == "" || token == "" {
+		t.Fatalf("应取得会话与令牌: sid=%q token=%q", sid, token)
+	}
+
+	// body 携带 _csrf 不生效（JSON 只认头）
+	body, _ := json.Marshal(map[string]string{"name": "tom", "_csrf": token})
+	req2 := httptest.NewRequest("POST", "/json", strings.NewReader(string(body)))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.AddCookie(&http.Cookie{Name: "sid", Value: sid})
+	rec2 := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("JSON body _csrf 不应被接受: %d %s", rec2.Code, rec2.Body.String())
+	}
+
+	// 正确头 + JSON body：CSRF 不消费 body，handler Bind 正常
+	req3 := httptest.NewRequest("POST", "/json", strings.NewReader(string(body)))
+	req3.Header.Set("Content-Type", "application/json")
+	req3.Header.Set("X-Csrf-Token", token)
+	req3.AddCookie(&http.Cookie{Name: "sid", Value: sid})
+	rec3 := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK || !strings.Contains(rec3.Body.String(), `"tom"`) {
+		t.Fatalf("JSON + 头令牌应放行且 body 可读: %d %s", rec3.Code, rec3.Body.String())
 	}
 }

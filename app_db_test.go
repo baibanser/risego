@@ -34,7 +34,10 @@ func TestWithDBReadyz(t *testing.T) {
 		t.Fatalf("WithDB Ping 失败应 readyz 503: %d", rec2.Code)
 	}
 	if !strings.Contains(rec2.Body.String(), "database") {
-		t.Fatalf("失败原因应含 database: %s", rec2.Body.String())
+		t.Fatalf("失败项名称应含 database: %s", rec2.Body.String())
+	}
+	if strings.Contains(rec2.Body.String(), "db down") {
+		t.Fatalf("readyz 响应不得泄露底层错误文本: %s", rec2.Body.String())
 	}
 
 	// 自定义同名 health check 优先于内置 database 检查
@@ -133,5 +136,48 @@ func TestWithDBWaitOnCommitHonorsTotalBudget(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("Shutdown 未受总预算约束: %v", elapsed)
+	}
+}
+
+// v1.7.3 S-03：readyz 并行执行健康检查，失败响应脱敏（仅 status + 失败项名称）。
+func TestReadyzParallelAndSanitized(t *testing.T) {
+	app := risego.New(risego.WithHealthChecks(map[string]risego.HealthCheck{
+		"a": func(ctx context.Context) error {
+			select {
+			case <-time.After(150 * time.Millisecond):
+				return errors.New("secret backend dial tcp 10.0.0.1:5432 refused")
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+		"b": func(ctx context.Context) error {
+			select {
+			case <-time.After(150 * time.Millisecond):
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	}))
+	app.Routes(func(r *risego.Router) {})
+	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	start := time.Now()
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	elapsed := time.Since(start)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("应返回 503: %d %s", rec.Code, rec.Body.String())
+	}
+	if elapsed > 280*time.Millisecond {
+		t.Fatalf("健康检查应并行执行，耗时 %v 过长", elapsed)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"unavailable"`) || !strings.Contains(body, `"a"`) || strings.Contains(body, `"b"`) {
+		t.Fatalf("响应应含 status=unavailable 与失败项名称: %s", body)
+	}
+	for _, leak := range []string{"secret backend", "dial tcp", "10.0.0.1"} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("readyz 响应不得泄露底层错误 %q: %s", leak, body)
+		}
 	}
 }

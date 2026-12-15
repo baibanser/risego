@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -161,6 +162,7 @@ type App struct {
 	healthChecks          map[string]HealthCheck
 	trusted               []netip.Prefix // 受信代理网段；空 = 不信任任何代理（S15 默认拒绝）
 	trailingSlashRedirect bool           // 尾部斜杠 301 重定向（默认关闭，文档 03 §7.2.4）
+	serverCfg             ServerConfig   // HTTP Server 超时/头大小配置（v1.7.3 S-01）
 	srv                   *http.Server
 	hooks                 map[ShutdownStage][]shutdownHook
 	shutdownCfg           ShutdownConfig
@@ -220,6 +222,41 @@ func WithTrustedProxies(cidrs []string) Option {
 // query string；根路径除外）。注意 301 浏览器可能将 POST 变更为 GET，
 // 需保留方法的场景请自行评估（文档保持承诺的 301 语义）。
 func WithTrailingSlashRedirect() Option { return func(a *App) { a.trailingSlashRedirect = true } }
+
+// ServerConfig HTTP Server 超时与请求头大小配置（v1.7.3 S-01，ADR-028）。
+// 零值采用安全默认；显式负数表示关闭对应超时（如禁用 WriteTimeout 兼容长连接/流式）。
+type ServerConfig struct {
+	ReadHeaderTimeout time.Duration // 默认 10s
+	ReadTimeout       time.Duration // 默认 30s
+	WriteTimeout      time.Duration // 默认 0（不限制，兼容 SSE/流式；按需设置）
+	IdleTimeout       time.Duration // 默认 60s
+	MaxHeaderBytes    int           // 默认 1MB
+}
+
+func (c ServerConfig) withDefaults() ServerConfig {
+	def := func(d time.Duration, fallback time.Duration) time.Duration {
+		if d < 0 {
+			return 0
+		}
+		if d == 0 {
+			return fallback
+		}
+		return d
+	}
+	c.ReadHeaderTimeout = def(c.ReadHeaderTimeout, 10*time.Second)
+	c.ReadTimeout = def(c.ReadTimeout, 30*time.Second)
+	c.WriteTimeout = def(c.WriteTimeout, 0)
+	c.IdleTimeout = def(c.IdleTimeout, 60*time.Second)
+	if c.MaxHeaderBytes < 0 {
+		c.MaxHeaderBytes = 0
+	} else if c.MaxHeaderBytes == 0 {
+		c.MaxHeaderBytes = 1 << 20
+	}
+	return c
+}
+
+// WithServerConfig 自定义 HTTP Server 超时与请求头上限（v1.7.3 S-01）。
+func WithServerConfig(cfg ServerConfig) Option { return func(a *App) { a.serverCfg = cfg } }
 
 // New 构造应用。路由经 Routes 在启动期一次性注册。
 func New(opts ...Option) *App {
@@ -365,29 +402,52 @@ func (a *App) healthzHandler() Handler {
 	}
 }
 
-// readyzHandler 逐项就绪检查（单项超时 500ms，总纲 §11.4）。
+// readyzHandler 逐项就绪检查（并行；单项超时 500ms、整体 1s，总纲 §11.4）。
+// 失败响应只返回 status=unavailable 与失败项名称，底层错误仅写日志（S-03 脱敏）。
 func (a *App) readyzHandler() Handler {
+	type readyCheck struct {
+		name string
+		fn   HealthCheck
+	}
 	return func(c *Context) error {
-		var failed []string
+		checks := make([]readyCheck, 0, len(a.healthChecks)+1)
 		for name, check := range a.healthChecks {
-			cctx, cancel := context.WithTimeout(c.Context, 500*time.Millisecond)
-			if err := check(cctx); err != nil {
-				failed = append(failed, name+": "+err.Error())
-			}
-			cancel()
+			checks = append(checks, readyCheck{name: name, fn: check})
 		}
 		if a.db != nil {
 			if _, has := a.healthChecks["database"]; !has {
-				cctx, cancel := context.WithTimeout(c.Context, 500*time.Millisecond)
-				if err := a.db.Ping(cctx); err != nil {
-					failed = append(failed, "database: "+err.Error())
-				}
-				cancel()
+				checks = append(checks, readyCheck{name: "database", fn: a.db.Ping})
 			}
 		}
-		if len(failed) > 0 {
-			return errs.NewError("internal_error", "readyz: "+strings.Join(failed, "; "),
-				errs.WithStatus(http.StatusServiceUnavailable))
+		if len(checks) == 0 {
+			return c.Success("ok", map[string]any{"status": "ready"})
+		}
+		sort.Slice(checks, func(i, j int) bool { return checks[i].name < checks[j].name })
+		overall, cancel := context.WithTimeout(c.Context, time.Second)
+		defer cancel()
+		errsRes := make([]error, len(checks))
+		var wg sync.WaitGroup
+		for i, chk := range checks {
+			wg.Add(1)
+			go func(i int, fn HealthCheck) {
+				defer wg.Done()
+				cctx, c2 := context.WithTimeout(overall, 500*time.Millisecond)
+				defer c2()
+				errsRes[i] = fn(cctx)
+			}(i, chk.fn)
+		}
+		wg.Wait()
+		failedNames := make([]string, 0, len(checks))
+		for i, err := range errsRes {
+			if err != nil {
+				c.Logger().Error("readyz check failed", "name", checks[i].name, "error", err.Error())
+				failedNames = append(failedNames, checks[i].name)
+			}
+		}
+		if len(failedNames) > 0 {
+			return errs.NewError("internal_error", "服务未就绪",
+				errs.WithStatus(http.StatusServiceUnavailable)).
+				WithMeta("status", "unavailable").WithMeta("failed", failedNames)
 		}
 		return c.Success("ok", map[string]any{"status": "ready"})
 	}
@@ -663,10 +723,20 @@ func (a *App) Run() error {
 		a.mu.Unlock()
 		return errs.NewError("invalid_argument", fmt.Sprintf("app: 当前状态 %s 不允许 Run", state.name()))
 	}
+	srvCfg := a.serverCfg.withDefaults()
+	logger := a.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	srv := &http.Server{
 		Addr:              a.addr,
 		Handler:           a.router.mux,
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: srvCfg.ReadHeaderTimeout,
+		ReadTimeout:       srvCfg.ReadTimeout,
+		WriteTimeout:      srvCfg.WriteTimeout,
+		IdleTimeout:       srvCfg.IdleTimeout,
+		MaxHeaderBytes:    srvCfg.MaxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 	a.srv = srv
 	a.state = stateRunning

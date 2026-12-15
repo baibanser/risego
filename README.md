@@ -7,7 +7,8 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.2（正确性修复、请求体上限与游标查询扩展）**：`Fresh` 单次迁移锁、Redis 队列全局 seq ID、`CursorPaginate` 保留 Builder 过滤条件、占位符构建期渲染与 `jsonb_exists`、Session 并发冲突合并重试、`WithMaxUpload` 统一请求体上限（默认 8MB，超限 413）（ADR-027）；
+- 当前版本：**v1.7.3（安全基线：传输/认证/输入加固）**：真实请求体与上传上限之外的安全基线——`ServerConfig`/安全头/CORS 白名单、双层登录限流、JWT nbf/leeway/kid 轮换/jti 吊销、Argon2 参数边界、CSRF/Session/readyz 加固、上传/静态/SMTP 加固（ADR-028）；
+  v1.7.2（正确性修复、请求体上限与游标查询扩展）：`Fresh` 单次迁移锁、Redis 队列全局 seq ID、`CursorPaginate` 保留 Builder 过滤条件、占位符构建期渲染与 `jsonb_exists`、Session 并发冲突合并重试、`WithMaxUpload` 统一请求体上限（默认 8MB，超限 413）（ADR-027）；
   v1.7.1（查询接口去 pgx 与剩余审计项闭环）：公开查询接口统一返回 `database.Rows/Result`（BREAKING，ADR-026）、真实 Redis 集成门禁、OnCommit 自动排空（Shutdown/DB.Close）、Plugin 弱引用状态清理、config:check 输出明确化；
   v1.7.0（架构加固与观测边界）：实例级 Auth `Policy`、ORM Hooks 并发安全/文件拆分、Database 内部 `Rows/Result` 适配层、`ShutdownConfig` 总预算与 OnCommit 有界执行器、Session 可选 CAS/版本接口、Plugin/Config 契约完善、Queue Lease Renewal、Schedule/SMTP 修复（ADR-025）；
   v1.6.1（可靠性修复与队列租约所有权）：队列 Fencing/原子化与租约尝试次数、Cache.Remember 隔离、Memory 过期竞态、Storage `os.Root` 符号链接边界、JWT NumericDate、Worker/Config/CLI/View 加固（ADR-024）；
@@ -22,7 +23,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.2
+go install github.com/baibanser/risego/cmd/rise@v1.7.3
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -454,17 +455,18 @@ pip install -r requirements-docs.txt && mkdocs serve
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.2**）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.3**）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.7.2）
+## 已知限制（v1.7.3）
 
 - `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
   path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
   `WhereJSONContains`/`WhereJSONKeyExists` 为 PG-only（其余方言守卫报错）。
 - 读查询未声明 `Limit`/`Page`/`NoLimit` 默认返回空集（`LIMIT 0`）——安全策略，
   必须显式声明读取范围（见文档 04 §4.2 与 ADR-005）。
-- 本地 HTTP 开发使用 Session 时须显式改用非 `__Host-` Cookie 名并关闭
-  `Secure`（`__Host-` 前缀强制 Secure/Path=/、无 Domain，非法配置启动即报错）。
+- 本地 HTTP 开发使用 Session 时须显式改用非 `__Host-` Cookie 名、关闭
+  `Secure` 并设置 `AllowInsecure: true`（v1.7.3 起未显式声明会在启动配置校验拒绝；
+  `__Host-` 前缀强制 Secure/Path=/、无 Domain，非法配置启动即报错）。
 - ORM 模型重复列名/非法表名列名在构造期报错，不再静默覆盖（CORE-007）。
 - 限流：`middleware.RateLimit` 为单实例内存实现；多实例部署使用
   `middleware.RedisRateLimit`（Q2b）。
@@ -487,6 +489,7 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
   建议 `StageClose` 调用 `DB.WaitOnCommit(ctx)`；关键持久事件仍应使用 `DispatchTx`。
 - `auth.SetCanFunc` 与 `middleware.RequirePermission` 保留兼容但已 Deprecated，新代码
   使用 `middleware.RequirePermissionWithPolicy(policy, action)`（ADR-025）。
+- **v1.7.3（ADR-028）**：CSRF Bearer 仅对 TokenAuth 已验证主体跳过、JSON 仅接受 `X-Csrf-Token` 头；Session 非 `__Host-` 关闭 Secure 需显式 `AllowInsecure`；SMTP 默认强制 STARTTLS（`RequireTLS` 显式 false 可放宽）；上传默认拒绝可渲染/可执行扩展名与嗅探不符并收紧权限 0600/0700；静态资源使用 `os.Root` 并设置 `Cache-Control`；`SecurityHeaders()` 默认下发 CSP/HSTS/Permissions-Policy；`readyz` 并行检查且响应脱敏。
 - **v1.7.2（ADR-027）**：默认请求体/上传总大小上限 8MB（含 JSON/表单，超限 413）；`WhereRaw` 校验占位符数量且引号内 `?` 不再改写；`WhereJSONKeyExists` 改为 `jsonb_exists`；`CursorPaginate` 保留 Builder 条件并由自有排序接管；`WithMaxUpload` 语义变为请求体总上限。
 - **v1.7.1 BREAKING（ADR-026）**：`database.Executor/SQLTx/QueryExecer`、`DB.Query/Exec`、
   `Tx.Query/Exec` 返回 `database.Rows/Result`（不再暴露 `pgx.Rows`/`pgconn.CommandTag`），

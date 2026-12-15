@@ -98,6 +98,28 @@ func LoginRateLimit(n int, window time.Duration, usernameKeyFn func(c *risego.Co
 	})
 }
 
+// LoginRateLimitDual 登录双层限流（v1.7.3 S-02，ADR-028）：
+// 同时执行「IP+账号」桶（perAccount）与「纯 IP」桶（perIP），阻止变换用户名
+// 绕过单 IP 尝试上限的密码喷洒/撞库。usernameKeyFn 同 LoginRateLimit。
+func LoginRateLimitDual(perAccount, perIP int, window time.Duration, usernameKeyFn func(c *risego.Context) string) risego.Middleware {
+	if perAccount <= 0 || perIP <= 0 || window <= 0 {
+		panic("middleware: LoginRateLimitDual 参数必须 > 0")
+	}
+	ipMW := RateLimitKey(perIP, window, func(c *risego.Context) string {
+		return "login:ip:" + c.ClientIP()
+	})
+	acctMW := RateLimitKey(perAccount, window, func(c *risego.Context) string {
+		u := ""
+		if usernameKeyFn != nil {
+			u = usernameKeyFn(c)
+		}
+		return "login:acct:" + c.ClientIP() + "|" + u
+	})
+	return func(next risego.Handler) risego.Handler {
+		return ipMW(acctMW(next))
+	}
+}
+
 // applyUser 装配主体：同时挂接 ctx.User() 与 context.Context（auth.Can 查找源）。
 func applyUser(c *risego.Context, p *auth.Principal) {
 	c.SetUser(p)
