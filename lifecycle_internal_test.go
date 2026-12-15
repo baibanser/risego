@@ -245,7 +245,7 @@ func TestLifecycleRunFailureCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	app := New(WithAddr(ln.Addr().String()))
 	app.Routes(func(r *Router) {})

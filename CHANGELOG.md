@@ -55,6 +55,7 @@
 
 - App 生命周期加固：Shutdown 单飞幂等、hooks 独立阶段超时、Run 前清理与启动失败统一 cleanup、`signal.Stop` 配对；未调用 Routes/重复 Run 返回明确错误（保留 Use/Routes/Handler 既有 panic 契约）。
 - 事务 `OnCommit` 回调逐回调 panic 隔离；嵌套 Savepoint 仅在 RELEASE 成功后向上合并回调，回滚丢弃本层回调；移除未使用状态位。
+- 修复 pgx 根事务错误/panic 回滚走裸 `ROLLBACK` 未归还连接池连接的问题（改为 `pgx.Tx.Rollback`），补充 MaxConns=1 释放回归测试；修复 CI lint 未检查 `net.Listener.Close` 错误。
 - `event.DispatchAfterCommit` listener panic 经 `safeCall` 隔离并继续后续 listener（保持失败记录日志语义）。
 - Session Cookie 删除补全 Domain，Set/Delete 共用作用域与安全属性构造。
 - Queue Worker 未提供 `WithMetrics` 时不再 nil deref（指标调用为空安全），补无指标运行单测；文档澄清 `risego_queue_lag_seconds` 需应用经 `Backend.Lag` + `SetQueueLag` 上报。

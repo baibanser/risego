@@ -263,6 +263,50 @@ func TestPGTransactionSavepointAndGuard(t *testing.T) {
 	}
 }
 
+// 回归：根事务错误/panic 回滚必须归还 pgxpool 连接（裸 SQL ROLLBACK 会泄漏连接，
+// 小连接池下导致后续测试或迁移 advisory lock 永久等待）。
+// 仅 RISEGO_TEST_PG_DSN 模式执行（Docker 发现模式不单独建池）。
+func TestPGTransactionRollbackReleasesConnection(t *testing.T) {
+	dsn := os.Getenv("RISEGO_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("需要 RISEGO_TEST_PG_DSN（Docker 模式不单独建连接池）")
+	}
+	ctx := context.Background()
+	pool, err := database.Open(ctx, database.Options{DSN: dsn, MaxConns: 1})
+	if err != nil {
+		t.Fatalf("Open MaxConns=1: %v", err)
+	}
+	db := database.New(pool)
+	t.Cleanup(func() { db.Close() })
+
+	// 连续 3 次失败事务（错误返回/panic），若连接未归还，第二次就会在 Acquire 处卡住。
+	for i := 0; i < 3; i++ {
+		tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err := db.Transaction(tctx, func(ctx context.Context, tx *database.Tx) error {
+			return errors.New("rollback path")
+		})
+		cancel()
+		if err == nil {
+			t.Fatalf("第 %d 次失败事务应返回错误", i)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("第 %d 次失败事务未归还连接（等待连接超时）: %v", i, err)
+		}
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_ = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+			panic("rollback panic")
+		})
+	}()
+
+	tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if _, err := db.Raw(tctx, `SELECT 1`); err != nil {
+		t.Fatalf("回滚后连接池应可继续取连接（MaxConns=1 不泄漏）: %v", err)
+	}
+}
+
 // TX-02：真实 PostgreSQL 路径验证 Savepoint OnCommit 回调层级语义。
 func TestPGTransactionOnCommitSavepoint(t *testing.T) {
 	db := testDB(t)

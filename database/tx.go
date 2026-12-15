@@ -183,7 +183,8 @@ func (tx *Tx) run(ctx context.Context, fn func(ctx context.Context, tx *Tx) erro
 
 // abort 失败回滚（ADR-014 §1 + 修复嵌套语义）：
 //   - 适配器根事务 → stx.Rollback()；
-//   - pgx 根事务 → 裸 SQL ROLLBACK（现状）；
+//   - pgx 根事务 → pt.Rollback() 归还池连接（裸 SQL ROLLBACK 不会释放
+//     pgxpool 连接，连接不足时会导致交替测试/迁移锁等待永久阻塞）；
 //   - 嵌套事务（depth>1）→ 不做全量回滚，由外层 Transaction 的
 //     ROLLBACK TO SAVEPOINT 处理（修复：原实现内层裸 ROLLBACK 会回滚整个事务，
 //     外层 savepoint 语句静默失败——与文档 04 §7.5「回滚内层」语义相悖）。
@@ -195,7 +196,11 @@ func (tx *Tx) abort(ctx context.Context) {
 	if tx.depth > 1 {
 		return
 	}
-	_, _ = tx.q.Exec(ctx, "ROLLBACK")
+	if tx.pt != nil {
+		_ = tx.pt.Rollback(context.WithoutCancel(ctx))
+		return
+	}
+	_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK")
 }
 
 // Transaction 嵌套事务：SAVEPOINT 实现（文档 04 §7.5）。
