@@ -7,16 +7,18 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.5.0（生态基础）**：`plugin` 包与插件契约（ADR-021）、
-  `storage/s3` 独立模块（AWS S3 / MinIO / R2）、Skills ↔ `api-surface` 门禁
-  （skillcheck）、`rise new --template api|web|admin`；
+- 当前版本：**v1.6.0（模板系统与核心架构加固）**：`view` 包与 ThinkPHP 风格模板
+  语法层（语法 / 布局继承 / 过滤器 / `Globals` / 开发错误页 / `view:check`·`view:list`，
+  ADR-022/023）、Starter 子目录模板约定、App 生命周期 / 事务回调 / Session / Queue
+  加固；
+  v1.5.0：生态基础（`plugin` 契约 ADR-021、`storage/s3` 独立模块、Skills 门禁）；
   v1.4.0：DX / ORM / DispatchTx Outbox / 方言集中 / 可观测性（ADR-016~020）；
-  v1.3.4：稳定性收官（Redis 队列/限流/锁/门禁）；v1.3.3：SEC-001~004；
-  v1.2.0：MySQL 方言（ADR-012）；v1.1.0：config 包（D16）、queue.Backend 抽象
+  v1.3.4：稳定性收官；v1.3.3：SEC-001~004；v1.2.0：MySQL 方言（ADR-012）；
+  v1.1.0：config 包（D16）、queue.Backend 抽象
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.5.0
+go install github.com/baibanser/risego/cmd/rise@v1.6.0
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -39,8 +41,8 @@ go run . migrate           # 建表（advisory lock 互斥）
 go run . route:list        # 查看路由表
 ```
 
-Starter 模板：`api`（默认，纯 JSON API）/ `web`（`resources/view` + `public/assets`
-+ html/template 首页）/ `admin`（web + `/admin` 页面骨架；登录与鉴权按业务接入
+Starter 模板：`api`（默认，纯 JSON API）/ `web`（`resources/view` 子目录页面模板 +
+`public/assets` + `view` 包渲染）/ `admin`（web + `/admin` 页面骨架；登录与鉴权按业务接入
 `auth`、`auth/rbac`，不随 Starter 生成）。
 
 应用二进制内置子命令（D14，由 `cli.Execute` 提供）：
@@ -48,6 +50,7 @@ Starter 模板：`api`（默认，纯 JSON API）/ `web`（`resources/view` + `p
 ```text
 serve / route:list / migrate / migrate:status / migrate:rollback --step=1
 migrate:fresh --force / queue:work / schedule:run / config:check / db:seed
+view:check [--dump] / view:list [--tree]
 ```
 
 ---
@@ -404,8 +407,8 @@ risego/
 ├── queue/ schedule/ event/ storage/ mail/ metrics/ cli/ view/
 ├── internal/{templates,scaffold,doctest,apisurface}/
 ├── examples/blog-api/   # 可运行示例（/api/v1/users 三条路由）
-├── docs/                # 01–06 设计文档 + ADR + en/ + 快照
-└── .agents/skills/      # AI 代理技能（11 个）
+├── docs/                # 01–06 设计文档 + 模板系统 + ADR + en/ + 快照
+└── .agents/skills/      # AI 代理技能（12 个）
 ```
 
 ---
@@ -439,16 +442,17 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 05 | [实施与质量验收规范](docs/05-实施与质量验收规范.md) | 测试/CI/门禁 |
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…021 |
+| — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…023 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 
 ## 里程碑
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.5 已交付（**当前 v1.5.0**）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.6 已交付（**当前 v1.6.0**）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.5.0）
+## 已知限制（v1.6.0）
 
 - `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
   path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
@@ -470,6 +474,9 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
   `storage/s3` 先行验证，契约冻结前不建议第三方大规模接入。
 - `storage/s3` 的单测基于 S3 兼容模拟端点；真实 AWS/MinIO 的签名与错误码
   差异建议先在预发环境联调。
+- `view` 模板渲染基于 `html/template`，不提供渲染中强制取消/超时；不开放
+  `raw`/`SafeHTML`/`template.HTML` 直通（S02）；编译产物/依赖图持久化不在
+  v1.6.0，调用方需控制模板复杂度与数据规模。
 
 ## 安全与支持
 

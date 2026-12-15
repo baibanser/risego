@@ -17,7 +17,7 @@ import (
 )
 
 // Version CLI 版本；模板版本与之绑定（.risego-version 校验，总纲 §7.5）。
-const Version = "v1.5.0"
+const Version = "v1.6.0"
 
 func main() {
 	root := &cobra.Command{

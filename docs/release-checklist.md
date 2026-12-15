@@ -75,6 +75,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.3.4 | 2026-12-12 | 稳定性收官（Redis 队列/限流/锁/门禁/blog-api） | 无移除 |
 | v1.4.0 | 2026-12-13 | DX / ORM / 队列 Outbox / 方言 / 可观测性（ADR-016~020） | 无移除（新增符号已登记 surface） |
 | v1.5.0 | 2026-12-13 | 生态基础：plugin / storage-s3 / Skills 门禁 / Starter 模板 | 无移除；cache Incr 行为修正见 CHANGELOG 升级说明 |
+| v1.6.0 | 2026-12-16 | 模板系统（`view` M1–M4，ADR-022/023）+ 核心架构加固（App/事务/Session/Queue） | 无移除（新增 34 个导出符号已登记 surface）；行为收紧见 CHANGELOG 升级说明 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

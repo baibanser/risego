@@ -1,6 +1,6 @@
 # 队列
 
-适用版本：v1.5.0+（ risego）
+适用版本：v1.6.0+（ risego）
 
 ## 模块用途
 PG SKIP LOCKED；失败入 rise_failed_jobs；优雅停机由 ctx 取消驱动。

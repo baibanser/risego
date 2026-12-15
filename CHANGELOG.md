@@ -2,7 +2,7 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [未发布] — v1.6.0 筹备
+## [v1.6.0] — 模板系统（ADR-022/023）与核心架构加固
 
 ### Added
 
@@ -60,11 +60,6 @@
 - Session Cookie 删除补全 Domain，Set/Delete 共用作用域与安全属性构造。
 - Queue Worker 未提供 `WithMetrics` 时不再 nil deref（指标调用为空安全），补无指标运行单测；文档澄清 `risego_queue_lag_seconds` 需应用经 `Backend.Lag` + `SetQueueLag` 上报。
 
-### Docs
-
-- 修正 README、`docs/index.md`、`docs/template/design.md` 版本/模板状态漂移；新增版本一致性测试与 CI 集成测试 DSN 非空断言。
-- 补充 `docs/template/api.md` 渲染取消/超时边界契约、ADR-021 插件注册失败语义与专项审计记录。
-
 ### Changed
 
 - **Starter 页面模板改为子目录约定**（`rise new --template web|admin`）：
@@ -86,6 +81,27 @@
 - 新增 `docs/template/`（总览 + 模板系统专项设计 V1.1），并入 `mkdocs` 导航与
   `doctest -strict` 门禁；ADR-022（模板系统能力增强与 API 契约）转为已采纳，
   M1 范围与后续里程碑在 ADR 头部与设计文档 §19 标注。
+- 修正 README、`docs/index.md`、`docs/template/design.md` 版本/模板状态漂移；新增版本一致性测试与 CI 集成测试 DSN 非空断言。
+- 补充 `docs/template/api.md` 渲染取消/超时边界契约、ADR-021 插件注册失败语义与专项审计记录。
+
+### 升级说明（v1.6.0）
+
+- 无 BREAKING：公开 API 仅新增（`view` 包、`WithViewConfig`/`WithViewFuncs`/
+  `DevErrorHandler`/`App.ViewManager`），`api-surface -diff` 对 v1.5.0 无移除
+  （新增 34 项导出符号已登记 surface）。
+- **启用 `WithViewConfig` 的行为收紧**：模板目录不可用/语法错误/注册名冲突在
+  `risego.New` 期 panic（原为首次请求返回 500）；`WithTemplates` 与
+  `WithViewConfig`/`WithViewFuncs` 同时使用在 `New` 期 panic。
+- **`ctx.View` 错误码细分**：由 `internal_error` 细分为 `view.*`（如
+  `view.parse_failed`/`view.not_found`），依赖旧错误码的调用方或监控需同步。
+- **Starter 页面模板**：`rise new --template web|admin` 生成子目录模板
+  （`resources/view/index/index.html`、`resources/view/admin/index.html`）；
+  已有项目无需改动（框架同时接受带后缀写法与 `WithTemplates`）。
+- **核心架构加固**：App 生命周期/Shutdown、事务 `OnCommit` panic 隔离与保存点回调
+  层级、`DispatchAfterCommit` listener 隔离、Session Cookie 删除 Domain、Queue
+  Worker 无指标安全；均不改变公共 API 签名。
+- **覆盖率**：新增 `view` 分项基线 81.4%（发布准备实测 81.9%）；全仓 total 实测
+  70.7%（阈值 61%，基线维持现状）。minor 版本不冻结 `docs/snapshots/`。
 
 ## [v1.5.0] — 生态基础：插件机制、S3 驱动、Skills 门禁与 Starter 模板
 

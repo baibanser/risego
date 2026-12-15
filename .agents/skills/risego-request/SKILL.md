@@ -1,6 +1,6 @@
 # 请求绑定与输入
 
-适用版本：v1.5.0+（ risego）
+适用版本：v1.6.0+（ risego）
 
 ## 模块用途
 S09：写操作用 Only/白名单；读取器 QueryInt 带 default。

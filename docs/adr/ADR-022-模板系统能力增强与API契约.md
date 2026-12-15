@@ -2,7 +2,7 @@
 
 - 状态：已采纳
 - 日期：2026-12-13
-- 落地状态：**M1–M4 已完成**（v1.6.0 未发布）——`view` 包（loader/名称解析/启动编译/
+- 落地状态：**M1–M4 已完成**（v1.6.0 已发布）——`view` 包（loader/名称解析/启动编译/
   `DevReload`/错误码）、`WithViewConfig`/`WithViewFuncs`、Starter 迁移；
   ThinkPHP 语法层（`{$x}`/`{if}`/`{volist}`/include/layout/extend/block）与行号定位；
   M4 过滤器全集/`Globals`/`view:check`/`view:list`/bench 已完成；

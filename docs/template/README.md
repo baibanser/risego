@@ -2,7 +2,7 @@
 
 RiseGo 页面模板：**Go `html/template` 负责转义与执行，RiseGo 负责加载、名称解析与受限的 ThinkPHP 风格语法编译。**
 
-- 状态：**M1–M4 已实现**（v1.6.0 未发布：加载/名称解析/启动编译/`DevReload`/错误码 + 语法层 + 布局继承与定位 + 过滤器全集/`Globals`/开发错误页/`view:check`/`view:list`/基准）
+- 状态：**M1–M4 已交付**（v1.6.0：加载/名称解析/启动编译/`DevReload`/错误码 + 语法层 + 布局继承与定位 + 过滤器全集/`Globals`/开发错误页/`view:check`/`view:list`/基准）
 - 目标版本：**v1.6.0**（minor，无导出符号移除）
 - 渲染入口：`ctx.View(name string, data any) error`（**签名不变**）
 

@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 版本 | **V1.1**（2026-12-13 修订；V1.0 初稿） |
-| 状态 | ADR-022 已采纳；v1.6.0 工作树已实现 M1–M4（未发布，随 v1.6.0 发布） |
+| 状态 | ADR-022 已采纳；v1.6.0 已交付 M1–M4（模板系统随 v1.6.0 发布） |
 | 基线 | RiseGo **v1.5.0** 工作树（2026-12-13 源码核查） |
 | 目标版本 | **v1.6.0**（minor，非破坏性） |
 | 适用项目 | baibanser/risego |
@@ -93,7 +93,7 @@ RiseGo 的定位是：保留 ThinkPHP 5.1 简洁、易用的开发体验，同�
 **结论：模板运行时能力已存在且已被契约冻结。本专项是增强，不是新建。**
 
 > 基线差异：上表为 v1.5.0 发布时状态。本批已把 Starter 改为子目录约定
-> （`loadViews` 递归注册 + `c.View("index/index")`，见 §8.1 与 CHANGELOG「未发布」段），
+> （`loadViews` 递归注册 + `c.View("index/index")`，见 §8.1 与 CHANGELOG v1.6.0 段），
 > 框架侧 `View` 与其双模解析保持不变。
 
 ### 2.2 真实缺口
@@ -1109,7 +1109,7 @@ view/compat/thinkphp51/
 
 ## 十九、实施顺序
 
-**进度（v1.6.0 未发布）**：步骤 0–14 已完成（M1：步骤 0–3 与 `WithViewFuncs`/`DevReload`；M2：词法/语法、变量、条件、循环、include 与默认过滤器；M3：layout/extend/block、`lineMap` 与深度限制；M4：过滤器全集、`Globals`、根包 `DevErrorHandler`+`view.Location`、`view:check`/`view:list`、bench 与文档）。仅步骤 15 发布验收（打标/发布清单）留作下一批。
+**进度（v1.6.0 已交付）**：步骤 0–15 已完成（M1：步骤 0–3 与 `WithViewFuncs`/`DevReload`；M2：词法/语法、变量、条件、循环、include 与默认过滤器；M3：layout/extend/block、`lineMap` 与深度限制；M4：过滤器全集、`Globals`、根包 `DevErrorHandler`+`view.Location`、`view:check`/`view:list`、bench 与文档；步骤 15：版本/CHANGELOG/发布清单/覆盖率发布准备已完成）。
 
 > M4 实现说明：过滤器实现并入 `view/runtime.go`（另新增 `view/data.go`、`view/info.go`、`view/diagnostics.go`）；`DevErrorHandler` 归属、Globals struct 合并与 CLI 访问面见 ADR-023。
 

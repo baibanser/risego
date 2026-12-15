@@ -1,6 +1,6 @@
 # 项目结构与装配
 
-适用版本：v1.5.0+（ risego）
+适用版本：v1.6.0+（ risego）
 
 ## 模块用途
 唯一装配点 bootstrap；模块间禁止 import 彼此 service。
