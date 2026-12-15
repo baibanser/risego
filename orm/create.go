@@ -77,7 +77,7 @@ func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 		ph[i] = "$" + itoa(i+1)
 	}
 	sql := "INSERT INTO " + r.qIdent(r.meta.table) + " (" + joinColsDialect(cols, r.dialect) + ") VALUES (" + joinCols(ph) + ") RETURNING " + r.qIdent(r.meta.pkCol)
-	rows, err := r.exec.Query(ctx, sql, args...)
+	rows, err := r.queryRows(ctx, sql, args...)
 	if err != nil {
 		return wrapDB(err)
 	}

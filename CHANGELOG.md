@@ -2,6 +2,32 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.5] — 生命周期、ORM/DB 边界与工程化（ADR-030）
+
+### Added
+
+- **生命周期（App）**：新增 `WithListener(net.Listener)` 与 `RunContext(ctx) error`；`Run()` 复用内部实现并保留 SIGINT/SIGTERM 处理；停机总预算从停机开始统一计时（覆盖 HTTP Server 排空与阶段/hook），移除信号路径 15s 硬编码；`errorsJoin` 改用 `errors.Join`。
+- **ORM/DB 观测边界**：新增 `database.ObservedExecutor` 与 `(*DB)/(*Tx).QueryObserved/ExecObserved`、`(*database.DB).PoolStats()`；ORM `Builder.Get/First/cursorQuery` 与写路径统一经观测入口（DB 指标 + 慢 SQL 日志 + Tx guard）。
+- **跨方言错误映射**：SQLite/MySQL 适配器将唯一冲突映射为 `errs.ErrUniqueViolation`、死锁/锁等待/忙映射为 `errs.ErrDeadlock`；`wrapDB` 透传规范 `db.*` 错误；`WithRetry`/`isSerializationFailure` 识别规范错误。
+- **适配器配置**：`sqlite.Config`/`OpenWithConfig`（默认单连接、`busy_timeout=5s`、`foreign_keys=ON`、WAL、Ping）；`mysql.Config`/`OpenWithConfig`（默认 `MaxOpenConns=25`/`MaxIdleConns=10`/`ConnMaxLifetime=5m`/`ConnMaxIdleTime=2m`，移除硬编码 20）；两者实现 `PoolStats`。
+- **metrics 周期采集器**：`metrics.CollectorConfig`、`NewCollector`、`(*Collector).Run/CollectOnce`（DB 池 used/idle/max + 队列 Lag，显式启动、随 ctx 停止、无全局 goroutine）。
+- **工程化**：`bootstrap.New()` 返回 `(*risego.App, *database.DB, error)`；starter 模板默认接线 `BodyLimit/Metrics/Trace/RateLimit/CORS/Session/CSRF` 与 `/metrics` 端点；`migrate:status` 经 `cmd.OutOrStdout()` 输出；上传校验/落盘内部逻辑拆分至 `internal/upload`（公开 API 不变）。
+
+### Changed
+
+- **config 严格解析**：`Load` 使用 `yaml.Decoder.KnownFields(true)` 拒绝未知字段；env 覆盖递归嵌套结构（`PREFIX_<NAME>_<OUTER>_<INNER>`）并支持 `time.Duration`；整数/浮点数使用 `strconv` 严格解析（拒绝尾随垃圾）。
+- 文档明确 `auth.SetCanFunc` 与插件包级全局注册表计划 v2.0 移除，新代码使用实例级 `auth.Policy` 与显式注入。
+
+### 升级说明（v1.7.5）
+
+- **config.Load**：YAML 中未知字段（拼写错误/未声明键）从静默忽略变为返回 `invalid_argument`；环境变量新增嵌套覆盖与 `time.Duration` 解析；数字环境变量拒绝 `12abc` 这类尾随垃圾。
+- **SQLite 适配器**：默认 `MaxOpenConns=1`、`busy_timeout=5000`、`foreign_keys=ON`、WAL，并在 `Open` 时 Ping；需要并发读连接可显式使用 `sqlite.OpenWithConfig`。
+- **MySQL 适配器**：默认连接池由硬编码 20 调整为 25（MaxIdle 10、生命周期 5m、空闲 2m），可用 `mysql.OpenWithConfig` 覆盖。
+- **错误映射**：SQLite/MySQL 唯一约束冲突现在返回 `db.unique_violation`（409），锁/死锁返回 `db.deadlock`（409），不再落入 `internal_error`。
+- **HTTP 停机**：`Run()` 信号停机遵循 `ShutdownConfig` 总预算（默认 60s，含 HTTP 排空）；注入 `WithListener` 的监听器由 `RunContext/Shutdown` 关闭。
+- **脚手架**：新生成项目的 `bootstrap.New` 签名变为三返回值；默认启用安全中间件与 `/metrics`。已有项目升级时可按模板同步（旧 `New()` 两返回值调用需调整）。
+- 兼容：无导出符号移除/改名；新增 21 个导出符号已登记 `api-surface.json`。
+
 ## [v1.7.4] — 性能、可观测性与错误映射统一（ADR-029）
 
 ### Added

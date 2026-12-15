@@ -157,7 +157,7 @@ func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := b.repo.exec.Query(ctx, sql, args...)
+	rows, err := b.repo.queryRows(ctx, sql, args...)
 	if err != nil {
 		return nil, wrapDB(err)
 	}
@@ -172,7 +172,7 @@ func (b *Builder[T]) First(ctx context.Context) (*T, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := b.repo.exec.Query(ctx, sql, args...)
+	rows, err := b.repo.queryRows(ctx, sql, args...)
 	if err != nil {
 		return nil, wrapDB(err)
 	}

@@ -117,7 +117,7 @@ func (b *Builder[T]) cursorQuery(ctx context.Context, qb *database.QueryBuilder,
 		return nil, err
 	}
 	sqlStr += fmt.Sprintf(" LIMIT %d", limit+1)
-	rows, err := b.repo.exec.Query(ctx, sqlStr, args...)
+	rows, err := b.repo.queryRows(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, wrapDB(err)
 	}

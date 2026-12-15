@@ -7,23 +7,87 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
-	_ "modernc.org/sqlite"
+	sqlite "modernc.org/sqlite"
 )
 
-// Open 打开 SQLite 数据库并返回 database.DB。
+// Config SQLite 适配器配置（v1.7.5，ADR-030）。
+type Config struct {
+	MaxOpenConns       int           // 默认 1（单写者，避免并发写 SQLITE_BUSY）
+	BusyTimeout        time.Duration // 默认 5s
+	DisableForeignKeys bool          // 默认 false（启用 foreign_keys=ON）
+}
+
+// DefaultConfig 返回安全默认配置。
+func DefaultConfig() Config {
+	return Config{MaxOpenConns: 1, BusyTimeout: 5 * time.Second}
+}
+
+// Open 打开 SQLite 数据库并返回 database.DB（使用 DefaultConfig：WAL、busy_timeout=5s、
+// foreign_keys=ON、单连接并 Ping 校验）。
 func Open(path string, opts ...database.DBOption) (*database.DB, error) {
+	return OpenWithConfig(path, DefaultConfig(), opts...)
+}
+
+// OpenWithConfig 以自定义配置打开 SQLite 数据库（v1.7.5）。
+func OpenWithConfig(path string, cfg Config, opts ...database.DBOption) (*database.DB, error) {
 	if path == "" {
 		return nil, errs.NewError("invalid_argument", "sqlite: 数据库路径不能为空")
 	}
-	raw, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)")
+	if cfg.MaxOpenConns <= 0 {
+		cfg.MaxOpenConns = 1
+	}
+	if cfg.BusyTimeout <= 0 {
+		cfg.BusyTimeout = 5 * time.Second
+	}
+	fk := "1"
+	if cfg.DisableForeignKeys {
+		fk = "0"
+	}
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	dsn := path + sep + "_pragma=journal_mode(WAL)" +
+		"&_pragma=busy_timeout(" + strconv.FormatInt(cfg.BusyTimeout.Milliseconds(), 10) + ")" +
+		"&_pragma=foreign_keys(" + fk + ")"
+	raw, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "sqlite: 打开数据库失败")
 	}
+	raw.SetMaxOpenConns(cfg.MaxOpenConns)
+	raw.SetMaxIdleConns(cfg.MaxOpenConns)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := raw.PingContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, errs.Wrap(err, "internal_error", "sqlite: 连接数据库失败")
+	}
 	return database.NewFromQueryExecer(&rowsAdapter{db: raw}, opts...), nil
+}
+
+// classifyErr 将 SQLite 驱动错误映射为框架规范 db.* 错误（v1.7.5）。
+func classifyErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		switch se.Code() {
+		case 1555, 2067: // SQLITE_CONSTRAINT_PRIMARYKEY / UNIQUE
+			return errs.ErrUniqueViolation.WithCause(err)
+		case 5, 6, 261, 262, 517: // BUSY / LOCKED / BUSY_SNAPSHOT / LOCKED_SHAREDCACHE
+			return errs.ErrDeadlock.WithCause(err)
+		}
+	}
+	return err
 }
 
 // rowsAdapter 包装 *sql.DB：QueryExecer + Dialecter + IDInsertExecer（ADR-012）。
@@ -31,10 +95,16 @@ type rowsAdapter struct{ db *sql.DB }
 
 func (a *rowsAdapter) Dialect() database.Dialect { return database.DialectSQLite }
 
+// PoolStats 返回连接池统计（供 metrics.Collector 采集）。
+func (a *rowsAdapter) PoolStats() (used, idle, max int) {
+	st := a.db.Stats()
+	return st.InUse, st.Idle, st.MaxOpenConnections
+}
+
 func (a *rowsAdapter) Query(ctx context.Context, sqlStr string, args ...any) (database.Rows, error) {
 	rows, err := a.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
-		return nil, err
+		return nil, classifyErr(err)
 	}
 	return &sqliteRows{rows: rows}, nil
 }
@@ -42,7 +112,7 @@ func (a *rowsAdapter) Query(ctx context.Context, sqlStr string, args ...any) (da
 func (a *rowsAdapter) Exec(ctx context.Context, sqlStr string, args ...any) (database.Result, error) {
 	res, err := a.db.ExecContext(ctx, sqlStr, args...)
 	if err != nil {
-		return nil, err
+		return nil, classifyErr(err)
 	}
 	return database.ResultFromSQL(sqlStr, res)
 }
@@ -51,7 +121,7 @@ func (a *rowsAdapter) Exec(ctx context.Context, sqlStr string, args ...any) (dat
 func (a *rowsAdapter) ExecReturningID(ctx context.Context, sqlStr string, args ...any) (string, error) {
 	res, err := a.db.ExecContext(ctx, sqlStr, args...)
 	if err != nil {
-		return "", err
+		return "", classifyErr(err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {

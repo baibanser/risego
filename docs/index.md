@@ -25,6 +25,6 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.7.4（性能与可观测性：validate 去锁、中间件预编译、路由索引/固定标签、限流分片与 Redis O(1)、数据层热路径与慢 SQL 日志、队列调度优化、Session 节流、错误映射前移，ADR-029）。
+当前：v1.7.5（生命周期、ORM/DB 边界与工程化：RunContext/WithListener 与停机预算统一、ORM 观测边界、跨方言错误映射、SQLite/MySQL 适配器配置、metrics 周期采集器、config 严格解析、starter 安全接线，ADR-030）。
 文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`
 （仅 major 版本冻结，策略见[发布清单](release-checklist.md)）。

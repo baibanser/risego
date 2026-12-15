@@ -102,7 +102,7 @@ HTTP handler（trace_id = otel TraceID）
 ### DB
 
 OTel pgx 集成（总纲 §11.3 承诺）v1.4.0 未落地——DB 观测当前走
-慢 SQL/连接池指标；v1.5 评估。
+慢 SQL/连接池指标；v1.7.5 提供可选周期采集器 `metrics.NewCollector(m, metrics.CollectorConfig{Interval, DBStats: db.PoolStats, QueueLag: map[string]func(ctx)(float64,error){"default": backend.Lag}})`，调用 `collector.Run(ctx)` 显式启动、随 ctx 停止；可直接写入 `SetDBPoolConns` 与 `SetQueueLag`。
 
 ## 4. 健康检查
 

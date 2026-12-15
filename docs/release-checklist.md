@@ -82,6 +82,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.2 | 2026-12-16 | 正确性修复与请求体上限（ADR-027：Fresh 单锁、Redis 全局 seq ID、CursorPaginate 保留条件、占位符构建期化、Session 冲突合并、WithMaxUpload 总上限） | 无移除；新增 `QueryBuilder.Clone/ResetOrderBy` 已登记 surface；行为变化见 CHANGELOG 升级说明 |
 | v1.7.3 | 2026-12-16 | 安全基线（ADR-028：ServerConfig/安全头/CORS、双层登录限流、JWT 轮换/吊销、Argon2 边界、CSRF/Session/readyz、上传/静态/SMTP 加固） | 无移除；新增安全选项/构造器已登记 surface；行为收紧见 CHANGELOG 升级说明 |
 | v1.7.4 | 2026-12-16 | 性能与可观测性（ADR-029：validate 去锁、中间件预编译、路由索引/固定标签、限流分片/O(1) Redis、SQL 热路径、队列调度优化、Session 节流、错误映射前移） | 无移除；新增 `database.WithSlowQueryThreshold` 已登记 surface；行为变化见 CHANGELOG 升级说明 |
+| v1.7.5 | 2026-12-16 | 生命周期、ORM/DB 边界与工程化（ADR-030：RunContext/WithListener、停机预算统一、ORM 观测、跨方言错误映射、适配器配置、metrics 采集器、config 严格化、starter 安全接线） | 无移除；新增导出符号已登记 surface；行为变化见 CHANGELOG 升级说明 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

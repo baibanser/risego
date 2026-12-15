@@ -111,6 +111,22 @@ func newUUIDv4() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+// queryRows / execSQL 统一执行入口（v1.7.5）：对实现 database.ObservedExecutor
+// 的 *database.DB/*database.Tx 走观测路径（DB 指标 + 慢 SQL 日志），否则回退通用 Executor。
+func (r *Repository[T]) queryRows(ctx context.Context, sqlStr string, args ...any) (database.Rows, error) {
+	if oe, ok := r.exec.(database.ObservedExecutor); ok {
+		return oe.QueryObserved(ctx, r.meta.table, sqlStr, args...)
+	}
+	return r.exec.Query(ctx, sqlStr, args...)
+}
+
+func (r *Repository[T]) execSQL(ctx context.Context, sqlStr string, args ...any) (database.Result, error) {
+	if oe, ok := r.exec.(database.ObservedExecutor); ok {
+		return oe.ExecObserved(ctx, r.meta.table, sqlStr, args...)
+	}
+	return r.exec.Exec(ctx, sqlStr, args...)
+}
+
 // Find 主键查询；未命中返回 errs.ErrNotFound（文档 04 §5.2，ADR-001）。
 func (r *Repository[T]) Find(ctx context.Context, id any) (*T, error) {
 	return r.Query(ctx).Where(r.meta.pkCol, id).First(ctx)

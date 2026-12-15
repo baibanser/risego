@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -163,6 +164,7 @@ type App struct {
 	trusted               []netip.Prefix // 受信代理网段；空 = 不信任任何代理（S15 默认拒绝）
 	trailingSlashRedirect bool           // 尾部斜杠 301 重定向（默认关闭，文档 03 §7.2.4）
 	serverCfg             ServerConfig   // HTTP Server 超时/头大小配置（v1.7.3 S-01）
+	listener              net.Listener   // 可选注入监听器（v1.7.5 WithListener）
 	srv                   *http.Server
 	hooks                 map[ShutdownStage][]shutdownHook
 	shutdownCfg           ShutdownConfig
@@ -257,6 +259,10 @@ func (c ServerConfig) withDefaults() ServerConfig {
 
 // WithServerConfig 自定义 HTTP Server 超时与请求头上限（v1.7.3 S-01）。
 func WithServerConfig(cfg ServerConfig) Option { return func(a *App) { a.serverCfg = cfg } }
+
+// WithListener 注入已创建的 net.Listener（v1.7.5，ADR-030）：便于使用随机端口( :0 )、
+// 预绑定监听器与测试；nil 表示沿用 Addr + ListenAndServe。RunContext/Shutdown 会关闭该监听器。
+func WithListener(ln net.Listener) Option { return func(a *App) { a.listener = ln } }
 
 // New 构造应用。路由经 Routes 在启动期一次性注册。
 func New(opts ...Option) *App {
@@ -534,16 +540,23 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.mu.Unlock()
 
 		var errsList []error
+		// v1.7.5：总预算从停机开始统一计时（覆盖 HTTP Server 排空 + 各阶段/hook），
+		// 调用方 ctx 仍可提前中止排空（保留既有语义）。
+		totalCtx, totalCancel := context.WithTimeout(context.Background(), a.shutdownCfg.totalTimeout())
+		defer totalCancel()
 		if srv != nil {
-			if err := srv.Shutdown(ctx); err != nil {
+			drainCtx, drainCancel := context.WithCancel(totalCtx)
+			stop := context.AfterFunc(ctx, drainCancel)
+			err := srv.Shutdown(drainCtx)
+			stop()
+			drainCancel()
+			if err != nil {
 				errsList = append(errsList, err)
 				if a.logger != nil {
 					a.logger.Warn("shutdown_timeout", "stage", "server", "msg", err.Error())
 				}
 			}
 		}
-		totalCtx, totalCancel := context.WithTimeout(context.Background(), a.shutdownCfg.totalTimeout())
-		defer totalCancel()
 		for _, stage := range stageOrder {
 			if stage == StageFlush {
 				// v1.7.1（ADR-026）：关闭 DB 前自动排空 OnCommit 回调（若 WithDB 句柄实现 WaitOnCommit）
@@ -598,17 +611,7 @@ func (a *App) snapshotHooksLocked() map[ShutdownStage][]shutdownHook {
 }
 
 func errorsJoin(errsList ...error) error {
-	var out error
-	for _, e := range errsList {
-		if e != nil {
-			if out == nil {
-				out = e
-				continue
-			}
-			out = fmt.Errorf("%v; %w", out, e)
-		}
-	}
-	return out
+	return errors.Join(errsList...)
 }
 
 // notFoundHandler 404 包络。
@@ -745,7 +748,18 @@ func (a *App) RouteURL(name string, params map[string]string) (string, error) {
 // Run 启动 HTTP 服务，阻塞直至 SIGTERM/SIGINT 或外部 Shutdown（优雅停机顺序见 Shutdown）。
 // 未调用 Routes 或重复 Run 返回明确错误（不再由 Handler 内部 panic）。
 // 启动失败也走统一 Shutdown/cleanup 执行已注册 hooks；signal.Notify 与 signal.Stop 严格配对。
-func (a *App) Run() error {
+func (a *App) Run() error { return a.run(nil) }
+
+// RunContext 启动 HTTP 服务并由 ctx 控制生命周期（v1.7.5，ADR-030）：
+// ctx 取消触发的优雅停机使用 ShutdownConfig 总预算，不监听进程信号。
+func (a *App) RunContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return a.run(ctx)
+}
+
+func (a *App) run(runCtx context.Context) error {
 	a.mu.Lock()
 	if !a.built {
 		a.mu.Unlock()
@@ -771,16 +785,38 @@ func (a *App) Run() error {
 		MaxHeaderBytes:    srvCfg.MaxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
+	ln := a.listener
 	a.srv = srv
 	a.state = stateRunning
 	a.mu.Unlock()
 
-	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
+	if runCtx == nil { // Run()：信号路径（signal.Notify 与 Stop 严格配对）
+		sig := make(chan os.Signal, 1)
+		a.signalNotify(sig, syscall.SIGINT, syscall.SIGTERM)
+		defer a.signalStop(sig)
+		sigCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			select {
+			case <-sig:
+				if logger != nil {
+					logger.Info("shutting down")
+				}
+				cancel()
+			case <-sigCtx.Done():
+			}
+		}()
+		runCtx = sigCtx
+	}
 
-	sig := make(chan os.Signal, 1)
-	a.signalNotify(sig, syscall.SIGINT, syscall.SIGTERM)
-	defer a.signalStop(sig)
+	errCh := make(chan error, 1)
+	go func() {
+		if ln != nil {
+			errCh <- srv.Serve(ln)
+			return
+		}
+		errCh <- srv.ListenAndServe()
+	}()
 
 	select {
 	case err := <-errCh:
@@ -791,11 +827,8 @@ func (a *App) Run() error {
 		// 启动失败或服务异常退出：走统一 cleanup（执行已注册 hooks），合并错误。
 		shErr := a.Shutdown(context.Background())
 		return errorsJoin(err, shErr)
-	case <-sig:
-		a.logger.Info("shutting down")
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		return a.Shutdown(ctx)
+	case <-runCtx.Done():
+		return a.Shutdown(context.Background())
 	}
 }
 

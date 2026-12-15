@@ -240,11 +240,14 @@ func Up(s *schema.Builder) {
 | MinConns | 2 | 防冷启动抖动 |
 | ConnMaxLifetime | 30m | 兼容 PGBouncer |
 | 查询超时 | 5s | ctx 可覆盖 |
-| 慢 SQL 阈值 | 200ms | Warn 结构化日志（table/op/duration_ms/占位 SQL）+ 指标；`database.WithSlowQueryThreshold` 可调（v1.7.4） |
+| 慢 SQL 阈值 | 200ms | Warn 结构化日志（table/op/duration_ms/占位 SQL）+ 指标；`database.WithSlowQueryThreshold` 可调；ORM 读写经 `ObservedExecutor` 统一观测（v1.7.5） |
 | SQL 日志 | 仅 Debug | 参数脱敏（S18） |
 | 启动重试 | 5 次退避 | 运行期不静默重试 |
 
 所有 SQL MUST 携带 ctx；MUST NOT 用 `context.Background()` 执行查询。
+
+- 适配器（v1.7.5）：`sqlite.DefaultConfig()`（单连接、`busy_timeout=5s`、`foreign_keys=ON`、WAL、Ping）与 `mysql.DefaultConfig()`（MaxOpen 25/MaxIdle 10/生命周期 5m/空闲 2m），均可用 `OpenWithConfig` 覆盖；`database.DB.PoolStats()` 返回 used/idle/max。
+- 跨方言错误：SQLite/MySQL 唯一冲突 → `db.unique_violation`、死锁/锁等待/忙 → `db.deadlock`；`WithRetry` 识别规范错误与 PG 40001/40P01。
 
 ---
 

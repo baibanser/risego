@@ -10,11 +10,16 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/baibanser/risego/errs"
 	"gopkg.in/yaml.v3"
@@ -72,17 +77,24 @@ func Load[T any](name string, opts ...Option) (T, error) {
 	path := filepath.Join(o.Dir, name+".yaml")
 	var out T
 	if raw, err := os.ReadFile(path); err == nil {
-		if err := yaml.Unmarshal(raw, &out); err != nil {
-			return zero, errs.Wrap(err, "invalid_argument",
+		// v1.7.5：KnownFields(true) 拒绝未知 YAML 字段，拼错键不再静默忽略。
+		dec := yaml.NewDecoder(bytes.NewReader(raw))
+		dec.KnownFields(true)
+		if derr := dec.Decode(&out); derr != nil && !errors.Is(derr, io.EOF) {
+			return zero, errs.Wrap(derr, "invalid_argument",
 				fmt.Sprintf("config: %s 解析失败", path))
 		}
 	} else if !os.IsNotExist(err) {
 		return zero, errs.Wrap(err, "internal_error", fmt.Sprintf("config: 读取 %s 失败", path))
 	}
 
-	// 2. env 覆盖：RISEGO_<NAME>_<FIELD>
+	// 2. env 覆盖：RISEGO_<NAME>_<FIELD>（嵌套结构体递归：..._<OUTER>_<INNER>）
 	prefix := o.EnvPrefix + "_" + strings.ToUpper(name) + "_"
 	rv := reflect.ValueOf(&out).Elem()
+	if err := applyEnv(rv, prefix); err != nil {
+		return zero, err
+	}
+	// 3. required 校验（env 覆盖后判定；顶层字段）
 	missing := []string{}
 	for i := 0; i < rt.NumField(); i++ {
 		f := rt.Field(i)
@@ -90,12 +102,6 @@ func Load[T any](name string, opts ...Option) (T, error) {
 			continue
 		}
 		key := prefix + strings.ToUpper(f.Name)
-		if v, ok := os.LookupEnv(key); ok {
-			if err := setFromString(rv.Field(i), v, f.Name); err != nil {
-				return zero, err
-			}
-		}
-		// 3. required 校验（env 覆盖后判定）
 		if f.Tag.Get("config") == "required" && rv.Field(i).IsZero() {
 			missing = append(missing, fmt.Sprintf("%s（配置键 %s 或环境变量 %s）", f.Name, name+"."+f.Name, key))
 		}
@@ -169,14 +175,48 @@ func CheckWithSchemas(dir string, names []string, schemas ...Schema) []string {
 	return problems
 }
 
-// setFromString 环境变量字符串 → 字段值（string/int/int64/bool/float）。
+// applyEnv 递归处理环境变量覆盖（v1.7.5：支持嵌套结构体与环境变量覆盖 time.Duration）。
+func applyEnv(rv reflect.Value, prefix string) error {
+	rt := rv.Type()
+	for i := 0; i < rt.NumField(); i++ {
+		f := rt.Field(i)
+		if !f.IsExported() || f.Tag.Get("config") == "-" {
+			continue
+		}
+		fv := rv.Field(i)
+		key := prefix + strings.ToUpper(f.Name)
+		if v, ok := os.LookupEnv(key); ok {
+			if err := setFromString(fv, v, f.Name); err != nil {
+				return err
+			}
+			continue
+		}
+		if fv.Kind() == reflect.Struct && fv.Type() != reflect.TypeOf(time.Time{}) {
+			if err := applyEnv(fv, key+"_"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// setFromString 环境变量字符串 → 字段值（string/int/int64/time.Duration/bool/float）。
 func setFromString(fv reflect.Value, s, name string) error {
+	if fv.Type() == reflect.TypeOf(time.Duration(0)) {
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			return errs.NewError("invalid_argument",
+				fmt.Sprintf("config: %s 需要时长（如 5s/200ms），得到 %q", name, s))
+		}
+		fv.SetInt(int64(d))
+		return nil
+	}
 	switch fv.Kind() {
 	case reflect.String:
 		fv.SetString(s)
 	case reflect.Int, reflect.Int64:
-		var n int64
-		if _, err := fmt.Sscan(s, &n); err != nil {
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
 			return errs.NewError("invalid_argument",
 				fmt.Sprintf("config: %s 需要整数，得到 %q", name, s))
 		}
@@ -188,8 +228,8 @@ func setFromString(fv reflect.Value, s, name string) error {
 		}
 		fv.SetBool(s == "true" || s == "1")
 	case reflect.Float64:
-		var f float64
-		if _, err := fmt.Sscan(s, &f); err != nil {
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
 			return errs.NewError("invalid_argument",
 				fmt.Sprintf("config: %s 需要数字，得到 %q", name, s))
 		}

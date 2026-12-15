@@ -26,7 +26,7 @@ func (r *Repository[T]) Restore(ctx context.Context, id any) error {
 		}
 	}
 	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = NULL WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(1) + " AND " + r.qIdent(r.meta.deleted) + " IS NOT NULL"
-	tag, err := r.exec.Exec(ctx, sql, id)
+	tag, err := r.execSQL(ctx, sql, id)
 	if err != nil {
 		return wrapDB(err)
 	}

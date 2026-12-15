@@ -11,7 +11,10 @@ import (
 	"github.com/baibanser/risego/cli"
 	"github.com/baibanser/risego/config"
 	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/metrics"
 	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/session"
+	"github.com/baibanser/risego/session/memory"
 {{- if .IsWeb}}
 	"github.com/baibanser/risego/view"
 {{- end}}
@@ -24,7 +27,8 @@ type DatabaseConfig struct {
 }
 
 // New 构造应用。配置了数据库 DSN（yaml 或 env）时接线数据库连接。
-func New() (*risego.App, *database.DB) {
+// v1.7.5：返回 error 由调用方（Execute/main）决定退出，不在构造期 os.Exit。
+func New() (*risego.App, *database.DB, error) {
 {{- if .IsWeb}}
 	// 页面模板：resources/view 下按相对路径命名（index/index → index/index.html）。
 	// 配置或模板语法错误在 New 期 panic（启动即失败），见 docs/template/。
@@ -35,11 +39,19 @@ func New() (*risego.App, *database.DB) {
 {{- else}}
 	app := risego.New(risego.WithAddr(envOr("APP_ADDR", ":8080")))
 {{- end}}
+	mt := metrics.New()
 	app.Use(
 		middleware.Recover(),
 		middleware.RequestID(),
 		middleware.AccessLog(slog.Default()),
 		middleware.SecurityHeaders(),
+		middleware.BodyLimit(1<<20),
+		middleware.Metrics(mt),
+		middleware.Trace(),
+		middleware.RateLimit(600, time.Minute),
+		middleware.CORS(middleware.CORSOptions{}),
+		middleware.Session(memory.New(), session.Config{}),
+		middleware.CSRF(),
 	)
 
 	// D16：config/database.yaml 或 env RISEGO_DATABASE_DSN 提供即可接线
@@ -49,25 +61,32 @@ func New() (*risego.App, *database.DB) {
 		defer cancel()
 		pool, err := database.Open(ctx, database.Options{DSN: cfg.DSN})
 		if err != nil {
-			slog.Error("数据库连接失败", "msg", err.Error())
-			os.Exit(1)
+			return nil, nil, err
 		}
 		db = database.New(pool)
 	}
 
 	app.Routes(func(r *risego.Router) {
+		r.Get("/metrics", func(c *risego.Context) error {
+			mt.Handler().ServeHTTP(c.Writer(), c.Request())
+			return nil
+		})
 		routes.Register(r)
 {{- if .IsWeb}}
 		routes.RegisterWeb(r)
 {{- end}}
 	})
-	return app, db
+	return app, db, nil
 }
 
 // Execute 应用二进制内置子命令入口（D14）：serve / migrate / route:list 等。
 // 接入队列/调度时，经 cli.Options 注入 Worker/Scheduler。
 func Execute() {
-	app, db := New()
+	app, db, err := New()
+	if err != nil {
+		slog.Error("应用装配失败", "msg", err.Error())
+		os.Exit(1)
+	}
 	if err := cli.Execute(cli.Options{App: app, DB: db}); err != nil {
 		os.Exit(1)
 	}

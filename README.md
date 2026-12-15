@@ -7,7 +7,8 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.4（性能、可观测性与错误映射统一）**：校验去全局锁、中间件链与路由索引预编译、404/405 固定标签、限流器分片与 Redis O(1)、SQL 列排序/动态分块/慢查询日志、队列与调度优化、Session LastSeen 节流与 Cookie 去重、错误映射前移（ADR-029）；
+- 当前版本：**v1.7.5（生命周期、ORM/DB 边界与工程化）**：`RunContext`/`WithListener` 与停机总预算统一、ORM 观测边界与跨方言错误映射、SQLite/MySQL 适配器配置、可选 metrics 周期采集器、config 严格解析与嵌套 env/时长、starter 安全默认接线与 `bootstrap.New` 返回 error、`migrate:status` 输出可捕获（ADR-030）；
+  v1.7.4（性能、可观测性与错误映射统一）：校验去全局锁、中间件链与路由索引预编译、404/405 固定标签、限流器分片与 Redis O(1)、SQL 列排序/动态分块/慢查询日志、队列与调度优化、Session LastSeen 节流与 Cookie 去重、错误映射前移（ADR-029）；
   v1.7.3（安全基线：传输/认证/输入加固）：真实请求体与上传上限之外的安全基线——`ServerConfig`/安全头/CORS 白名单、双层登录限流、JWT nbf/leeway/kid 轮换/jti 吊销、Argon2 参数边界、CSRF/Session/readyz 加固、上传/静态/SMTP 加固（ADR-028）；
   v1.7.2（正确性修复、请求体上限与游标查询扩展）：`Fresh` 单次迁移锁、Redis 队列全局 seq ID、`CursorPaginate` 保留 Builder 过滤条件、占位符构建期渲染与 `jsonb_exists`、Session 并发冲突合并重试、`WithMaxUpload` 统一请求体上限（默认 8MB，超限 413）（ADR-027）；
   v1.7.1（查询接口去 pgx 与剩余审计项闭环）：公开查询接口统一返回 `database.Rows/Result`（BREAKING，ADR-026）、真实 Redis 集成门禁、OnCommit 自动排空（Shutdown/DB.Close）、Plugin 弱引用状态清理、config:check 输出明确化；
@@ -24,7 +25,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.4
+go install github.com/baibanser/risego/cmd/rise@v1.7.5
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -456,9 +457,9 @@ pip install -r requirements-docs.txt && mkdocs serve
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.4**）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.5**）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.7.4）
+## 已知限制（v1.7.5）
 
 - `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
   path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
@@ -489,7 +490,9 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
   worker pool 为可选配置（`database.WithOnCommitConfig`），队列满时丢弃并记日志，
   建议 `StageClose` 调用 `DB.WaitOnCommit(ctx)`；关键持久事件仍应使用 `DispatchTx`。
 - `auth.SetCanFunc` 与 `middleware.RequirePermission` 保留兼容但已 Deprecated，新代码
-  使用 `middleware.RequirePermissionWithPolicy(policy, action)`（ADR-025）。
+  使用 `middleware.RequirePermissionWithPolicy(policy, action)`（ADR-025）；计划 **v2.0 移除**，
+  全局 plugin 注册表同步收敛。
+- **v1.7.5（ADR-030）**：`config.Load` 严格拒绝未知 YAML 字段并支持嵌套环境变量（`PREFIX_<NAME>_<OUTER>_<INNER>`）与 `time.Duration`；SQLite 默认单连接/busy_timeout=5s/foreign_keys=ON/Ping，MySQL 默认池配置 25/10/5m/2m（可用 `OpenWithConfig` 覆盖）；SQLite/MySQL 唯一冲突/锁冲突映射为 `db.*` 规范错误；`bootstrap.New` 返回三值（含 error），脚手架默认接线 BodyLimit/Metrics/Trace/RateLimit/CORS/Session/CSRF 与 `/metrics`。
 - **v1.7.4（ADR-029）**：404/405 `RoutePattern()` 固定为 `unmatched`/`method_not_allowed`；`AccessLog/Metrics` 记录映射后最终状态码；`context.Canceled` 返回 499 空响应；Redis 限流改为单 hash 令牌桶；`WhereIn` 上限 5000；慢查询新增 Warn 日志（默认 200ms）；Session 纯读取不再每请求写存储/重发 Cookie；调度同任务执行中跳过后续 tick。
 - **v1.7.3（ADR-028）**：CSRF Bearer 仅对 TokenAuth 已验证主体跳过、JSON 仅接受 `X-Csrf-Token` 头；Session 非 `__Host-` 关闭 Secure 需显式 `AllowInsecure`；SMTP 默认强制 STARTTLS（`RequireTLS` 显式 false 可放宽）；上传默认拒绝可渲染/可执行扩展名与嗅探不符并收紧权限 0600/0700；静态资源使用 `os.Root` 并设置 `Cache-Control`；`SecurityHeaders()` 默认下发 CSP/HSTS/Permissions-Policy；`readyz` 并行检查且响应脱敏。
 - **v1.7.2（ADR-027）**：默认请求体/上传总大小上限 8MB（含 JSON/表单，超限 413）；`WhereRaw` 校验占位符数量且引号内 `?` 不再改写；`WhereJSONKeyExists` 改为 `jsonb_exists`；`CursorPaginate` 保留 Builder 条件并由自有排序接管；`WithMaxUpload` 语义变为请求体总上限。

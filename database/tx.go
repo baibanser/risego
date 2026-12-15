@@ -151,6 +151,22 @@ func (tx *Tx) Table(name string) *QueryBuilder {
 	return b
 }
 
+// QueryObserved 带指标/慢日志的原始查询（v1.7.5，ADR-030）。
+func (tx *Tx) QueryObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error) {
+	start := time.Now()
+	r, err := tx.q.Query(ctx, sqlStr, args...)
+	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
+	return r, err
+}
+
+// ExecObserved 带指标/慢日志的原始执行（v1.7.5，ADR-030）。
+func (tx *Tx) ExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error) {
+	start := time.Now()
+	tag, err := tx.q.Exec(ctx, sqlStr, args...)
+	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
+	return tag, err
+}
+
 // Dialect 返回方言（ADR-012：*Tx 实现 Dialecter，orm 断言用）。
 func (tx *Tx) Dialect() Dialect { return tx.dialect }
 

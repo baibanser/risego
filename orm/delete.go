@@ -35,7 +35,7 @@ func (r *Repository[T]) DeleteByIDs(ctx context.Context, ids []any) (int64, erro
 	} else {
 		sql = "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " IN (" + joinCols(in) + ")"
 	}
-	tag, err := r.exec.Exec(ctx, sql, args...)
+	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
 		return 0, wrapDB(err)
 	}
@@ -67,7 +67,7 @@ func (r *Repository[T]) Delete(ctx context.Context, id any) error {
 	if r.meta.deleted == "" {
 		args = args[1:]
 	}
-	tag, err := r.exec.Exec(ctx, sql, args...)
+	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
 		return wrapDB(err)
 	}

@@ -874,19 +874,23 @@ func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (Rows, 
 // observe 上报查询耗时（慢 SQL → 指标 + Warn 日志，总纲 §8.8/§11.2）。
 // v1.7.4 P-05：慢查询输出结构化日志（占位 SQL 文本，不含绑定参数值）。
 func (b *QueryBuilder) observe(sql string, d time.Duration) {
-	if b.metrics != nil {
-		b.metrics.ObserveDBQuery(b.table, sqlOp(sql), d)
+	observeDB(b.metrics, b.logger, b.slowThreshold, b.table, sql, d)
+}
+
+// observeDB 统一 DB 观测：指标上报 + 慢查询结构化 Warn 日志（v1.7.5：ORM 与 QueryBuilder 共用）。
+func observeDB(metrics MetricsHook, logger *slog.Logger, threshold time.Duration, table, sqlStr string, d time.Duration) {
+	if metrics != nil {
+		metrics.ObserveDBQuery(table, sqlOp(sqlStr), d)
 	}
-	threshold := b.slowThreshold
 	if threshold <= 0 {
 		threshold = 200 * time.Millisecond
 	}
-	if b.logger != nil && d >= threshold {
-		q := sql
+	if logger != nil && d >= threshold {
+		q := sqlStr
 		if len(q) > 512 {
 			q = q[:512] + "..."
 		}
-		b.logger.Warn("slow query", "table", b.table, "op", sqlOp(sql),
+		logger.Warn("slow query", "table", table, "op", sqlOp(sqlStr),
 			"duration_ms", d.Milliseconds(), "sql", q)
 	}
 }
@@ -1253,6 +1257,11 @@ func WrapError(err error) error { return wrapDB(err) }
 func wrapDB(err error) error {
 	if err == nil {
 		return nil
+	}
+	// 已标准化（如适配器返回的 db.* 规范错误）直接透传。
+	var ee *errs.Error
+	if errors.As(err, &ee) && strings.HasPrefix(ee.Code, "db.") {
+		return err
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {

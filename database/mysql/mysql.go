@@ -7,18 +7,37 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
-
-	_ "github.com/go-sql-driver/mysql"
+	mysqldriver "github.com/go-sql-driver/mysql"
 )
 
-// Open 打开 MySQL 数据库并返回 database.DB。
+// Config MySQL 适配器连接池配置（v1.7.5，ADR-030）。
+type Config struct {
+	MaxOpenConns    int           // 默认 25（不再硬编码 20）
+	MaxIdleConns    int           // 默认 10
+	ConnMaxLifetime time.Duration // 默认 5m
+	ConnMaxIdleTime time.Duration // 默认 2m
+}
+
+// DefaultConfig 返回安全默认连接池配置。
+func DefaultConfig() Config {
+	return Config{MaxOpenConns: 25, MaxIdleConns: 10, ConnMaxLifetime: 5 * time.Minute, ConnMaxIdleTime: 2 * time.Minute}
+}
+
+// Open 打开 MySQL 数据库并返回 database.DB（使用 DefaultConfig）。
 // DSN 语义：若用户未指定，追加 parseTime=true&loc=UTC（DATETIME → time.Time）。
 func Open(dsn string, opts ...database.DBOption) (*database.DB, error) {
+	return OpenWithConfig(dsn, DefaultConfig(), opts...)
+}
+
+// OpenWithConfig 以自定义连接池配置打开 MySQL 数据库（v1.7.5）。
+func OpenWithConfig(dsn string, cfg Config, opts ...database.DBOption) (*database.DB, error) {
 	if dsn == "" {
 		return nil, errs.NewError("invalid_argument", "mysql: DSN 不能为空")
 	}
@@ -30,12 +49,47 @@ func Open(dsn string, opts ...database.DBOption) (*database.DB, error) {
 	if !strings.Contains(dsn, "parseTime=") {
 		dsn += sep + "parseTime=true&loc=UTC"
 	}
+	if cfg.MaxOpenConns <= 0 {
+		cfg.MaxOpenConns = 25
+	}
+	if cfg.MaxIdleConns <= 0 {
+		cfg.MaxIdleConns = 10
+	}
+	if cfg.MaxIdleConns > cfg.MaxOpenConns {
+		cfg.MaxIdleConns = cfg.MaxOpenConns
+	}
+	if cfg.ConnMaxLifetime <= 0 {
+		cfg.ConnMaxLifetime = 5 * time.Minute
+	}
+	if cfg.ConnMaxIdleTime <= 0 {
+		cfg.ConnMaxIdleTime = 2 * time.Minute
+	}
 	raw, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "mysql: 打开数据库失败")
 	}
-	raw.SetMaxOpenConns(20)
+	raw.SetMaxOpenConns(cfg.MaxOpenConns)
+	raw.SetMaxIdleConns(cfg.MaxIdleConns)
+	raw.SetConnMaxLifetime(cfg.ConnMaxLifetime)
+	raw.SetConnMaxIdleTime(cfg.ConnMaxIdleTime)
 	return database.NewFromQueryExecer(&adapter{db: raw}, opts...), nil
+}
+
+// classifyErr 将 MySQL 驱动错误映射为框架规范 db.* 错误（v1.7.5）。
+func classifyErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var me *mysqldriver.MySQLError
+	if errors.As(err, &me) {
+		switch me.Number {
+		case 1062, 1586: // ER_DUP_ENTRY / ER_DUP_ENTRY_WITH_KEY_NAME
+			return errs.ErrUniqueViolation.WithCause(err)
+		case 1205, 1213: // ER_LOCK_WAIT_TIMEOUT / ER_LOCK_DEADLOCK
+			return errs.ErrDeadlock.WithCause(err)
+		}
+	}
+	return err
 }
 
 // adapter 包装 *sql.DB：QueryExecer + Dialecter + IDInsertExecer（ADR-012）。
@@ -43,10 +97,16 @@ type adapter struct{ db *sql.DB }
 
 func (a *adapter) Dialect() database.Dialect { return database.DialectMySQL }
 
+// PoolStats 返回连接池统计（供 metrics.Collector 采集）。
+func (a *adapter) PoolStats() (used, idle, max int) {
+	st := a.db.Stats()
+	return st.InUse, st.Idle, st.MaxOpenConnections
+}
+
 func (a *adapter) Query(ctx context.Context, sqlStr string, args ...any) (database.Rows, error) {
 	rows, err := a.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
-		return nil, err
+		return nil, classifyErr(err)
 	}
 	return &sqlRows{rows: rows}, nil
 }
@@ -54,7 +114,7 @@ func (a *adapter) Query(ctx context.Context, sqlStr string, args ...any) (databa
 func (a *adapter) Exec(ctx context.Context, sqlStr string, args ...any) (database.Result, error) {
 	res, err := a.db.ExecContext(ctx, sqlStr, args...)
 	if err != nil {
-		return nil, err
+		return nil, classifyErr(err)
 	}
 	return database.ResultFromSQL(sqlStr, res)
 }
@@ -63,7 +123,7 @@ func (a *adapter) Exec(ctx context.Context, sqlStr string, args ...any) (databas
 func (a *adapter) ExecReturningID(ctx context.Context, sqlStr string, args ...any) (string, error) {
 	res, err := a.db.ExecContext(ctx, sqlStr, args...)
 	if err != nil {
-		return "", err
+		return "", classifyErr(err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {

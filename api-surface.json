@@ -215,6 +215,7 @@
       "IsolationLevel",
       "JoinOn",
       "MetricsHook",
+      "ObservedExecutor",
       "OnCommitConfig",
       "Options",
       "QueryBuilder",
@@ -271,12 +272,15 @@
       "*DB.Close",
       "*DB.Dialect",
       "*DB.Exec",
+      "*DB.ExecObserved",
       "*DB.ExecReturningID",
       "*DB.Lock",
       "*DB.Logger",
       "*DB.Ping",
       "*DB.Pool",
+      "*DB.PoolStats",
       "*DB.Query",
+      "*DB.QueryObserved",
       "*DB.QueryRaw",
       "*DB.Raw",
       "*DB.Table",
@@ -335,9 +339,11 @@
       "*QueryBuilder.WithDialect",
       "*Tx.Dialect",
       "*Tx.Exec",
+      "*Tx.ExecObserved",
       "*Tx.ExecReturningID",
       "*Tx.OnCommit",
       "*Tx.Query",
+      "*Tx.QueryObserved",
       "*Tx.Raw",
       "*Tx.Table",
       "*Tx.Transaction",
@@ -362,14 +368,20 @@
   },
   {
     "package": "database/mysql",
+    "types": [
+      "Config"
+    ],
     "funcs": [
-      "Open"
+      "DefaultConfig",
+      "Open",
+      "OpenWithConfig"
     ],
     "methods": [
       "*adapter.BeginSQL",
       "*adapter.Dialect",
       "*adapter.Exec",
       "*adapter.ExecReturningID",
+      "*adapter.PoolStats",
       "*adapter.Query",
       "*adapter.WithLock",
       "*mysqlTxer.Commit",
@@ -394,14 +406,20 @@
   },
   {
     "package": "database/sqlite",
+    "types": [
+      "Config"
+    ],
     "funcs": [
-      "Open"
+      "DefaultConfig",
+      "Open",
+      "OpenWithConfig"
     ],
     "methods": [
       "*rowsAdapter.BeginSQL",
       "*rowsAdapter.Dialect",
       "*rowsAdapter.Exec",
       "*rowsAdapter.ExecReturningID",
+      "*rowsAdapter.PoolStats",
       "*rowsAdapter.Query",
       "*rowsAdapter.WithLock",
       "*sqlTxer.Commit",
@@ -525,10 +543,13 @@
   {
     "package": "metrics",
     "types": [
+      "Collector",
+      "CollectorConfig",
       "Metrics"
     ],
     "funcs": [
       "New",
+      "NewCollector",
       "ScheduleRecorder"
     ],
     "consts": [
@@ -546,6 +567,8 @@
       "SlowSQLThreshold"
     ],
     "methods": [
+      "*Collector.CollectOnce",
+      "*Collector.Run",
       "*Metrics.DecInflight",
       "*Metrics.Handler",
       "*Metrics.IncCacheOp",
@@ -826,6 +849,7 @@
       "WithErrorHandler",
       "WithExtensions",
       "WithHealthChecks",
+      "WithListener",
       "WithLogger",
       "WithMaxSize",
       "WithMaxUpload",
@@ -863,6 +887,7 @@
       "*App.RouteURL",
       "*App.Routes",
       "*App.Run",
+      "*App.RunContext",
       "*App.Shutdown",
       "*App.Use",
       "*App.ViewManager",

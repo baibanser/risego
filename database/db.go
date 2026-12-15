@@ -34,6 +34,43 @@ const (
 	DialectSQLite
 )
 
+// ObservedExecutor 可选观测执行入口（v1.7.5，ADR-030）：ORM 等上层经此调用
+// 统一纳入 DB 指标与慢 SQL 日志（QueryBuilder 之外的执行路径）。
+type ObservedExecutor interface {
+	QueryObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error)
+	ExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error)
+}
+
+// PoolStats 返回连接池使用情况（used/inUse, idle, max）；不支持的后端返回零值。
+func (db *DB) PoolStats() (used, idle, max int) {
+	if db.pool != nil {
+		st := db.pool.Stat()
+		return int(st.AcquiredConns()), int(st.IdleConns()), int(st.MaxConns())
+	}
+	if ps, ok := db.q.(interface{ PoolStats() (int, int, int) }); ok {
+		return ps.PoolStats()
+	}
+	return 0, 0, 0
+}
+
+// QueryObserved 带指标/慢日志的原始查询（v1.7.5）。
+func (db *DB) QueryObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error) {
+	CheckGuard(ctx, db)
+	start := time.Now()
+	r, err := db.query(ctx, sqlStr, args...)
+	observeDB(db.metrics, db.logger, db.slowQueryThreshold, table, sqlStr, time.Since(start))
+	return r, err
+}
+
+// ExecObserved 带指标/慢日志的原始执行（v1.7.5）。
+func (db *DB) ExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error) {
+	CheckGuard(ctx, db)
+	start := time.Now()
+	tag, err := db.execRaw(ctx, sqlStr, args...)
+	observeDB(db.metrics, db.logger, db.slowQueryThreshold, table, sqlStr, time.Since(start))
+	return tag, err
+}
+
 // Dialecter 可选接口：非 pgx 后端（adapters）声明方言。
 // QueryBuilder/orm/migrate 从 exec 断言获取；缺省 DialectPostgres（PG 路径零改动）。
 type Dialecter interface {

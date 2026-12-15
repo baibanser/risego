@@ -63,7 +63,7 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 	if r.meta.deleted != "" {
 		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
 	}
-	tag, err := r.exec.Exec(ctx, sql, args...)
+	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
 		return wrapDB(err)
 	}
@@ -107,7 +107,7 @@ func (r *Repository[T]) UpdateByID(ctx context.Context, id any, data map[string]
 	if r.meta.deleted != "" {
 		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
 	}
-	tag, err := r.exec.Exec(ctx, sql, args...)
+	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
 		return wrapDB(err)
 	}
@@ -165,7 +165,7 @@ func (r *Repository[T]) UpdateByIDs(ctx context.Context, ids []any, data map[str
 	if r.meta.deleted != "" {
 		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
 	}
-	tag, err := r.exec.Exec(ctx, sql, args...)
+	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
 		return 0, wrapDB(err)
 	}

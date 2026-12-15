@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/internal/upload"
 	"github.com/baibanser/risego/lang"
 	"github.com/baibanser/risego/view"
 )
@@ -233,50 +234,11 @@ func (u *UploadedFile) Save(dir string, opts ...SaveOption) (string, error) {
 	if o.maxSize > 0 && u.fh.Size > o.maxSize {
 		return "", errs.NewError("payload_too_large", "上传文件过大", errs.WithStatus(413))
 	}
-	dangerousExt := map[string]bool{
-		".html": true, ".htm": true, ".xhtml": true, ".svg": true, ".xml": true,
-		".js": true, ".mjs": true, ".php": true, ".phtml": true, ".jsp": true,
-		".asp": true, ".aspx": true, ".sh": true, ".bash": true, ".exe": true,
-		".bat": true, ".cmd": true, ".com": true, ".msi": true, ".jar": true,
-	}
 	ext := u.Extension()
-	if len(o.extensions) > 0 {
-		allowed := false
-		for _, e := range o.extensions {
-			if strings.ToLower(e) == ext {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return "", errs.NewError("invalid_argument", "不支持的文件类型: "+ext)
-		}
-	} else if dangerousExt[ext] {
-		return "", errs.NewError("invalid_argument", "不支持的文件类型（默认拒绝可执行/可渲染扩展名）: "+ext)
+	if err := upload.Validate(ext, u.cType, o.extensions); err != nil {
+		return "", err
 	}
-	// 内容嗅探复核（v1.7.3 S-04）：已映射扩展名必须 MIME 一致；未映射扩展名拒绝
-	// 可渲染/可执行 MIME；不依赖显式白名单。
-	if !sniffAllowed(u.cType, ext) {
-		return "", errs.NewError("invalid_argument", "文件内容与类型不符: "+ext)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", errs.Wrap(err, "internal_error", "创建上传目录失败")
-	}
-	name := randomName() + ext
-	dst := filepath.Join(dir, name)
-	// 防目录逃逸：随机名 + 白名单扩展已排除用户输入参与路径；
-	// 显式 0600 权限并 O_EXCL 防同名覆盖。
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", errs.Wrap(err, "internal_error", "写入上传文件失败")
-	}
-	defer func() { _ = out.Close() }()
-	if _, err := io.Copy(out, u.file); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
-		return "", errs.Wrap(err, "internal_error", "保存上传文件失败")
-	}
-	return dst, nil
+	return upload.Save(dir, ext, u.file)
 }
 
 type SaveOption func(*saveOpts)
@@ -294,34 +256,6 @@ func WithExtensions(exts ...string) SaveOption {
 // WithMaxSize 单文件大小上限。
 func WithMaxSize(n int64) SaveOption {
 	return func(o *saveOpts) { o.maxSize = n }
-}
-
-var sniffMIME = map[string][]string{
-	".jpg": {"image/jpeg"}, ".png": {"image/png"}, ".gif": {"image/gif"},
-	".pdf": {"application/pdf"}, ".txt": {"text/plain"},
-}
-
-func sniffAllowed(ct, ext string) bool {
-	if mimes, ok := sniffMIME[strings.ToLower(ext)]; ok {
-		for _, m := range mimes {
-			if strings.HasPrefix(ct, m) {
-				return true
-			}
-		}
-		return false
-	}
-	// 未收录扩展名默认拒绝可渲染/可执行内容类型（存储型 XSS/脚本执行面）
-	lc := strings.ToLower(ct)
-	for _, m := range []string{
-		"text/html", "application/xhtml+xml", "image/svg+xml",
-		"application/javascript", "text/javascript", "application/x-sh",
-		"application/x-php", "application/x-httpd-php", "application/x-msdownload",
-	} {
-		if strings.HasPrefix(lc, m) {
-			return false
-		}
-	}
-	return true
 }
 
 // File 获取上传文件（文档 03 §8.2）；临时文件在请求结束时清理。
@@ -352,12 +286,6 @@ func (c *Context) File(name string) (*UploadedFile, error) {
 		return nil, errs.Wrap(err, "internal_error", "上传文件读取失败")
 	}
 	return &UploadedFile{fh: h, file: f, cType: ct}, nil
-}
-
-func randomName() string {
-	var b [8]byte
-	_, _ = randRead(b[:])
-	return hexEncode(b[:])
 }
 
 // ---- 模板与上传的全局选项 ----

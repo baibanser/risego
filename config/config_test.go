@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baibanser/risego/config"
 	"github.com/baibanser/risego/errs"
@@ -140,5 +141,51 @@ func TestCheckWithSchemas(t *testing.T) {
 	// nil Validate 与空问题被忽略
 	if p := config.CheckWithSchemas(dir, []string{"app"}, config.Schema{Name: "empty"}); len(p) != 0 {
 		t.Fatalf("nil schema 应跳过: %v", p)
+	}
+}
+
+// v1.7.5：严格 YAML 拒绝未知字段；嵌套 env 覆盖与 time.Duration 支持；整数拒绝尾随垃圾。
+func TestStrictYAMLAndNestedDurationEnv(t *testing.T) {
+	dir := setupDir(t, map[string]string{
+		"database.yaml": "dsn: x\nunknown_field: 1\n",
+	})
+	if _, err := config.Load[databaseCfg]("database", config.WithDir(dir)); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("未知 YAML 字段应报 invalid_argument: %v", err)
+	}
+
+	type nestedCfg struct {
+		Name string
+		DB   struct {
+			Timeout time.Duration
+			Retries int
+		} `yaml:"db"`
+	}
+	dir2 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir2, "app.yaml"), []byte("name: demo\ndb:\n  timeout: 5s\n  retries: 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load[nestedCfg]("app", config.WithDir(dir2))
+	if err != nil {
+		t.Fatalf("嵌套配置加载失败: %v", err)
+	}
+	// 未匹配 env 名时保留 yaml 值
+	if cfg.DB.Timeout != 5*time.Second || cfg.DB.Retries != 2 {
+		t.Fatalf("未匹配 env 应保留 yaml 值: %+v", cfg.DB)
+	}
+	dir3 := t.TempDir()
+	t.Setenv("RISEGO_APP_DB_TIMEOUT", "250ms")
+	t.Setenv("RISEGO_APP_DB_RETRIES", "7")
+	cfg2, err := config.Load[nestedCfg]("app", config.WithDir(dir3))
+	if err != nil {
+		t.Fatalf("嵌套 env 覆盖失败: %v", err)
+	}
+	if cfg2.DB.Timeout != 250*time.Millisecond || cfg2.DB.Retries != 7 {
+		t.Fatalf("嵌套 env 覆盖不符: timeout=%v retries=%d", cfg2.DB.Timeout, cfg2.DB.Retries)
+	}
+	// 整数尾随垃圾应拒绝
+	t.Setenv("RISEGO_DATABASE_MAXCONNS", "12abc")
+	dir4 := setupDir(t, map[string]string{"database.yaml": "dsn: x\n"})
+	if _, err := config.Load[databaseCfg]("database", config.WithDir(dir4)); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("整数尾随垃圾应报错: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -385,5 +386,48 @@ func TestLifecycleServerConfigApplied(t *testing.T) {
 	off := ServerConfig{ReadTimeout: -1, WriteTimeout: -1, IdleTimeout: -1}.withDefaults()
 	if off.ReadTimeout != 0 || off.WriteTimeout != 0 || off.IdleTimeout != 0 {
 		t.Fatalf("负数应禁用超时: %+v", off)
+	}
+}
+
+// v1.7.5：RunContext + WithListener（随机端口）优雅停机。
+func TestLifecycleRunContextWithListener(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := New(WithListener(ln))
+	app.Routes(func(r *Router) {
+		r.Get("/ping", func(c *Context) error { return c.Success("pong", nil) })
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- app.RunContext(ctx) }()
+
+	url := "http://" + ln.Addr().String() + "/ping"
+	deadline := time.Now().Add(2 * time.Second)
+	var resp *http.Response
+	for time.Now().Before(deadline) {
+		resp, err = http.Get(url)
+		if err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil {
+		cancel()
+		t.Fatalf("RunContext 未开始监听: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("handler 应返回 200: %d", resp.StatusCode)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunContext 取消应优雅返回 nil: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunContext 未退出")
 	}
 }
