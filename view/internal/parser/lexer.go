@@ -209,8 +209,7 @@ func (l *locator) lex() ([]Token, *tmplerr.Error) {
 			for j < len(src) && isIdentPart(src[j]) {
 				j++
 			}
-			name := string(src[i+1 : j])
-			if tagWhitelist[name] && (j >= len(src) || src[j] == ' ' || src[j] == '\t' ||
+			if tagWhitelist[string(src[i+1:j])] && (j >= len(src) || src[j] == ' ' || src[j] == '\t' ||
 				src[j] == '\n' || src[j] == '\r' || src[j] == '}' || src[j] == '/') {
 				end, err := scanBraced(src, i+1, l)
 				if err != nil {

@@ -22,7 +22,7 @@ func mergeData(globals map[string]any, data any) (any, error) {
 		return out, nil
 	}
 	rv := reflect.ValueOf(data)
-	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Ptr {
+	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return out, nil
 		}
@@ -45,7 +45,7 @@ func mergeData(globals map[string]any, data any) (any, error) {
 			}
 			if sf.Anonymous {
 				ft := sf.Type
-				for ft.Kind() == reflect.Ptr {
+				for ft.Kind() == reflect.Pointer {
 					ft = ft.Elem()
 				}
 				if ft.Kind() == reflect.Struct {

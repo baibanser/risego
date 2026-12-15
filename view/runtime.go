@@ -134,7 +134,7 @@ func lookupKey(v any, key string) (found bool, val any, err error) {
 		return false, nil, nil
 	}
 	rv := reflect.ValueOf(v)
-	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Ptr {
+	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return false, nil, nil
 		}
@@ -239,7 +239,7 @@ func toInt64(v any) (int64, bool) {
 		return 0, false
 	}
 	rv := reflect.ValueOf(v)
-	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Ptr {
+	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return 0, false
 		}
@@ -262,7 +262,7 @@ func toInt64(v any) (int64, bool) {
 func rgKey(collection, index, val any) any {
 	if collection != nil {
 		rv := reflect.ValueOf(collection)
-		for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Ptr {
+		for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
 			if rv.IsNil() {
 				break
 			}
@@ -289,7 +289,7 @@ func rgEmpty(v any) bool {
 		return true
 	}
 	rv := reflect.ValueOf(v)
-	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Ptr {
+	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return true
 		}
@@ -355,7 +355,7 @@ func toNumber(v any) (any, bool) {
 		return nil, false
 	}
 	rv := reflect.ValueOf(v)
-	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Ptr {
+	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return nil, false
 		}
@@ -535,7 +535,7 @@ func rgLength(v any) (int, error) {
 		return 0, nil
 	}
 	rv := reflect.ValueOf(v)
-	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Ptr {
+	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return 0, nil
 		}

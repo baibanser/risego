@@ -240,7 +240,7 @@ func TestSyntaxLayoutNestedAndExtend(t *testing.T) {
 	}
 	files["b/inner.html"] = `{extend name="a/base" /}{block name="inner"}INNER{/block}`
 	out = mustRender(t, files, "b/inner", nil)
-	if !strings.Contains(out, `<p>base</p>INNER`) || !strings.Contains(out, `<p>base</p>INNER`) {
+	if !strings.Contains(out, `<p>base</p>INNER`) || !strings.Contains(out, `<title>Default</title>`) {
 		t.Fatalf("嵌套 block 默认/覆盖输出 = %q", out)
 	}
 }
