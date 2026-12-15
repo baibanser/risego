@@ -227,3 +227,61 @@ func TestPGORMLifecycle(t *testing.T) {
 		t.Fatalf("Save 后 updated_at 应前进: before=%v after=%v", before.UpdatedAt, renamed.UpdatedAt)
 	}
 }
+
+type OCursorItem struct {
+	orm.Model
+	TenantID int64  `db:"tenant_id"`
+	Name     string `db:"name"`
+}
+
+func (OCursorItem) TableName() string { return "orm_cursor_item_pg" }
+
+// F-03：PG 真库验证 CursorPaginate 保留 Builder 条件。
+func TestPGCursorPaginatePreservesFilters(t *testing.T) {
+	db := ormTestDB(t)
+	ctx := context.Background()
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "orm_cursor_item_pg"`)
+	if _, err := db.Raw(ctx, `CREATE TABLE "orm_cursor_item_pg" (
+  id BIGSERIAL PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  name VARCHAR(64) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Raw(context.Background(), `DROP TABLE IF EXISTS "orm_cursor_item_pg"`) })
+
+	repo := orm.New[OCursorItem](db)
+	for i := 0; i < 3; i++ {
+		if err := repo.Create(ctx, &OCursorItem{TenantID: 1, Name: "t1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := repo.Create(ctx, &OCursorItem{TenantID: 2, Name: "t2"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := 0
+	cursor := ""
+	for {
+		page, err := repo.Query(ctx).Where("tenant_id", 1).OrderBy("name", database.Desc).CursorPaginate(ctx, cursor, 2)
+		if err != nil {
+			t.Fatalf("CursorPaginate+Where: %v", err)
+		}
+		for _, it := range page.Items {
+			if it.TenantID != 1 {
+				t.Fatalf("过滤条件丢失: %+v", it)
+			}
+			seen++
+		}
+		if !page.HasMore {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	if seen != 3 {
+		t.Fatalf("应返回 3 条 tenant=1，实际 %d", seen)
+	}
+}

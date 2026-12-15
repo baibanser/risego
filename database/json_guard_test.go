@@ -39,7 +39,7 @@ func TestJSONContainsPGUnaffected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PG 渲染回归: %v", err)
 	}
-	if !strings.Contains(sql, `@>`) || !strings.Contains(sql, `"meta" $2`) {
+	if !strings.Contains(sql, `@>`) || !strings.Contains(sql, `jsonb_exists("meta", $2)`) {
 		t.Fatalf("PG 渲染形态不符: %s", sql)
 	}
 	if len(args) != 2 {

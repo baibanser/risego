@@ -13,10 +13,10 @@
 
 | 功能 | PostgreSQL | MySQL | SQLite | 状态 |
 | --- | --- | --- | --- | --- |
-| 条件/排序/分页/Join | `$n` 占位符 | `?` 占位符 | `?` 占位符（出口统一改写） | 一致（v1.4.0 B1 透传） |
-| WhereRaw | 强制绑定参数（S01） | 同 | 同 | 一致 |
+| 条件/排序/分页/Join | 构建期直接输出 `$n` 占位符 | 构建期直接输出 `?` 占位符 | 构建期直接输出 `?` 占位符 | 一致（v1.4.0 B1 透传；ADR-027 取消执行期改写） |
+| WhereRaw | 强制绑定参数（S01）；引号/注释/dollar-quoted 内 `?` 视为字面量；占位符数量须与参数一致（v1.7.2） | 同 | 同 | 一致 |
 | JSON 路径（WhereJSONPath） | `col #>> $n`（path 参数化） | `col->>'path'` 字面量（path 白名单校验） | 同 MySQL | 差异（SEC-001；完整 JSON 方言函数留待后续） |
-| JSON Contains / KeyExists | `@>` / `col ? key` | 守卫报错 | 守卫报错（`?` 与占位符冲突） | PG-only（v1.4.0 C2 守卫） |
+| JSON Contains / KeyExists | `@>` / `jsonb_exists(col, $n)`（v1.7.2 起） | 守卫报错 | 守卫报错 | PG-only（v1.4.0 C2 守卫） |
 | Upsert | `ON CONFLICT ... DO UPDATE/NOTHING` | `ON DUPLICATE KEY UPDATE` | 同 PG 语法 | 差异（ADR-012） |
 | Increment/Decrement | `col + $n` | `col + ?` | 同 | 一致 |
 

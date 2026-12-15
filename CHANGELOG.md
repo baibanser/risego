@@ -2,6 +2,31 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.2] — 正确性修复、请求体上限与游标查询扩展（ADR-027）
+
+### Added
+
+- **`database.QueryBuilder.Clone` / `ResetOrderBy`（F-03）**：导出独立副本（深拷贝条件、`cond.vals`、Join、选列、排序）与排序重置方法，供 ORM 游标分页保留调用方过滤条件且不污染原 Builder。
+- **Redis 全局任务 ID（F-02）**：`rise:jobs:seq` 计数器在 `enqueueLua` 内 `INCR` 分配任务 ID（多实例/重启唯一）；首次使用从旧 data/failed 数字 ID 校准；`RetryFailed` 复用旧 ID 后推进 seq 下界；unique 冲突不消耗序号；文件头键布局与 `docs/queue-contract.md` 同步。
+- **测试**：SQLite `Fresh` 单测、PG/MySQL `Fresh` 集成；Redis miniredis 多实例 ID / unique 不耗号 / RetryFailed 推进 / 旧 ID 校准与真实 Redis 多实例集成；ORM 游标过滤（SQLite int64/UUID、PG/MySQL 集成、fakeExec SQL）；PG 真库 JSON Contains/KeyExists/WhereRaw 字面量 `?`、SQLite WhereRaw 字面量 `?`；Session 冲突合并/409 状态/Regenerate 失败保护；中间件成功响应不被会话冲突覆盖；根包 JSON/表单/multipart/默认 8MB/BodyLimit 413 用例。
+
+### Fixed
+
+- **F-01 `migrate.Fresh` 重入迁移锁**：抽取 `migrateLocked`，`Fresh` 单次 `withLock` 内完成回滚与重跑，不再调用公开 `Migrate` 导致 PG advisory lock / MySQL `GET_LOCK` 自等待超时。
+- **F-03 `CursorPaginate` 丢弃过滤条件**：基于 `b.qb.Clone()` 保留调用方 `Where/WhereIn/Join/Field` 与软删/Unscoped 状态，再追加游标条件与 keyset 排序；原 Builder 不被修改。
+- **F-04 占位符构建期化与 JSONB 条件**：`renderCond` 阶段按方言直接输出 `$n`/`?`，取消执行期 `toSQL` 全串改写；`WhereRaw` 跳过引号/注释/dollar-quoted 内 `?` 并校验占位符数量与绑定参数一致；PG `WhereJSONKeyExists` 改用 `jsonb_exists(col, $n)`；同源修复 `WhereOrLike` 参数缺失与 `DropNullCond` 方言引号匹配。更新 `database/jsonb_test.go` 中固化错误 SQL 的断言。
+- **F-06 Session CAS 冲突**：内置 memory/redis/database 冲突错误统一 409；仅 `LastSeen` 续期冲突忽略，业务修改冲突重读合并后有限重试；`middleware.Session` 在 handler 已成功时不再被冲突覆盖为 409；`Regenerate` 旧 ID 在新会话保存成功后再销毁。
+- **F-05 请求体/上传总大小限制（核心）**：`runRoute` 对带 body 请求统一包裹 `http.MaxBytesReader`（`WithMaxUpload`，默认 8MB，覆盖 JSON/表单/multipart）；`Context.Bind`/`File` 对超限统一返回 413 `payload_too_large`，不再被包成 422；`parseForm` 透传解析错误。
+
+### 升级说明（v1.7.2）
+
+- **默认请求体上限**：未显式配置 `WithMaxUpload` 时，所有带 body 请求（含 JSON/表单/multipart）默认上限 8MB，超限返回 413；此前仅 `File()` 将其用作内存阈值。需要更大请求体的接口请显式 `WithMaxUpload(n)`。
+- **`WhereJSONKeyExists` SQL 形态变化**：PG 下由 `col ? key` 改为等价的 `jsonb_exists(col, key)`（解决 `?` 与占位符冲突）。
+- **`WhereRaw` 收紧**：占位符（引号外 `?`）数量必须等于绑定参数数量，不匹配返回 `invalid_argument`；字符串/注释/`$$...$$` 内的 `?` 作为字面量保留。原生片段中的 JSONB `?` 运算符请改用 `jsonb_exists`。
+- **`CursorPaginate` 行为**：保留 Builder 既有过滤/Join/选列与软删状态；调用方自定义 `OrderBy` 由 keyset 排序接管。
+- **Session 并发语义**：同一会话并发保存改为重读合并重试（不同键不丢更新，同键后写者生效），显式持续冲突返回 409；仅 LastSeen 续期冲突忽略；handler 成功不再被会话保存冲突覆盖为错误响应；`Regenerate` 保存失败时旧会话仍可用。
+- **兼容**：无导出符号移除/改名；新增 `QueryBuilder.Clone` / `ResetOrderBy` 已登记 `api-surface.json`。
+
 ## [v1.7.1] — 查询接口去 pgx（BREAKING）与剩余审计项闭环（ADR-026）
 
 ### Added

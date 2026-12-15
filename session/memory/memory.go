@@ -74,10 +74,10 @@ func (s *Store) SaveVersion(ctx context.Context, id string, d *session.Data, exp
 	curVer := s.versions[id]
 	if expectedVersion >= 0 {
 		if ok && curVer != expectedVersion {
-			return 0, errs.NewError("conflict", "session: 并发更新冲突（版本已变化）")
+			return 0, errs.NewError("conflict", "session: 并发更新冲突（版本已变化）", errs.WithStatus(409))
 		}
 		if !ok && expectedVersion != 0 {
-			return 0, errs.NewError("conflict", "session: 并发更新冲突（会话不存在）")
+			return 0, errs.NewError("conflict", "session: 并发更新冲突（会话不存在）", errs.WithStatus(409))
 		}
 	}
 	s.store[id] = copyData(d)

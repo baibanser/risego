@@ -38,12 +38,11 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 		}
 	}
 
-	// 构建 keyset 查询（WhereRaw 用 ?，经 toSQLDialect 按方言转换）
+	// 构建 keyset 查询：复用 Builder 已累积的过滤/Join/选列条件（F-03），
+	// 仅重置排序并以 keyset 条件与主键排序接管；不修改原 Builder。
 	pkQ := b.repo.qIdent(b.repo.meta.pkCol)
-	qb := b.repo.exec.Table(b.repo.meta.table)
-	if b.repo.meta.deleted != "" {
-		qb.WhereNull(b.repo.meta.deleted) // WhereNull/OrderBy 内部自行引号包裹
-	}
+	qb := b.qb.Clone()
+	qb.ResetOrderBy()
 	if lastID > 0 {
 		qb.WhereRaw(pkQ+" > ?", lastID)
 	}
@@ -86,10 +85,8 @@ func (b *Builder[T]) cursorPaginateUUID(ctx context.Context, cursor string, limi
 
 	createdQ := b.repo.qIdent(b.repo.meta.created)
 	idQ := b.repo.qIdent(b.repo.meta.pkCol)
-	qb := b.repo.exec.Table(b.repo.meta.table)
-	if b.repo.meta.deleted != "" {
-		qb.WhereNull(b.repo.meta.deleted)
-	}
+	qb := b.qb.Clone()
+	qb.ResetOrderBy()
 	if !lastCreated.IsZero() {
 		// 展开形式（跨方言一致，不用 tuple 比较）
 		qb.WhereRaw("("+createdQ+" > ? OR ("+createdQ+" = ? AND "+idQ+" > ?))",

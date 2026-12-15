@@ -3,6 +3,7 @@ package migrate_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/database/sqlite"
@@ -93,5 +94,37 @@ func TestSQLiteMigrateFlow(t *testing.T) {
 	// 重新应用
 	if err := r.Migrate(ctx, ms); err != nil {
 		t.Fatalf("重新应用: %v", err)
+	}
+}
+
+// Fresh 在单次持锁内完成回滚+重跑（F-01 回归：不得重入迁移锁）。
+func TestSQLiteFreshDoesNotReenterLock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	db, err := sqlite.Open(t.TempDir() + "/fresh.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	r := migrate.NewRunner(db, nil)
+	ms := []migrate.Migration{sqliteMig{}, sqliteMig2{}}
+
+	if err := r.Migrate(ctx, ms); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if err := r.Fresh(ctx, ms); err != nil {
+		t.Fatalf("Fresh（不应重入等待迁移锁）: %v", err)
+	}
+	if _, err := db.Raw(ctx, `SELECT id, username, email FROM "mig_user" LIMIT 1`); err != nil {
+		t.Fatalf("Fresh 后表/列应重新建好: %v", err)
+	}
+	rows, err := r.Status(ctx, ms)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("Fresh 后 Status: %v %+v", err, rows)
+	}
+	for _, row := range rows {
+		if !row.Applied {
+			t.Fatalf("Fresh 后迁移应已重新应用: %+v", row)
+		}
 	}
 }

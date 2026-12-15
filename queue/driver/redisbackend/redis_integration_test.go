@@ -61,6 +61,51 @@ func cleanupPrefix(ctx context.Context, client *goredis.Client, pattern string) 
 	}
 }
 
+// F-02：真实 Redis 下两个独立 backend 实例共享前缀并发投递，ID 全局唯一不丢任务。
+func TestRedisIntegrationMultiInstanceEnqueueIDs(t *testing.T) {
+	ctx := context.Background()
+	b1, client, prefix := newIntegrationBackend(t)
+	b2 := redisbackend.New(client, redisbackend.WithPrefix(prefix))
+	const perInstance = 40
+	var wg sync.WaitGroup
+	errCh := make(chan error, perInstance*2)
+	for _, b := range []*redisbackend.RedisBackend{b1, b2} {
+		for i := 0; i < perInstance; i++ {
+			wg.Add(1)
+			go func(b *redisbackend.RedisBackend, i int) {
+				defer wg.Done()
+				errCh <- b.Enqueue(ctx, queue.EnqueueSpec{
+					Name: "multi", Payload: []byte(fmt.Sprintf("p-%d", i)), MaxAttempts: 1,
+				})
+			}(b, i)
+		}
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		if err != nil {
+			t.Fatalf("并发 Enqueue 失败: %v", err)
+		}
+	}
+	got := map[string]bool{}
+	for i := 0; i < perInstance*2; i++ {
+		c, err := b1.Claim(ctx, time.Minute)
+		if err != nil || c == nil {
+			t.Fatalf("Claim #%d: %v %+v", i, err, c)
+		}
+		if got[c.ID] {
+			t.Fatalf("出现重复任务 ID=%s", c.ID)
+		}
+		got[c.ID] = true
+	}
+	if n := len(got); n != perInstance*2 {
+		t.Fatalf("应认领 %d 条，实际 %d", perInstance*2, n)
+	}
+	if c, _ := b1.Claim(ctx, time.Minute); c != nil {
+		t.Fatalf("不应有多余任务: %+v", c)
+	}
+}
+
 // 真实 Redis 全链路：unique/Claim/Renew/Complete/Fail 归档/RetryFailed。
 func TestRedisIntegrationLifecycle(t *testing.T) {
 	ctx := context.Background()

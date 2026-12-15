@@ -156,7 +156,7 @@ type App struct {
 	viewCfg               *view.Config       // WithViewConfig：view 模板系统配置
 	viewFuncs             template.FuncMap   // WithViewFuncs：与 viewCfg.Funcs 合并
 	views                 *view.Manager      // 构建后的 view 管理器（nil = 未启用）
-	maxUpload             int64              // 上传大小上限，默认 8MB
+	maxUpload             int64              // 请求体/上传大小上限，默认 8MB（v1.7.2 F-05）
 	translator            lang.Translator
 	healthChecks          map[string]HealthCheck
 	trusted               []netip.Prefix // 受信代理网段；空 = 不信任任何代理（S15 默认拒绝）
@@ -570,10 +570,21 @@ func (a *App) requestID() string {
 	return hex.EncodeToString(b[:])
 }
 
+func (a *App) maxUploadLimit() int64 {
+	if a.maxUpload > 0 {
+		return a.maxUpload
+	}
+	return 8 << 20 // 默认 8MB（总纲 §6.2，v1.7.2 F-05：请求体/上传统一上限）
+}
+
 // runRoute 单请求流程：构造请求级 Context（SEC-004：取消池化）→ 全局+路由中间件链 → 缓冲写出。
 // 基准实测（BenchmarkContextPerRequest vs 池化复用）池化无收益且增加生命周期复杂度：
 // Response.reset 每次 make(http.Header)，复用反而多一次分配，且完整清场成本高于新建。
 func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry routeEntry) {
+	if req.Body != nil && req.Body != http.NoBody {
+		// 统一限制请求体总量（JSON/表单/multipart 共享 WithMaxUpload 上限，默认 8MB）。
+		req.Body = http.MaxBytesReader(w, req.Body, a.maxUploadLimit())
+	}
 	c := &Context{resp: &Response{}}
 	rid := a.requestID()
 	c.reset(a, w, req, rid)

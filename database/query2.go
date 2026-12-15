@@ -182,6 +182,7 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 		batch := rows[start:end]
 		ph := make([]string, 0, len(batch))
 		args := make([]any, 0, len(batch)*len(cols))
+		phs := b.newPH(false)
 		for _, row := range batch {
 			if len(row) != len(cols) {
 				return 0, errs.NewError("invalid_argument", "InsertAll 行键不一致")
@@ -192,7 +193,7 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 				if !ok {
 					return 0, errs.NewError("invalid_argument", "InsertAll 行键不一致: 缺少 "+c)
 				}
-				phRow = append(phRow, "?")
+				phRow = append(phRow, phs.next())
 				args = append(args, v)
 			}
 			ph = append(ph, "("+strings.Join(phRow, ", ")+")")
@@ -224,9 +225,10 @@ func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflict
 	qcols := make([]string, 0, len(cols))
 	ph := make([]string, 0, len(cols))
 	args := make([]any, 0, len(data))
+	phs := b.newPH(false)
 	for _, c := range cols {
 		qcols = append(qcols, b.checkIdent("列", c))
-		ph = append(ph, "?")
+		ph = append(ph, phs.next())
 		args = append(args, data[c])
 	}
 	if b.err != nil {
@@ -257,7 +259,7 @@ func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflict
 				if !ok {
 					return 0, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
 				}
-				sets = append(sets, qc+" = ?")
+				sets = append(sets, qc+" = "+phs.next())
 				args = append(args, v)
 			}
 			sql += strings.Join(sets, ", ")
@@ -277,7 +279,7 @@ func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflict
 				if !ok {
 					return 0, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
 				}
-				sets = append(sets, qc+" = ?")
+				sets = append(sets, qc+" = "+phs.next())
 				args = append(args, v)
 			}
 			sql += " DO UPDATE SET " + strings.Join(sets, ", ")
@@ -320,9 +322,12 @@ func (b *QueryBuilder) incr(ctx context.Context, col string, amount int64, sign 
 	if b.err != nil {
 		return 0, b.err
 	}
-	sql := "UPDATE " + tbl + " SET " + qc + " = " + qc + " " + sign + " ?"
+	phs := b.newPH(false)
+	sql := "UPDATE " + tbl + " SET " + qc + " = " + qc + " " + sign + " " + phs.next()
 	args := []any{amount}
-	if w, wargs, ok := b.buildWhere(); ok {
+	if w, wargs, ok, werr := b.buildWherePh(phs); werr != nil {
+		return 0, werr
+	} else if ok {
 		sql += w
 		args = append(args, wargs...)
 	}
@@ -356,7 +361,7 @@ func (b *QueryBuilder) WhereOrLike(col, pattern string) *QueryBuilder {
 	if b.err != nil {
 		return b
 	}
-	b.conds = append(b.conds, cond{conn: "OR", kind: condLike, col: c, vals: []any{pattern}})
+	b.conds = append(b.conds, cond{conn: "OR", kind: condLike, col: c, val: pattern})
 	return b
 }
 

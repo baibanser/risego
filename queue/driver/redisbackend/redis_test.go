@@ -3,6 +3,7 @@ package redisbackend_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -530,5 +531,130 @@ func TestRenewLease(t *testing.T) {
 	}
 	if err := b.RenewLease(ctx, queue.Claimed{ID: c.ID}, time.Minute); !errors.Is(err, errs.ErrConflict) {
 		t.Fatalf("空 token 续期应 conflict: %v", err)
+	}
+}
+
+// F-02：ID 由 Redis 全局自增计数器生成，两个 backend 实例共享前缀不得撞 ID。
+func TestEnqueueMultiInstanceGlobalIDs(t *testing.T) {
+	ctx := context.Background()
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	b1 := redisbackend.New(client)
+	b2 := redisbackend.New(client)
+
+	const perInstance = 10
+	for i := 0; i < perInstance; i++ {
+		if err := b1.Enqueue(ctx, queue.EnqueueSpec{Name: "a", Payload: []byte("a"), MaxAttempts: 1}); err != nil {
+			t.Fatalf("b1.Enqueue: %v", err)
+		}
+		if err := b2.Enqueue(ctx, queue.EnqueueSpec{Name: "b", Payload: []byte("b"), MaxAttempts: 1}); err != nil {
+			t.Fatalf("b2.Enqueue: %v", err)
+		}
+	}
+	fields, err := client.HKeys(ctx, "rise:jobs:data").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, f := range fields {
+		if _, err := strconv.Atoi(f); err == nil {
+			ids[f] = true
+		}
+	}
+	if len(ids) != perInstance*2 {
+		t.Fatalf("应生成 %d 个互不相同的数字 ID，实际 %d（%v）", perInstance*2, len(ids), ids)
+	}
+	if n := zcard(t, client, "rise:jobs:ready"); n != perInstance*2 {
+		t.Fatalf("ready 应有 %d 条，实际 %d", perInstance*2, n)
+	}
+	// 全部认领：不丢不重
+	got := map[string]bool{}
+	for i := 0; i < perInstance*2; i++ {
+		c, err := b1.Claim(ctx, time.Minute)
+		if err != nil || c == nil {
+			t.Fatalf("Claim #%d: %v %+v", i, err, c)
+		}
+		if got[c.ID] {
+			t.Fatalf("重复认领 ID=%s", c.ID)
+		}
+		got[c.ID] = true
+	}
+}
+
+// F-02：unique 冲突在分配 ID 之前返回，不消耗 seq。
+func TestEnqueueUniqueConflictDoesNotConsumeSeq(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "one", Payload: []byte("1"), MaxAttempts: 1, UniqueKey: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "two", Payload: []byte("2"), MaxAttempts: 1, UniqueKey: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	seq, err := client.Get(ctx, "rise:jobs:seq").Int()
+	if err != nil || seq != 1 {
+		t.Fatalf("unique 冲突不应消耗 seq: seq=%d err=%v", seq, err)
+	}
+}
+
+// F-02：RetryFailed 复用旧 ID 后需推进 seq 下界，后续 Enqueue 不得撞上旧 ID。
+func TestRetryFailedAdvancesSeq(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "old", Payload: []byte("old"), MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v %+v", err, c)
+	}
+	if err := b.FailClaimed(ctx, *c, 1, time.Now(), "boom"); err != nil {
+		t.Fatalf("FailClaimed: %v", err)
+	}
+	// 模拟降级/迁移场景：seq 落后于已归档的旧 ID
+	if err := client.Set(ctx, "rise:jobs:seq", "0", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	n, err := b.RetryFailed(ctx, []string{c.ID})
+	if err != nil || n != 1 {
+		t.Fatalf("RetryFailed=%d,%v", n, err)
+	}
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "new", Payload: []byte("new"), MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	seq, err := client.Get(ctx, "rise:jobs:seq").Int()
+	if err != nil || seq != 2 {
+		t.Fatalf("重投后 seq 应推进并继续递增: seq=%d err=%v", seq, err)
+	}
+	fields, _ := client.HKeys(ctx, "rise:jobs:data").Result()
+	found := map[string]bool{}
+	for _, f := range fields {
+		if _, err := strconv.Atoi(f); err == nil {
+			found[f] = true
+		}
+	}
+	if !found[c.ID] || !found["2"] || len(found) != 2 {
+		t.Fatalf("重投旧任务与新任务应共存且 ID 不冲突: %v", found)
+	}
+}
+
+// F-02：首次接入 Redis 计数器时从旧 data/failed 数字 ID 校准，避免新任务撞旧数据。
+func TestEnqueueCalibratesLegacyIDs(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+	if err := client.HSet(ctx, "rise:jobs:data", "1", `{}`, "2", `{}`).Err(); err != nil {
+		t.Fatal(err)
+	}
+	legacyFailed := `{"ID":"5","Name":"legacy","Payload":"","Error":"","FailedAt":"2026-01-01T00:00:00Z","MaxAttempts":5,"Priority":0}`
+	if err := client.RPush(ctx, "rise:jobs:failed", legacyFailed).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "new", Payload: []byte("x"), MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	seq, err := client.Get(ctx, "rise:jobs:seq").Int()
+	if err != nil || seq != 6 {
+		t.Fatalf("首次 Enqueue 应从旧 ID 校准并生成 6: seq=%d err=%v", seq, err)
 	}
 }

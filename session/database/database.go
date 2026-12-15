@@ -52,7 +52,7 @@ func (s *Store) Ensure(ctx context.Context) error {
 }
 
 func conflictErr() error {
-	return errs.NewError("conflict", "session/database: 并发更新冲突（版本已变化）")
+	return errs.NewError("conflict", "session/database: 并发更新冲突（版本已变化）", errs.WithStatus(409))
 }
 
 func (s *Store) Load(ctx context.Context, id string) (*session.Data, bool, error) {

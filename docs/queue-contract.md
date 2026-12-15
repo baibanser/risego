@@ -37,6 +37,7 @@
 | 归档 | 达到 MaxAttempts（默认 5）→ `rise_failed_jobs`（PG 单条 CTE 原子归档；Redis Lua）；`RetryFailed` 还原 attempts=0 并保留 max/priority（Redis 单条 Lua 原子重建失败列表） |
 | Handler 超时 | worker 以租约时长派生 ctx——**Handle 应尊重 ctx 取消**（长任务超租约将被重投，需幂等） |
 | Redis 原子性（v1.6.1） | Enqueue（unique + 写入）/Claim（弹出 + 写 token + 登记 running）/Complete/Fail/promote/RetryFailed 均为单条 Lua 脚本，消除崩溃丢任务窗口 |
+| Redis 任务 ID（v1.7.2） | 计数器键 `rise:jobs:seq` 由 `enqueueLua` 内 `INCR` 分配（多实例/重启唯一）；unique 冲突不消耗序号；首次使用若 seq 键不存在从旧 data/failed 数字 ID 校准；`RetryFailed` 复用旧 ID 后将 seq 推进到最大重投 ID |
 
 ## 4. 失败管理
 

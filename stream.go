@@ -306,9 +306,11 @@ func sniffAllowed(ct string, exts []string) bool {
 
 // File 获取上传文件（文档 03 §8.2）；临时文件在请求结束时清理。
 func (c *Context) File(name string) (*UploadedFile, error) {
-	max := c.app.maxUpload
-	if max <= 0 {
-		max = 8 << 20 // 默认 8MB（总纲 §6.2）
+	// 总大小上限由 runRoute 的 MaxBytesReader 按 WithMaxUpload（默认 8MB）统一施加；
+	// 此处 maxMemory 仅控制 multipart 内存阈值（上限 8MB，超出落临时文件）。
+	max := c.app.maxUploadLimit()
+	if max > 8<<20 {
+		max = 8 << 20
 	}
 	if err := c.req.ParseMultipartForm(max); err != nil {
 		var mbe *http.MaxBytesError
@@ -364,7 +366,9 @@ func WithViewFuncs(fm template.FuncMap) Option {
 	}
 }
 
-// WithMaxUpload 上传总大小上限（字节），默认 8MB。
+// WithMaxUpload 请求体/上传总大小上限（字节），默认 8MB。
+// v1.7.2（F-05）起作用于全部带 body 请求（JSON/表单/multipart，经 runRoute
+// MaxBytesReader 统一限制），超限映射为 413 payload_too_large。
 func WithMaxUpload(n int64) Option { return func(a *App) { a.maxUpload = n } }
 
 // WithTranslator 消息翻译器（文档 06 §8 i18n，v1.1.x）：

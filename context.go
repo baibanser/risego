@@ -3,6 +3,7 @@ package risego
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -254,7 +255,7 @@ func (c *Context) bodyMap() map[string]any {
 			c.jsonBody = m
 		}
 	case "application/x-www-form-urlencoded", "multipart/form-data":
-		c.parseForm()
+		_ = c.parseForm()
 		c.jsonBody = map[string]any{}
 		for k, vs := range c.req.PostForm {
 			if len(vs) > 0 {
@@ -267,26 +268,41 @@ func (c *Context) bodyMap() map[string]any {
 	return c.jsonBody
 }
 
-func (c *Context) parseForm() {
+func (c *Context) parseForm() error {
 	if !c.formParsed {
-		_ = c.req.ParseForm()
+		err := c.req.ParseForm()
 		c.formParsed = true
+		return err
 	}
+	return nil
+}
+
+// bodyReadError 统一把读取/解码阶段错误映射为 API 错误：
+// *http.MaxBytesError → 413 payload_too_large（v1.7.2 F-05）；其余 → 422 invalid_argument。
+func bodyReadError(err error, msg string) error {
+	var mbe *http.MaxBytesError
+	if errors.As(err, &mbe) {
+		return errs.ErrPayloadTooLarge.WithMessage("请求体超过大小上限").WithCause(err)
+	}
+	return errs.ErrInvalid.WithCause(err).WithMessage(msg)
 }
 
 // ---- Bind（文档 03 §8.1：单一来源，无多来源合并） ----
 
 // Bind 按 Content-Type 决定单一来源解码进 dst，随后执行结构体验证。
 // 验证失败返回 *validate.Errors（映射为 422，文档 06 §5）；
-// 解析/绑定失败返回 invalid_argument（v1.4.0 A1：422，此前误为 500）。
+// 解析/绑定失败返回 invalid_argument（v1.4.0 A1：422，此前误为 500）；
+// 请求体超限返回 payload_too_large（413，v1.7.2 F-05）。
 func (c *Context) Bind(dst any) error {
 	switch contentTypeOf(c.req) {
 	case "application/json":
 		if err := json.NewDecoder(c.req.Body).Decode(dst); err != nil {
-			return errs.ErrInvalid.WithCause(err).WithMessage("请求体 JSON 解析失败")
+			return bodyReadError(err, "请求体 JSON 解析失败")
 		}
 	case "application/x-www-form-urlencoded", "multipart/form-data":
-		c.parseForm()
+		if err := c.parseForm(); err != nil {
+			return bodyReadError(err, "表单解析失败")
+		}
 		if err := decodeForm(c.req.PostForm, dst); err != nil {
 			return errs.ErrInvalid.WithCause(err).WithMessage("表单解析失败")
 		}
@@ -308,7 +324,7 @@ func (c *Context) Input(key string, def ...any) any {
 	if v, ok := c.bodyMap()[key]; ok && v != nil {
 		return v
 	}
-	c.parseForm()
+	_ = c.parseForm()
 	if vs, ok := c.req.PostForm[key]; ok && len(vs) > 0 {
 		return vs[0]
 	}
@@ -327,7 +343,7 @@ func (c *Context) Input(key string, def ...any) any {
 // All 合并输入集合；仅用于日志/审计，不用于业务。
 func (c *Context) All() map[string]any {
 	m := map[string]any{}
-	c.parseForm()
+	_ = c.parseForm()
 	for k, vs := range c.req.URL.Query() {
 		if len(vs) > 0 {
 			m[k] = vs[0]

@@ -163,32 +163,38 @@ func (r *Runner) Migrate(ctx context.Context, ms []Migration, opts ...Option) er
 		f(&o)
 	}
 	return r.withLock(ctx, func() error {
-		if err := ensureTable(ctx, r.db); err != nil {
-			return err
-		}
-		applied, err := r.appliedNames(ctx)
-		if err != nil {
-			return err
-		}
-		batch, err := r.currentBatch(ctx)
-		if err != nil {
-			return err
-		}
-		for _, m := range ms {
-			if applied[m.Name()] {
-				continue
-			}
-			if strings.Contains(m.Name(), "_destructive") && !o.allowDestructive {
-				return errs.NewError("conflict",
-					"迁移 "+m.Name()+" 含破坏性操作：需显式 AllowDestructive()（文档 04 §8.4）")
-			}
-			if err := r.runOne(ctx, m, batch+1, true); err != nil {
-				return err
-			}
-			r.logger.Info("migrated", "name", m.Name(), "batch", batch+1)
-		}
-		return nil
+		return r.migrateLocked(ctx, ms, o)
 	})
+}
+
+// migrateLocked 在已持有迁移锁的前提下执行未应用迁移；
+// 供 Migrate 与 Fresh（单次加锁后复用）调用，避免 Fresh 重入 withLock。
+func (r *Runner) migrateLocked(ctx context.Context, ms []Migration, o runnerOpts) error {
+	if err := ensureTable(ctx, r.db); err != nil {
+		return err
+	}
+	applied, err := r.appliedNames(ctx)
+	if err != nil {
+		return err
+	}
+	batch, err := r.currentBatch(ctx)
+	if err != nil {
+		return err
+	}
+	for _, m := range ms {
+		if applied[m.Name()] {
+			continue
+		}
+		if strings.Contains(m.Name(), "_destructive") && !o.allowDestructive {
+			return errs.NewError("conflict",
+				"迁移 "+m.Name()+" 含破坏性操作：需显式 AllowDestructive()（文档 04 §8.4）")
+		}
+		if err := r.runOne(ctx, m, batch+1, true); err != nil {
+			return err
+		}
+		r.logger.Info("migrated", "name", m.Name(), "batch", batch+1)
+	}
+	return nil
 }
 
 // runOne 在事务内执行 Up/Down 并维护版本表。
@@ -418,7 +424,9 @@ func (r *Runner) Fresh(ctx context.Context, ms []Migration) error {
 				}
 			}
 		}
-		return r.Migrate(ctx, ms)
+		// 复用已持锁的内部实现：不能再调用公开 Migrate（会再次 withLock，
+		// PG 池连接/MySQL GET_LOCK 场景下必等待超时）。
+		return r.migrateLocked(ctx, ms, runnerOpts{})
 	})
 }
 

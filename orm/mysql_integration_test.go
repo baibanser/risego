@@ -91,6 +91,11 @@ func TestMySQLOrmLifecycle(t *testing.T) {
 	if err != nil || len(page2.Items) == 0 {
 		t.Fatalf("第二页: %v", err)
 	}
+	// F-03：带 Where 的 CursorPaginate 必须保留过滤条件
+	filtered, err := repo.Query(ctx).Where("username", "ua").CursorPaginate(ctx, "", 2)
+	if err != nil || len(filtered.Items) != 1 || filtered.Items[0].Username != "ua" {
+		t.Fatalf("CursorPaginate+Where 过滤丢失: %v %+v", err, filtered)
+	}
 
 	// 软删除 → Restore
 	if err := repo.Delete(ctx, u.ID); err != nil {

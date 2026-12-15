@@ -10,6 +10,7 @@
 //	rise:jobs:unique    set     unique_key（任务 pending/running 期间持有，
 //	                                    Complete/归档时释放，重排保留）
 //	rise:jobs:failed    list    JSON(FailedJob)
+//	rise:jobs:seq       string  全局任务 ID 自增计数（v1.7.2 F-02：跨进程唯一）
 //
 // v1.6.1（ADR-024）：Claim/Complete/Fail/过期提升/失败重试均通过单条 Lua 脚本
 // 原子执行，避免进程崩溃窗口与并发丢失；租约过期计一次尝试，耗尽进入失败归档。
@@ -22,7 +23,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"sync/atomic"
 	"time"
 
 	"github.com/baibanser/risego/errs"
@@ -34,7 +34,6 @@ import (
 type RedisBackend struct {
 	client *goredis.Client
 	prefix string
-	seq    atomic.Int64
 }
 
 // New 构造 Redis 队列驱动。
@@ -55,26 +54,12 @@ func WithPrefix(p string) Option { return func(b *RedisBackend) { b.prefix = p }
 func (b *RedisBackend) key(suffix string) string { return b.prefix + suffix }
 
 // scriptKeys 所有队列 Lua 脚本统一使用的 KEYS 顺序：
-// ready, delayed, running, data, unique, failed。
+// ready, delayed, running, data, unique, failed, seq。
 func (b *RedisBackend) scriptKeys() []string {
 	return []string{
 		b.key("ready"), b.key("delayed"), b.key("running"),
-		b.key("data"), b.key("unique"), b.key("failed"),
+		b.key("data"), b.key("unique"), b.key("failed"), b.key("seq"),
 	}
-}
-
-// jobScore ready zset 的排序分：-(priority*1e15) + seq（与 Enqueue 公式一致）。
-func jobScore(priority int, id string) float64 {
-	return -(float64(priority) * 1e15) + jobSeq(id)
-}
-
-// jobSeq 任务序号（id 即自增 seq 的字符串形式）；非数字 id 回退 0。
-func jobSeq(id string) float64 {
-	n, err := strconv.ParseInt(id, 10, 64)
-	if err != nil {
-		return 0
-	}
-	return float64(n)
 }
 
 func newClaimToken() (string, error) {
@@ -191,28 +176,57 @@ local function archive_job(runningKey, dataKey, uniqueKey, failedKey, id, errTex
 end
 `
 
-// enqueueLua 原子完成 unique 预留与任务写入（失败不会残留 unique 占位）。
-// ARGV: 1=uniqueKey, 2=id, 3=blob, 4=maxAttempts, 5=priority, 6=score, 7=traceID, 8=delayed("1"/"0")
+// enqueueLua 原子完成 unique 预留、全局 ID 分配与任务写入。
+// ID 由 Redis 计数器 KEYS[7] INCR 生成（多进程/多实例唯一）；首次使用时
+// 若计数器键不存在，先从已有 data/failed 数字 ID 校准，兼容旧版本写入的数据，
+// 避免新 ID 与旧 ID 冲突。unique 冲突在分配 ID 之前返回，不消耗序号。
+// ARGV: 1=uniqueKey, 2=blob, 3=maxAttempts, 4=priority, 5=traceID,
+//
+//	6=delayed("1"/"0"), 7=runAtUnix（仅 delayed 使用）
+//
+// 返回 0 unique 冲突；1 投递成功。
 const enqueueLua = luaHelpers + `
 local uniqueKey = ARGV[1]
 if uniqueKey ~= '' then
   local added = redis.call('sadd', KEYS[5], uniqueKey)
   if added == 0 then return 0 end
 end
-local id = ARGV[2]
-redis.call('hset', KEYS[4],
-  id, ARGV[3],
-  id .. ':attempts', 0,
-  id .. ':max', ARGV[4],
-  id .. ':prio', ARGV[5],
-  id .. ':unique', uniqueKey)
-if ARGV[7] ~= '' then
-  redis.call('hset', KEYS[4], id .. ':trace', ARGV[7])
+if redis.call('exists', KEYS[7]) == 0 then
+  local maxId = 0
+  local fields = redis.call('hkeys', KEYS[4])
+  for _, f in ipairs(fields) do
+    if string.match(f, '^%d+$') then
+      local n = tonumber(f)
+      if n and n > maxId then maxId = n end
+    end
+  end
+  local raws = redis.call('lrange', KEYS[6], 0, -1)
+  for _, raw in ipairs(raws) do
+    local ok, fj = pcall(cjson.decode, raw)
+    if ok and type(fj) == 'table' and fj.ID ~= nil then
+      local sid = tostring(fj.ID)
+      if string.match(sid, '^%d+$') then
+        local n = tonumber(sid)
+        if n and n > maxId then maxId = n end
+      end
+    end
+  end
+  if maxId > 0 then redis.call('set', KEYS[7], maxId) end
 end
-if ARGV[8] == '1' then
-  redis.call('zadd', KEYS[2], ARGV[6], id)
+local id = tostring(redis.call('incr', KEYS[7]))
+redis.call('hset', KEYS[4],
+  id, ARGV[2],
+  id .. ':attempts', 0,
+  id .. ':max', ARGV[3],
+  id .. ':prio', ARGV[4],
+  id .. ':unique', uniqueKey)
+if ARGV[5] ~= '' then
+  redis.call('hset', KEYS[4], id .. ':trace', ARGV[5])
+end
+if ARGV[6] == '1' then
+  redis.call('zadd', KEYS[2], ARGV[7], id)
 else
-  redis.call('zadd', KEYS[1], ARGV[6], id)
+  redis.call('zadd', KEYS[1], ready_score(ARGV[4], id), id)
 end
 return 1
 `
@@ -350,6 +364,7 @@ for i = 1, #ARGV do ids[ARGV[i]] = true end
 local raws = redis.call('lrange', KEYS[6], 0, -1)
 local kept = {}
 local n = 0
+local maxId = 0
 for _, raw in ipairs(raws) do
   local ok, fj = pcall(cjson.decode, raw)
   if ok and type(fj) == 'table' and fj.ID and ids[tostring(fj.ID)] then
@@ -358,6 +373,10 @@ for _, raw in ipairs(raws) do
     local prio = tonumber(fj.Priority) or 0
     local blob = cjson.encode({name = fj.Name or '', payload = b64dec(fj.Payload or '')})
     local id = tostring(fj.ID)
+    if string.match(id, '^%d+$') then
+      local nid = tonumber(id)
+      if nid and nid > maxId then maxId = nid end
+    end
     redis.call('hset', KEYS[4], id, blob,
       id .. ':attempts', 0,
       id .. ':max', maxAttempts,
@@ -374,6 +393,11 @@ if n > 0 then
   for _, raw in ipairs(kept) do
     redis.call('rpush', KEYS[6], raw)
   end
+  -- 重投复用旧 ID：推进 seq 下界，避免后续 Enqueue 再次分配到相同 ID。
+  if maxId > 0 then
+    local cur = tonumber(redis.call('get', KEYS[7]) or '0') or 0
+    if maxId > cur then redis.call('set', KEYS[7], maxId) end
+  end
 end
 return n
 `
@@ -381,7 +405,6 @@ return n
 func (b *RedisBackend) Ensure(ctx context.Context) error { return nil }
 
 func (b *RedisBackend) Enqueue(ctx context.Context, spec queue.EnqueueSpec) error {
-	id := fmt.Sprintf("%d", b.seq.Add(1))
 	raw, err := json.Marshal(map[string]string{
 		"name":    spec.Name,
 		"payload": string(spec.Payload),
@@ -390,13 +413,13 @@ func (b *RedisBackend) Enqueue(ctx context.Context, spec queue.EnqueueSpec) erro
 		return errs.Wrap(err, "invalid_argument", "queue: payload 序列化失败")
 	}
 	delayed := "0"
-	score := jobScore(spec.Priority, id)
+	runAtScore := "0"
 	if spec.RunAt.After(time.Now()) {
 		delayed = "1"
-		score = float64(spec.RunAt.Unix())
+		runAtScore = fmt.Sprintf("%d", spec.RunAt.Unix())
 	}
 	_, err = b.client.Eval(ctx, enqueueLua, b.scriptKeys(),
-		spec.UniqueKey, id, string(raw), spec.MaxAttempts, spec.Priority, score, spec.TraceID, delayed).Result()
+		spec.UniqueKey, string(raw), spec.MaxAttempts, spec.Priority, spec.TraceID, delayed, runAtScore).Result()
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "queue: Redis 投递失败")
 	}

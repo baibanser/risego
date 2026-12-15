@@ -401,6 +401,27 @@ func TestPGJSONPathQuery(t *testing.T) {
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("OrJSONPath 组合查询: %v rows=%d", err, len(rows))
 	}
+	// F-04：JSON Contains / KeyExists 真库执行（后者使用 jsonb_exists，不再被占位符改写吞掉）
+	rows, err = db.Table("json_doc").WhereJSONContains("meta", map[string]any{"status": "active"}).NoLimit().Get(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("WhereJSONContains: %v rows=%d", err, len(rows))
+	}
+	rows, err = db.Table("json_doc").WhereJSONKeyExists("meta", "status").NoLimit().Get(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("WhereJSONKeyExists: %v rows=%d", err, len(rows))
+	}
+	rows, err = db.Table("json_doc").WhereJSONKeyExists("meta", "missing").NoLimit().Get(ctx)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("WhereJSONKeyExists 不存在键: %v rows=%d", err, len(rows))
+	}
+	rows, err = db.Table("json_doc").
+		WhereRaw("meta->>'status' <> '?' AND id > ?", 0).NoLimit().Get(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("WhereRaw 含字面量 ?: %v rows=%d", err, len(rows))
+	}
+	if _, err := db.Table("json_doc").WhereRaw("id > ? AND meta ? 'status'", 0).NoLimit().Get(ctx); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("WhereRaw 占位符数量不匹配应报 invalid_argument: %v", err)
+	}
 	if _, _, err := db.Table("json_doc").WhereJSONPath("meta", "$.status' OR '1'='1", "=", "x").Build(); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("恶意 path 应被 builder 拒绝: %v", err)
 	}
@@ -464,6 +485,37 @@ func TestPGMigrationLifecycle(t *testing.T) {
 	}
 	if err := r.Migrate(ctx, all, migrate.AllowDestructive()); err != nil {
 		t.Fatalf("显式允许后应通过: %v", err)
+	}
+}
+
+// F-01：Fresh 在单次 advisory lock 内完成回滚+重跑；重入内层锁会在 PG 上
+// 因会话级锁等待 ctx 取消而必然超时。
+func TestPGMigrationFreshSingleLock(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "rise_migrations"`)
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "posts"`)
+	t.Cleanup(func() {
+		_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "rise_migrations"`)
+		_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "posts"`)
+	})
+
+	r := migrate.NewRunner(db, nil)
+	ms := []migrate.Migration{demoMigration{name: "0001_create_posts"}}
+	if err := r.Migrate(ctx, ms); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	fctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := r.Fresh(fctx, ms); err != nil {
+		t.Fatalf("Fresh（不应重入 advisory lock）: %v", err)
+	}
+	if _, err := db.Raw(ctx, `SELECT 1 FROM "posts" LIMIT 1`); err != nil {
+		t.Fatalf("Fresh 后 posts 表应重建: %v", err)
+	}
+	status, err := r.Status(ctx, ms)
+	if err != nil || len(status) != 1 || !status[0].Applied {
+		t.Fatalf("Fresh 后 Status: %v %+v", err, status)
 	}
 }
 

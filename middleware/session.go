@@ -1,9 +1,11 @@
 package middleware
 
 import (
+	"errors"
 	"time"
 
 	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/session"
 )
 
@@ -31,10 +33,15 @@ func Session(store session.Store, cfg session.Config) risego.Middleware {
 			err = next(ctx)
 			// 保存（含 Regenerate 旧 ID 销毁与 Set-Cookie）；
 			// 已 commit 的流式响应无法再写 Set-Cookie，仅保存数据。
-			if serr := s.Save(ctx, ctx.Writer()); serr != nil && err == nil {
-				err = serr
-			} else if serr != nil {
-				ctx.Logger().Error("session save failed", "msg", serr.Error())
+			if serr := s.Save(ctx, ctx.Writer()); serr != nil {
+				if err == nil && !errors.Is(serr, errs.ErrConflict) {
+					err = serr
+				} else {
+					// handler 已成功时，保存冲突不得把成功响应覆盖为 409（F-06）；
+					// 非冲突保存错误仍按原逻辑上抛。
+					ctx.Logger().Error("session save failed", "msg", serr.Error(),
+						"conflict", errors.Is(serr, errs.ErrConflict))
+				}
 			}
 			return err
 		}

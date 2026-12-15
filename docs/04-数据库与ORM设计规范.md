@@ -136,7 +136,7 @@ users, err := db.Table("user").
 
 ### 4.3 SQL 生成硬性规则（已定）
 
-1. 值一律参数化（PG `$n`、MySQL/SQLite `?`，出口统一改写，v1.4.0 C2 方言中立化表述）；表名、列名、方向走白名单正则 `^[a-zA-Z_][a-zA-Z0-9_]*$`。
+1. 值一律参数化（PG `$n`、MySQL/SQLite `?`，构建期按方言直接输出占位符，v1.7.2 起取消执行期改写，ADR-027）；表名、列名、方向走白名单正则 `^[a-zA-Z_][a-zA-Z0-9_]*$`。`WhereRaw` 的引号/注释/dollar-quoted 内 `?` 视为字面量，真实占位符数量必须与绑定参数一致，不一致返回 `invalid_argument`；`WhereJSONKeyExists` 在 PG 下使用 `jsonb_exists(col, $n)`。
 2. 链式对象 MUST NOT 并发复用，每次查询构造新对象。
 3. `InsertGetID`：PG 用 `INSERT ... RETURNING id`；MySQL/SQLite 经 `IDInsertExecer`（driver `LastInsertId`，ADR-012）。理由修正（ADR-005 注）：不依赖 `lastval()`/`lastInsertId` 的真正原因是**连接池**下它们不可靠——PG 的 `lastval()` 本身是会话级、传统连接模型下并不并发不安全（TP5.1 用的 `PDO::lastInsertId` 即连接级），表述已按事实修正。
 4. 所有方法接收 `ctx`，用于取消与超时。

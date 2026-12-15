@@ -263,7 +263,7 @@ func (c *Context) Bind(dst any) error
 
 ### 8.3 上传安全（S10）
 
-上传 MUST 校验大小上限（默认 8MB，可配）、扩展名白名单、内容嗅探（`http.DetectContentType`）、随机重命名保留扩展名；临时文件由框架在请求结束时清理。（已定）
+上传 MUST 校验大小上限（默认 8MB，可配）：`WithMaxUpload` 控制整个请求体/上传总大小（经 `http.MaxBytesReader` 统一施加，超限映射 413 `payload_too_large`，v1.7.2）；扩展名白名单、内容嗅探（`http.DetectContentType`）、随机重命名保留扩展名；临时文件由框架在请求结束时清理。（已定）
 
 ### 8.4 兼容层（P1，文档标注「不推荐用于新代码」）
 

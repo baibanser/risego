@@ -153,15 +153,16 @@ func (c Config) DeleteCookieHeader() string {
 
 // Session 请求级会话句柄：由 middleware.Session 装配并在请求结束统一保存。
 type Session struct {
-	store     Store
-	cfg       Config
-	id        string // 当前 ID
-	oldID     string // Regenerate 前的旧 ID（保存时销毁，S05）
-	data      *Data
-	loaded    bool
-	destroyed bool
-	dirty     bool
-	version   int64 // VersionedStore 读取到的版本号；新会话为 0
+	store       Store
+	cfg         Config
+	id          string // 当前 ID
+	oldID       string // Regenerate 前的旧 ID（保存成功后销毁，S05）
+	data        *Data
+	loaded      bool
+	destroyed   bool
+	dirty       bool
+	dataChanged bool  // 业务数据被修改（区别于仅 LastSeen 续期）
+	version     int64 // VersionedStore 读取到的版本号；新会话为 0
 }
 
 // ID 当前会话 ID。
@@ -172,6 +173,7 @@ func (s *Session) Set(key string, v any) {
 	s.ensure()
 	s.data.Values[key] = v
 	s.dirty = true
+	s.dataChanged = true
 }
 
 // Get 读取会话值。
@@ -222,12 +224,14 @@ func (s *Session) Regenerate() {
 	s.id = newID()
 	s.version = 0
 	s.dirty = true
+	s.dataChanged = true
 }
 
 // Destroy 销毁会话（登出）。
 func (s *Session) Destroy() {
 	s.destroyed = true
 	s.dirty = true
+	s.dataChanged = true
 }
 
 // CSRFToken 返回 CSRF 令牌（惰性生成并存入会话，S03 双提交模式）。
@@ -239,6 +243,7 @@ func (s *Session) CSRFToken() string {
 	t := newID()
 	s.data.Values["_csrf"] = t
 	s.dirty = true
+	s.dataChanged = true
 	return t
 }
 
@@ -246,6 +251,7 @@ func (s *Session) ensure() {
 	if s.data == nil {
 		s.data = newData(time.Now().UTC())
 		s.dirty = true
+		s.dataChanged = true
 	}
 }
 
@@ -310,7 +316,7 @@ func loadAndBuild(ctx context.Context, store Store, cfg Config, cookieID string,
 	s.loaded = true
 	s.version = ver
 	s.data.LastSeen = now
-	s.dirty = true // 续期 LastSeen
+	s.dirty = true // 续期 LastSeen（dataChanged 保持 false，业务数据未修改）
 	return s, nil
 }
 
@@ -326,15 +332,15 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 				return errs.Wrap(err, "internal_error", "session: 销毁失败")
 			}
 		}
+		if s.oldID != "" && s.oldID != s.id {
+			if err := s.store.Destroy(ctx, s.oldID); err != nil {
+				return errs.Wrap(err, "internal_error", "session: 旧会话销毁失败")
+			}
+			s.oldID = ""
+		}
 		w.Header().Add("Set-Cookie", cfg.DeleteCookieHeader())
 		s.dirty = false
 		return nil
-	}
-	if s.oldID != "" {
-		if err := s.store.Destroy(ctx, s.oldID); err != nil {
-			return errs.Wrap(err, "internal_error", "session: 旧会话销毁失败")
-		}
-		s.oldID = ""
 	}
 	if s.id == "" {
 		s.id = newID()
@@ -342,21 +348,71 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 	if s.data == nil {
 		s.data = newData(time.Now().UTC())
 	}
-	s.data.LastSeen = time.Now().UTC()
+	now := time.Now().UTC()
 	if vs, ok := s.store.(VersionedStore); ok {
-		nv, err := vs.SaveVersion(ctx, s.id, s.data, s.version)
-		if err != nil {
-			if errors.Is(err, errs.ErrConflict) {
-				return err
-			}
+		if err := s.saveVersioned(ctx, vs, now); err != nil {
+			return err
+		}
+	} else {
+		s.data.LastSeen = now
+		if err := s.store.Save(ctx, s.id, s.data); err != nil {
 			return errs.Wrap(err, "internal_error", "session: 保存失败")
 		}
-		s.version = nv
-	} else if err := s.store.Save(ctx, s.id, s.data); err != nil {
-		return errs.Wrap(err, "internal_error", "session: 保存失败")
+	}
+	// Regenerate 旧 ID 在新会话保存成功后才销毁：保存失败时旧会话仍可用（S05）。
+	if s.oldID != "" {
+		if err := s.store.Destroy(ctx, s.oldID); err != nil {
+			return errs.Wrap(err, "internal_error", "session: 旧会话销毁失败")
+		}
+		s.oldID = ""
 	}
 	maxAge := cfg.AbsoluteTimeout
 	w.Header().Add("Set-Cookie", cfg.SetCookieHeader(s.id, maxAge))
 	s.dirty = false
 	return nil
+}
+
+// saveVersioned 以 CAS 保存会话；并发冲突时有界重读合并重试（F-06）：
+//   - 仅 LastSeen 续期（无业务数据变更）的冲突可安全忽略；
+//   - 业务数据变更：重读最新 Values，将本会话 Values 覆盖合并后重试 CAS，
+//     保留其他并发请求写入的不同键（同键后写者生效）。
+func (s *Session) saveVersioned(ctx context.Context, vs VersionedStore, now time.Time) error {
+	const maxAttempts = 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		s.data.LastSeen = now
+		nv, err := vs.SaveVersion(ctx, s.id, s.data, s.version)
+		if err == nil {
+			s.version = nv
+			s.dirty = false
+			return nil
+		}
+		if !errors.Is(err, errs.ErrConflict) {
+			return errs.Wrap(err, "internal_error", "session: 保存失败")
+		}
+		if !s.dataChanged {
+			// 仅续期 LastSeen 的写：并发版本变化不影响业务数据，忽略冲突。
+			return nil
+		}
+		if attempt == maxAttempts-1 {
+			return err
+		}
+		latest, ver, ok, lerr := vs.LoadVersion(ctx, s.id)
+		if lerr != nil {
+			return errs.Wrap(lerr, "internal_error", "session: 冲突重读失败")
+		}
+		if !ok {
+			return err
+		}
+		merged := latest
+		if merged.Values == nil {
+			merged.Values = map[string]any{}
+		}
+		for k, v := range s.data.Values {
+			merged.Values[k] = v
+		}
+		merged.LastSeen = now
+		s.data = merged
+		s.version = ver
+	}
+	return errs.ErrConflict
 }

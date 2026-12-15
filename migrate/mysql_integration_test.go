@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/baibanser/risego/database"
 	mysqladapter "github.com/baibanser/risego/database/mysql"
@@ -81,5 +82,19 @@ func TestMySQLMigrateFlow(t *testing.T) {
 	rows, _ = r.Status(ctx, ms)
 	if rows[0].Applied {
 		t.Fatal("回滚后应未应用")
+	}
+
+	// F-01：Fresh 必须单次 GET_LOCK 内完成回滚+重跑，不得等待内层锁 30s 超时
+	if err := r.Migrate(ctx, ms); err != nil {
+		t.Fatalf("Fresh 前 Migrate: %v", err)
+	}
+	fctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := r.Fresh(fctx, ms); err != nil {
+		t.Fatalf("Fresh（不应重入 GET_LOCK）: %v", err)
+	}
+	rows, err = r.Status(ctx, ms)
+	if err != nil || len(rows) != 1 || !rows[0].Applied {
+		t.Fatalf("Fresh 后 Status: %v %+v", err, rows)
 	}
 }

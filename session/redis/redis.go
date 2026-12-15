@@ -98,7 +98,7 @@ func (s *Store) saveRaw(ctx context.Context, id string, d *session.Data, expecte
 		return 0, errs.Wrap(err, "internal_error", "session: Redis 写入失败")
 	}
 	if expected >= 0 && nv == 0 {
-		return 0, errs.NewError("conflict", "session: 并发更新冲突（版本已变化）")
+		return 0, errs.NewError("conflict", "session: 并发更新冲突（版本已变化）", errs.WithStatus(409))
 	}
 	return nv, nil
 }
