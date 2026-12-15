@@ -140,6 +140,7 @@ users, err := db.Table("user").
 2. 链式对象 MUST NOT 并发复用，每次查询构造新对象。
 3. `InsertGetID`：PG 用 `INSERT ... RETURNING id`；MySQL/SQLite 经 `IDInsertExecer`（driver `LastInsertId`，ADR-012）。理由修正（ADR-005 注）：不依赖 `lastval()`/`lastInsertId` 的真正原因是**连接池**下它们不可靠——PG 的 `lastval()` 本身是会话级、传统连接模型下并不并发不安全（TP5.1 用的 `PDO::lastInsertId` 即连接级），表述已按事实修正。
 4. 所有方法接收 `ctx`，用于取消与超时。
+5. `WhereIn`/`WhereNotIn` 参数数量上限 5000（超限 `invalid_argument`）；`InsertAll` 按方言参数上限/列数动态分块（PG/MySQL 65535、SQLite 999，单块 ≤500 行）；`Insert`/`Update` 列顺序按列名排序稳定 SQL 文本（v1.7.4）。
 
 ---
 
@@ -239,7 +240,7 @@ func Up(s *schema.Builder) {
 | MinConns | 2 | 防冷启动抖动 |
 | ConnMaxLifetime | 30m | 兼容 PGBouncer |
 | 查询超时 | 5s | ctx 可覆盖 |
-| 慢 SQL 阈值 | 200ms | Warn 日志 + 指标 |
+| 慢 SQL 阈值 | 200ms | Warn 结构化日志（table/op/duration_ms/占位 SQL）+ 指标；`database.WithSlowQueryThreshold` 可调（v1.7.4） |
 | SQL 日志 | 仅 Debug | 参数脱敏（S18） |
 | 启动重试 | 5 次退避 | 运行期不静默重试 |
 

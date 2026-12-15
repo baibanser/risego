@@ -18,6 +18,7 @@ func mapRows[T any](rows database.Rows, m *metaData) ([]T, error) {
 	}
 	out := make([]T, 0, 8)
 	cols := rows.Columns()
+	plan := m.planFor(cols)
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
@@ -25,13 +26,9 @@ func mapRows[T any](rows database.Rows, m *metaData) ([]T, error) {
 		}
 		var t T
 		rv := deref(reflect.ValueOf(&t))
-		for i, name := range cols {
-			idx, ok := m.colIndex[name]
-			if !ok {
-				continue
-			}
-			if err := setValue(fieldByIndex(rv, idx), vals[i]); err != nil {
-				return nil, fmt.Errorf("orm: 列 %q 映射失败: %w", name, err)
+		for _, p := range plan {
+			if err := setValue(fieldByIndex(rv, p.idx), vals[p.col]); err != nil {
+				return nil, fmt.Errorf("orm: 列 %q 映射失败: %w", cols[p.col], err)
 			}
 		}
 		out = append(out, t)

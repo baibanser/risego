@@ -157,17 +157,21 @@ func (c Config) DeleteCookieHeader() string {
 
 // Session 请求级会话句柄：由 middleware.Session 装配并在请求结束统一保存。
 type Session struct {
-	store       Store
-	cfg         Config
-	id          string // 当前 ID
-	oldID       string // Regenerate 前的旧 ID（保存成功后销毁，S05）
-	data        *Data
-	loaded      bool
-	destroyed   bool
-	dirty       bool
-	dataChanged bool  // 业务数据被修改（区别于仅 LastSeen 续期）
-	version     int64 // VersionedStore 读取到的版本号；新会话为 0
+	store         Store
+	cfg           Config
+	id            string // 当前 ID
+	oldID         string // Regenerate 前的旧 ID（保存成功后销毁，S05）
+	data          *Data
+	loaded        bool
+	destroyed     bool
+	dirty         bool
+	dataChanged   bool  // 业务数据被修改（区别于仅 LastSeen 续期）
+	cookieChanged bool  // 需要下发 Set-Cookie（新建/Regenerate）
+	version       int64 // VersionedStore 读取到的版本号；新会话为 0
 }
+
+// lastSeenRefreshEvery 纯读取续期落库的最小间隔（v1.7.4：避免每请求写存储）。
+const lastSeenRefreshEvery = time.Minute
 
 // ID 当前会话 ID。
 func (s *Session) ID() string { return s.id }
@@ -229,6 +233,7 @@ func (s *Session) Regenerate() {
 	s.version = 0
 	s.dirty = true
 	s.dataChanged = true
+	s.cookieChanged = true
 }
 
 // Destroy 销毁会话（登出）。
@@ -319,14 +324,20 @@ func loadAndBuild(ctx context.Context, store Store, cfg Config, cookieID string,
 	s.data = d
 	s.loaded = true
 	s.version = ver
-	s.data.LastSeen = now
-	s.dirty = true // 续期 LastSeen（dataChanged 保持 false，业务数据未修改）
+	// v1.7.4：纯读取不立即写存储/续期；Save 时按 lastSeenRefreshEvery 节流续期。
 	return s, nil
 }
 
 // save 由中间件在响应写出前调用。
+// v1.7.4：仅业务变更或距上次持久化 LastSeen 超过 lastSeenRefreshEvery 才写存储；
+// Set-Cookie 仅在新建/Regenerate 时下发（纯读取/续期不重发）。
 func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
-	if s == nil || !s.dirty {
+	if s == nil {
+		return nil
+	}
+	now := time.Now().UTC()
+	needTouch := s.loaded && s.data != nil && now.Sub(s.data.LastSeen) >= lastSeenRefreshEvery
+	if !s.dirty && !needTouch {
 		return nil
 	}
 	cfg := s.cfg
@@ -348,11 +359,11 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 	}
 	if s.id == "" {
 		s.id = newID()
+		s.cookieChanged = true
 	}
 	if s.data == nil {
-		s.data = newData(time.Now().UTC())
+		s.data = newData(now)
 	}
-	now := time.Now().UTC()
 	if vs, ok := s.store.(VersionedStore); ok {
 		if err := s.saveVersioned(ctx, vs, now); err != nil {
 			return err
@@ -370,8 +381,10 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 		}
 		s.oldID = ""
 	}
-	maxAge := cfg.AbsoluteTimeout
-	w.Header().Add("Set-Cookie", cfg.SetCookieHeader(s.id, maxAge))
+	if s.cookieChanged {
+		w.Header().Add("Set-Cookie", cfg.SetCookieHeader(s.id, cfg.AbsoluteTimeout))
+		s.cookieChanged = false
+	}
 	s.dirty = false
 	return nil
 }
@@ -387,7 +400,6 @@ func (s *Session) saveVersioned(ctx context.Context, vs VersionedStore, now time
 		nv, err := vs.SaveVersion(ctx, s.id, s.data, s.version)
 		if err == nil {
 			s.version = nv
-			s.dirty = false
 			return nil
 		}
 		if !errors.Is(err, errs.ErrConflict) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -158,5 +159,110 @@ func TestRunValidationAndReentry(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("首个 Run 应正常退出: %v", err)
+	}
+}
+
+// v1.7.4 P-06：任务 panic 被恢复为 recorded error，不崩溃进程。
+func TestTaskPanicRecovered(t *testing.T) {
+	r := schedule.New().WithTickInterval(10 * time.Millisecond)
+	rec := &rec{}
+	r.WithRecorder(rec)
+	ran := make(chan struct{}, 1)
+	if err := r.Add(schedule.Task{
+		Name:     "panic-task",
+		Interval: 50 * time.Millisecond,
+		Fn: func(ctx context.Context) error {
+			select {
+			case ran <- struct{}{}:
+			default:
+			}
+			panic("boom")
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	select {
+	case <-ran:
+	case <-time.After(time.Second):
+		t.Fatal("panic 任务未运行")
+	}
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run 应正常返回: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run 未退出")
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	found := false
+	for _, x := range rec.records {
+		if x.Err != nil && errors.Is(x.Err, errs.ErrInternal) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("panic 应记录为 internal_error 执行错误: %+v", rec.records)
+	}
+}
+
+// v1.7.4 P-06：同任务执行时间超过 Interval 时同实例不并发重入（本轮跳过）。
+func TestTaskDoesNotOverlapInSameInstance(t *testing.T) {
+	r := schedule.New().WithTickInterval(10 * time.Millisecond)
+	rec := &rec{}
+	r.WithRecorder(rec)
+	var active, maxActive int32
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	if err := r.Add(schedule.Task{
+		Name:     "long-task",
+		Interval: 20 * time.Millisecond,
+		Fn: func(ctx context.Context) error {
+			cur := atomic.AddInt32(&active, 1)
+			for {
+				old := atomic.LoadInt32(&maxActive)
+				if cur <= old || atomic.CompareAndSwapInt32(&maxActive, old, cur) {
+					break
+				}
+			}
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+			atomic.AddInt32(&active, -1)
+			return nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("长任务未启动")
+	}
+	time.Sleep(80 * time.Millisecond) // 多个 Interval 过去
+	close(release)
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Run 未退出")
+	}
+	if got := atomic.LoadInt32(&maxActive); got != 1 {
+		t.Fatalf("同实例同任务不得并发重入: maxActive=%d", got)
+	}
+	if rec.skippedCount() == 0 {
+		t.Fatal("执行中长期任务应在后续 tick 被跳过并记录 Skipped")
 	}
 }

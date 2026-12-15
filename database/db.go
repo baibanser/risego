@@ -94,12 +94,13 @@ type MetricsHook interface {
 // pool 为 pgx 后端连接池（PG）；q 为非 pgx 后端（如 SQLite）的查询器。
 // Table/Query/Exec 经 q 优先路由（非 nil 时），否则走 pool。
 type DB struct {
-	pool    *pgxpool.Pool
-	q       querier // 非 pgx 后端（SQLite 等）；Table/Query/Exec 优先走此
-	dialect Dialect // ADR-012：从 q/pool 的 Dialecter 断言获取，默认 PG
-	logger  *slog.Logger
-	guard   bool
-	metrics MetricsHook
+	pool               *pgxpool.Pool
+	q                  querier // 非 pgx 后端（SQLite 等）；Table/Query/Exec 优先走此
+	dialect            Dialect // ADR-012：从 q/pool 的 Dialecter 断言获取，默认 PG
+	logger             *slog.Logger
+	guard              bool
+	metrics            MetricsHook
+	slowQueryThreshold time.Duration
 
 	onCommitExec *onCommitExecutor // 可选有界 OnCommit 执行器（ADR-025）
 }
@@ -113,6 +114,11 @@ func WithDebugTxGuard() DBOption { return func(d *DB) { d.guard = true } }
 
 // WithLogger DB 日志（嵌套事务过深告警、慢 SQL 告警等）。
 func WithLogger(l *slog.Logger) DBOption { return func(d *DB) { d.logger = l } }
+
+// WithSlowQueryThreshold 慢查询告警阈值（v1.7.4 P-05）；d<=0 使用默认 200ms。
+func WithSlowQueryThreshold(d time.Duration) DBOption {
+	return func(db *DB) { db.slowQueryThreshold = d }
+}
 
 // WithMetrics 挂接查询指标（risego_db_query_duration_seconds 等）。
 func WithMetrics(h MetricsHook) DBOption { return func(d *DB) { d.metrics = h } }
@@ -209,6 +215,10 @@ func (db *DB) Table(name string) *QueryBuilder {
 	b := newQueriedBuilder(q, name)
 	b.db = db
 	b.metrics = db.metrics
+	b.logger = db.logger
+	if db.slowQueryThreshold > 0 {
+		b.slowThreshold = db.slowQueryThreshold
+	}
 	return b
 }
 

@@ -3,6 +3,7 @@ package risego
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/baibanser/risego/errs"
@@ -56,8 +57,21 @@ type Encoder interface {
 // DefaultEncoder 产出 {"code":"ok","message":"操作成功","data":{}} 包络。
 type DefaultEncoder struct{}
 
+type successEnvelope struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data"`
+}
+
+type errorEnvelope struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data"`
+}
+
+// v1.7.4 P-07：固定结构体序列化（替代 map：避免键排序与多次分配）。
 func (DefaultEncoder) EncodeSuccess(code, message string, data any) ([]byte, error) {
-	return json.Marshal(map[string]any{"code": code, "message": message, "data": data})
+	return json.Marshal(successEnvelope{Code: code, Message: message, Data: data})
 }
 
 func (DefaultEncoder) EncodeError(e *errs.Error) ([]byte, error) {
@@ -65,7 +79,7 @@ func (DefaultEncoder) EncodeError(e *errs.Error) ([]byte, error) {
 	if len(e.Meta) > 0 {
 		data = e.Meta // 校验失败时携带字段明细（文档 06 §5）
 	}
-	return json.Marshal(map[string]any{"code": e.Code, "message": e.Message, "data": data})
+	return json.Marshal(errorEnvelope{Code: e.Code, Message: e.Message, Data: data})
 }
 
 // ErrorHandler 错误映射写出接口（文档 06 §5），可用 WithErrorHandler 覆盖。
@@ -73,7 +87,9 @@ type ErrorHandler interface {
 	Handle(c *Context, err error)
 }
 
-func writeBuffered(w http.ResponseWriter, r *Response, isHead bool) {
+// writeBuffered 写出缓冲响应；setLength=true 时（非流式最终响应）设置
+// Content-Length 避免 >2KB 响应退化为 chunked（v1.7.4 P-07）。
+func writeBuffered(w http.ResponseWriter, r *Response, isHead, setLength bool) {
 	h := w.Header()
 	for k, vs := range r.header {
 		for _, v := range vs {
@@ -83,6 +99,9 @@ func writeBuffered(w http.ResponseWriter, r *Response, isHead bool) {
 	if r.status == http.StatusNoContent || r.status == http.StatusNotModified {
 		w.WriteHeader(r.status)
 		return
+	}
+	if setLength && h.Get("Content-Length") == "" && h.Get("Transfer-Encoding") == "" {
+		h.Set("Content-Length", strconv.Itoa(len(r.body)))
 	}
 	w.WriteHeader(r.status)
 	// HEAD：由 GET 路由承接但丢弃 body（文档 03 §7.2.8）

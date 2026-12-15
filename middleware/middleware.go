@@ -3,6 +3,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -20,9 +21,16 @@ func Recover() risego.Middleware {
 		return func(c *risego.Context) error {
 			defer func() {
 				if r := recover(); r != nil {
-					buf := make([]byte, 4096)
+					// 标准库特殊哨兵：重新 panic 交由 net/http 中止连接。
+					if r == http.ErrAbortHandler {
+						panic(r)
+					}
+					buf := make([]byte, 64<<10)
 					n := runtime.Stack(buf, false)
 					c.Logger().Error("panic recovered", "panic", r, "stack", string(buf[:n]))
+					if c.Response().Committed() {
+						return // 流式已 commit：不再写缓冲错误（文档 03 §5.3）
+					}
 					c.Response().Abandon()
 					var e *errs.Error
 					if ee, ok := r.(*errs.Error); ok {
@@ -85,6 +93,8 @@ func AccessLog(logger *slog.Logger) risego.Middleware {
 				l = l.With("user_id", p.ID)
 			}
 			switch {
+			case errors.Is(err, context.Canceled):
+				l.Info("access") // client_closed：文档 06 规定 Info 级别
 			case status >= 500:
 				l.Error("access")
 			case status >= 400:

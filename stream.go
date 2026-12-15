@@ -22,7 +22,7 @@ func (c *Context) flush() {
 	if c.resp.committed {
 		return
 	}
-	writeBuffered(c.w, c.resp, c.req.Method == http.MethodHead)
+	writeBuffered(c.w, c.resp, c.req.Method == http.MethodHead, false)
 	c.resp.committed = true
 	c.resp.body = nil
 }

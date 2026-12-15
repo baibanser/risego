@@ -2,8 +2,6 @@ package middleware
 
 import (
 	"context"
-	"fmt"
-	"sync/atomic"
 	"time"
 
 	"github.com/baibanser/risego"
@@ -11,30 +9,37 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// redisRateLimitLua 滑动窗口限流（原子）：
-// KEYS[1] = rise:rl:<key>；ARGV = now(ms), window(ms), n, member。
-// 返回 {allow(0/1), retryAfter(ms)}。PEXPIRE 保证键自动清理，无键数上限。
+// redisRateLimitLua 令牌桶限流（v1.7.4 P-04，单 hash O(1) 内存/耗时）：
+// KEYS[1] = rise:rl:<key>（hash 字段 tokens/ts）；ARGV = now(ms), rate(tokens/s), burst, ttl(ms)。
+// 返回 {allow(0/1), retryAfter(ms)}；PEXPIRE 保证键自动清理。
 const redisRateLimitLua = `
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
-local window = tonumber(ARGV[2])
-local n = tonumber(ARGV[3])
-redis.call('zremrangebyscore', key, 0, now - window)
-if redis.call('zcard', key) >= n then
-  local oldest = redis.call('zrange', key, 0, 0, 'WITHSCORES')
-  local retry = window
-  if oldest[2] then
-    retry = math.max(1, math.ceil((tonumber(oldest[2]) + window - now)))
-  end
-  return {0, retry}
+local rate = tonumber(ARGV[2])
+local burst = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[4])
+local vals = redis.call('hmget', key, 'tokens', 'ts')
+local tokens = tonumber(vals[1])
+local last = tonumber(vals[2])
+if tokens == nil then tokens = burst end
+if last == nil then last = now end
+local elapsed = now - last
+if elapsed < 0 then elapsed = 0 end
+tokens = tokens + (elapsed / 1000) * rate
+if tokens > burst then tokens = burst end
+local allow = 0
+local retry = 0
+if tokens >= 1 then
+  tokens = tokens - 1
+  allow = 1
+else
+  retry = math.ceil((1 - tokens) / rate * 1000)
+  if retry < 1 then retry = 1 end
 end
-redis.call('zadd', key, now, ARGV[4])
-redis.call('pexpire', key, window)
-return {1, 0}
+redis.call('hset', key, 'tokens', tostring(tokens), 'ts', tostring(now))
+redis.call('pexpire', key, ttl)
+return {allow, retry}
 `
-
-// rlMemberSeq member 唯一性序号（同毫秒多请求防覆盖）。
-var rlMemberSeq atomic.Uint64
 
 type redisLimiter struct {
 	client *goredis.Client
@@ -45,10 +50,10 @@ type redisLimiter struct {
 // allow 返回 (是否放行, Retry-After 秒, 错误)。Redis 故障报错不静默
 // （文档 05 §2.2，与 cache Redis 驱动一致）。
 func (l *redisLimiter) allow(ctx context.Context, key string) (bool, int, error) {
-	member := fmt.Sprintf("%d-%d", time.Now().UnixNano(), rlMemberSeq.Add(1))
+	rate := float64(l.n) / l.window.Seconds()
 	res, err := l.client.Eval(ctx, redisRateLimitLua,
 		[]string{"rise:rl:" + key},
-		time.Now().UnixMilli(), l.window.Milliseconds(), l.n, member).Result()
+		time.Now().UnixMilli(), rate, l.n, l.window.Milliseconds()).Result()
 	if err != nil {
 		return false, 0, errs.Wrap(err, "internal_error", "middleware: Redis 限流失败")
 	}
@@ -58,12 +63,13 @@ func (l *redisLimiter) allow(ctx context.Context, key string) (bool, int, error)
 	}
 	allow, _ := arr[0].(int64)
 	retryMs, _ := arr[1].(int64)
-	return allow == 1, int(retryMs / 1000), nil
+	retrySec := int((retryMs + 999) / 1000)
+	return allow == 1, retrySec, nil
 }
 
-// RedisRateLimit 滑动窗口限流（Redis 驱动，Q2b/S14）：多实例部署使用。
-// 语义与 RateLimit 一致（键 = ClientIP）；状态存 Redis（键 rise:rl:<key>，
-// ZSET 滑动窗口，PEXPIRE 自动清理）。Redis 故障时报错而非放行。
+// RedisRateLimit 令牌桶限流（Redis 驱动，Q2b/S14）：多实例部署使用。
+// 语义与 RateLimit 一致（键 = ClientIP）；状态存 Redis 单 hash（键 rise:rl:<key>，
+// 字段 tokens/ts，PEXPIRE 自动清理，内存 O(1)）。Redis 故障时报错而非放行。
 func RedisRateLimit(client *goredis.Client, n int, window time.Duration) risego.Middleware {
 	return RedisRateLimitKey(client, n, window, func(c *risego.Context) string { return c.ClientIP() })
 }

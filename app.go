@@ -367,6 +367,13 @@ func (a *App) Routes(fn func(r *Router)) {
 		a.router.register(http.MethodGet, "/readyz", a.readyzHandler(), nil, "")
 	}
 	fn(a.router)
+	// P-02：构建期预编译全局+路由中间件链与 405 匹配索引（请求期不再重建链）。
+	a.mu.Lock()
+	globalSnapshot := append([]Middleware(nil), a.global...)
+	a.mu.Unlock()
+	a.router.compile(globalSnapshot)
+	notFoundEntry := &routeEntry{pattern: unmatchedRoutePattern, handler: a.notFoundHandler()}
+	notFoundEntry.compiled = chain(globalSnapshot, a.notFoundHandler())
 	// 未匹配路由兜底（v1.4.0 A2）：可选尾斜杠 301 → 405 包络（路径命中
 	// pattern 但方法不符，Allow 头）→ 404 包络。ServeMux 原生 405 被
 	// "/" 兜底屏蔽，故在兜底内自研段匹配。
@@ -383,10 +390,12 @@ func (a *App) Routes(fn func(r *Router)) {
 			return
 		}
 		if methods, ok := a.router.matchMethods(req.URL.Path); ok && !slices.Contains(methods, req.Method) {
-			a.runRoute(w, req, routeEntry{pattern: req.URL.Path, handler: a.methodNotAllowedHandler(methods), mws: nil})
+			entry := &routeEntry{pattern: methodNotAllowedRoutePattern, handler: a.methodNotAllowedHandler(methods)}
+			entry.compiled = chain(globalSnapshot, a.wrapMapped(entry.handler))
+			a.runRoute(w, req, entry)
 			return
 		}
-		a.runRoute(w, req, routeEntry{pattern: "/", handler: a.notFoundHandler(), mws: nil})
+		a.runRoute(w, req, notFoundEntry)
 	})
 
 	a.mu.Lock()
@@ -630,6 +639,25 @@ func (a *App) requestID() string {
 	return hex.EncodeToString(b[:])
 }
 
+// wrapMapped 在最内层把 handler 返回错误映射到缓冲响应（v1.7.4）：
+// 这样外层 AccessLog/Metrics/Trace 的 next 返回时 Response.Status() 已是最终状态；
+// 错误仍原样返回供观测中间件记录 error_code / span 错误。
+func (a *App) wrapMapped(h Handler) Handler {
+	return func(c *Context) error {
+		err := h(c)
+		if err == nil {
+			return nil
+		}
+		if c.resp.committed {
+			return err // 流式已 commit：不覆盖响应，runRoute 仅记日志
+		}
+		c.resp.Abandon()
+		a.errorHandler.Handle(c, err)
+		c.errHandled = true
+		return err
+	}
+}
+
 func (a *App) maxUploadLimit() int64 {
 	if a.maxUpload > 0 {
 		return a.maxUpload
@@ -640,7 +668,7 @@ func (a *App) maxUploadLimit() int64 {
 // runRoute 单请求流程：构造请求级 Context（SEC-004：取消池化）→ 全局+路由中间件链 → 缓冲写出。
 // 基准实测（BenchmarkContextPerRequest vs 池化复用）池化无收益且增加生命周期复杂度：
 // Response.reset 每次 make(http.Header)，复用反而多一次分配，且完整清场成本高于新建。
-func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry routeEntry) {
+func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry *routeEntry) {
 	if req.Body != nil && req.Body != http.NoBody {
 		// 统一限制请求体总量（JSON/表单/multipart 共享 WithMaxUpload 上限，默认 8MB）。
 		req.Body = http.MaxBytesReader(w, req.Body, a.maxUploadLimit())
@@ -656,9 +684,11 @@ func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry routeEntr
 		}
 	}()
 
-	err := chain(a.global, func(c *Context) error {
-		return chain(entry.mws, entry.handler)(c)
-	})(c)
+	h := entry.compiled
+	if h == nil { // 兜底：理论上 Routes 已预编译，保留兼容路径
+		h = chain(a.global, a.wrapMapped(chain(entry.mws, entry.handler)))
+	}
+	err := h(c)
 
 	// 流式接口已 commit：不再写出缓冲响应；错误仅记录日志（文档 03 §5.3）
 	if c.resp.committed {
@@ -667,12 +697,15 @@ func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry routeEntr
 		}
 		return
 	}
-	// handler 返回错误：丢弃缓冲体（保留中间件 Header），交 ErrorHandler 映射（文档 03 §5.2.3）
-	if err != nil {
+	// handler 返回错误：丢弃缓冲体（保留中间件 Header），交 ErrorHandler 映射（文档 03 §5.2.3）。
+	// 正常路径已由内层 wrapMapped 提前映射（v1.7.4：观测中间件能看到最终状态码）；
+	// 仅在未映射时兜底执行一次。
+	if err != nil && !c.errHandled {
 		c.resp.Abandon()
 		a.errorHandler.Handle(c, err)
+		c.errHandled = true
 	}
-	writeBuffered(w, c.resp, req.Method == http.MethodHead)
+	writeBuffered(w, c.resp, req.Method == http.MethodHead, true)
 }
 
 // Handler 返回完整 http.Handler（测试与 net/http 生态互操作）。

@@ -14,9 +14,9 @@ func Metrics(m *metrics.Metrics) risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
 			m.IncInflight()
+			defer m.DecInflight() // v1.7.4：panic 路径也不泄漏 inflight 计数
 			start := time.Now()
 			err := next(c)
-			m.DecInflight()
 			m.ObserveHTTP(c.Request().Method, c.RoutePattern(), c.Response().Status(), time.Since(start))
 			return err
 		}

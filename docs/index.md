@@ -25,6 +25,6 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.7.3（安全基线：`ServerConfig`/安全头/CORS 白名单、双层登录限流、JWT nbf/leeway/kid 轮换/jti 吊销、Argon2 参数边界、CSRF/Session/readyz 加固、上传/静态/SMTP 加固，ADR-028）。
+当前：v1.7.4（性能与可观测性：validate 去锁、中间件预编译、路由索引/固定标签、限流分片与 Redis O(1)、数据层热路径与慢 SQL 日志、队列调度优化、Session 节流、错误映射前移，ADR-029）。
 文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`
 （仅 major 版本冻结，策略见[发布清单](release-checklist.md)）。

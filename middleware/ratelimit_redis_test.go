@@ -79,3 +79,21 @@ func TestRedisRateLimitFailureNotSilent(t *testing.T) {
 		t.Fatal("Redis 故障不得静默放行")
 	}
 }
+
+// v1.7.4 P-04：Redis 限流状态为单 hash（O(1) 内存），不再随窗口请求数线性增长。
+func TestRedisRateLimitSingleHashState(t *testing.T) {
+	_, client, app := newRedisLimiterApp(t, 3, time.Minute)
+	for i := 0; i < 3; i++ {
+		if res := run(t, app, httptest.NewRequest("GET", "/x", nil)); res.StatusCode != 204 {
+			t.Fatalf("前 3 次应通过: %d", res.StatusCode)
+		}
+	}
+	typ, err := client.Type(context.Background(), "rise:rl:192.0.2.1").Result()
+	if err != nil || typ != "hash" {
+		t.Fatalf("限流键应为单 hash: type=%q err=%v", typ, err)
+	}
+	res := run(t, app, httptest.NewRequest("GET", "/x", nil))
+	if res.StatusCode != 429 || res.Header.Get("Retry-After") == "" {
+		t.Fatalf("超限应 429 且带 Retry-After: %d %v", res.StatusCode, res.Header)
+	}
+}

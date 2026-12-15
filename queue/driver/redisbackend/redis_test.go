@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -656,5 +657,69 @@ func TestEnqueueCalibratesLegacyIDs(t *testing.T) {
 	seq, err := client.Get(ctx, "rise:jobs:seq").Int()
 	if err != nil || seq != 6 {
 		t.Fatalf("首次 Enqueue 应从旧 ID 校准并生成 6: seq=%d err=%v", seq, err)
+	}
+}
+
+// v1.7.4 P-06：promoteLua 按批处理（每批 200），RequeueExpired 循环清空积压。
+func TestRequeueExpiredBatchesPromotedDelayed(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+	const total = 250
+	for i := 0; i < total; i++ {
+		if err := b.Enqueue(ctx, queue.EnqueueSpec{
+			Name: "d", Payload: []byte("x"), MaxAttempts: 1, RunAt: time.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 把全部 delayed 分数改为已到期
+	ids, err := client.ZRange(ctx, "rise:jobs:delayed", 0, -1).Result()
+	if err != nil || len(ids) != total {
+		t.Fatalf("delayed 应有 %d 条: %d %v", total, len(ids), err)
+	}
+	for _, id := range ids {
+		if err := client.ZAdd(ctx, "rise:jobs:delayed", goredis.Z{Score: 1, Member: id}).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.RequeueExpired(ctx); err != nil {
+		t.Fatalf("RequeueExpired: %v", err)
+	}
+	if n := zcard(t, client, "rise:jobs:ready"); n != total {
+		t.Fatalf("应全部提升到 ready=%d，实际 %d", total, n)
+	}
+	if n := zcard(t, client, "rise:jobs:delayed"); n != 0 {
+		t.Fatalf("delayed 应清空，实际 %d", n)
+	}
+}
+
+// v1.7.4 P-06：失败列表上限 10000（LTRIM 保留最新）。
+func TestFailedListTrimmed(t *testing.T) {
+	ctx := context.Background()
+	b, client := newTestBackend(t)
+	old := make([]interface{}, 0, 10000)
+	for i := 0; i < 10000; i++ {
+		old = append(old, `{"ID":"999999","Name":"old","Payload":"","Error":"","MaxAttempts":1,"Priority":0}`)
+	}
+	if err := client.RPush(ctx, "rise:jobs:failed", old...).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "new", Payload: []byte("p"), MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := b.Claim(ctx, time.Minute)
+	if err != nil || c == nil {
+		t.Fatalf("Claim: %v %+v", err, c)
+	}
+	if err := b.FailClaimed(ctx, *c, 1, time.Now(), "boom"); err != nil {
+		t.Fatalf("FailClaimed: %v", err)
+	}
+	n, err := client.LLen(ctx, "rise:jobs:failed").Result()
+	if err != nil || n != 10000 {
+		t.Fatalf("失败列表应被截断为 10000，实际 %d (%v)", n, err)
+	}
+	last, err := client.LIndex(ctx, "rise:jobs:failed", -1).Result()
+	if err != nil || !strings.Contains(last, c.ID) {
+		t.Fatalf("截断应保留最新失败任务: %s (%v)", last, err)
 	}
 }

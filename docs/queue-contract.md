@@ -32,9 +32,9 @@
 | 租约（lease） | Claim 时设置 `lease_until` 与 `claim_token`；Worker 默认 5m，`queue.WithLease` 可调 |
 | 租约所有权（v1.6.1，ADR-024） | 内置 PG/Redis 驱动实现可选 `queue.FencedBackend`：Complete/Fail 校验 `ClaimToken`，旧 Worker 的迟到操作返回 `conflict` 且不影响新租约任务；Worker 自动启用，外部自定义 Backend 回退旧语义 |
 | 租约续期（v1.7.0，ADR-025） | 内置 PG/Redis 实现可选 `queue.RenewingBackend.RenewLease`；Worker 默认按 lease/3 续期（`WithLeaseRenewal(false)` 关闭），续期返回 `conflict` 时取消 Handler ctx 并放弃本次结果 |
-| 租约过期 | `RequeueExpired` 周期重投并返回重投数量；**过期视为一次尝试**（`attempts+1`），达到 `max_attempts` 原子移入失败归档；PG/Redis Lua 一致 |
+| 租约过期 | `RequeueExpired` 周期重投并返回重投数量；**过期视为一次尝试**（`attempts+1`），达到 `max_attempts` 原子移入失败归档；PG/Redis Lua 一致；v1.7.4：PG 单条 CTE 语句、Redis 每批 200 循环清空；Worker 空轮询指数退避（上限 5s） |
 | 重试退避 | `Fail` 按 attempts/max_attempts 重排：5s 起步 ×2，封顶 10min |
-| 归档 | 达到 MaxAttempts（默认 5）→ `rise_failed_jobs`（PG 单条 CTE 原子归档；Redis Lua）；`RetryFailed` 还原 attempts=0 并保留 max/priority（Redis 单条 Lua 原子重建失败列表） |
+| 归档 | 达到 MaxAttempts（默认 5）→ `rise_failed_jobs`（PG 单条 CTE 原子归档；Redis Lua）；`RetryFailed` 还原 attempts=0 并保留 max/priority（Redis 单条 Lua 原子重建失败列表）；Redis 失败列表 `LTRIM` 保留最新 10000 条 |
 | Handler 超时 | worker 以租约时长派生 ctx——**Handle 应尊重 ctx 取消**（长任务超租约将被重投，需幂等） |
 | Redis 原子性（v1.6.1） | Enqueue（unique + 写入）/Claim（弹出 + 写 token + 登记 running）/Complete/Fail/promote/RetryFailed 均为单条 Lua 脚本，消除崩溃丢任务窗口 |
 | Redis 任务 ID（v1.7.2） | 计数器键 `rise:jobs:seq` 由 `enqueueLua` 内 `INCR` 分配（多实例/重启唯一）；unique 冲突不消耗序号；首次使用若 seq 键不存在从旧 data/failed 数字 ID 校准；`RetryFailed` 复用旧 ID 后将 seq 推进到最大重投 ID |

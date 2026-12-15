@@ -116,3 +116,26 @@ func TestRedisLegacySaveAndMissing(t *testing.T) {
 		t.Fatalf("legacy Save 后 LoadVersion: ok=%v ver=%d err=%v", ok, ver, err)
 	}
 }
+
+// v1.7.4 P-07：saveVersionLua 同步为 verKey 设置 TTL（避免数据过期后版本键永久残留）；
+// LoadVersion 单 Lua 原子返回数据与版本。
+func TestRedisVersionKeyTTLAndAtomicLoad(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	store := redisdrv.New(client, 2*time.Second)
+	ctx := context.Background()
+	d := &session.Data{Values: map[string]any{"k": "v"}, CreatedAt: time.Now().UTC(), LastSeen: time.Now().UTC()}
+	v, err := store.SaveVersion(ctx, "sid-ttl", d, 0)
+	if err != nil || v != 1 {
+		t.Fatalf("SaveVersion: %d %v", v, err)
+	}
+	verKey := "risego:sess:sid-ttl:ver"
+	if ttl := mr.TTL(verKey); ttl <= 0 {
+		t.Fatalf("verKey 应设置与数据键一致的 TTL，实际 %v", ttl)
+	}
+	got, ver, ok, err := store.LoadVersion(ctx, "sid-ttl")
+	if err != nil || !ok || ver != 1 || got.Values["k"] != "v" {
+		t.Fatalf("LoadVersion 原子读取不符: %v %d %v %+v", err, ver, ok, got)
+	}
+}

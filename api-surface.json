@@ -251,6 +251,7 @@
       "WithLogger",
       "WithMetrics",
       "WithOnCommitConfig",
+      "WithSlowQueryThreshold",
       "WrapError"
     ],
     "consts": [

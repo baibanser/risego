@@ -96,16 +96,21 @@ func (w *Worker) Run(ctx context.Context) error {
 
 	go func() {
 		defer close(jobs)
-		ticker := time.NewTicker(w.pollEvery)
-		defer ticker.Stop()
+		// v1.7.4 P-06：空轮询指数退避（pollEvery 起，封顶 5s），有任务立即复位。
+		backoff := w.pollEvery
+		const maxBackoff = 5 * time.Second
+		timer := time.NewTimer(backoff)
+		defer timer.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-timer.C:
+				busy := false
 				if n, err := w.backend.RequeueExpired(ctx); err != nil {
 					w.logError(err)
 				} else if n > 0 {
+					busy = true
 					w.logger.Warn("租约过期任务重投", "count", n)
 				}
 				for i := 0; i < w.concurrency; i++ {
@@ -117,12 +122,22 @@ func (w *Worker) Run(ctx context.Context) error {
 					if c == nil {
 						break
 					}
+					busy = true
 					select {
 					case jobs <- *c:
 					case <-ctx.Done():
 						return
 					}
 				}
+				if busy {
+					backoff = w.pollEvery
+				} else {
+					backoff *= 2
+					if backoff > maxBackoff {
+						backoff = maxBackoff
+					}
+				}
+				timer.Reset(backoff)
 			}
 		}
 	}()

@@ -172,6 +172,7 @@ local function archive_job(runningKey, dataKey, uniqueKey, failedKey, id, errTex
   local raw = cjson.encode(fj)
   release_job(runningKey, dataKey, uniqueKey, id)
   redis.call('rpush', failedKey, raw)
+  redis.call('ltrim', failedKey, -10000, -1)
   return 1
 end
 `
@@ -234,10 +235,10 @@ return 1
 // promoteLua 将到期 delayed 与过期 running 提升/重投：
 // - 到期 delayed → ready（保留优先级）
 // - 过期 running → attempts+1；达到 maxAttempts 则归档失败任务，否则回 ready
-// ARGV: 1=nowUnix, 2=failedAt(RFC3339), 3=archiveErrorText
-// 返回 {due, requeued, archived}
+// ARGV: 1=nowUnix, 2=failedAt(RFC3339), 3=archiveErrorText, 4=batchLimit（每轮上限）
+// 返回 {due, requeued, archived}（v1.7.4 P-06：按批处理避免积压阻塞 Redis）
 const promoteLua = luaHelpers + `
-local due = redis.call('zrangebyscore', KEYS[2], '-inf', ARGV[1])
+local due = redis.call('zrangebyscore', KEYS[2], '-inf', ARGV[1], 'LIMIT', 0, ARGV[4])
 for _, id in ipairs(due) do
   if redis.call('hexists', KEYS[4], id) == 0 then
     redis.call('zrem', KEYS[2], id)
@@ -246,7 +247,7 @@ for _, id in ipairs(due) do
     redis.call('zrem', KEYS[2], id)
   end
 end
-local expired = redis.call('zrangebyscore', KEYS[3], '-inf', ARGV[1])
+local expired = redis.call('zrangebyscore', KEYS[3], '-inf', ARGV[1], 'LIMIT', 0, ARGV[4])
 local requeued = 0
 local archived = 0
 for _, id in ipairs(expired) do
@@ -332,6 +333,7 @@ end
 if tonumber(ARGV[4]) >= tonumber(ARGV[6]) then
   release_job(KEYS[3], KEYS[4], KEYS[5], id)
   redis.call('rpush', KEYS[6], ARGV[7])
+  redis.call('ltrim', KEYS[6], -10000, -1)
 else
   redis.call('zrem', KEYS[3], id)
   redis.call('hset', KEYS[4], id .. ':attempts', ARGV[4])
@@ -426,11 +428,14 @@ func (b *RedisBackend) Enqueue(ctx context.Context, spec queue.EnqueueSpec) erro
 	return nil
 }
 
-// promote 将到期 delayed 与过期 running 提升/重投（Lua 原子）。
+// promote 将到期 delayed 与过期 running 提升/重投（Lua 原子，单批上限 batch）。
 // 返回 (due, requeued, archived)。
-func (b *RedisBackend) promote(ctx context.Context, now time.Time) (due, requeued, archived int64, err error) {
+func (b *RedisBackend) promote(ctx context.Context, now time.Time, batch int64) (due, requeued, archived int64, err error) {
+	if batch <= 0 {
+		batch = 200
+	}
 	res, err := b.client.Eval(ctx, promoteLua, b.scriptKeys(),
-		now.Unix(), now.UTC().Format(time.RFC3339Nano), "租约过期且达到最大尝试次数").Result()
+		now.Unix(), now.UTC().Format(time.RFC3339Nano), "租约过期且达到最大尝试次数", batch).Result()
 	if err != nil {
 		return 0, 0, 0, errs.Wrap(err, "internal_error", "queue: Redis promote 失败")
 	}
@@ -445,7 +450,7 @@ func (b *RedisBackend) promote(ctx context.Context, now time.Time) (due, requeue
 }
 
 func (b *RedisBackend) Claim(ctx context.Context, lease time.Duration) (*queue.Claimed, error) {
-	if _, _, _, err := b.promote(ctx, time.Now()); err != nil {
+	if _, _, _, err := b.promote(ctx, time.Now(), 200); err != nil {
 		return nil, err
 	}
 	token, err := newClaimToken()
@@ -572,8 +577,22 @@ func (b *RedisBackend) fail(ctx context.Context, c queue.Claimed, nextAttempt in
 }
 
 func (b *RedisBackend) RequeueExpired(ctx context.Context) (int64, error) {
-	_, requeued, _, err := b.promote(ctx, time.Now())
-	return requeued, err
+	const batch = 200
+	var total int64
+	for i := 0; i < 1000; i++ {
+		due, requeued, archived, err := b.promote(ctx, time.Now(), batch)
+		if err != nil {
+			return total, err
+		}
+		total += requeued
+		if due == 0 && requeued+archived == 0 {
+			break
+		}
+		if due < batch && requeued+archived < batch {
+			break
+		}
+	}
+	return total, nil
 }
 
 func (b *RedisBackend) Failed(ctx context.Context, limit int) ([]queue.FailedJob, error) {

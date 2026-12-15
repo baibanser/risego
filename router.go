@@ -15,8 +15,9 @@ import (
 type Router struct {
 	app         *App
 	mux         *http.ServeMux
-	named       map[string]map[string]routeEntry // pattern → method → entry（route:list 用）
-	namedRoutes map[string]namedRoute            // name → method+pattern（URL 反向生成）
+	named       map[string]map[string]*routeEntry // pattern → method → entry（route:list 用）
+	namedRoutes map[string]namedRoute             // name → method+pattern（URL 反向生成）
+	methodIndex map[int]map[string][]string       // 段数 → 首段字面量（""通配）→ patterns（405 判定索引）
 }
 
 // namedRoute 已命名路由信息。
@@ -25,11 +26,19 @@ type namedRoute struct {
 	Pattern string
 }
 
+// 未匹配/方法不允许的固定 RoutePattern 标签（v1.7.4 P-03：避免原始路径进入
+// Metrics/Trace 标签造成高基数）。
+const (
+	unmatchedRoutePattern        = "unmatched"
+	methodNotAllowedRoutePattern = "method_not_allowed"
+)
+
 type routeEntry struct {
-	pattern string
-	handler Handler
-	mws     []Middleware
-	group   string // 分组名（v1.4.0：GroupOption.Name → route:list 展示）
+	pattern  string
+	handler  Handler
+	mws      []Middleware
+	group    string  // 分组名（v1.4.0：GroupOption.Name → route:list 展示）
+	compiled Handler // Routes 构建期预编译的 全局+路由 中间件链（P-02）
 }
 
 // Group 路由分组（文档 03 §7.1）。
@@ -55,7 +64,7 @@ func Prefix(s string) GroupOption { return func(o *groupOpts) { o.prefix = s } }
 func Name(s string) GroupOption { return func(o *groupOpts) { o.name = s } }
 
 func newRouter(app *App) *Router {
-	return &Router{app: app, mux: http.NewServeMux(), named: map[string]map[string]routeEntry{}}
+	return &Router{app: app, mux: http.NewServeMux(), named: map[string]map[string]*routeEntry{}}
 }
 
 // normalizePattern 统一 {id} 参数语法：解析器同时接受 :id 并归一化（文档 03 §7.2.1）。
@@ -76,9 +85,9 @@ func (r *Router) register(method, pattern string, h Handler, mws []Middleware, g
 	}
 	p := normalizePattern(pattern)
 	key := method + " " + p
-	entry := routeEntry{pattern: p, handler: h, mws: mws, group: group}
+	entry := &routeEntry{pattern: p, handler: h, mws: mws, group: group}
 	if r.named[p] == nil {
-		r.named[p] = map[string]routeEntry{}
+		r.named[p] = map[string]*routeEntry{}
 	}
 	if _, dup := r.named[p][method]; dup {
 		panic(fmt.Sprintf("router: 路由冲突（重复注册）: %s", key))
@@ -294,45 +303,54 @@ func (r *Router) Resource(prefix string, ctrl any) {
 
 // matchMethods 返回与 path 按段匹配的 pattern 的方法集合（405 判定，A2）。
 // 字面段相等、{param} 通配非空单段；段数不等即不匹配；根路径仅匹配 "/"。
+// v1.7.4 P-03：通过段数 + 首段字面量索引缩小候选集，不再每请求遍历全部路由。
 func (r *Router) matchMethods(path string) ([]string, bool) {
 	trimmed := strings.TrimRight(path, "/")
 	if trimmed == "" {
 		trimmed = "/"
 	}
-	var reqSegs []string
-	if trimmed != "/" {
-		reqSegs = strings.Split(strings.TrimPrefix(trimmed, "/"), "/")
-	}
 	allowed := map[string]bool{}
-	for pattern, methods := range r.named {
-		if pattern == "/" {
-			if trimmed == "/" {
-				for m := range methods {
-					allowed[m] = true
-				}
-			}
-			continue
-		}
-		pSegs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
-		if len(pSegs) != len(reqSegs) {
-			continue
-		}
-		matched := true
-		for i := range pSegs {
-			if pSegs[i] == reqSegs[i] {
-				continue
-			}
-			if strings.HasPrefix(pSegs[i], "{") && strings.HasSuffix(pSegs[i], "}") && reqSegs[i] != "" {
-				continue
-			}
-			matched = false
-			break
-		}
-		if !matched {
-			continue
-		}
-		for m := range methods {
+	if trimmed == "/" {
+		for m := range r.named["/"] {
 			allowed[m] = true
+		}
+	} else {
+		if r.methodIndex == nil {
+			r.buildMethodIndex()
+		}
+		reqSegs := strings.Split(strings.TrimPrefix(trimmed, "/"), "/")
+		byFirst := r.methodIndex[len(reqSegs)]
+		if byFirst == nil {
+			return nil, false
+		}
+		first := reqSegs[0]
+		candidates := make([]string, 0, len(byFirst[first])+len(byFirst[""]))
+		candidates = append(candidates, byFirst[first]...)
+		if first != "" {
+			candidates = append(candidates, byFirst[""]...)
+		}
+		for _, pattern := range candidates {
+			pSegs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
+			if len(pSegs) != len(reqSegs) {
+				continue
+			}
+			matched := true
+			for i := range pSegs {
+				if pSegs[i] == reqSegs[i] {
+					continue
+				}
+				if strings.HasPrefix(pSegs[i], "{") && strings.HasSuffix(pSegs[i], "}") && reqSegs[i] != "" {
+					continue
+				}
+				matched = false
+				break
+			}
+			if !matched {
+				continue
+			}
+			for m := range r.named[pattern] {
+				allowed[m] = true
+			}
 		}
 	}
 	if len(allowed) == 0 {
@@ -344,6 +362,38 @@ func (r *Router) matchMethods(path string) ([]string, bool) {
 	}
 	sort.Slice(ms, func(i, j int) bool { return ms[i] < ms[j] })
 	return ms, true
+}
+
+// buildMethodIndex 构建 405 判定索引：段数 → 首段字面量（参数化首段归入 ""）。
+func (r *Router) buildMethodIndex() {
+	idx := make(map[int]map[string][]string)
+	for pattern := range r.named {
+		if pattern == "/" {
+			continue
+		}
+		segs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
+		first := ""
+		if !strings.HasPrefix(segs[0], "{") {
+			first = segs[0]
+		}
+		byFirst := idx[len(segs)]
+		if byFirst == nil {
+			byFirst = map[string][]string{}
+			idx[len(segs)] = byFirst
+		}
+		byFirst[first] = append(byFirst[first], pattern)
+	}
+	r.methodIndex = idx
+}
+
+// compile 构建期预编译全部路由的中间件链并建立 405 索引（v1.7.4 P-02/P-03）。
+func (r *Router) compile(global []Middleware) {
+	r.buildMethodIndex()
+	for _, methods := range r.named {
+		for _, entry := range methods {
+			entry.compiled = chain(global, r.app.wrapMapped(chain(entry.mws, entry.handler)))
+		}
+	}
 }
 
 // Use 分组中间件。

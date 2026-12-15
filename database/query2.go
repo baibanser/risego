@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/baibanser/risego/errs"
@@ -175,8 +176,19 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 	if b.err != nil {
 		return 0, b.err
 	}
+	maxParams := 65535
+	if b.dialect == DialectSQLite {
+		maxParams = 999
+	}
+	if len(cols) > maxParams {
+		return 0, errs.NewError("invalid_argument",
+			fmt.Sprintf("InsertAll 列数(%d)超过方言参数上限(%d)", len(cols), maxParams))
+	}
+	chunk := maxParams / len(cols)
+	if chunk > 500 {
+		chunk = 500
+	}
 	var affected int64
-	const chunk = 500
 	for start := 0; start < len(rows); start += chunk {
 		end := min(start+chunk, len(rows))
 		batch := rows[start:end]

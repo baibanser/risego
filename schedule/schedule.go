@@ -66,6 +66,9 @@ type Runner struct {
 
 	runMu   sync.Mutex
 	running bool
+
+	taskMu       sync.Mutex
+	runningTasks map[string]bool // 同实例内任务执行中标记（防长任务重入，v1.7.4 P-06）
 }
 
 // New 构造调度器。
@@ -234,8 +237,15 @@ func parseAt(s string) (int, int, error) {
 }
 
 // runTask 单任务执行：可选锁互斥（持锁自动续期）+ 记录。
+// v1.7.4 P-06：Fn panic 被恢复并记录为任务错误（不再带崩进程）；
+// 同实例同任务上一轮仍在运行时跳过本轮，防止执行时间超过 Interval 时并发重入。
 func (r *Runner) runTask(ctx context.Context, t Task, now time.Time) {
 	started := time.Now().UTC()
+	if !r.beginTask(t.Name) {
+		r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Skipped: true})
+		return
+	}
+	defer r.endTask(t.Name)
 	taskCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if r.locker != nil {
@@ -274,6 +284,35 @@ func (r *Runner) runTask(ctx context.Context, t Task, now time.Time) {
 			defer close(stop)
 		}
 	}
-	err := t.Fn(taskCtx)
+	err := callTask(taskCtx, t.Fn)
 	r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Duration: time.Since(started), Err: err})
+}
+
+func (r *Runner) beginTask(name string) bool {
+	r.taskMu.Lock()
+	defer r.taskMu.Unlock()
+	if r.runningTasks == nil {
+		r.runningTasks = map[string]bool{}
+	}
+	if r.runningTasks[name] {
+		return false
+	}
+	r.runningTasks[name] = true
+	return true
+}
+
+func (r *Runner) endTask(name string) {
+	r.taskMu.Lock()
+	delete(r.runningTasks, name)
+	r.taskMu.Unlock()
+}
+
+// callTask 执行任务并恢复 panic 为 *errs.Error（错误统一约定）。
+func callTask(ctx context.Context, fn func(context.Context) error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = errs.NewError("internal_error", fmt.Sprintf("schedule: 任务 panic: %v", p))
+		}
+	}()
+	return fn(ctx)
 }

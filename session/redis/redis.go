@@ -28,7 +28,7 @@ if expected >= 0 then
 end
 local nv = cur + 1
 redis.call('set', dataKey, ARGV[1], 'PX', ARGV[3])
-redis.call('set', verKey, nv)
+redis.call('set', verKey, nv, 'PX', ARGV[3])
 return nv
 `
 
@@ -62,20 +62,40 @@ func (s *Store) Load(ctx context.Context, id string) (*session.Data, bool, error
 	return &d, true, nil
 }
 
+// loadVersionLua 原子读取 data+version（v1.7.4 P-07：单往返，避免两读交错丢更新）。
+const loadVersionLua = `
+local data = redis.call('get', KEYS[1])
+if not data then return {} end
+local ver = redis.call('get', KEYS[2])
+if not ver then ver = '0' end
+return {data, ver}
+`
+
 // LoadVersion 实现 session.VersionedStore；旧数据无版本键视为 0。
 func (s *Store) LoadVersion(ctx context.Context, id string) (*session.Data, int64, bool, error) {
-	d, ok, err := s.Load(ctx, id)
-	if err != nil || !ok {
-		return d, 0, ok, err
-	}
-	ver, err := s.client.Get(ctx, s.verKey(id)).Int64()
+	res, err := s.client.Eval(ctx, loadVersionLua, []string{s.key(id), s.verKey(id)}).Result()
 	if err != nil {
-		if err == goredis.Nil {
-			return d, 0, true, nil
-		}
-		return nil, 0, false, errs.Wrap(err, "internal_error", "session: Redis 读取版本失败")
+		return nil, 0, false, errs.Wrap(err, "internal_error", "session: Redis 读取失败")
 	}
-	return d, ver, true, nil
+	arr, ok := res.([]interface{})
+	if !ok || len(arr) == 0 {
+		return nil, 0, false, nil
+	}
+	raw, _ := arr[0].(string)
+	var d session.Data
+	if err := json.Unmarshal([]byte(raw), &d); err != nil {
+		return nil, 0, false, errs.Wrap(err, "internal_error", "session: 数据损坏")
+	}
+	var ver int64
+	if len(arr) > 1 {
+		switch v := arr[1].(type) {
+		case string:
+			ver, _ = strconv.ParseInt(v, 10, 64)
+		case int64:
+			ver = v
+		}
+	}
+	return &d, ver, true, nil
 }
 
 func (s *Store) saveRaw(ctx context.Context, id string, d *session.Data, expected int64) (int64, error) {

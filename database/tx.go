@@ -48,7 +48,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 		if err != nil {
 			return errs.Wrap(err, "internal_error", "database: 开启事务失败")
 		}
-		t := &Tx{q: stx, stx: stx, depth: 1, logger: db.logger, metrics: db.metrics, dialect: db.dialect, onCommitExec: db.onCommitExec}
+		t := &Tx{q: stx, stx: stx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, dialect: db.dialect, onCommitExec: db.onCommitExec}
 		if err := t.run(ctx, fn); err != nil {
 			return err
 		}
@@ -62,7 +62,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "database: 开启事务失败")
 	}
-	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, dialect: db.dialect, onCommitExec: db.onCommitExec}
+	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, dialect: db.dialect, onCommitExec: db.onCommitExec}
 	if err := t.run(ctx, fn); err != nil {
 		return err
 	}
@@ -125,14 +125,15 @@ func (tx *Tx) runOnCommitCallback(fn func()) {
 
 // Tx 事务句柄。闭包内所有操作 MUST 使用 tx（文档 04 §7）。
 type Tx struct {
-	q        querier
-	stx      SQLTx   // ADR-014：适配器事务句柄（pgx 路径为 nil）
-	dialect  Dialect // ADR-012：转发自父 DB
-	pt       pgx.Tx
-	depth    int // SAVEPOINT 嵌套深度
-	logger   *slog.Logger
-	metrics  MetricsHook
-	onCommit []func()
+	q             querier
+	stx           SQLTx   // ADR-014：适配器事务句柄（pgx 路径为 nil）
+	dialect       Dialect // ADR-012：转发自父 DB
+	pt            pgx.Tx
+	depth         int // SAVEPOINT 嵌套深度
+	logger        *slog.Logger
+	metrics       MetricsHook
+	slowThreshold time.Duration
+	onCommit      []func()
 
 	onCommitExec *onCommitExecutor // 可选有界执行器（ADR-025；嵌套 tx 继承）
 }
@@ -143,6 +144,10 @@ func (tx *Tx) Table(name string) *QueryBuilder {
 		b.dialect = tx.dialect // Tx.q 是 pgx.Tx 时 newQueriedBuilder 断言不到方言，转发
 	}
 	b.metrics = tx.metrics
+	b.logger = tx.logger
+	if tx.slowThreshold > 0 {
+		b.slowThreshold = tx.slowThreshold
+	}
 	return b
 }
 
@@ -226,7 +231,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if _, err := tx.q.Exec(ctx, "SAVEPOINT "+sp); err != nil {
 		return errs.Wrap(err, "internal_error", "database: SAVEPOINT 失败")
 	}
-	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, dialect: tx.dialect, onCommitExec: tx.onCommitExec}
+	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, dialect: tx.dialect, onCommitExec: tx.onCommitExec}
 	err := inner.run(ctx, fn)
 	if err != nil {
 		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+sp)

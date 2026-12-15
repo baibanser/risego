@@ -259,9 +259,9 @@ func TestSessionConflictMergeAndStatus409(t *testing.T) {
 		t.Fatalf("应恰好重试一次，saveCalls=%d", st.saveCalls)
 	}
 
-	// 2) 仅 LastSeen 续期（无业务修改）遇冲突忽略，不报错
+	// 2) 仅 LastSeen 续期（距上次持久化超阈值，无业务修改）遇冲突忽略，不报错
 	st2 := &conflictingStore{
-		data: &session.Data{Values: map[string]any{"k": "v"}, CreatedAt: now, LastSeen: now},
+		data: &session.Data{Values: map[string]any{"k": "v"}, CreatedAt: now, LastSeen: now.Add(-2 * time.Minute)},
 		ver:  1, alwaysFail: true,
 	}
 	s2, err := session.Load(ctx, st2, cfg, "sid-2", now)
@@ -296,5 +296,91 @@ func TestSessionConflictMergeAndStatus409(t *testing.T) {
 	}
 	if len(st3.destroyed) != 0 {
 		t.Fatalf("新会话保存失败不应销毁旧 ID: %v", st3.destroyed)
+	}
+}
+
+// v1.7.4 P-07：LastSeen 续期节流 + Set-Cookie 仅在新建/Regenerate 时下发。
+func TestSessionLastSeenThrottleAndCookie(t *testing.T) {
+	ctx := context.Background()
+	cfg := session.Config{}.WithDefaults()
+	now := time.Now().UTC()
+
+	// 1) 阈值内纯读取：不写存储、不重发 Set-Cookie
+	st1 := &conflictingStore{data: &session.Data{Values: map[string]any{"k": "v"}, CreatedAt: now, LastSeen: now}, ver: 1}
+	s1, err := session.Load(ctx, st1, cfg, "sid-1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec1 := noopWriter()
+	if err := s1.Save(ctx, rec1); err != nil {
+		t.Fatal(err)
+	}
+	if st1.saveCalls != 0 {
+		t.Fatalf("阈值内纯读取不应写存储: saveCalls=%d", st1.saveCalls)
+	}
+	if rec1.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("纯读取不应重发 Set-Cookie: %q", rec1.Header().Get("Set-Cookie"))
+	}
+
+	// 2) 超过节流阈值：续期写一次 LastSeen，但不重发 Set-Cookie
+	st2 := &conflictingStore{data: &session.Data{Values: map[string]any{"k": "v"}, CreatedAt: now, LastSeen: now.Add(-2 * time.Minute)}, ver: 1}
+	s2, _ := session.Load(ctx, st2, cfg, "sid-2", now)
+	rec2 := noopWriter()
+	if err := s2.Save(ctx, rec2); err != nil {
+		t.Fatal(err)
+	}
+	if st2.saveCalls != 1 {
+		t.Fatalf("超过阈值应续期写一次: saveCalls=%d", st2.saveCalls)
+	}
+	if rec2.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("已有会话续期不应重发 Set-Cookie: %q", rec2.Header().Get("Set-Cookie"))
+	}
+
+	// 3) 已有会话业务修改：立即写存储，不重发 Cookie
+	st3 := &conflictingStore{data: &session.Data{Values: map[string]any{"k": "v"}, CreatedAt: now, LastSeen: now}, ver: 1}
+	s3, _ := session.Load(ctx, st3, cfg, "sid-3", now)
+	s3.Set("new", "x")
+	rec3 := noopWriter()
+	if err := s3.Save(ctx, rec3); err != nil {
+		t.Fatal(err)
+	}
+	if st3.saveCalls != 1 {
+		t.Fatalf("业务修改应立即保存: saveCalls=%d", st3.saveCalls)
+	}
+	if rec3.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("已有会话修改不应重发 Set-Cookie: %q", rec3.Header().Get("Set-Cookie"))
+	}
+
+	// 4) 新建会话：下发 Set-Cookie
+	st4 := &conflictingStore{}
+	s4, _ := session.Load(ctx, st4, cfg, "", now)
+	s4.Set("k", "v")
+	rec4 := noopWriter()
+	if err := s4.Save(ctx, rec4); err != nil {
+		t.Fatal(err)
+	}
+	if rec4.Header().Get("Set-Cookie") == "" {
+		t.Fatal("新建会话应下发 Set-Cookie")
+	}
+
+	// 5) Regenerate：下发新 Cookie 并销毁旧 ID
+	st5 := &conflictingStore{data: &session.Data{Values: map[string]any{"k": "v"}, CreatedAt: now, LastSeen: now}, ver: 1}
+	s5, _ := session.Load(ctx, st5, cfg, "old-sid", now)
+	s5.Regenerate()
+	rec5 := noopWriter()
+	if err := s5.Save(ctx, rec5); err != nil {
+		t.Fatal(err)
+	}
+	if rec5.Header().Get("Set-Cookie") == "" {
+		t.Fatal("Regenerate 应下发新 Cookie")
+	}
+	foundOld := false
+	for _, id := range st5.destroyed {
+		if id == "old-sid" {
+			foundOld = true
+		}
+	}
+	if !foundOld {
+		t.Fatalf("Regenerate 应销毁旧 ID: %v", st5.destroyed)
 	}
 }

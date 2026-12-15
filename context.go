@@ -41,6 +41,9 @@ type Context struct {
 	bodyRead   bool
 	bodyBytes  []byte
 	bodyErr    error
+	queryVals  url.Values
+	queryLoad  bool
+	errHandled bool
 	sess       *session.Session
 	user       any
 }
@@ -63,6 +66,9 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 	c.bodyRead = false
 	c.bodyBytes = nil
 	c.bodyErr = nil
+	c.queryVals = nil
+	c.queryLoad = false
+	c.errHandled = false
 	c.sess = nil
 	c.user = nil
 	c.pattern = ""
@@ -76,6 +82,15 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 }
 
 // ---- 基础访问 ----
+
+// query 缓存解析后的 URL 查询参数（v1.7.4 P-07：Query/Input/All/Bind 复用）。
+func (c *Context) query() url.Values {
+	if !c.queryLoad {
+		c.queryVals = c.req.URL.Query()
+		c.queryLoad = true
+	}
+	return c.queryVals
+}
 
 func (c *Context) Request() *http.Request      { return c.req }
 func (c *Context) Writer() http.ResponseWriter { return c.w } // WrapHTTP 场景；缓冲期内直接写入会绕过 D09
@@ -183,7 +198,7 @@ func (c *Context) SetSession(s *session.Session) { c.sess = s }
 
 // ---- 输入读取器（文档 03 §8.2） ----
 
-func (c *Context) Query(key string) string { return c.req.URL.Query().Get(key) }
+func (c *Context) Query(key string) string { return c.query().Get(key) }
 
 func (c *Context) QueryInt(key string, def int) int {
 	return int(c.queryInt64(key, int64(def)))
@@ -194,7 +209,7 @@ func (c *Context) QueryInt64(key string, def int64) int64 {
 }
 
 func (c *Context) queryInt64(key string, def int64) int64 {
-	v := c.req.URL.Query().Get(key)
+	v := c.query().Get(key)
 	if v == "" {
 		return def
 	}
@@ -359,7 +374,7 @@ func (c *Context) Bind(dst any) error {
 			return errs.ErrInvalid.WithCause(err).WithMessage("表单解析失败")
 		}
 	default: // GET/DELETE 及未声明类型 → query
-		if err := decodeForm(c.req.URL.Query(), dst); err != nil {
+		if err := decodeForm(c.query(), dst); err != nil {
 			return errs.ErrInvalid.WithCause(err).WithMessage("查询参数解析失败")
 		}
 	}
@@ -380,7 +395,7 @@ func (c *Context) Input(key string, def ...any) any {
 	if vs, ok := c.req.PostForm[key]; ok && len(vs) > 0 {
 		return vs[0]
 	}
-	if vs, ok := c.req.URL.Query()[key]; ok && len(vs) > 0 {
+	if vs, ok := c.query()[key]; ok && len(vs) > 0 {
 		return vs[0]
 	}
 	if pv := c.Param(key); pv != "" {
@@ -396,7 +411,7 @@ func (c *Context) Input(key string, def ...any) any {
 func (c *Context) All() map[string]any {
 	m := map[string]any{}
 	_ = c.parseForm()
-	for k, vs := range c.req.URL.Query() {
+	for k, vs := range c.query() {
 		if len(vs) > 0 {
 			m[k] = vs[0]
 		}

@@ -2,6 +2,7 @@ package validate_test
 
 import (
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/baibanser/risego/validate"
@@ -77,4 +78,30 @@ func TestFromRulesUnknownRulePanics(t *testing.T) {
 		}
 	}()
 	validate.FromRules(map[string]string{"x": "token"})
+}
+
+// v1.7.4 P-01：校验器并发安全（无全局锁），-race 下并发调用无竞态。
+func TestStructConcurrentSafe(t *testing.T) {
+	type in struct {
+		Name  string `validate:"required,min=2"`
+		Email string `validate:"email"`
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				if err := validate.Struct(in{Name: "tom", Email: "a@b.com"}); err != nil {
+					t.Errorf("合法输入不应失败: %v", err)
+					return
+				}
+				if err := validate.Struct(in{Name: "", Email: "bad"}); err == nil {
+					t.Error("非法输入应失败")
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

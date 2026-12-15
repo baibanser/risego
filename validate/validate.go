@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/go-playground/validator/v10"
@@ -35,8 +34,9 @@ func (e *Errors) Error() string {
 func (e *Errors) Len() int { return len(e.Fields) }
 
 var (
-	v   = validator.New()
-	vMu sync.Mutex
+	// validator 实例自身并发安全（go-playground/validator）；无全局自定义注册，
+	// v1.7.4 P-01 移除包级互斥锁，避免所有请求校验被串行化。
+	v = validator.New()
 	// TP 规则 → 消息模板（中文，M1 冻结；i18n 接口 M5 接入）
 	msgs = map[string]string{
 		"required": "%s 不能为空",
@@ -78,9 +78,7 @@ func toFieldError(field string, ve validator.FieldError) FieldError {
 // Struct 校验结构体（权威路径，读取 validate:"..." 标签）。
 // 未命中返回 nil；命中返回 *Errors（可 errors.As 判定）。
 func Struct(dst any) error {
-	vMu.Lock()
 	err := v.Struct(dst)
-	vMu.Unlock()
 	if err == nil {
 		return nil
 	}
@@ -142,9 +140,7 @@ func (rs *RuleSet) ValidateMap(data map[string]any) error {
 		if !ok {
 			val = nil
 		}
-		vMu.Lock()
 		err := v.Var(val, f.tag)
-		vMu.Unlock()
 		if err == nil {
 			continue
 		}

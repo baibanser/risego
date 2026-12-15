@@ -68,6 +68,29 @@ type metaData struct {
 	updatedI []int
 	deleted  string // 软删除列名（"" = 无软删除）
 	deletedI []int
+	plans    sync.Map // 列集合 key → []colPlan（select 映射计划缓存，v1.7.4 P-05）
+}
+
+// colPlan 列索引 → 结构体字段索引路径的映射计划。
+type colPlan struct {
+	col int
+	idx []int
+}
+
+// planFor 按列名列表返回缓存的映射计划（首次按列名解析，后续零 map 查找）。
+func (m *metaData) planFor(cols []string) []colPlan {
+	key := strings.Join(cols, "\x00")
+	if v, ok := m.plans.Load(key); ok {
+		return v.([]colPlan)
+	}
+	plan := make([]colPlan, 0, len(cols))
+	for i, name := range cols {
+		if idx, ok := m.colIndex[name]; ok {
+			plan = append(plan, colPlan{col: i, idx: idx})
+		}
+	}
+	m.plans.Store(key, plan)
+	return plan
 }
 
 // parseName TP 心智的表名推导（D20）：snake_case 单数，源码已核实

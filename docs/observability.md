@@ -17,6 +17,7 @@
 | `error_code` | AccessLog（v1.4.0 E4） | next 返回 *errs.Error 时的业务码；非 errs.Error 不加 |
 | `user_id` | AccessLog | 认证后（*auth.Principal） |
 | `msg` | 各组件 | 万能文本键 |
+| `table` / `op` / `duration_ms` / `sql` | database 慢查询（v1.7.4） | 超过阈值（默认 200ms）Warn 日志；SQL 仅含占位符不含参数值 |
 | `name` / `id` / `panic` | queue worker | 任务日志（v1.4.0 E2 起带 trace_id） |
 | `task` / `started_at` / `error` | schedule | 调度记录 |
 | `stage` / `hook` | app 停机钩子 | 优雅停机日志 |
@@ -50,7 +51,7 @@ Code/Message/cause/request_id，MUST NOT 记录请求体（S18）。
 
 | 指标 | 类型 | 标签 | 说明 |
 | --- | --- | --- | --- |
-| `risego_http_requests_total` | counter | method, route, status | route 为路由模板（未匹配固定 unmatched 防高基数） |
+| `risego_http_requests_total` | counter | method, route, status | route 为路由模板；未匹配固定 `unmatched`、方法不允许固定 `method_not_allowed`；status 为错误映射后的最终状态码（v1.7.4） |
 | `risego_http_request_duration_seconds` | histogram | method, route | RED 时延维度 |
 | `risego_http_inflight_requests` | gauge | — | 进行中请求 |
 | `risego_db_query_duration_seconds` | histogram | table, op | buckets 1ms-5s |

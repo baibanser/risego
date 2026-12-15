@@ -2,6 +2,36 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.4] — 性能、可观测性与错误映射统一（ADR-029）
+
+### Added
+
+- **`database.WithSlowQueryThreshold`（P-05）**：自定义慢查询告警阈值（默认 200ms）；`QueryBuilder.observe` 超阈值输出结构化 Warn 日志（`table`/`op`/`duration_ms`/占位 SQL，不含绑定参数值），并继续上报指标。
+- **测试**：validate `-race` 并发校验；路由 404/405 固定标签与中间件链顺序；内存限流分片并发/过期/容量；Redis 限流单 hash 状态；Count+Join/Alias、写语句列排序、InsertAll 宽表动态分块、WhereIn 上限、慢查询日志；Redis promote 批量与 failed 截断；调度 panic 恢复/同任务防重入；Session LastSeen 节流与 Cookie 去重、Redis 版本键 TTL/原子 LoadVersion；AccessLog/Metrics 映射状态与 inflight panic、Recover ErrAbortHandler、canceled 499、Content-Length。
+
+### Changed
+
+- **P-01**：移除 `validate` 包级互斥锁，校验并发执行。
+- **P-02/P-03**：`Routes` 构建期预编译全局+路由中间件链与 405 匹配索引（段数+首段字面量）；404/405 的 `RoutePattern` 固定为 `unmatched`/`method_not_allowed`（不再把原始路径写入 Metrics/Trace 标签）。
+- **P-04**：内存限流器 64 分片（每片独立锁/清扫/容量）；Redis 限流改单 hash 令牌桶（内存与脚本 O(1)）。
+- **P-05**：`Count` 支持 Alias/Join；`Insert`/`InsertGetID`/`Update` 列序稳定排序；`InsertAll` 按方言参数上限/列数动态分块（单块 ≤500 行）；`WhereIn` 参数上限 5000；ORM 缓存列→字段映射计划。
+- **P-06**：PG `RequeueExpired` 单条数据修改 CTE；Worker 空轮询指数退避（封顶 5s）；Redis `promoteLua` 每批 200 且 `RequeueExpired` 循环清空积压；Redis failed 列表 `LTRIM` 保留最新 10000 条；调度任务 panic 恢复并记录错误，同实例同任务防并发重入。
+- **P-07**：`DefaultEncoder` 固定 struct 序列化；非流式缓冲响应写 `Content-Length`；`Context` 缓存 URL query；Redis Session 版本键同步 TTL、`LoadVersion` 单 Lua 原子读取；Session LastSeen 按 60s 节流、`Set-Cookie` 仅新建/Regenerate 下发。
+
+### Fixed
+
+- **错误映射前移**：最内层映射 handler 错误到缓冲响应，外层 `AccessLog`/`Metrics`/`Trace` 读取最终状态码并保留 `error_code`；`DefaultErrorHandler` 对 `context.Canceled` 写入 499 空响应，AccessLog 记 Info；`Metrics` inflight 使用 `defer`；`Recover` 栈缓冲扩至 64KB、`http.ErrAbortHandler` 重新 panic、流式已 commit 不写缓冲。
+
+### 升级说明（v1.7.4）
+
+- 404/405 的 `RoutePattern()` 标签变为固定值 `unmatched` / `method_not_allowed`；依赖原路径/`"/"` 标签的监控面板需同步。
+- `AccessLog`/`Metrics` 对错误请求记录最终映射状态码（此前部分路径记为 200）；`context.Canceled` 返回 499 空响应。
+- Redis 限流由滑动窗口改为令牌桶（平滑限速、单 hash O(1) 状态）；同窗口内突发行为略有差异。
+- `WhereIn`/`WhereNotIn` 超过 5000 参数返回 `invalid_argument`；`InsertAll` 宽表按参数上限分块；慢查询默认 200ms 输出 Warn 日志（含占位 SQL，不含参数值）。
+- Session 纯读取请求不再写存储与重发 `Set-Cookie`；`LastSeen` 最多延迟 60s 更新（`IdleTimeout` 需大于该节流粒度）。
+- Redis 失败任务列表仅保留最新 10000 条；调度长任务执行期间后续 tick 记 Skipped。
+- 兼容：无导出符号移除/改名；新增 `database.WithSlowQueryThreshold` 已登记 `api-surface.json`。
+
 ## [v1.7.3] — 安全基线：传输/认证/输入加固（ADR-028）
 
 ### Added

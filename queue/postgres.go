@@ -221,35 +221,33 @@ run_at = $3, last_error = $4 WHERE id = $1`, c.ID, nextAttempt, runAt, lastErr)
 // RequeueExpired 租约过期的 running 任务重投（v1.6.1，ADR-024）：
 // 租约过期视为一次尝试：attempts+1，达到 max_attempts 的毒任务移入失败归档；
 // 其余置回 pending 并清空 lease/claim_token。返回实际重投数量。
+// v1.7.4 P-06：合并为单条数据修改 CTE 语句（单往返、原子，无空转多语句事务）。
 func (b *PostgresBackend) RequeueExpired(ctx context.Context) (int64, error) {
-	var requeued int64
-	err := b.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
-		// 过期且耗尽 → 归档
-		if _, err := tx.Raw(ctx, `INSERT INTO "rise_failed_jobs" (name, payload, error)
-SELECT name, payload, $1 FROM "rise_jobs"
-WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()
-  AND attempts + 1 >= max_attempts`, "租约过期且达到最大尝试次数"); err != nil {
-			return err
-		}
-		if _, err := tx.Raw(ctx, `DELETE FROM "rise_jobs"
-WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()
-  AND attempts + 1 >= max_attempts`); err != nil {
-			return err
-		}
-		n, err := tx.Raw(ctx, `UPDATE "rise_jobs"
-SET status = 'pending', attempts = attempts + 1, lease_until = NULL, claim_token = NULL
-WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()
-  AND attempts + 1 < max_attempts`)
-		if err != nil {
-			return err
-		}
-		requeued = n
-		return nil
-	})
+	n, err := b.db.Raw(ctx, `WITH expired AS (
+  SELECT id, attempts, max_attempts
+  FROM "rise_jobs"
+  WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()
+),
+archived AS (
+  INSERT INTO "rise_failed_jobs" (name, payload, error)
+  SELECT j.name, j.payload, $1
+  FROM "rise_jobs" j
+  JOIN expired e ON e.id = j.id
+  WHERE e.attempts + 1 >= e.max_attempts
+),
+deleted AS (
+  DELETE FROM "rise_jobs" j
+  USING expired e
+  WHERE j.id = e.id AND e.attempts + 1 >= e.max_attempts
+)
+UPDATE "rise_jobs" j
+SET status = 'pending', attempts = j.attempts + 1, lease_until = NULL, claim_token = NULL
+FROM expired e
+WHERE j.id = e.id AND e.attempts + 1 < e.max_attempts`, "租约过期且达到最大尝试次数")
 	if err != nil {
 		return 0, wrapDB(err)
 	}
-	return requeued, nil
+	return n, nil
 }
 
 func (b *PostgresBackend) Failed(ctx context.Context, limit int) ([]FailedJob, error) {

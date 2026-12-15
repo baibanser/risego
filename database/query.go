@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -49,33 +50,36 @@ type cond struct {
 // QueryBuilder 链式查询构造器（ADR-002：选列方法为 Field）。
 // 链式对象 MUST NOT 并发复用；每次查询构造新对象（文档 04 §4.3）。
 type QueryBuilder struct {
-	q        querier // nil = 仅构建模式（Build/测试用）
-	db       *DB     // 来源 DB（Tx 构造的 builder 为 nil）；WithTxGuard 检测用
-	metrics  MetricsHook
-	dialect  Dialect // ADR-012：影响 toSQL 改写与标识符引号；默认 PG
-	table    string
-	alias    string
-	joins    []string
-	cols     []string
-	conds    []cond
-	orders   []string
-	limit    int
-	noLimit  bool
-	page     int
-	perPage  int
-	hasLimit bool
-	fullOK   bool
-	err      error
+	q             querier // nil = 仅构建模式（Build/测试用）
+	db            *DB     // 来源 DB（Tx 构造的 builder 为 nil）；WithTxGuard 检测用
+	metrics       MetricsHook
+	logger        *slog.Logger
+	slowThreshold time.Duration
+	dialect       Dialect // ADR-012：影响 toSQL 改写与标识符引号；默认 PG
+	table         string
+	alias         string
+	joins         []string
+	cols          []string
+	conds         []cond
+	orders        []string
+	limit         int
+	noLimit       bool
+	page          int
+	perPage       int
+	hasLimit      bool
+	fullOK        bool
+	err           error
 }
 
 // NewQueryBuilder 构建模式构造器（不绑定 Executor，供 Build 测试与元数据用途）。
 // 预分配常用容量：10 条件构建热路径 <6 allocs（总纲 §13.3）。
 func NewQueryBuilder(table string) *QueryBuilder {
 	return &QueryBuilder{
-		table:  table,
-		cols:   make([]string, 0, 4),
-		conds:  make([]cond, 0, 10),
-		orders: make([]string, 0, 2),
+		table:         table,
+		cols:          make([]string, 0, 4),
+		conds:         make([]cond, 0, 10),
+		orders:        make([]string, 0, 2),
+		slowThreshold: 200 * time.Millisecond,
 	}
 }
 
@@ -248,6 +252,11 @@ func (b *QueryBuilder) inCond(conn, op, col string, vals []any) *QueryBuilder {
 			b.conds = append(b.conds, cond{conn: conn, kind: condRaw, raw: "1=0"})
 		}
 		return b
+	}
+	const maxWhereInVals = 5000
+	if len(vals) > maxWhereInVals {
+		return b.fail(errs.NewError("invalid_argument",
+			fmt.Sprintf("WhereIn 参数数量超过上限 %d（实际 %d），请分片查询", maxWhereInVals, len(vals))))
 	}
 	b.conds = append(b.conds, cond{conn: conn, kind: condIn, col: c, op: op, vals: vals, nph: len(vals)})
 	return b
@@ -809,6 +818,16 @@ func (b *QueryBuilder) DropNullCond(col string) {
 	}
 }
 
+// sortedMapKeys 返回按字典序排序的 map 键（稳定 SQL 文本，提升语句/计划缓存命中）。
+func sortedMapKeys(data map[string]any) []string {
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		keys = append(keys, k)
+	}
+	sortStrings(keys)
+	return keys
+}
+
 // WithDialect 显式设置方言（直建 builder 用；DB.Table 路径自动从 exec 断言获取，ADR-012）。
 func (b *QueryBuilder) WithDialect(d Dialect) *QueryBuilder {
 	b.dialect = d
@@ -853,11 +872,23 @@ func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (Rows, 
 }
 
 // observe 上报查询耗时（慢 SQL → 指标 + Warn 日志，总纲 §8.8/§11.2）。
+// v1.7.4 P-05：慢查询输出结构化日志（占位 SQL 文本，不含绑定参数值）。
 func (b *QueryBuilder) observe(sql string, d time.Duration) {
-	if b.metrics == nil {
-		return
+	if b.metrics != nil {
+		b.metrics.ObserveDBQuery(b.table, sqlOp(sql), d)
 	}
-	b.metrics.ObserveDBQuery(b.table, sqlOp(sql), d)
+	threshold := b.slowThreshold
+	if threshold <= 0 {
+		threshold = 200 * time.Millisecond
+	}
+	if b.logger != nil && d >= threshold {
+		q := sql
+		if len(q) > 512 {
+			q = q[:512] + "..."
+		}
+		b.logger.Warn("slow query", "table", b.table, "op", sqlOp(sql),
+			"duration_ms", d.Milliseconds(), "sql", q)
+	}
 }
 
 func sqlOp(sql string) string {
@@ -969,7 +1000,18 @@ func (b *QueryBuilder) Count(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	sql := "SELECT count(*) FROM " + tbl
+	from := tbl
+	if b.alias != "" {
+		aq, err := quote(b.alias)
+		if err != nil {
+			return 0, err
+		}
+		from += " AS " + aq
+	}
+	for _, j := range b.joins {
+		from += " " + j
+	}
+	sql := "SELECT count(*) FROM " + from
 	args := []any{}
 	if w, wargs, ok := b.buildWhere(); ok {
 		sql += w
@@ -1002,14 +1044,15 @@ func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, 
 	if err != nil {
 		return 0, err
 	}
+	keys := sortedMapKeys(data)
 	cols := make([]string, 0, len(data))
 	ph := make([]string, 0, len(data))
 	args := make([]any, 0, len(data))
 	phs := b.newPH(false)
-	for k, v := range data {
+	for _, k := range keys {
 		cols = append(cols, b.checkIdent("列", k))
 		ph = append(ph, phs.next())
-		args = append(args, v)
+		args = append(args, data[k])
 	}
 	if b.err != nil {
 		return 0, b.err
@@ -1030,14 +1073,15 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 	if err != nil {
 		return 0, err
 	}
+	keys := sortedMapKeys(data)
 	cols := make([]string, 0, len(data))
 	ph := make([]string, 0, len(data))
 	args := make([]any, 0, len(data))
 	phs := b.newPH(false)
-	for k, v := range data {
+	for _, k := range keys {
 		cols = append(cols, b.checkIdent("列", k))
 		ph = append(ph, phs.next())
-		args = append(args, v)
+		args = append(args, data[k])
 	}
 	if b.err != nil {
 		return 0, b.err
@@ -1094,9 +1138,9 @@ func (b *QueryBuilder) Update(ctx context.Context, data map[string]any) (int64, 
 	if len(data) == 0 {
 		return 0, errs.NewError("invalid_argument", "Update 数据不能为空")
 	}
-	for k, v := range data {
+	for _, k := range sortedMapKeys(data) {
 		sets = append(sets, b.checkIdent("列", k)+" = "+phs.next())
-		args = append(args, v)
+		args = append(args, data[k])
 	}
 	if b.err != nil {
 		return 0, b.err

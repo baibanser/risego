@@ -47,6 +47,7 @@ func (c *Context) NoContent() error {
 // Error 用错误映射写出（文档 06 §5），返回 nil 以便 return 链式写法。
 func (c *Context) Error(err error) error {
 	c.app.errorHandler.Handle(c, err)
+	c.errHandled = true
 	return nil
 }
 
@@ -140,8 +141,11 @@ func (DefaultErrorHandler) Handle(c *Context, err error) {
 		return
 	}
 	if errors.Is(err, context.Canceled) {
+		// 文档 06：client_closed → 499 空响应（v1.7.4：显式写入状态，避免观测记为 200）
+		c.resp.status = 499
+		c.resp.body = nil
 		c.logClosed(err)
-		return // 499：仅日志，不写 body
+		return
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		c.writeErrorEnvelope(errs.ErrTimeout.WithCause(err))
