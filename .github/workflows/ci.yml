@@ -108,6 +108,13 @@ jobs:
         with:
           go-version: "1.27.x" # DEV-001：与 quality job 一致
           check-latest: true
+      - name: 断言集成测试 DSN 已注入（避免全部静默跳过）
+        env:
+          RISEGO_TEST_PG_DSN: postgres://risego:risego@localhost:5432/risego?sslmode=disable
+          RISEGO_TEST_MYSQL_DSN: "risego:risego@tcp(localhost:3306)/risego?parseTime=true&loc=UTC"
+        run: |
+          test -n "$RISEGO_TEST_PG_DSN"
+          test -n "$RISEGO_TEST_MYSQL_DSN"
       - name: PG 集成测试（CRUD/事务/迁移锁）
         env:
           RISEGO_TEST_PG_DSN: postgres://risego:risego@localhost:5432/risego?sslmode=disable

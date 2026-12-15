@@ -91,6 +91,7 @@ func safeCall(fn func(ctx context.Context, e any) error, ctx context.Context, e 
 // DispatchAfterCommit 事务后派发（ADR-003 显式传 tx）：
 // tx 提交成功后派发；回滚则不派发。
 // 回调在提交路径外异步执行，失败仅记日志（ADR-003 已定语义）。
+// listener panic 经 safeCall 转为错误记录，不阻断同批后续 listener。
 func DispatchAfterCommit[T any](ctx context.Context, tx *database.Tx, b *Bus, e T) error {
 	eAny := any(e)
 	t := reflect.TypeOf(e)
@@ -100,7 +101,7 @@ func DispatchAfterCommit[T any](ctx context.Context, tx *database.Tx, b *Bus, e 
 		entries := append([]handlerEntry(nil), b.handlers[t]...)
 		b.mu.RUnlock()
 		for _, h := range entries {
-			if err := h.fn(fireCtx, eAny); err != nil {
+			if err := safeCall(h.fn, fireCtx, eAny); err != nil {
 				b.logger.Error("事务后事件监听器失败", "type", t.String(), "msg", err.Error())
 			}
 		}

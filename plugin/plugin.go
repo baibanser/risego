@@ -4,6 +4,10 @@
 // 调用 Register；无全局注册表、无反射发现、无运行时加载。Register 阶段
 // 只做装配（路由/中间件/关闭钩子/驱动注入），MUST NOT 发起网络请求。
 //
+// 注册失败语义：Register 返回错误后 bootstrap MUST 立即停止，不再调用后续
+// 插件；当前 App 实例视为不可启动并整体丢弃，调用方不得继续 Run。框架不
+// 承诺回滚此前插件已发生的外部副作用，不提供插件级注册事务/回滚系统。
+//
 // 依赖方向：plugin → risego（根包），不得反向；插件自身实现仍走独立
 // module，核心 require 不引入其依赖。
 package plugin
@@ -61,7 +65,8 @@ func (p funcPlugin) Register(app *risego.App, deps Deps) error {
 }
 
 // Register 按顺序装配插件：Name 为空/重复、插件为 nil、注册失败均返回错误
-// （快速失败；已注册的插件不回滚）。
+// （快速失败；已注册的插件不回滚）。失败后调用方 MUST 丢弃当前 App，不再继续
+// 后续插件注册，也不得对该 App 调用 Run。
 func Register(app *risego.App, deps Deps, plugins ...Plugin) error {
 	if app == nil {
 		return errs.NewError("invalid_argument", "plugin: app 不能为 nil")

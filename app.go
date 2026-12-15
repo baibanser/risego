@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -66,6 +67,33 @@ type shutdownHook struct {
 	fn   func(ctx context.Context) error
 }
 
+// appState 应用生命周期状态（未导出）。合法转换：
+// created → configured（Routes）→ running（Run）→ stopping → stopped；Shutdown 可从任意状态进入 stopping。
+type appState int
+
+const (
+	stateCreated appState = iota
+	stateConfigured
+	stateRunning
+	stateStopping
+	stateStopped
+)
+
+func (s appState) name() string {
+	switch s {
+	case stateCreated:
+		return "created"
+	case stateConfigured:
+		return "configured"
+	case stateRunning:
+		return "running"
+	case stateStopping:
+		return "stopping"
+	default:
+		return "stopped"
+	}
+}
+
 // App 应用实例（总纲 §4.3）：持有配置、路由表与生命周期。
 // App.db 仅供框架内部使用（migrate/healthz/WithTxGuard），业务依赖经 bootstrap 注入。
 type App struct {
@@ -88,6 +116,14 @@ type App struct {
 	srv                   *http.Server
 	hooks                 map[ShutdownStage][]shutdownHook
 	built                 bool
+	routing               bool // Routes 构建中，防止并发重复调用
+
+	mu            sync.Mutex // 保护 state、built、routing、srv、hooks 等生命周期字段
+	state         appState
+	shutdownDone  chan struct{}
+	shutdownErr   error
+	notifySignals func(chan<- os.Signal, ...os.Signal) // 测试可注入，默认 signal.Notify
+	stopSignals   func(chan<- os.Signal)               // 测试可注入，默认 signal.Stop
 }
 
 // Option 应用选项。
@@ -138,8 +174,10 @@ func WithTrailingSlashRedirect() Option { return func(a *App) { a.trailingSlashR
 // New 构造应用。路由经 Routes 在启动期一次性注册。
 func New(opts ...Option) *App {
 	a := &App{
-		logger: slog.Default(),
-		addr:   ":8080",
+		logger:        slog.Default(),
+		addr:          ":8080",
+		notifySignals: signal.Notify,
+		stopSignals:   signal.Stop,
 	}
 	for _, f := range opts {
 		f(a)
@@ -213,18 +251,28 @@ func panicViewInit(err error) {
 }
 
 // Use 注册全局中间件（执行顺序 = 全局 → 分组 → 路由）。
+// 已构建路由后调用按既有契约 panic。
 func (a *App) Use(mw ...Middleware) {
+	a.mu.Lock()
 	if a.built {
+		a.mu.Unlock()
 		panic("app: 路由已构建后不得再注册全局中间件")
 	}
 	a.global = append(a.global, mw...)
+	a.mu.Unlock()
 }
 
 // Routes 启动期一次性注册路由。
+// 重复或并发调用按既有契约 panic。
 func (a *App) Routes(fn func(r *Router)) {
-	if a.built {
+	a.mu.Lock()
+	if a.built || a.routing || a.state != stateCreated {
+		a.mu.Unlock()
 		panic("app: Routes 只能调用一次")
 	}
+	a.routing = true
+	a.mu.Unlock()
+
 	a.router = newRouter(a)
 	// 健康检查先于业务路由注册（独立于业务路由与鉴权，总纲 §11.4）
 	if len(a.healthChecks) > 0 {
@@ -253,7 +301,12 @@ func (a *App) Routes(fn func(r *Router)) {
 		}
 		a.runRoute(w, req, routeEntry{pattern: "/", handler: a.notFoundHandler(), mws: nil})
 	})
+
+	a.mu.Lock()
 	a.built = true
+	a.routing = false
+	a.state = stateConfigured
+	a.mu.Unlock()
 }
 
 func (a *App) healthzHandler() Handler {
@@ -284,7 +337,16 @@ func (a *App) readyzHandler() Handler {
 // OnShutdown 注册停机钩子（总纲 §11.5 固定顺序）：
 // Server.Shutdown → StageAfterRequests → StageScheduler → StageQueue → StageFlush → StageClose。
 // 队列/调度进程内组件在对应阶段停止；DB/Redis 关闭在 StageClose。
+// 关闭流程开始（stopping/stopped）后注册的钩子不会被执行，仅记录 warn。
 func (a *App) OnShutdown(stage ShutdownStage, name string, fn func(ctx context.Context) error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.state == stateStopping || a.state == stateStopped {
+		if a.logger != nil {
+			a.logger.Warn("shutdown_hook_ignored", "stage", stage.String(), "hook", name, "msg", "关闭流程已开始/完成，忽略后注册钩子")
+		}
+		return
+	}
 	if a.hooks == nil {
 		a.hooks = map[ShutdownStage][]shutdownHook{}
 	}
@@ -292,27 +354,81 @@ func (a *App) OnShutdown(stage ShutdownStage, name string, fn func(ctx context.C
 }
 
 // Shutdown 执行优雅停机（Run 的信号路径与测试共用）。
-// 顺序固定；超时记录 shutdown_timeout 并继续下一阶段（总纲 §11.5）。
+// 单飞：并发/重复调用只执行一次关闭流程，后续调用返回同一结果；
+// 其他并发调用等待完成，除非其 ctx 先行结束。
+// 调用方 ctx 用于 HTTP Server 排空在途请求与等待关闭完成；
+// 各阶段 hook 使用独立于调用方取消的 stage.timeout() 宽限期（总纲 §11.5）。
+// 允许在 Run 前调用（作为清理出口）；调用后不能再 Run。
 func (a *App) Shutdown(ctx context.Context) error {
-	var errsList []error
-	if a.srv != nil {
-		if err := a.srv.Shutdown(ctx); err != nil {
-			errsList = append(errsList, err)
-			a.logger.Warn("shutdown_timeout", "stage", "server", "msg", err.Error())
+	a.mu.Lock()
+	switch a.state {
+	case stateStopped:
+		err := a.shutdownErr
+		a.mu.Unlock()
+		return err
+	case stateStopping:
+		done := a.shutdownDone
+		a.mu.Unlock()
+		select {
+		case <-done:
+			a.mu.Lock()
+			err := a.shutdownErr
+			a.mu.Unlock()
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-	}
-	for _, stage := range stageOrder {
-		hooks := a.hooks[stage]
-		for _, h := range hooks {
-			hctx, cancel := context.WithTimeout(context.Background(), stage.timeout())
-			if err := h.fn(hctx); err != nil {
+	default:
+		a.state = stateStopping
+		done := make(chan struct{})
+		a.shutdownDone = done
+		srv := a.srv
+		hooks := a.snapshotHooksLocked()
+		a.hooks = nil
+		a.mu.Unlock()
+
+		var errsList []error
+		if srv != nil {
+			if err := srv.Shutdown(ctx); err != nil {
 				errsList = append(errsList, err)
-				a.logger.Warn("shutdown_timeout", "stage", stage.String(), "hook", h.name, "msg", err.Error())
+				if a.logger != nil {
+					a.logger.Warn("shutdown_timeout", "stage", "server", "msg", err.Error())
+				}
 			}
-			cancel()
 		}
+		for _, stage := range stageOrder {
+			for _, h := range hooks[stage] {
+				hctx, cancel := context.WithTimeout(context.Background(), stage.timeout())
+				if err := h.fn(hctx); err != nil {
+					errsList = append(errsList, err)
+					if a.logger != nil {
+						a.logger.Warn("shutdown_timeout", "stage", stage.String(), "hook", h.name, "msg", err.Error())
+					}
+				}
+				cancel()
+			}
+		}
+		err := errorsJoin(errsList...)
+
+		a.mu.Lock()
+		a.shutdownErr = err
+		a.state = stateStopped
+		close(done)
+		a.mu.Unlock()
+		return err
 	}
-	return errorsJoin(errsList...)
+}
+
+// snapshotHooksLocked 复制当前 hooks（调用方持有 a.mu）。
+func (a *App) snapshotHooksLocked() map[ShutdownStage][]shutdownHook {
+	if len(a.hooks) == 0 {
+		return nil
+	}
+	out := make(map[ShutdownStage][]shutdownHook, len(a.hooks))
+	for stage, hs := range a.hooks {
+		out[stage] = append([]shutdownHook(nil), hs...)
+	}
+	return out
 }
 
 func errorsJoin(errsList ...error) error {
@@ -392,8 +508,12 @@ func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry routeEntr
 }
 
 // Handler 返回完整 http.Handler（测试与 net/http 生态互操作）。
+// 未调用 Routes 时按既有契约 panic。
 func (a *App) Handler() http.Handler {
-	if !a.built {
+	a.mu.Lock()
+	built := a.built
+	a.mu.Unlock()
+	if !built {
 		panic("app: 必须先调用 Routes 再获取 Handler")
 	}
 	return a.router.mux
@@ -401,7 +521,10 @@ func (a *App) Handler() http.Handler {
 
 // RouteList 全部已注册路由（route:list，D14）。
 func (a *App) RouteList() []RouteInfo {
-	if !a.built {
+	a.mu.Lock()
+	built := a.built
+	a.mu.Unlock()
+	if !built {
 		return nil
 	}
 	return a.router.RouteList()
@@ -409,34 +532,74 @@ func (a *App) RouteList() []RouteInfo {
 
 // RouteURL 路由反向生成（文档 03 §7.2.5 P1）。
 func (a *App) RouteURL(name string, params map[string]string) (string, error) {
-	if !a.built {
+	a.mu.Lock()
+	built := a.built
+	a.mu.Unlock()
+	if !built {
 		return "", errs.NewError("invalid_argument", "app: Routes 未调用")
 	}
 	return a.router.URL(name, params)
 }
 
-// Run 启动 HTTP 服务，阻塞直至 SIGTERM/SIGINT（优雅停机顺序见 Shutdown）。
+// Run 启动 HTTP 服务，阻塞直至 SIGTERM/SIGINT 或外部 Shutdown（优雅停机顺序见 Shutdown）。
+// 未调用 Routes 或重复 Run 返回明确错误（不再由 Handler 内部 panic）。
+// 启动失败也走统一 Shutdown/cleanup 执行已注册 hooks；signal.Notify 与 signal.Stop 严格配对。
 func (a *App) Run() error {
-	a.srv = &http.Server{
+	a.mu.Lock()
+	if !a.built {
+		a.mu.Unlock()
+		return errs.NewError("invalid_argument", "app: 必须先调用 Routes 再 Run")
+	}
+	if a.state != stateConfigured {
+		state := a.state
+		a.mu.Unlock()
+		return errs.NewError("invalid_argument", fmt.Sprintf("app: 当前状态 %s 不允许 Run", state.name()))
+	}
+	srv := &http.Server{
 		Addr:              a.addr,
-		Handler:           a.Handler(),
+		Handler:           a.router.mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	a.srv = srv
+	a.state = stateRunning
+	a.mu.Unlock()
+
 	errCh := make(chan error, 1)
-	go func() { errCh <- a.srv.ListenAndServe() }()
+	go func() { errCh <- srv.ListenAndServe() }()
 
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	a.signalNotify(sig, syscall.SIGINT, syscall.SIGTERM)
+	defer a.signalStop(sig)
+
 	select {
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
-			return nil // 优雅停机正常退出
+			// 外部已调用 Shutdown：等待同一关闭流程完成并返回共享结果。
+			return a.Shutdown(context.Background())
 		}
-		return err
+		// 启动失败或服务异常退出：走统一 cleanup（执行已注册 hooks），合并错误。
+		shErr := a.Shutdown(context.Background())
+		return errorsJoin(err, shErr)
 	case <-sig:
 		a.logger.Info("shutting down")
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		return a.Shutdown(ctx)
 	}
+}
+
+func (a *App) signalNotify(ch chan<- os.Signal, sig ...os.Signal) {
+	if a.notifySignals != nil {
+		a.notifySignals(ch, sig...)
+		return
+	}
+	signal.Notify(ch, sig...)
+}
+
+func (a *App) signalStop(ch chan<- os.Signal) {
+	if a.stopSignals != nil {
+		a.stopSignals(ch)
+		return
+	}
+	signal.Stop(ch)
 }

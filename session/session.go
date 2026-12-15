@@ -111,33 +111,32 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// cookieAttributes 渲染 Set 与 Delete 共用的作用域/安全属性，保证删除时作用域一致。
+func (c Config) cookieAttributes() string {
+	var b strings.Builder
+	if c.HttpOnly {
+		b.WriteString("; HttpOnly")
+	}
+	if c.Secure {
+		b.WriteString("; Secure")
+	}
+	b.WriteString("; SameSite=" + c.SameSite)
+	if c.Domain != "" {
+		b.WriteString("; Domain=" + c.Domain)
+	}
+	return b.String()
+}
+
 // SetCookieHeader 渲染 Set-Cookie 值（供中间件写入缓冲响应）。
 func (c Config) SetCookieHeader(id string, maxAge time.Duration) string {
 	s := c.CookieName + "=" + id + "; Path=" + c.Path + "; Max-Age=" + itoa(int(maxAge.Seconds()))
-	if c.HttpOnly {
-		s += "; HttpOnly"
-	}
-	if c.Secure {
-		s += "; Secure"
-	}
-	s += "; SameSite=" + c.SameSite
-	if c.Domain != "" {
-		s += "; Domain=" + c.Domain
-	}
-	return s
+	return s + c.cookieAttributes()
 }
 
-// DeleteCookieHeader 清除 Cookie。
+// DeleteCookieHeader 清除 Cookie（与 Set 使用相同作用域/安全属性）。
 func (c Config) DeleteCookieHeader() string {
 	s := c.CookieName + "=; Path=" + c.Path + "; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
-	if c.HttpOnly {
-		s += "; HttpOnly"
-	}
-	if c.Secure {
-		s += "; Secure"
-	}
-	s += "; SameSite=" + c.SameSite
-	return s
+	return s + c.cookieAttributes()
 }
 
 // Session 请求级会话句柄：由 middleware.Session 装配并在请求结束统一保存。

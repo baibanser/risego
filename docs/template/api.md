@@ -44,3 +44,11 @@ func (c *risego.Context) View(name string, data any) error
 | --- | --- |
 | `view:check [--dump]` | 校验编译/依赖/命名；`--dump` 显式输出编译产物；失败退出码非 0；未启用模板系统时跳过（返回 0） |
 | `view:list [--tree]` | 列出主注册名、带后缀别名、源文件与依赖；`--tree` 递归展示依赖树 |
+
+## 渲染取消与超时边界
+
+- `html/template.Execute` 不接收 `context.Context`，模板渲染一旦开始无法被外部强制中断。
+- 框架**不承诺**“渲染超时”能力；不得用 goroutine + 超时返回的方式包装渲染来冒充取消（该方式不会终止仍在运行的模板执行，只会泄漏后台 goroutine 与资源）。
+- 自定义模板函数若执行 I/O 或长耗时计算，必须自行检查上下文/设置超时并控制工作量；渲染函数签名不含渲染 context，需由注册方在函数内使用自身受控的客户端/超时策略。
+- 调用方应通过控制输入数据规模、模板复杂度以及已配置的资源限制（如 `MaxTemplateSize`、`MaxIncludeDepth`、`MaxExtendDepth`）控制渲染成本。
+- 若未来需要真正的协作式取消，必须新增可传递 context 的执行路径并单独形成 ADR，而不是更改现有 `Render`/`View` 的静默语义。

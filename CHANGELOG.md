@@ -51,6 +51,19 @@
     `docs/perf-baseline.txt`；文档新增 `architecture/configuration/api/functions/filters/
     migration-thinkphp51/ai-rules/examples` 等页面。
 
+### Fixed
+
+- App 生命周期加固：Shutdown 单飞幂等、hooks 独立阶段超时、Run 前清理与启动失败统一 cleanup、`signal.Stop` 配对；未调用 Routes/重复 Run 返回明确错误（保留 Use/Routes/Handler 既有 panic 契约）。
+- 事务 `OnCommit` 回调逐回调 panic 隔离；嵌套 Savepoint 仅在 RELEASE 成功后向上合并回调，回滚丢弃本层回调；移除未使用状态位。
+- `event.DispatchAfterCommit` listener panic 经 `safeCall` 隔离并继续后续 listener（保持失败记录日志语义）。
+- Session Cookie 删除补全 Domain，Set/Delete 共用作用域与安全属性构造。
+- Queue Worker 未提供 `WithMetrics` 时不再 nil deref（指标调用为空安全），补无指标运行单测；文档澄清 `risego_queue_lag_seconds` 需应用经 `Backend.Lag` + `SetQueueLag` 上报。
+
+### Docs
+
+- 修正 README、`docs/index.md`、`docs/template/design.md` 版本/模板状态漂移；新增版本一致性测试与 CI 集成测试 DSN 非空断言。
+- 补充 `docs/template/api.md` 渲染取消/超时边界契约、ADR-021 插件注册失败语义与专项审计记录。
+
 ### Changed
 
 - **Starter 页面模板改为子目录约定**（`rise new --template web|admin`）：

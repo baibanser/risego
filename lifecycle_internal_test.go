@@ -1,0 +1,292 @@
+package risego
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/baibanser/risego/errs"
+)
+
+func internalFreeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
+func internalLifecycleApp(t *testing.T, opts ...Option) *App {
+	t.Helper()
+	opts = append([]Option{WithAddr(internalFreeAddr(t))}, opts...)
+	app := New(opts...)
+	app.Routes(func(r *Router) { r.Get("/ping", func(c *Context) error { return c.Success("pong", nil) }) })
+	return app
+}
+
+func assertErrCode(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("期望错误码 %q，得到 nil", want)
+	}
+	var e *errs.Error
+	if !errors.As(err, &e) {
+		t.Fatalf("期望 *errs.Error，得到 %T: %v", err, err)
+	}
+	if e.Code != want {
+		t.Fatalf("错误码 = %q，期望 %q (%v)", e.Code, want, err)
+	}
+}
+
+func TestLifecycleContractPanicsPreserved(t *testing.T) {
+	app := New()
+	assertPanics := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Fatalf("%s 应 panic", name)
+			}
+		}()
+		fn()
+	}
+	assertPanics("未 Routes 调用 Handler", func() { _ = app.Handler() })
+	app.Routes(func(r *Router) {})
+	assertPanics("重复 Routes", func() { app.Routes(func(r *Router) {}) })
+	assertPanics("构建后 Use", func() { app.Use(func(next Handler) Handler { return next }) })
+}
+
+func TestLifecycleRunRequiresRoutes(t *testing.T) {
+	app := New(WithAddr(internalFreeAddr(t)))
+	err := app.Run()
+	assertErrCode(t, err, "invalid_argument")
+}
+
+func TestLifecycleSignalGracefulShutdownAndPairing(t *testing.T) {
+	app := internalLifecycleApp(t)
+	var (
+		notifyCalls int32
+		stopCalls   int32
+		sigCh       = make(chan chan<- os.Signal, 1)
+		stoppedCh   = make(chan chan<- os.Signal, 1)
+	)
+	app.notifySignals = func(ch chan<- os.Signal, _ ...os.Signal) {
+		atomic.AddInt32(&notifyCalls, 1)
+		sigCh <- ch
+	}
+	app.stopSignals = func(ch chan<- os.Signal) {
+		atomic.AddInt32(&stopCalls, 1)
+		stoppedCh <- ch
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- app.Run() }()
+	var ch chan<- os.Signal
+	select {
+	case ch = <-sigCh:
+	case <-time.After(time.Second):
+		t.Fatal("Run 未注册信号")
+	}
+
+	// 运行中重复 Run 必须返回错误而非 panic。
+	err := app.Run()
+	assertErrCode(t, err, "invalid_argument")
+
+	ch <- syscall.SIGTERM
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("信号停机应返回 nil: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run 未退出")
+	}
+	select {
+	case got := <-stoppedCh:
+		if got != ch {
+			t.Fatal("signal.Stop 应作用于同一个 channel")
+		}
+	default:
+		t.Fatal("Run 退出前必须调用 signal.Stop")
+	}
+	if atomic.LoadInt32(&notifyCalls) != 1 || atomic.LoadInt32(&stopCalls) != 1 {
+		t.Fatalf("notify/stop 次数 = %d/%d，期望 1/1", notifyCalls, stopCalls)
+	}
+
+	// stopped 后再次 Run 必须返回错误。
+	err = app.Run()
+	assertErrCode(t, err, "invalid_argument")
+}
+
+func TestLifecycleShutdownBeforeRunIsCleanupAndRejectsRun(t *testing.T) {
+	app := internalLifecycleApp(t)
+	var called int32
+	app.OnShutdown(StageClose, "close", func(ctx context.Context) error {
+		atomic.AddInt32(&called, 1)
+		return nil
+	})
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if atomic.LoadInt32(&called) != 1 {
+		t.Fatalf("Shutdown 前 Run 场景 hooks 应执行一次: %d", called)
+	}
+	err := app.Run()
+	assertErrCode(t, err, "invalid_argument")
+	if atomic.LoadInt32(&called) != 1 {
+		t.Fatalf("Run 被拒绝不应再次执行 hooks: %d", called)
+	}
+}
+
+func TestLifecycleShutdownIdempotentAndConcurrent(t *testing.T) {
+	app := internalLifecycleApp(t)
+	var called int32
+	app.OnShutdown(StageAfterRequests, "d1", func(ctx context.Context) error {
+		atomic.AddInt32(&called, 1)
+		return nil
+	})
+	app.OnShutdown(StageClose, "d2", func(ctx context.Context) error {
+		atomic.AddInt32(&called, 1)
+		return errors.New("close failed")
+	})
+
+	first := app.Shutdown(context.Background())
+	if first == nil {
+		t.Fatal("失败 hook 应返回错误")
+	}
+	second := app.Shutdown(context.Background())
+	if second == nil || second.Error() != first.Error() {
+		t.Fatalf("重复 Shutdown 应返回同一结果: %v vs %v", first, second)
+	}
+	if atomic.LoadInt32(&called) != 2 {
+		t.Fatalf("hooks 应只执行一次: %d", called)
+	}
+
+	// 并发调用：只执行一个关闭流程，所有调用者得到相同结果。
+	app2 := internalLifecycleApp(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var c2 int32
+	app2.OnShutdown(StageClose, "block", func(ctx context.Context) error {
+		atomic.AddInt32(&c2, 1)
+		once.Do(func() { close(started) })
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	done1 := make(chan error, 1)
+	go func() { done1 <- app2.Shutdown(context.Background()) }()
+	<-started
+	done2 := make(chan error, 1)
+	go func() { done2 <- app2.Shutdown(context.Background()) }()
+	// 调用方 ctx 取消时提前返回，但不影响正在进行的关闭流程。
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := app2.Shutdown(cctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("等待者 ctx 取消应提前返回 context.Canceled: %v", err)
+	}
+	close(release)
+	for i, ch := range []chan error{done1, done2} {
+		select {
+		case err := <-ch:
+			if err != nil {
+				t.Fatalf("并发 Shutdown #%d: %v", i, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("并发 Shutdown #%d 未返回", i)
+		}
+	}
+	if atomic.LoadInt32(&c2) != 1 {
+		t.Fatalf("并发 Shutdown hooks 应执行一次: %d", c2)
+	}
+}
+
+func TestLifecycleHookContextIndependentOfCallerCancel(t *testing.T) {
+	app := internalLifecycleApp(t)
+	var deadlineOK, canceled int32
+	app.OnShutdown(StageClose, "check", func(ctx context.Context) error {
+		_, hasDeadline := ctx.Deadline()
+		if hasDeadline {
+			atomic.StoreInt32(&deadlineOK, 1)
+		}
+		if ctx.Err() != nil {
+			atomic.StoreInt32(&canceled, 1)
+		}
+		return nil
+	})
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := app.Shutdown(canceledCtx); err != nil {
+		t.Fatalf("无 srv 时调用方 ctx 不应截断 hooks: %v", err)
+	}
+	if atomic.LoadInt32(&deadlineOK) != 1 || atomic.LoadInt32(&canceled) != 0 {
+		t.Fatalf("hook ctx 应带独立超时且未被调用方取消: deadline=%d canceled=%d", deadlineOK, canceled)
+	}
+}
+
+func TestLifecycleRunFailureCleanup(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	app := New(WithAddr(ln.Addr().String()))
+	app.Routes(func(r *Router) {})
+	var (
+		hookCalls int32
+		stopCalls int32
+	)
+	app.OnShutdown(StageClose, "cleanup", func(ctx context.Context) error {
+		atomic.AddInt32(&hookCalls, 1)
+		return errors.New("cleanup hook failed")
+	})
+	app.notifySignals = func(ch chan<- os.Signal, _ ...os.Signal) {}
+	app.stopSignals = func(ch chan<- os.Signal) { atomic.AddInt32(&stopCalls, 1) }
+
+	err = app.Run()
+	if err == nil {
+		t.Fatal("端口占用时 Run 应返回监听错误")
+	}
+	if !strings.Contains(err.Error(), "cleanup hook failed") || !strings.Contains(err.Error(), "listen tcp") {
+		t.Fatalf("Run 错误应合并监听错误与 cleanup hook 错误: %v", err)
+	}
+	if atomic.LoadInt32(&hookCalls) != 1 {
+		t.Fatalf("启动失败应执行 cleanup hooks 一次: %d", hookCalls)
+	}
+	if atomic.LoadInt32(&stopCalls) != 1 {
+		t.Fatalf("启动失败也应配对 signal.Stop: %d", stopCalls)
+	}
+	// 失败后状态为 stopped，再次 Run 被拒绝。
+	assertErrCode(t, app.Run(), "invalid_argument")
+}
+
+func TestLifecycleShutdownFinishJoinErrors(t *testing.T) {
+	app := internalLifecycleApp(t)
+	app.OnShutdown(StageAfterRequests, "a", func(ctx context.Context) error { return errors.New("err-a") })
+	app.OnShutdown(StageClose, "b", func(ctx context.Context) error { return errors.New("err-b") })
+	err := app.Shutdown(context.Background())
+	if err == nil {
+		t.Fatal("应返回汇总错误")
+	}
+	msg := fmt.Sprint(err)
+	if !strings.Contains(msg, "err-a") || !strings.Contains(msg, "err-b") {
+		t.Fatalf("汇总错误应包含两阶段错误: %v", err)
+	}
+}

@@ -77,48 +77,52 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 }
 
 // OnCommit 注册提交成功后的回调（ADR-003）：
-// 事务回滚则不执行；嵌套事务中注册会汇聚到根事务提交后执行。
+// 事务回滚则不执行；嵌套事务中注册先属于当前层级，仅在 RELEASE SAVEPOINT 成功后
+// 合并到父层，Savepoint rollback 丢弃该层回调。
 // 回调 MUST NOT 阻塞（在提交路径外异步执行，失败记日志）。
 func (tx *Tx) OnCommit(fn func()) {
-	if tx.parent != nil {
-		tx.parent.OnCommit(fn)
-		return
-	}
 	tx.onCommit = append(tx.onCommit, fn)
 }
 
 // fireOnCommit 提交成功后异步执行回调。
+// 回调按注册顺序串行执行；单个回调 panic 被隔离记录，不阻断后续回调。
 func (tx *Tx) fireOnCommit() {
 	if len(tx.onCommit) == 0 {
 		return
 	}
 	fns := tx.onCommit
 	tx.onCommit = nil
-	tx.committed = true
 	go func() {
-		defer func() {
-			if r := recover(); r != nil && tx.logger != nil {
-				tx.logger.Error("OnCommit 回调 panic", "panic", r)
-			}
-		}()
 		for _, fn := range fns {
-			fn()
+			tx.runOnCommitCallback(fn)
 		}
 	}()
 }
 
+// runOnCommitCallback 在独立 recover 边界执行单个 OnCommit 回调。
+func (tx *Tx) runOnCommitCallback(fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger := tx.logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+			logger.Error("OnCommit 回调 panic", "panic", r)
+		}
+	}()
+	fn()
+}
+
 // Tx 事务句柄。闭包内所有操作 MUST 使用 tx（文档 04 §7）。
 type Tx struct {
-	q         querier
-	stx       SQLTx   // ADR-014：适配器事务句柄（pgx 路径为 nil）
-	dialect   Dialect // ADR-012：转发自父 DB
-	pt        pgx.Tx
-	depth     int // SAVEPOINT 嵌套深度
-	logger    *slog.Logger
-	metrics   MetricsHook
-	onCommit  []func()
-	parent    *Tx // 嵌套时指向根事务（OnCommit 汇聚到根提交后执行，ADR-003）
-	committed bool
+	q        querier
+	stx      SQLTx   // ADR-014：适配器事务句柄（pgx 路径为 nil）
+	dialect  Dialect // ADR-012：转发自父 DB
+	pt       pgx.Tx
+	depth    int // SAVEPOINT 嵌套深度
+	logger   *slog.Logger
+	metrics  MetricsHook
+	onCommit []func()
 }
 
 func (tx *Tx) Table(name string) *QueryBuilder {
@@ -205,7 +209,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if _, err := tx.q.Exec(ctx, "SAVEPOINT "+sp); err != nil {
 		return errs.Wrap(err, "internal_error", "database: SAVEPOINT 失败")
 	}
-	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, parent: tx, metrics: tx.metrics, dialect: tx.dialect}
+	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, dialect: tx.dialect}
 	err := inner.run(ctx, fn)
 	if err != nil {
 		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+sp)
@@ -215,6 +219,10 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if _, err := tx.q.Exec(ctx, "RELEASE SAVEPOINT "+sp); err != nil {
 		return errs.Wrap(err, "internal_error", "database: RELEASE SAVEPOINT 失败")
 	}
+	// 只有 Savepoint 成功释放后，该层回调才合并到父层；
+	// 内层回滚/释放失败时 inner.onCommit 随 inner 丢弃。
+	tx.onCommit = append(tx.onCommit, inner.onCommit...)
+	inner.onCommit = nil
 	return nil
 }
 

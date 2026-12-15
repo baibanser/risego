@@ -117,12 +117,12 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 	}
 	build, ok := w.handlers[c.Name]
 	if !ok {
-		w.metrics.IncQueueJob(c.Name, "failed")
+		w.incQueueJob(c.Name, "failed")
 		return w.backend.Fail(ctx, c, c.MaxAttempts, time.Now(), "未注册的任务处理器: "+c.Name)
 	}
 	job, err := build(c.Payload)
 	if err != nil {
-		w.metrics.IncQueueJob(c.Name, "failed")
+		w.incQueueJob(c.Name, "failed")
 		return w.backend.Fail(ctx, c, c.MaxAttempts, time.Now(), "payload 还原失败: "+err.Error())
 	}
 	runCtx, cancel := context.WithTimeout(WithTraceIDValue(ctx, c.TraceID), w.lease)
@@ -143,15 +143,27 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 			logger.Warn("shutdown: 任务将由租约重投", "name", c.Name, "id", c.ID)
 			return nil
 		}
-		w.metrics.ObserveQueueJobDuration(c.Name, "retry", duration)
-		w.metrics.IncQueueJob(c.Name, "retry")
+		w.observeQueueJobDuration(c.Name, "retry", duration)
+		w.incQueueJob(c.Name, "retry")
 		next := c.Attempts + 1
 		logger.Warn("job failed", "name", c.Name, "id", c.ID, "error", runErr.Error())
 		return w.backend.Fail(ctx, c, next, time.Now().UTC().Add(backoff(next)), runErr.Error())
 	}
-	w.metrics.ObserveQueueJobDuration(c.Name, "done", duration)
-	w.metrics.IncQueueJob(c.Name, "done")
+	w.observeQueueJobDuration(c.Name, "done", duration)
+	w.incQueueJob(c.Name, "done")
 	return w.backend.Complete(ctx, c.ID)
+}
+
+func (w *Worker) incQueueJob(queueName, result string) {
+	if w.metrics != nil {
+		w.metrics.IncQueueJob(queueName, result)
+	}
+}
+
+func (w *Worker) observeQueueJobDuration(queueName, result string, d time.Duration) {
+	if w.metrics != nil {
+		w.metrics.ObserveQueueJobDuration(queueName, result, d)
+	}
 }
 
 // Failed 列出失败任务。

@@ -263,6 +263,72 @@ func TestPGTransactionSavepointAndGuard(t *testing.T) {
 	}
 }
 
+// TX-02：真实 PostgreSQL 路径验证 Savepoint OnCommit 回调层级语义。
+func TestPGTransactionOnCommitSavepoint(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+
+	events := make(chan string, 8)
+	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		tx.OnCommit(func() { events <- "root" })
+		if err := tx.Transaction(ctx, func(ctx context.Context, inner *database.Tx) error {
+			inner.OnCommit(func() { events <- "inner-ok" })
+			return nil
+		}); err != nil {
+			return err
+		}
+		badErr := tx.Transaction(ctx, func(ctx context.Context, bad *database.Tx) error {
+			bad.OnCommit(func() { events <- "inner-rollback" })
+			return errs.NewError("conflict", "触发内层回滚")
+		})
+		if badErr == nil {
+			return errors.New("内层应失败")
+		}
+		return nil // 捕获内层错误后外层提交
+	})
+	if err != nil {
+		t.Fatalf("外层应提交: %v", err)
+	}
+	var got []string
+	for len(got) < 2 {
+		select {
+		case v := <-events:
+			got = append(got, v)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("等待回调超时: %v", got)
+		}
+	}
+	if got[0] != "root" || got[1] != "inner-ok" {
+		t.Fatalf("PG 提交回调不符: %v", got)
+	}
+	select {
+	case v := <-events:
+		t.Fatalf("Savepoint 回滚回调不应执行: %s", v)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// 根回滚：已合并的回调全部丢弃。
+	events2 := make(chan string, 4)
+	err = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		tx.OnCommit(func() { events2 <- "root-rb" })
+		if err := tx.Transaction(ctx, func(ctx context.Context, inner *database.Tx) error {
+			inner.OnCommit(func() { events2 <- "inner-rb" })
+			return nil
+		}); err != nil {
+			return err
+		}
+		return errors.New("outer rollback")
+	})
+	if err == nil {
+		t.Fatal("根事务应回滚")
+	}
+	select {
+	case v := <-events2:
+		t.Fatalf("根回滚后回调不应执行: %s", v)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
 // TestPGJSONPathQuery SEC-001：JSON path 参数化在真实 PG 环境的专项测试。
 func TestPGJSONPathQuery(t *testing.T) {
 	db := testDB(t)

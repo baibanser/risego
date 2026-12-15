@@ -44,7 +44,7 @@ Code/Message/cause/request_id，MUST NOT 记录请求体（S18）。
 | `risego_db_pool_conns` | gauge | state | 连接池 idle/used/max |
 | `risego_cache_ops_total` | counter | driver, op, result | 缓存操作 |
 | `risego_queue_jobs_total` | counter | queue, result | done/retry/failed + 投递侧 enqueued/enqueue_failed（DispatchTx+WithDispatchMetrics） |
-| `risego_queue_lag_seconds` | gauge | queue | 积压（PG=最早 pending 等待秒数；Redis=ready 条数） |
+| `risego_queue_lag_seconds` | gauge | queue | 积压（PG=最早 pending 等待秒数；Redis=ready 条数）；由调用方周期读取 `Backend.Lag(ctx)` 后经 `Metrics.SetQueueLag(queueName, secs)` 上报（Worker 当前无队列名选项，不自动采集） |
 | `risego_queue_job_duration_seconds` | histogram | queue, result | 任务执行耗时（v1.4.0 E3 补齐；buckets 10ms-30s） |
 | `risego_schedule_runs_total` | counter | task, result | 调度执行 ok/failed/skipped |
 

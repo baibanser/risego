@@ -57,3 +57,75 @@ func TestConfigValidateNoneSecureOK(t *testing.T) {
 		t.Fatalf("SameSite=None + Secure 应通过: %v", err)
 	}
 }
+
+// SES-01：Set 与 Delete 的作用域/安全属性一致（含 Domain）。
+func TestCookieHeadersShareAttributes(t *testing.T) {
+	cases := []struct {
+		name   string
+		cfg    Config
+		domain string
+		path   string
+	}{
+		{
+			name: "默认配置",
+			cfg:  Config{}.WithDefaults(),
+		},
+		{
+			name:   "设置 Domain",
+			cfg:    Config{CookieName: "sid", Secure: true, SameSite: "Lax", Domain: "example.com"}.WithDefaults(),
+			domain: "example.com",
+			path:   "/",
+		},
+		{
+			name:   "自定义子路径与 Strict",
+			cfg:    Config{CookieName: "sid", Secure: true, SameSite: "Strict", Domain: "example.com", Path: "/app"}.WithDefaults(),
+			domain: "example.com",
+			path:   "/app",
+		},
+		{
+			name: "本地 HTTP 无 Domain",
+			cfg:  Config{CookieName: "session", Secure: false, SameSite: "Lax"}.WithDefaults(),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.cfg.Validate(); err != nil {
+				t.Fatalf("配置应合法: %v", err)
+			}
+			set := tc.cfg.SetCookieHeader("abc", 3600)
+			del := tc.cfg.DeleteCookieHeader()
+			attrs := []string{"Path=" + tc.cfg.Path, "HttpOnly", "SameSite=" + tc.cfg.SameSite}
+			if tc.cfg.Secure {
+				attrs = append(attrs, "Secure")
+			}
+			if tc.domain != "" {
+				attrs = append(attrs, "Domain="+tc.domain)
+			}
+			for _, attr := range attrs {
+				if !strings.Contains(set, attr) {
+					t.Fatalf("Set-Cookie 缺少 %q: %q", attr, set)
+				}
+				if !strings.Contains(del, attr) {
+					t.Fatalf("Delete-Cookie 缺少 %q: %q", attr, del)
+				}
+			}
+			if strings.Contains(del, "Secure") && !tc.cfg.Secure {
+				t.Fatalf("Delete-Cookie 不应出现 Secure: %q", del)
+			}
+			if tc.domain == "" && strings.Contains(set, "Domain=") || tc.domain == "" && strings.Contains(del, "Domain=") {
+				t.Fatalf("空 Domain 时不应输出 Domain: set=%q del=%q", set, del)
+			}
+			if !strings.Contains(del, "Max-Age=0") || !strings.Contains(del, "Expires=Thu, 01 Jan 1970 00:00:00 GMT") {
+				t.Fatalf("Delete-Cookie 应清理过期: %q", del)
+			}
+		})
+	}
+}
+
+// __Host- 前缀 + Domain 仍必须被 Validate 拒绝（不放松 S04/SEC-002 约束）。
+func TestHostPrefixDomainStillRejected(t *testing.T) {
+	c := Config{CookieName: "__Host-sid", Secure: true, SameSite: "Lax", Domain: "example.com"}.WithDefaults()
+	if err := c.Validate(); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("__Host- + Domain 应被拒绝: %v", err)
+	}
+}

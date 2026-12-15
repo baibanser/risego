@@ -138,6 +138,41 @@ func setScript(b *fakeBackend, cs []*queue.Claimed) {
 
 // ---- 用例 ----
 
+// QUEUE-01 审计发现：WithMetrics 未提供时 worker 不应 nil deref。
+func TestWorkerUnitWithoutMetrics(t *testing.T) {
+	b := &fakeBackend{}
+	setScript(b, []*queue.Claimed{
+		{ID: "m1", Name: "ok", Payload: []byte("{}"), Attempts: 0, MaxAttempts: 5},
+		{ID: "m2", Name: "boom", Payload: []byte("{}"), Attempts: 0, MaxAttempts: 5},
+	})
+	var ran []string
+	w := queue.NewWorker(b, queue.HandlerRegistry{
+		"ok":   func(p []byte) (queue.Job, error) { return okJob{marker: &ran}, nil },
+		"boom": func(p []byte) (queue.Job, error) { return boomJob{}, nil },
+	}, queue.WithPollInterval(5*time.Millisecond), queue.WithLease(5*time.Second))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = w.Run(ctx); close(done) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		complete, failed := b.snapshot()
+		if len(complete)+len(failed) >= 2 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker 未退出")
+	}
+	complete, failed := b.snapshot()
+	if len(complete) != 1 || len(failed) != 1 || len(ran) != 1 {
+		t.Fatalf("无 metrics 时处理异常: complete=%v failed=%v ran=%v", complete, failed, ran)
+	}
+}
+
 // 成功处理 → Complete。
 func TestWorkerUnitSuccess(t *testing.T) {
 	b := &fakeBackend{}
