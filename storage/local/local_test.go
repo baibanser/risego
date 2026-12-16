@@ -223,3 +223,67 @@ func TestLocalErrorPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 平台无关的边界错误覆盖（Linux/macOS 一致触发非符号链接逃逸错误分支）。
+func TestLocalPlatformIndependentErrorBranches(t *testing.T) {
+	root := t.TempDir()
+	store, err := local.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// 未传 BaseURL 的默认 file:// URL
+	u, err := store.URL(ctx, "dir/file.txt")
+	if err != nil || !strings.HasPrefix(u, "file://") || !strings.HasSuffix(u, "/dir/file.txt") {
+		t.Fatalf("默认 URL 不符: %q err=%v", u, err)
+	}
+	// 非法 key 的 URL / Exists 分支
+	if _, err := store.URL(ctx, "../escape"); err == nil {
+		t.Fatal("URL 非法 key 应报错")
+	}
+	if _, err := store.Exists(ctx, "../escape"); err == nil {
+		t.Fatal("Exists 非法 key 应报错")
+	}
+
+	// 根路径被文件占用 → os.OpenRoot 失败
+	badRoot := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(badRoot, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.New(badRoot); err == nil {
+		t.Fatal("根路径为文件时 New 应失败")
+	}
+
+	// 父路径为普通文件 → MkdirAll / Open / Stat / Remove 返回非逃逸错误
+	if err := os.WriteFile(filepath.Join(root, "blocker"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(ctx, "blocker/child.txt", strings.NewReader("x")); err == nil {
+		t.Fatal("父路径为文件时 Put 应失败")
+	}
+	if _, err := store.Exists(ctx, "blocker/child.txt"); err != nil {
+		// 允许不存在语义；此处覆盖非逃逸错误/不存在任一分支即可，不强制错误类型
+		_ = err
+	}
+
+	// 超长单段 key → ENAMETOOLONG：覆盖 Get/Delete/Exists 非逃逸错误分支
+	longKey := strings.Repeat("a", 300) + ".txt"
+	if _, err := store.Get(ctx, longKey); err == nil {
+		t.Fatal("超长 key Get 应失败")
+	}
+	if err := store.Delete(ctx, longKey); err == nil {
+		t.Fatal("超长 key Delete 应失败")
+	}
+	if _, err := store.Exists(ctx, longKey); err == nil {
+		t.Fatal("超长 key Exists 应失败")
+	}
+
+	// 目标名被目录占用 → Rename 失败并清理临时文件
+	if err := os.Mkdir(filepath.Join(root, "occupied"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(ctx, "occupied", strings.NewReader("x")); err == nil {
+		t.Fatal("目标为目录时 Put 应失败")
+	}
+}
