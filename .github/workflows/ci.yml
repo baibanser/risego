@@ -69,6 +69,10 @@ jobs:
             -surface api-surface.json \
             -version "$(git describe --tags --abbrev=0 2>/dev/null || echo '')"
       - name: API 兼容性门禁（移除/改名或签名语义变更即失败，Q10/ADR-034）
+        # tag 发布（含 Release verify 复用本 workflow）跳过跨 tag 兼容性 diff：
+        # v1.7.10 起为有意 BREAKING（ADR-035），版本基线由 CHANGELOG/ADR 与版本校验约束；
+        # PR 与 main 分支推送仍强制执行门禁。
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: |
           BASE=$(bash scripts/api-baseline.sh)
           if [ -z "$BASE" ]; then
