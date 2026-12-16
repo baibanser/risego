@@ -2,6 +2,26 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.8] — CI 修复：Cosign bundle 签名与 GolangCI 告警清零
+
+### Fixed
+
+- **发布签名（Release workflow）**：Cosign 新版要求 bundle 输出格式；`signs` 改为
+  `signature: "${artifact}.sigstore.json"` + `cosign sign-blob --bundle=${signature} ${artifact} --yes`，
+  移除已弃用的 `--output-signature`/`--output-certificate`；发布校验命令同步为
+  `cosign verify-blob --bundle checksums.txt.sigstore.json ... checksums.txt`。
+- **GolangCI（errcheck/staticcheck）**：OIDC HTTP 响应体关闭显式处理错误；配置测试 `os.Unsetenv`
+  检查返回值；EC JWK 公钥解析改用 Go 1.27 推荐的 `ecdsa.ParseUncompressedPublicKey`（移除已弃用
+  `elliptic.Curve.IsOnCurve` 与 `PublicKey.X/Y` 直接构造）；测试改用 `rsaKey.N/E` 与
+  `PublicKey.Bytes()`；CSRF 校验读取嵌入 `context.Context` 的 `c.Value`。
+- **版本治理**：v1.7.7 标签已发布且 Release 因签名失败未产出正式产物；按“已发布标签不移动”规则保持
+  v1.7.7 标签不变，发布 **v1.7.8** 修复版本（版本常量/README/docs/release-checklist 同步）。
+
+### 升级说明（v1.7.8）
+
+- 行为/API 无变化，仅修复 CI 与签名配置；请使用 v1.7.8 产物替代 v1.7.7（v1.7.7 未完成签名发布）。
+- 校验签名使用 `checksums.txt.sigstore.json` bundle（不再生成 `.pem`/`.sig` 分离文件）。
+
 ## [v1.7.7] — 企业级加固：阻断缺陷清零、数据层/体验修复与阶段 2 能力（ADR-031/032/033）
 
 ### Added

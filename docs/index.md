@@ -25,6 +25,6 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.7.7（企业级加固与阶段 2 能力：阻断缺陷清零、P2/P3 数据层与体验修复、审计/OIDC/MFA/OpenAPI/traceparent/队列运维、供应链与治理治理，ADR-031/032/033）。
+当前：v1.7.8（CI 修复：Cosign bundle 签名、GolangCI errcheck/staticcheck 告警清零；行为/API 同 v1.7.7）。
 文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`
 （仅 major 版本冻结，策略见[发布清单](release-checklist.md)）。

@@ -102,7 +102,7 @@ func (p *Provider) fetchDiscovery(ctx context.Context) (Discovery, error) {
 	if err != nil {
 		return Discovery{}, errs.Wrap(err, "internal_error", "oidc: 获取 discovery 失败")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return Discovery{}, errs.NewError("internal_error", fmt.Sprintf("oidc: discovery 状态码 %d", resp.StatusCode))
 	}
@@ -199,7 +199,7 @@ func (p *Provider) Exchange(ctx context.Context, code, codeVerifier string) (*To
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "oidc: token 请求失败")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "oidc: 读取 token 响应失败")
@@ -480,7 +480,7 @@ func (p *Provider) fetchJWKS(ctx context.Context) ([]jwk, error) {
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "oidc: 获取 JWKS 失败")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, errs.NewError("internal_error", fmt.Sprintf("oidc: JWKS 状态码 %d", resp.StatusCode))
 	}
@@ -537,13 +537,14 @@ func (k jwk) publicKey() (crypto.PublicKey, error) {
 		return pub, nil
 	case "EC":
 		var curve elliptic.Curve
+		var size int
 		switch k.Crv {
 		case "P-256":
-			curve = elliptic.P256()
+			curve, size = elliptic.P256(), 32
 		case "P-384":
-			curve = elliptic.P384()
+			curve, size = elliptic.P384(), 48
 		case "P-521":
-			curve = elliptic.P521()
+			curve, size = elliptic.P521(), 66
 		default:
 			return nil, fmt.Errorf("不支持的 EC 曲线 %q", k.Crv)
 		}
@@ -555,11 +556,20 @@ func (k jwk) publicKey() (crypto.PublicKey, error) {
 		if err != nil {
 			return nil, err
 		}
-		x, y := new(big.Int).SetBytes(xb), new(big.Int).SetBytes(yb)
-		if !curve.IsOnCurve(x, y) {
-			return nil, fmt.Errorf("EC 点不在曲线上")
+		if len(xb) == 0 || len(xb) > size || len(yb) == 0 || len(yb) > size {
+			return nil, fmt.Errorf("EC 坐标长度非法")
 		}
-		return &ecdsa.PublicKey{Curve: curve, X: x, Y: y}, nil
+		// SEC1 未压缩点：0x04 || X || Y；ParseUncompressedPublicKey 负责在曲线上校验
+		// （Go 1.26+ 推荐的替代已弃用的 IsOnCurve / PublicKey.X/Y 直接构造）。
+		uncompressed := make([]byte, 1+2*size)
+		uncompressed[0] = 4
+		copy(uncompressed[1+size-len(xb):1+size], xb)
+		copy(uncompressed[1+2*size-len(yb):], yb)
+		pub, err := ecdsa.ParseUncompressedPublicKey(curve, uncompressed)
+		if err != nil {
+			return nil, err
+		}
+		return pub, nil
 	default:
 		return nil, fmt.Errorf("不支持的 kty %q", k.Kty)
 	}

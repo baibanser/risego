@@ -133,5 +133,5 @@ func applyUser(c *risego.Context, p *auth.Principal) {
 type tokenAuthVerifiedKey struct{}
 
 func tokenAuthVerified(c *risego.Context) bool {
-	return c.Context != nil && c.Context.Value(tokenAuthVerifiedKey{}) == true
+	return c.Context != nil && c.Value(tokenAuthVerifiedKey{}) == true
 }

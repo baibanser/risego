@@ -7,7 +7,8 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.7（企业级加固：阻断缺陷清零、数据层/体验修复与阶段 2 能力）**：中间件链逐层错误映射与观测最终状态码、CSRF 私有验证标记、嵌套事务 panic 回滚、SQLite/MySQL 事务错误分类、非 pgx Ping/Close、Redis 锁 TTL、内存缓存并发、PG 空队列 Lag、脚手架配置严格化与 CRUD 204、`(*Context).ServeHTTP` 直写（ADR-031）；剩余 P2/P3 修复（ORM 更新/元数据/关联、InsertAll/错误模型/绑定、慢查询阈值、队列元数据原子重投、Session 冲突明确错误等，ADR-032）；阶段 2 能力：`audit` 审计、`auth/oidc`、`auth/mfa`、`openapi`、traceparent 传播、队列失败运维 CLI/Lag 采集、`METRICS_TOKEN`、供应链 SBOM/签名与治理文件（ADR-033）；
+- 当前版本：**v1.7.8（CI 修复：Cosign bundle 签名与 GolangCI 告警清零）**：修复 Release 签名配置与 lint 告警，行为/API 同 v1.7.7；
+  v1.7.7（企业级加固：阻断缺陷清零、数据层/体验修复与阶段 2 能力）：中间件链逐层错误映射与观测最终状态码、CSRF 私有验证标记、嵌套事务 panic 回滚、SQLite/MySQL 事务错误分类、非 pgx Ping/Close、Redis 锁 TTL、内存缓存并发、PG 空队列 Lag、脚手架配置严格化与 CRUD 204、`(*Context).ServeHTTP` 直写（ADR-031）；剩余 P2/P3 修复（ORM 更新/元数据/关联、InsertAll/错误模型/绑定、慢查询阈值、队列元数据原子重投、Session 冲突明确错误等，ADR-032）；阶段 2 能力：`audit` 审计、`auth/oidc`、`auth/mfa`、`openapi`、traceparent 传播、队列失败运维 CLI/Lag 采集、`METRICS_TOKEN`、供应链 SBOM/签名与治理文件（ADR-033）；
   v1.7.5（生命周期、ORM/DB 边界与工程化）：`RunContext`/`WithListener` 与停机总预算统一、ORM 观测边界与跨方言错误映射、SQLite/MySQL 适配器配置、可选 metrics 周期采集器、config 严格解析与嵌套 env/时长、starter 安全默认接线与 `bootstrap.New` 返回 error、`migrate:status` 输出可捕获（ADR-030）；
   v1.7.4（性能、可观测性与错误映射统一）：校验去全局锁、中间件链与路由索引预编译、404/405 固定标签、限流器分片与 Redis O(1)、SQL 列排序/动态分块/慢查询日志、队列与调度优化、Session LastSeen 节流与 Cookie 去重、错误映射前移（ADR-029）；
   v1.7.3（安全基线：传输/认证/输入加固）：真实请求体与上传上限之外的安全基线——`ServerConfig`/安全头/CORS 白名单、双层登录限流、JWT nbf/leeway/kid 轮换/jti 吊销、Argon2 参数边界、CSRF/Session/readyz 加固、上传/静态/SMTP 加固（ADR-028）；
@@ -26,7 +27,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.7
+go install github.com/baibanser/risego/cmd/rise@v1.7.8
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -458,9 +459,9 @@ pip install -r requirements-docs.txt && mkdocs serve
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.7**）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.8 已交付（**当前 v1.7.8**）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.7.7）
+## 已知限制（v1.7.8）
 
 - `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
   path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。

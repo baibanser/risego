@@ -229,6 +229,6 @@ func TestConfigOptionsAndStrictEnvErrors(t *testing.T) {
 		if _, err := config.Load[cfg]("x", config.WithDir(dir), config.WithEnvPrefix("CUSTOM")); err == nil {
 			t.Fatalf("非法环境变量 %s=%q 应报错", tc.k, tc.v)
 		}
-		os.Unsetenv(tc.k)
+		_ = os.Unsetenv(tc.k)
 	}
 }

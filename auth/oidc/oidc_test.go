@@ -58,11 +58,16 @@ func newMockIdP(t *testing.T) *mockIdP {
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		n := base64.RawURLEncoding.EncodeToString(m.rsaKey.PublicKey.N.Bytes())
-		e := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(m.rsaKey.PublicKey.E)).Bytes())
-		ecSize := 32
-		xb := m.ecKey.PublicKey.X.FillBytes(make([]byte, ecSize))
-		yb := m.ecKey.PublicKey.Y.FillBytes(make([]byte, ecSize))
+		n := base64.RawURLEncoding.EncodeToString(m.rsaKey.N.Bytes())
+		e := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(m.rsaKey.E)).Bytes())
+		pubBytes, err := m.ecKey.PublicKey.Bytes()
+		if err != nil {
+			t.Errorf("ecdsa PublicKey.Bytes: %v", err)
+			http.Error(w, "key error", http.StatusInternalServerError)
+			return
+		}
+		xb := pubBytes[1:33]
+		yb := pubBytes[33:]
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]any{
 			{"kty": "RSA", "kid": "rsa-1", "use": "sig", "alg": "RS256", "n": n, "e": e},
 			{"kty": "EC", "kid": "ec-1", "use": "sig", "alg": "ES256", "crv": "P-256",

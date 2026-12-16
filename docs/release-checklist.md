@@ -54,9 +54,9 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 - `bash scripts/release-check.sh [--full]` 为发布前预检（工作区干净、标签未占用、版本一致、
   gofmt/vet/单测/race/doctest/apisurface；`--full` 追加覆盖率与基准门禁）；脚本不自动打 tag/push。
 - GB 供应链：tag 触发 `.github/workflows/release.yml` 运行 goreleaser，使用 syft 生成 SBOM 并以
-  cosign keyless 签名 `checksums.txt`；本地/维护者按 release 页面产物校验：
-  `sha256sum -c checksums.txt`、`cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig checksums.txt`
-  （以 GitHub Actions OIDC 身份约束）；SBOM 可使用 `syft`/SCA 工具读取。
+  cosign keyless（bundle 格式）签名 `checksums.txt` 为 `checksums.txt.sigstore.json`；本地/维护者按 release 页面产物校验：
+  `cosign verify-blob --certificate-identity 'https://github.com/baibanser/risego/.github/workflows/release.yml@refs/tags/<tag>' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' --bundle checksums.txt.sigstore.json checksums.txt`、
+  `sha256sum -c checksums.txt`；SBOM 可使用 `syft`/SCA 工具读取。
 - Go 支持策略：最低 Go 1.27；CI 以 Go 1.27.x 运行完整质量/集成门禁，macOS 运行 `-short` 单测，
   Windows 执行构建；更早 Go 版本、其它 OS/架构不承诺完整测试（欢迎 issue/PR）。
 - 本地未安装 `mkdocs` 时，CI `docs` job 执行 `mkdocs build --strict` 作为文档门禁。
@@ -112,6 +112,8 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.4 | 2026-12-16 | 性能与可观测性（ADR-029：validate 去锁、中间件预编译、路由索引/固定标签、限流分片/O(1) Redis、SQL 热路径、队列调度优化、Session 节流、错误映射前移） | 无移除；新增 `database.WithSlowQueryThreshold` 已登记 surface；行为变化见 CHANGELOG 升级说明 |
 | v1.7.5 | 2026-12-16 | 生命周期、ORM/DB 边界与工程化（ADR-030：RunContext/WithListener、停机预算统一、ORM 观测、跨方言错误映射、适配器配置、metrics 采集器、config 严格化、starter 安全接线） | 无移除；新增导出符号已登记 surface；行为变化见 CHANGELOG 升级说明 |
 | v1.7.7 | 2026-12-16 | 企业级加固：阻断缺陷清零与发布治理（ADR-031：逐层错误映射、CSRF 私有标记、嵌套事务 panic 回滚、事务错误分类、非 pgx Ping/Close、Redis 锁 TTL、内存缓存并发、PG 空队列 Lag、脚手架配置严格化、`Context.ServeHTTP`、CRUD 204、版本/文档门禁） | 无移除；新增 `(*Context).ServeHTTP` 已登记 surface；行为变化见 CHANGELOG 升级说明 |
+| v1.7.7（未完成发布） | 2026-12-16 | 企业级加固与阶段 2 能力（ADR-031/032/033）；Release 因 Cosign 签名参数失败 | 标签保留不移动；替代版本 v1.7.8 |
+| v1.7.8 | 2026-12-16 | CI 修复：Cosign bundle 签名、GolangCI 告警清零 | 无 API/行为变化；使用 v1.7.8 产物替代 v1.7.7 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 
