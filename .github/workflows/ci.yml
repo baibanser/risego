@@ -14,7 +14,7 @@ jobs:
         go: ["1.27.x"] # v1.3.3（DEV-001）：统一 Go 1.27。保留 1.24/1.25/1.26 矩阵在 GOTOOLCHAIN=auto 下是虚假兼容（audit F-16：三个 job 实际都在跑 1.26 工具链）
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_DB: risego
           POSTGRES_USER: risego
@@ -97,7 +97,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_DB: risego
           POSTGRES_USER: risego
