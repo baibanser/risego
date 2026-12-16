@@ -45,7 +45,7 @@ func DSN(t testing.TB) string {
 		if err != nil {
 			return
 		}
-		defer c.Close(context.Background())
+		defer func() { _ = c.Close(context.Background()) }()
 		_, _ = c.Exec(context.Background(), `DROP SCHEMA "`+schema+`" CASCADE`)
 	})
 	return withSearchPath(t, base, schema)

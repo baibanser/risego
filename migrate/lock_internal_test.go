@@ -34,3 +34,10 @@ func TestMigrationsTableDDLHasChecksum(t *testing.T) {
 	// 同步覆盖表 DDL 生成错误分支不触发（合法标识符）。
 	_ = migrationsTableDDL()
 }
+
+func TestWaitLockCanceledErrNilCtx(t *testing.T) {
+	err := waitLockCanceledErr(context.Background(), time.Now())
+	if err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("ctx 已取消但 Err 为空时也应返回 context.Canceled: %v", err)
+	}
+}

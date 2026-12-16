@@ -50,6 +50,9 @@ func countJobs(t *testing.T, ctx context.Context, db *database.DB) int64 {
 func TestPostgresBackendLifecycle(t *testing.T) {
 	ctx, db := openQueueTestDB(t)
 	b := queue.NewPostgresBackend(db)
+	if err := b.Ensure(ctx); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
 
 	// Enqueue：unique + trace；重复 unique 静默忽略
 	spec := queue.EnqueueSpec{Name: "mail", Payload: []byte(`{}`), RunAt: time.Now().UTC(), MaxAttempts: 3, Priority: 2, UniqueKey: "u1", TraceID: "t1"}
@@ -155,15 +158,41 @@ func TestPostgresBackendLegacyPaths(t *testing.T) {
 	if err != nil || c2 == nil {
 		t.Fatalf("重排后 Claim: %v %+v", err, c2)
 	}
+	// 无 token Fail 重排路径（failUnfenced）
+	if err := b.Fail(ctx, queue.Claimed{ID: c2.ID, MaxAttempts: 3}, 1, time.Now().UTC().Add(-time.Second), "unfenced retry"); err != nil {
+		t.Fatalf("Fail 无 token 重排: %v", err)
+	}
+	c2b, err := b.Claim(ctx, time.Minute)
+	if err != nil || c2b == nil {
+		t.Fatalf("无 token 重排后 Claim: %v %+v", err, c2b)
+	}
 	// 无 token 路径直接归档
-	if err := b.Fail(ctx, queue.Claimed{ID: c2.ID, MaxAttempts: 2}, 2, time.Now().UTC(), "done"); err != nil {
+	if err := b.Fail(ctx, queue.Claimed{ID: c2b.ID, MaxAttempts: 3}, 3, time.Now().UTC(), "done"); err != nil {
 		t.Fatalf("Fail 归档: %v", err)
 	}
 	if failed, err := b.Failed(ctx, 0); err != nil || len(failed) != 1 {
 		t.Fatalf("Failed(0) 默认 limit: %v %+v", err, failed)
 	}
+	// 大 limit 截断 + 缺失 ID 重投
+	if failed, err := b.Failed(ctx, 600); err != nil || len(failed) != 1 {
+		t.Fatalf("Failed(600): %v %+v", err, failed)
+	}
+	if moved, err := b.RetryFailed(ctx, []string{"999999"}); err != nil || moved != 0 {
+		t.Fatalf("缺失 ID RetryFailed: %d %v", moved, err)
+	}
 
-	// Complete 直接删除
+	// Complete 直接删除（先重投并完成刚归档的无 trace 任务）
+	failed, _ := b.Failed(ctx, 0)
+	if moved, err := b.RetryFailed(ctx, []string{failed[0].ID}); err != nil || moved != 1 {
+		t.Fatalf("无 trace RetryFailed: %d %v", moved, err)
+	}
+	rc, err := b.Claim(ctx, time.Minute)
+	if err != nil || rc == nil {
+		t.Fatalf("重投后 Claim: %v %+v", err, rc)
+	}
+	if err := b.CompleteClaimed(ctx, *rc); err != nil {
+		t.Fatalf("CompleteClaimed 重投任务: %v", err)
+	}
 	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "direct", Payload: []byte(`{}`), RunAt: time.Now().UTC(), MaxAttempts: 1}); err != nil {
 		t.Fatal(err)
 	}
