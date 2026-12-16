@@ -1,0 +1,10 @@
+# gitleaks 配置（v8）：继承默认识别规则，仅对 Starter 环境变量模板文件豁免。
+# 该文件只包含空值/占位说明，不允许写入真实密钥；历史提交中的占位示例同样不应触发告警。
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Starter env example template contains non-secret placeholder values only"
+paths = [
+  '''^internal/templates/starter/\.env\.example\.tmpl$''',
+]

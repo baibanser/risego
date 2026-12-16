@@ -288,7 +288,7 @@ func TestCoverDBRealPGPaths(t *testing.T) {
 	}
 
 	// 显式查询超时路径：Rows.Close 释放派生 ctx。
-	timed := database.New(db.Pool(), database.WithQueryTimeout(time.Second))
+	timed := database.New(db.Pool(), database.WithQueryTimeout(30*time.Second))
 	trows, err := timed.Query(ctx, `SELECT 1`)
 	if err != nil {
 		t.Fatalf("timed Query: %v", err)

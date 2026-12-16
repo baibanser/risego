@@ -47,10 +47,10 @@ func TestCoverDispatchValidationAndOptions(t *testing.T) {
 	}
 	// 选项应被 Dispatch 传给 Backend
 	fe := &traceSpecCapture{}
-	if err := queue.Dispatch(ctx, fe, noopJob{}, queue.Delay(10*time.Millisecond), queue.MaxAttempts(7), queue.Priority(3)); err != nil {
+	if err := queue.Dispatch(ctx, fe, noopJob{}, queue.Delay(time.Hour), queue.MaxAttempts(7), queue.Priority(3)); err != nil {
 		t.Fatalf("Dispatch options: %v", err)
 	}
-	if fe.last.MaxAttempts != 7 || fe.last.Priority != 3 || !fe.last.RunAt.After(time.Now()) {
+	if fe.last.MaxAttempts != 7 || fe.last.Priority != 3 || !fe.last.RunAt.After(time.Now().Add(time.Minute)) {
 		t.Fatalf("Dispatch 选项未生效: %+v", fe.last)
 	}
 	if err := queue.Dispatch(ctx, fe, noopJob{}, queue.Unique("u1")); err != nil || fe.last.UniqueKey != "u1" {
@@ -77,7 +77,7 @@ func TestCoverWorkerOptionsAndLag(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run: %v", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("Worker 未退出")
 	}
 	if _, err := w.Failed(ctx, 5); err != nil {

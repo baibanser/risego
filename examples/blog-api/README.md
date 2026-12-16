@@ -29,7 +29,7 @@ docker run -d --name risego-blog-pg -p 5432:5432 \
 
 ```bash
 export RISEGO_DATABASE_DSN="postgres://postgres:risego@localhost:5432/blog?sslmode=disable"
-export RISEGO_AUTH_SECRET="0123456789abcdef0123456789abcdef"   # ≥32 字节
+export RISEGO_AUTH_SECRET=""   # 填入 ≥32 字节随机密钥（勿提交真实密钥）
 
 go run ./examples/blog-api migrate      # 迁移：user + post 表
 go run ./examples/blog-api db:seed      # 幂等种子：RBAC 角色 + demo 用户
