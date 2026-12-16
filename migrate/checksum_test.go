@@ -1,13 +1,10 @@
 package migrate_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/database/sqlite"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/migrate"
 	"github.com/baibanser/risego/schema"
@@ -19,7 +16,7 @@ type checksumMig struct {
 
 func (checksumMig) Name() string { return "0001_checksum_demo" }
 func (m checksumMig) Up(b *schema.Builder) error {
-	b.WithDialect(database.DialectSQLite).Create("chk_demo", func(t *schema.Table) {
+	b.Create("chk_demo", func(t *schema.Table) {
 		t.BigIncrements("id")
 		t.String("name", 32)
 		if m.extra != "" {
@@ -29,17 +26,12 @@ func (m checksumMig) Up(b *schema.Builder) error {
 	return nil
 }
 func (checksumMig) Down(b *schema.Builder) error {
-	b.WithDialect(database.DialectSQLite).DropTable("chk_demo")
+	b.DropTable("chk_demo")
 	return nil
 }
 
-func TestSQLiteMigrationChecksumRecordedAndVerified(t *testing.T) {
-	ctx := context.Background()
-	db, err := sqlite.Open(t.TempDir() + "/chk.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+func TestPGMigrationChecksumRecordedAndVerified(t *testing.T) {
+	ctx, db := openMigrateDB(t)
 	r := migrate.NewRunner(db, nil)
 
 	if err := r.Migrate(ctx, []migrate.Migration{checksumMig{}}); err != nil {
@@ -81,7 +73,7 @@ type prebuildOKMig struct{}
 
 func (prebuildOKMig) Name() string { return "0001_prebuild_ok" }
 func (prebuildOKMig) Up(b *schema.Builder) error {
-	b.WithDialect(database.DialectSQLite).Create("prebuild_ok", func(t *schema.Table) {
+	b.Create("prebuild_ok", func(t *schema.Table) {
 		t.BigIncrements("id")
 	})
 	return nil
@@ -97,20 +89,15 @@ func (prebuildBadMig) Up(b *schema.Builder) error {
 func (prebuildBadMig) Down(b *schema.Builder) error { return nil }
 
 // v1.7.9：待执行迁移中任一 Up 构建失败时，任何前序迁移都不得执行 DDL/写版本表。
-func TestSQLiteMigrationPrebuildsAllBeforeDDL(t *testing.T) {
-	ctx := context.Background()
-	db, err := sqlite.Open(t.TempDir() + "/prebuild.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+func TestPGMigrationPrebuildsAllBeforeDDL(t *testing.T) {
+	ctx, db := openMigrateDB(t)
 	r := migrate.NewRunner(db, nil)
-	err = r.Migrate(ctx, []migrate.Migration{prebuildOKMig{}, prebuildBadMig{}})
+	err := r.Migrate(ctx, []migrate.Migration{prebuildOKMig{}, prebuildBadMig{}})
 	if err == nil {
 		t.Fatal("后续迁移构建失败应返回错误")
 	}
 	// 前序迁移表不得存在（说明在全部构建通过前没有执行 DDL）。
-	rows, qerr := db.QueryRaw(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name='prebuild_ok'`)
+	rows, qerr := db.QueryRaw(ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'prebuild_ok'`)
 	if qerr != nil {
 		t.Fatal(qerr)
 	}
@@ -118,7 +105,7 @@ func TestSQLiteMigrationPrebuildsAllBeforeDDL(t *testing.T) {
 		t.Fatalf("构建失败前不应执行前序迁移 DDL: %v", rows)
 	}
 	// 至少确认版本表存在且没有迁移记录写入。
-	if rows2, qerr2 := db.QueryRaw(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name='rise_migrations'`); qerr2 == nil && len(rows2) > 0 {
+	if rows2, qerr2 := db.QueryRaw(ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'rise_migrations'`); qerr2 == nil && len(rows2) > 0 {
 		mm, err := db.QueryRaw(ctx, `SELECT COUNT(*) AS n FROM "rise_migrations"`)
 		if err != nil {
 			t.Fatal(err)
@@ -133,19 +120,14 @@ func TestSQLiteMigrationPrebuildsAllBeforeDDL(t *testing.T) {
 
 // v1.7.9：旧版本表（无 checksum 列）通过 ensureChecksumColumn 自动补列并可继续迁移；
 // Runner.WithLockTimeout 在非 PG 分支生效；破坏性迁移门禁与回滚边界。
-func TestSQLiteLegacyTableAndRunnerOptions(t *testing.T) {
-	ctx := context.Background()
-	db, err := sqlite.Open(t.TempDir() + "/legacy.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+func TestPGLegacyTableAndRunnerOptions(t *testing.T) {
+	ctx, db := openMigrateDB(t)
 	// 创建 v1.7.8 及更早版本表结构（无 checksum）。
 	if _, err := db.Raw(ctx, `CREATE TABLE "rise_migrations" (
-  "version" INTEGER PRIMARY KEY AUTOINCREMENT,
+  "version" BIGSERIAL PRIMARY KEY,
   "name" VARCHAR(255) NOT NULL UNIQUE,
   "batch" BIGINT NOT NULL,
-  "applied_at" TEXT NOT NULL DEFAULT (datetime('now')))`); err != nil {
+  "applied_at" TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
 		t.Fatal(err)
 	}
 	r := migrate.NewRunner(db, nil).WithLockTimeout(time.Second)
@@ -184,18 +166,13 @@ type destructiveMig struct{}
 
 func (destructiveMig) Name() string { return "0001_cleanup_destructive" }
 func (destructiveMig) Up(b *schema.Builder) error {
-	b.WithDialect(database.DialectSQLite).Create("destr_t", func(t *schema.Table) { t.BigIncrements("id") })
+	b.Create("destr_t", func(t *schema.Table) { t.BigIncrements("id") })
 	return nil
 }
 func (destructiveMig) Down(b *schema.Builder) error { return nil }
 
-func TestSQLiteDestructiveGate(t *testing.T) {
-	ctx := context.Background()
-	db, err := sqlite.Open(t.TempDir() + "/destr.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+func TestPGDestructiveGate(t *testing.T) {
+	ctx, db := openMigrateDB(t)
 	r := migrate.NewRunner(db, nil)
 	if err := r.Migrate(ctx, []migrate.Migration{destructiveMig{}}); !errors.Is(err, errs.ErrConflict) {
 		t.Fatalf("破坏性迁移默认应 conflict: %v", err)

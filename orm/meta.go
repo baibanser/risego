@@ -172,7 +172,7 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 		return nil, err
 	}
 	// P2-02：显式覆盖的列必须有对应字段；默认时间戳/软删除列缺失时关闭对应能力，
-	// 避免生成指向不存在列的 SQL 条件（SQLite 下会静默空集/0 行）。
+	// 避免生成指向不存在列的 SQL 条件。
 	if o.createdCol != "" && m.createdI == nil {
 		return nil, errs.NewError("internal_error",
 			fmt.Sprintf("orm: %s 定义 created 列覆盖 %q 但模型无对应 time.Time 字段", typ, o.createdCol))

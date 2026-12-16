@@ -1,6 +1,5 @@
-// Package database 实现 cache.Store 的 PostgreSQL/SQLite 驱动（v1.1.x）。
+// Package database 实现 cache.Store 的 PostgreSQL 驱动（v1.1.x）。
 // 表 rise_cache（幂等建表）；过期惰性删除。
-// MySQL 不支持（包口径与实现一致，Q3 起显式报错）。
 // LockStore（Q3）复用 rise_cache 表：锁键带 lock: 前缀（与 cache/redis
 // 命名一致），数据键与锁键共享表，调用方传入的缓存 key 不得以 lock: 开头。
 package database
@@ -17,18 +16,9 @@ import (
 	"github.com/baibanser/risego/errs"
 )
 
-// Store cache PostgreSQL/SQLite 驱动。
+// Store cache PostgreSQL 驱动。
 type Store struct {
 	db *database.DB
-}
-
-// q 标识符引号（方言感知，ADR-012）。
-func (s *Store) q(name string) string {
-	q, err := database.QuoteIdent(name, s.db.Dialect())
-	if err != nil {
-		panic(err)
-	}
-	return q
 }
 
 // New 构造 cache database 驱动。
@@ -49,7 +39,7 @@ func (s *Store) Ensure(ctx context.Context) error {
 }
 
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
-	// 过期比较用参数绑定（time.Now），跨方言一致——SQLite 无 now() 函数
+	// 过期比较用参数绑定（time.Now），与 expires_at 时区一致
 	rows, err := s.db.QueryRaw(ctx, `SELECT value FROM "rise_cache" WHERE key = $1
 AND (expires_at IS NULL OR expires_at > $2)`, key, time.Now().UTC())
 	if err != nil {
@@ -106,27 +96,10 @@ AND (expires_at IS NULL OR expires_at > $2)`, key, time.Now().UTC())
 
 func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error) {
 	// 语义（三驱动统一，Q3）：保留既有 TTL；键不存在或已过期 → 从 0 起算，
-	// 新键无 TTL（对齐 Redis INCRBY）。单语句原子递增按方言（ADR-012）。
-	// MySQL 不支持（Q3 起显式报错——原两步非原子分支口径与包文档矛盾）。
-	var rows []map[string]any
-	var err error
+	// 新键无 TTL（对齐 Redis INCRBY）。单语句原子递增。
+	// bytea ↔ 十进制文本转换走 convert_from/convert_to（原 ::text 取到 \x 转义串）。
 	now := time.Now().UTC()
-	switch s.db.Dialect() {
-	case database.DialectMySQL:
-		return 0, errs.NewError("invalid_argument", "cache/database: MySQL 方言不支持（仅 PG/SQLite，见包文档）")
-	case database.DialectSQLite:
-		rows, err = s.db.QueryRaw(ctx, `INSERT INTO `+s.q("rise_cache")+` (key, value, expires_at) VALUES ($1, $2, NULL)
-ON CONFLICT(key) DO UPDATE SET
-  value = CASE
-    WHEN `+s.q("rise_cache")+`.expires_at IS NOT NULL AND `+s.q("rise_cache")+`.expires_at <= $4 THEN $2
-    ELSE CAST(CAST(`+s.q("rise_cache")+`.value AS INTEGER) + $3 AS TEXT) END,
-  expires_at = CASE
-    WHEN `+s.q("rise_cache")+`.expires_at IS NOT NULL AND `+s.q("rise_cache")+`.expires_at <= $4 THEN NULL
-    ELSE `+s.q("rise_cache")+`.expires_at END
-RETURNING CAST(`+s.q("rise_cache")+`.value AS INTEGER)`,
-			key, strconv.FormatInt(delta, 10), delta, now)
-	default: // PG：bytea ↔ 十进制文本转换走 convert_from/convert_to（原 ::text 取到 \x 转义串）
-		rows, err = s.db.QueryRaw(ctx, `INSERT INTO "rise_cache" (key, value, expires_at) VALUES ($1, $2, NULL)
+	rows, err := s.db.QueryRaw(ctx, `INSERT INTO "rise_cache" (key, value, expires_at) VALUES ($1, $2, NULL)
 ON CONFLICT (key) DO UPDATE SET
   value = CASE
     WHEN "rise_cache".expires_at IS NOT NULL AND "rise_cache".expires_at <= $4 THEN $2
@@ -135,8 +108,7 @@ ON CONFLICT (key) DO UPDATE SET
     WHEN "rise_cache".expires_at IS NOT NULL AND "rise_cache".expires_at <= $4 THEN NULL
     ELSE "rise_cache".expires_at END
 RETURNING convert_from("rise_cache".value, 'UTF8')::bigint`,
-			key, []byte(strconv.FormatInt(delta, 10)), delta, now)
-	}
+		key, []byte(strconv.FormatInt(delta, 10)), delta, now)
 	if err != nil {
 		return 0, errs.Wrap(err, "internal_error", "cache/database: Incr 失败")
 	}
@@ -163,10 +135,8 @@ RETURNING convert_from("rise_cache".value, 'UTF8')::bigint`,
 }
 
 func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool, error) {
-	// 过期比较参数绑定（跨方言一致——SQLite 无 now()）
 	if ttl == cache.Forever {
-		// Forever → 清除过期 = 永久（三驱动统一语义；原实现把 -1 当负
-		// 时长计算 expires_at = now-1ns，键立即失效，Q3 修复）
+		// Forever → 清除过期 = 永久（三驱动统一语义）
 		n, err := s.db.Raw(ctx, `UPDATE "rise_cache" SET expires_at = NULL WHERE key = $1
 AND (expires_at IS NULL OR expires_at > $2)`,
 			key, time.Now().UTC())

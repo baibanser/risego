@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/schema"
 )
 
@@ -104,40 +103,75 @@ func TestIndexStatement(t *testing.T) {
 	}
 }
 
-// v1.3.3 CI 修复回归：MySQL 列属性顺序（NOT NULL 必须在 AUTO_INCREMENT/
-// PRIMARY KEY 之前）与 DEFAULT now() → CURRENT_TIMESTAMP(6) 规范化。
-func TestMySQLColumnOrderAndDefault(t *testing.T) {
-	b := &schema.Builder{}
-	b.WithDialect(database.DialectMySQL).Create("my_mig_user", func(t *schema.Table) {
-		t.BigIncrements("id")
-		t.String("username", 32).Unique()
-		t.TimestampsTZ()
-		t.SoftDeletesTZ()
+// 所有列构造方法与默认值/复合主键/异常分支（PostgreSQL）。
+func TestAllColumnTypesAndErrorPaths(t *testing.T) {
+	ss := stmts(t, func(b *schema.Builder) {
+		b.Create("all_types", func(t *schema.Table) {
+			t.Increments("id")
+			t.UUID("uid")
+			t.Text("body")
+			t.Integer("status").Default(1)
+			t.Boolean("active").Default(true)
+			t.String("code", 16).Default("ok")
+			t.TimestampTZ("happened_at")
+			t.PrimaryKey("id", "uid")
+		})
 	})
-	sql := b.Statements()[0]
-	for _, want := range []string{
-		"`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY",
-		"DEFAULT CURRENT_TIMESTAMP(6)",
+	if len(ss) != 1 {
+		t.Fatalf("应生成 1 条 DDL: %v", ss)
+	}
+	for _, sub := range []string{
+		`"id" SERIAL PRIMARY KEY`,
+		`"uid" UUID NOT NULL`,
+		`"body" TEXT NOT NULL`,
+		`"status" INTEGER NOT NULL DEFAULT 1`,
+		`"active" BOOLEAN NOT NULL DEFAULT true`,
+		`"code" VARCHAR(16) NOT NULL DEFAULT 'ok'`,
+		`"happened_at" TIMESTAMPTZ NOT NULL`,
+		`PRIMARY KEY ("id", "uid")`,
 	} {
-		if !strings.Contains(sql, want) {
-			t.Fatalf("MySQL DDL 缺少 %q:\n%s", want, sql)
+		if !strings.Contains(ss[0], sub) {
+			t.Fatalf("DDL 缺少 %q:\n%s", sub, ss[0])
 		}
 	}
-	if strings.Contains(sql, "AUTO_INCREMENT PRIMARY KEY NOT NULL") {
-		t.Fatalf("MySQL DDL 属性顺序非法:\n%s", sql)
-	}
-	if strings.Contains(sql, "DEFAULT now()") {
-		t.Fatalf("MySQL DDL 不得出现未规范化的 DEFAULT now():\n%s", sql)
-	}
-	// PG 方言不受影响
-	b2 := &schema.Builder{}
-	b2.WithDialect(database.DialectPostgres).Create("pg_user", func(t *schema.Table) {
-		t.BigIncrements("id")
-		t.TimestampsTZ()
+
+	// 空复合主键 no-op；空表定义 panic；默认值非法类型 panic。
+	emptyPK := stmts(t, func(b *schema.Builder) {
+		b.Create("t", func(tbl *schema.Table) { tbl.Integer("id"); tbl.PrimaryKey() })
 	})
-	pgSQL := b2.Statements()[0]
-	if !strings.Contains(pgSQL, "BIGSERIAL PRIMARY KEY NOT NULL") ||
-		!strings.Contains(pgSQL, "DEFAULT now()") {
-		t.Fatalf("PG DDL 行为不应变化:\n%s", pgSQL)
+	if strings.Contains(emptyPK[0], "PRIMARY KEY") {
+		t.Fatalf("空 PrimaryKey 应为 no-op: %s", emptyPK[0])
+	}
+	for _, fn := range []func(){
+		func() {
+			b := &schema.Builder{}
+			b.Create("empty", func(t *schema.Table) {})
+		},
+		func() {
+			b := &schema.Builder{}
+			b.Create("bad_default", func(t *schema.Table) {
+				t.Integer("n").Default(struct{}{})
+			})
+		},
+		func() {
+			b := &schema.Builder{}
+			b.AddColumn("bad;table", `"x" INT`)
+		},
+		func() {
+			b := &schema.Builder{}
+			b.Create("bad_pk", func(t *schema.Table) {
+				t.Integer("id")
+				t.PrimaryKey("bad;col")
+			})
+		},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("非法 schema 构造应 panic")
+				}
+			}()
+			fn()
+		}()
 	}
 }

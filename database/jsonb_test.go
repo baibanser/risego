@@ -99,26 +99,6 @@ func TestWhereJSONPathInjection(t *testing.T) {
 	}
 }
 
-// TestWhereJSONPathDialect MySQL/SQLite 保留既有 ->> 字面语法（path 已严格校验）。
-func TestWhereJSONPathDialect(t *testing.T) {
-	sql, args, err := database.NewQueryBuilder("doc").WithDialect(database.DialectMySQL).
-		WhereJSONPath("meta", "$.status", "=", "active").SQL()
-	if err != nil {
-		t.Fatalf("SQL: %v", err)
-	}
-	if !strings.Contains(sql, "`meta`->>'$.status' = ?") {
-		t.Fatalf("MySQL JSONPath SQL 不符: %s", sql)
-	}
-	if len(args) != 1 || args[0] != "active" {
-		t.Fatalf("args=%v", args)
-	}
-	_, _, err = database.NewQueryBuilder("doc").WithDialect(database.DialectMySQL).
-		WhereJSONPath("meta", `$.x' OR '1'='1`, "=", "v").Build()
-	if !errors.Is(err, errs.ErrInvalid) {
-		t.Fatal("MySQL 方言恶意 path 也应被拒绝")
-	}
-}
-
 func TestWhereJSONContains(t *testing.T) {
 	sql, args := build(t, database.NewQueryBuilder("doc").WhereJSONContains("meta", map[string]any{"k": "v"}))
 	if !strings.Contains(sql, `"meta" @> $1`) {

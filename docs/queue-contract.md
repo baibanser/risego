@@ -15,7 +15,7 @@
   在业务事务内直插 `rise_jobs`——任务与业务写**同事务原子提交**：
   业务回滚则任务回滚；提交后 worker 必然可见。消除
   「先提交业务、后投递失败」的经典丢失窗口。**仅支持 PostgreSQL 事务**
-  （运行时守卫；SQLite 无队列场景 ADR-010、Redis 非事务存储 ADR-008）。
+  （PostgreSQL 单库；Redis 非事务存储 ADR-008；ADR-035 起移除 SQLite/MySQL）。
 
 ## 2. 唯一任务
 

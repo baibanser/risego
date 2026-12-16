@@ -135,17 +135,12 @@ func DispatchDB(ctx context.Context, db *database.DB, job Job, opts ...DispatchO
 // DispatchTx 事务内投递（v1.4.0 D，ADR-018）：Transactional Outbox——
 // job 与业务写**同事务原子提交**（rise_jobs 即队列存储，业务回滚则任务
 // 回滚，无 relay 进程、无投递丢失窗口）；worker 的 Claim 天然扫描已提交
-// 的 pending 行。仅支持 PostgreSQL 事务（方言守卫；SQLite 无队列场景
-// ADR-010、Redis 非事务存储 ADR-008）。显式传 tx（docs/04 §7 第 9 条，
+// 的 pending 行。显式传 tx（docs/04 §7 第 9 条，
 // 与 ADR-003 event.DispatchAfterCommit 同风格，不经 ctx 探测）。
 // 幂等消费责任边界见 docs/queue-contract.md。
 func DispatchTx(ctx context.Context, tx *database.Tx, job Job, opts ...DispatchOption) error {
 	if tx == nil {
 		return errs.NewError("invalid_argument", "queue: DispatchTx tx 不能为 nil")
-	}
-	if tx.Dialect() != database.DialectPostgres {
-		return errs.NewError("invalid_argument",
-			"queue: DispatchTx 仅支持 PostgreSQL 事务（ADR-018；SQLite 无队列场景 ADR-010、Redis 非事务存储 ADR-008）")
 	}
 	if job == nil {
 		return errs.NewError("invalid_argument", "queue: DispatchTx job 不能为 nil")

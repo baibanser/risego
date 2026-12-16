@@ -11,10 +11,9 @@ import (
 	"time"
 
 	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/database/sqlite"
 )
 
-// ADR-014：非 pgx 后端事务单测（SQLite 全链路，无需 Docker/PG）。
+// PostgreSQL 事务单测（隔离 schema 真库）。
 
 func txDB(t *testing.T) (context.Context, *database.DB) {
 	t.Helper()
@@ -23,14 +22,9 @@ func txDB(t *testing.T) (context.Context, *database.DB) {
 
 func txDBWithOptions(t *testing.T, opts ...database.DBOption) (context.Context, *database.DB) {
 	t.Helper()
-	ctx := context.Background()
-	db, err := sqlite.Open(t.TempDir()+"/tx.db", opts...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	ctx, db := openTestDB(t, opts...)
 	if _, err := db.Raw(ctx, `CREATE TABLE IF NOT EXISTS "tx_t" (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT NOT NULL)`); err != nil {
+  id BIGSERIAL PRIMARY KEY, v TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	return ctx, db
@@ -354,15 +348,11 @@ func assertNoEvent(t *testing.T, ch chan string) {
 	}
 }
 
-// TxGuard：事务闭包内误用 db → panic（既有语义，sqlite 适配器路径验证）。
-// guard 在查询发出前触发，独立文件避免写锁干扰。
-func TestTxGuardOnAdapter(t *testing.T) {
+// TxGuard：事务闭包内误用 db → panic。
+// guard 在查询发出前触发。
+func TestTxGuardOnDB(t *testing.T) {
 	ctx, db := txDB(t)
-	gdb, err := sqlite.Open(t.TempDir()+"/guard.db", database.WithDebugTxGuard())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { gdb.Close() })
+	_, gdb := openTestDB(t, database.WithDebugTxGuard())
 	defer func() {
 		if recover() == nil {
 			t.Fatal("TxGuard 应检测事务内误用 db")
@@ -375,15 +365,15 @@ func TestTxGuardOnAdapter(t *testing.T) {
 	})
 }
 
-// Isolation 选项在 sqlite 上不报错（忽略语义，ADR-014 §4）。
-func TestTxIsolationIgnoredOnSQLite(t *testing.T) {
+// Isolation 选项在 PostgreSQL 下生效（REPEATABLE READ 事务可正常提交）。
+func TestTxIsolationRepeatableRead(t *testing.T) {
 	ctx, db := txDB(t)
 	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 		_, err := tx.Table("tx_t").Insert(ctx, map[string]any{"v": "iso"})
 		return err
 	}, database.Isolation(database.RepeatableRead))
 	if err != nil {
-		t.Fatalf("隔离级别选项应被忽略: %v", err)
+		t.Fatalf("RepeatableRead 事务失败: %v", err)
 	}
 	if n := countRows(t, db); n != 1 {
 		t.Fatalf("提交后应 1 行: %d", n)

@@ -12,8 +12,7 @@ import (
 // ---- 写路径 ----
 
 // Create 插入并回填主键与时间戳（文档 04 §5.3）。
-// 主键策略（ADR-012 §4）：PG = INSERT...RETURNING；MySQL/SQLite = IDInsertExecer
-// （int64 经 driver LastInsertId）或客户端生成 UUID v4（uuidPK）。
+// PostgreSQL：INSERT ... RETURNING 主键（uuidPK 由 DB 端 gen_random_uuid() 生成）。
 func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 	database.CheckGuard(ctx, r.exec)
 	if r.hooks != nil {
@@ -28,63 +27,13 @@ func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 	if r.meta.updated != "" {
 		setTime(rv, r.meta.updatedI, time.Now().UTC())
 	}
-	// uuidPK + 非 PG：客户端生成 UUID v4 随插入写入
-	if r.meta.uuidPK && r.dialect != database.DialectPostgres {
-		pkField := fieldByIndex(rv, r.meta.pkIndex)
-		if pkField.String() == "" {
-			pkField.SetString(newUUIDv4())
-		}
-	}
 	cols, args := r.meta.insertValues(rv)
 
-	if r.dialect != database.DialectPostgres {
-		// MySQL/SQLite：? 占位符 + IDInsertExecer/客户端 UUID
-		ie, ok := r.exec.(database.IDInsertExecer)
-		if !ok {
-			return errs.NewError("internal_error", "orm: 当前方言缺少 IDInsertExecer")
-		}
-		if r.meta.uuidPK {
-			// 主键已客户端生成 → 并入插入列
-			pkField := fieldByIndex(rv, r.meta.pkIndex)
-			cols = append(cols, r.meta.pkCol)
-			args = append(args, pkField.String())
-		}
-		ph := make([]string, len(cols))
-		for i := range ph {
-			ph[i] = "?"
-		}
-		sql := "INSERT INTO " + r.qIdent(r.meta.table) + " (" + joinColsDialect(cols, r.dialect) + ") VALUES (" + joinCols(ph) + ")"
-		var (
-			idStr string
-			err   error
-		)
-		if oie, ok := r.exec.(database.ObservedIDInsertExecer); ok {
-			idStr, err = oie.ExecReturningIDObserved(ctx, r.meta.table, sql, args...)
-		} else {
-			idStr, err = ie.ExecReturningID(ctx, sql, args...)
-		}
-		if err != nil {
-			return wrapDB(err)
-		}
-		if !r.meta.uuidPK {
-			var id int64
-			if _, err := fmt.Sscan(idStr, &id); err != nil {
-				return wrapDB(err)
-			}
-			fieldByIndex(rv, r.meta.pkIndex).SetInt(id)
-		}
-		if r.hooks != nil {
-			return r.hooks.run(ctx, m, hookAfterCreate)
-		}
-		return nil
-	}
-
-	// PG：? → $n 改写 + RETURNING
 	ph := make([]string, len(cols))
 	for i := range ph {
 		ph[i] = "$" + itoa(i+1)
 	}
-	sql := "INSERT INTO " + r.qIdent(r.meta.table) + " (" + joinColsDialect(cols, r.dialect) + ") VALUES (" + joinCols(ph) + ") RETURNING " + r.qIdent(r.meta.pkCol)
+	sql := "INSERT INTO " + r.qIdent(r.meta.table) + " (" + joinQuotedCols(cols) + ") VALUES (" + joinCols(ph) + ") RETURNING " + r.qIdent(r.meta.pkCol)
 	rows, err := r.queryRows(ctx, sql, args...)
 	if err != nil {
 		return wrapDB(err)

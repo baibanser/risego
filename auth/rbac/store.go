@@ -1,5 +1,5 @@
 // Store：RBAC 授权操作与权限查询（ADR-013）。
-// roles/permissions 单表走 orm.Repository；复合主键关联表直 SQL（方言分支）。
+// roles/permissions 单表走 orm.Repository；复合主键关联表直 SQL。
 package rbac
 
 import (
@@ -14,7 +14,6 @@ import (
 // Store RBAC 存储。
 type Store struct {
 	db    *database.DB
-	d     database.Dialect
 	role  *orm.Repository[Role]
 	perm  *orm.Repository[Permission]
 	cache *permCache // 可选 TTL 缓存（NewStoreWithCache 启用；nil = 实时查 DB）
@@ -25,7 +24,6 @@ type Store struct {
 func NewStore(db *database.DB) *Store {
 	return &Store{
 		db:   db,
-		d:    db.Dialect(),
 		role: orm.New[Role](db),
 		perm: orm.New[Permission](db),
 	}
@@ -49,40 +47,30 @@ func (s *Store) Roles() *orm.Repository[Role] { return s.role }
 // Permissions 权限仓储。
 func (s *Store) Permissions() *orm.Repository[Permission] { return s.perm }
 
-// q 标识符引号（方言感知）。
+// q 标识符引号（PostgreSQL 双引号）。
 func (s *Store) q(name string) string {
-	q, err := database.QuoteIdent(name, s.d)
+	q, err := database.QuoteIdent(name)
 	if err != nil {
 		panic(err)
 	}
 	return q
 }
 
-// ph 占位符（PG $n；MySQL/SQLite ?）。
+// ph PostgreSQL 占位符（$n）。
 func (s *Store) ph(n int) string {
-	if s.d == database.DialectPostgres {
-		var b [8]byte
-		i := len(b)
-		for n > 0 {
-			i--
-			b[i] = byte('0' + n%10)
-			n /= 10
-		}
-		return "$" + string(b[i:])
+	var b [8]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
 	}
-	return "?"
+	return "$" + string(b[i:])
 }
 
-// ignoreConflict 幂等插入的方言后缀。
-func (s *Store) ignoreConflict(col string) string {
-	switch s.d {
-	case database.DialectMySQL:
-		return " ON DUPLICATE KEY UPDATE " + s.q(col) + " = " + s.q(col)
-	case database.DialectSQLite:
-		return " ON CONFLICT DO NOTHING"
-	default:
-		return " ON CONFLICT DO NOTHING"
-	}
+// ignoreConflict 幂等插入后缀。
+func (s *Store) ignoreConflict() string {
+	return " ON CONFLICT DO NOTHING"
 }
 
 // PermissionsForUser 查用户全部权限（多角色聚合；软删除角色排除）。
@@ -157,7 +145,7 @@ func (s *Store) GrantPermission(ctx context.Context, roleName string, permNames 
 		}
 		_, err = s.db.Raw(ctx, "INSERT INTO "+s.q("role_permissions")+
 			" ("+s.q("role_id")+", "+s.q("permission_id")+") VALUES ("+s.ph(1)+", "+s.ph(2)+")"+
-			s.ignoreConflict("role_id"), roleID, permID)
+			s.ignoreConflict(), roleID, permID)
 		if err != nil {
 			return errs.Wrap(err, "internal_error", "rbac: 授权失败")
 		}
@@ -188,7 +176,7 @@ func (s *Store) AssignRole(ctx context.Context, userID int64, roleName string) e
 	}
 	_, err = s.db.Raw(ctx, "INSERT INTO "+s.q("user_roles")+
 		" ("+s.q("user_id")+", "+s.q("role_id")+") VALUES ("+s.ph(1)+", "+s.ph(2)+")"+
-		s.ignoreConflict("user_id"), userID, roleID)
+		s.ignoreConflict(), userID, roleID)
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "rbac: 分配角色失败")
 	}
@@ -226,7 +214,7 @@ func (s *Store) ensureRole(ctx context.Context, name string) (int64, error) {
 		return toInt64(rows[0]["id"]), nil
 	}
 	_, err = s.db.Raw(ctx, "INSERT INTO "+s.q("roles")+" ("+s.q("name")+") VALUES ("+s.ph(1)+")"+
-		s.ignoreConflict("name"), name)
+		s.ignoreConflict(), name)
 	if err != nil {
 		return 0, errs.Wrap(err, "internal_error", "rbac: 建角色失败")
 	}
@@ -244,7 +232,7 @@ func (s *Store) ensurePermission(ctx context.Context, name string) (int64, error
 		return toInt64(rows[0]["id"]), nil
 	}
 	_, err = s.db.Raw(ctx, "INSERT INTO "+s.q("permissions")+" ("+s.q("name")+") VALUES ("+s.ph(1)+")"+
-		s.ignoreConflict("name"), name)
+		s.ignoreConflict(), name)
 	if err != nil {
 		return 0, errs.Wrap(err, "internal_error", "rbac: 建权限失败")
 	}

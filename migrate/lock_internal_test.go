@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/baibanser/risego/database"
 )
 
 func TestWaitLockCanceledErrDiagnostic(t *testing.T) {
@@ -34,5 +32,5 @@ func TestLockTimeoutErr(t *testing.T) {
 
 func TestMigrationsTableDDLHasChecksum(t *testing.T) {
 	// 同步覆盖表 DDL 生成错误分支不触发（合法标识符）。
-	_ = migrationsTableDDL(database.DialectPostgres)
+	_ = migrationsTableDDL()
 }

@@ -10,7 +10,7 @@ import (
 )
 
 // ---- v1.4.0 B3：自定义类型 sql.Scanner 读取支持 ----
-// 背景：MySQL/SQLite 的 DECIMAL/TEXT 列驱动返回 []byte/string，
+// 背景：database/sql 驱动对 DECIMAL/TEXT 列可能返回 []byte/string，
 // 未支持 Scanner 时 decimal.Decimal 等自定义类型 ORM 读路径 scanFail。
 
 // scanMoney 测试用 Scanner 类型（分单位金额）。
@@ -51,7 +51,7 @@ func TestScannerValueForms(t *testing.T) {
 		src  any
 		want int64
 	}{
-		{"[]byte（MySQL/SQLite DECIMAL 形态）", []byte("12345"), 12345},
+		{"[]byte（DECIMAL 驱动形态）", []byte("12345"), 12345},
 		{"string", "999", 999},
 		{"int64", int64(777), 777},
 	} {

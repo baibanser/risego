@@ -10,8 +10,8 @@ import (
 	"github.com/baibanser/risego/errs"
 )
 
-// F-04：占位符在构建期按方言直接渲染；WhereRaw 正确跳过引号/注释/dollar-quoted 中的 ?。
-func TestPlaceholderRenderingByDialect(t *testing.T) {
+// F-04：占位符在构建期直接渲染为 PostgreSQL $n；WhereRaw 正确跳过引号/注释/dollar-quoted 中的 ?。
+func TestPlaceholderRendering(t *testing.T) {
 	pgSQL, pgArgs, err := database.NewQueryBuilder("user").
 		Where("id", 1).
 		WhereRaw("note = '?' AND age > ? /* ? */ AND tag = $$?$$", 18).
@@ -25,20 +25,6 @@ func TestPlaceholderRenderingByDialect(t *testing.T) {
 	}
 	if len(pgArgs) != 2 || pgArgs[0] != 1 || pgArgs[1] != 18 {
 		t.Fatalf("PG args=%v", pgArgs)
-	}
-
-	mySQL, myArgs, err := database.NewQueryBuilder("user").WithDialect(database.DialectMySQL).
-		Where("id", 1).
-		WhereRaw(`note = '?' AND age > ?`, 18).
-		SQL()
-	if err != nil {
-		t.Fatalf("MySQL SQL: %v", err)
-	}
-	if !strings.Contains(mySQL, "(`id` = ?) AND (note = '?' AND age > ?)") {
-		t.Fatalf("MySQL SQL 不符: %s", mySQL)
-	}
-	if len(myArgs) != 2 {
-		t.Fatalf("MySQL args=%v", myArgs)
 	}
 
 	// Build 保持 ? 离线形态

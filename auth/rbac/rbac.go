@@ -14,12 +14,9 @@ import (
 	"github.com/baibanser/risego/schema"
 )
 
-// EnsureTables 幂等创建 RBAC 四表（ADR-013 表约定）。
-// v1.4.0 C1c：DDL 经 schema.Builder 渲染（消除第四份方言类型映射副本——
-// MySQL 分支此前无任何测试覆盖）；SQLite 下 BIGINT 列由原先的 INTEGER
-// 改为 BIGINT（类型亲和等价，功能不变）。
+// EnsureTables 幂等创建 RBAC 四表（ADR-013 表约定；DDL 经 schema.Builder 渲染）。
 func EnsureTables(ctx context.Context, db *database.DB) error {
-	for _, stmt := range rbacTablesDDL(db.Dialect()) {
+	for _, stmt := range rbacTablesDDL() {
 		if _, err := db.Raw(ctx, stmt); err != nil {
 			return errs.Wrap(err, "internal_error", "rbac: 建表失败")
 		}
@@ -27,9 +24,9 @@ func EnsureTables(ctx context.Context, db *database.DB) error {
 	return nil
 }
 
-// rbacTablesDDL 四表 DDL（按方言渲染；纯函数供离线断言）。
-func rbacTablesDDL(d database.Dialect) []string {
-	b := schema.NewBuilder().WithDialect(d)
+// rbacTablesDDL 四表 DDL（PostgreSQL；纯函数供离线断言）。
+func rbacTablesDDL() []string {
+	b := schema.NewBuilder()
 	b.Create("roles", func(t *schema.Table) {
 		t.BigIncrements("id")
 		t.String("name", 64).Unique()

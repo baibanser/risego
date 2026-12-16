@@ -67,8 +67,7 @@ func setValue(fv reflect.Value, v any) error {
 		fv.Set(sv)
 		return nil
 	}
-	// sql.Scanner 自定义类型（v1.4.0 B3）：非同型驱动值（如 MySQL/SQLite
-	// DECIMAL 列返回 []byte → decimal.Decimal 字段）经 Scanner 装载。
+	// sql.Scanner 自定义类型（v1.4.0 B3）：非同型驱动值经 Scanner 装载。
 	// 仅读路径——写入侧由 driver.Valuer（shopspring/decimal 已实现）与
 	// pgx codec 既有机制覆盖。Scan 失败经 mapRows 包装列上下文。
 	if sc, ok := scannerOf(fv); ok {
@@ -103,6 +102,10 @@ func setValue(fv reflect.Value, v any) error {
 		case []byte:
 			fv.SetString(string(x))
 			return nil
+		case [16]byte:
+			// PostgreSQL UUID 列经 pgx Values() 返回 [16]byte（ADR-011 UUID 字符串主键）
+			fv.SetString(fmt.Sprintf("%x-%x-%x-%x-%x", x[0:4], x[4:6], x[6:8], x[8:10], x[10:16]))
+			return nil
 		}
 	case reflect.Bool:
 		if x, ok := v.(bool); ok {
@@ -110,24 +113,6 @@ func setValue(fv reflect.Value, v any) error {
 			return nil
 		}
 	case reflect.Struct: // time.Time / pgtype.Numeric / decimal 等
-		// SQLite：TEXT 列存时间字符串 → time.Time（ADR-010）
-		if fv.Type() == reflect.TypeOf(time.Time{}) {
-			if str, ok := v.(string); ok {
-				for _, layout := range []string{
-					time.RFC3339Nano,
-					"2006-01-02 15:04:05.999999999-07:00",
-					"2006-01-02 15:04:05.999999999",
-					"2006-01-02 15:04:05",
-					time.RFC3339,
-					"2006-01-02 15:04:05.999999999 -0700 MST", // Go time.Time.String()
-				} {
-					if t, err := time.Parse(layout, str); err == nil {
-						fv.Set(reflect.ValueOf(t.UTC()))
-						return nil
-					}
-				}
-			}
-		}
 		if sv.Type().ConvertibleTo(fv.Type()) {
 			fv.Set(sv.Convert(fv.Type()))
 			return nil
@@ -170,11 +155,11 @@ func joinCols(cols []string) string {
 	return strings.Join(cols, ", ")
 }
 
-// joinColsDialect 方言感知列名拼接（引号包裹）。
-func joinColsDialect(cols []string, d database.Dialect) string {
+// joinQuotedCols 列名拼接（PostgreSQL 标识符引号包裹）。
+func joinQuotedCols(cols []string) string {
 	out := make([]string, len(cols))
 	for i, c := range cols {
-		q, err := database.QuoteIdent(c, d)
+		q, err := database.QuoteIdent(c)
 		if err != nil {
 			panic(err)
 		}

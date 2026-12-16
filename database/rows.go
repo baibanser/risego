@@ -8,7 +8,7 @@ import (
 )
 
 // Rows 最小行集能力接口（v1.7.0 引入，v1.7.1 起为公开查询接口的返回类型，ADR-025/026）。
-// 公开 Executor/SQLTx/QueryExecer/DB/Tx 的 Query/Exec 不再暴露 pgx 类型。
+// 公开 Executor/DB/Tx 的 Query/Exec 不再暴露 pgx 类型。
 type Rows interface {
 	Next() bool
 	Scan(dest ...any) error

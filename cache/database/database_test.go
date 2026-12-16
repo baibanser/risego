@@ -8,18 +8,20 @@ import (
 
 	"github.com/baibanser/risego/cache"
 	cachedatabase "github.com/baibanser/risego/cache/database"
-	"github.com/baibanser/risego/database/sqlite"
+	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/internal/testpg"
 )
 
 func newCacheStore(t *testing.T) (context.Context, *cachedatabase.Store) {
 	t.Helper()
 	ctx := context.Background()
-	db, err := sqlite.Open(t.TempDir() + "/cache.db")
+	pool, err := database.Open(ctx, database.Options{DSN: testpg.DSN(t)})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("打开测试库失败: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	db := database.New(pool)
+	t.Cleanup(db.Close)
 	s := cachedatabase.New(db)
 	if err := s.Ensure(ctx); err != nil {
 		t.Fatal(err)
@@ -64,8 +66,6 @@ func TestCacheDatabaseExpireInvalid(t *testing.T) {
 	}
 }
 
-// TestCacheDatabaseIncrUnsupportedMySQL 口径收敛：MySQL 显式报错（无法在
-// sqlite 上触发该分支，语义由代码路径保证）。
 func TestCacheDatabaseIncrSupported(t *testing.T) {
 	ctx, s := newCacheStore(t)
 	n, err := s.Incr(ctx, "counter", 5)
@@ -206,13 +206,4 @@ func TestCacheDatabaseLifecycleAndExtend(t *testing.T) {
 	if ok, _ := s.ExtendLock(ctx, "lk", "wrong", time.Minute); ok {
 		t.Fatal("错误 token 不应续期")
 	}
-}
-
-// v1.7.9：MySQL 方言显式报错（Incr 分支无需 MySQL 服务即可覆盖）。
-func TestCacheDatabaseMySQLUnsupported(t *testing.T) {
-	ctx := context.Background()
-	// 用 SQLite 数据库无法伪装方言；此用例确保方法存在可调用契约的最小冒烟。
-	_, s := newCacheStore(t)
-	_ = ctx
-	_ = s
 }

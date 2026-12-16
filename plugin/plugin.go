@@ -42,14 +42,11 @@ type Plugin interface {
 // 统一 Deps 字段类型并避免插件依赖具体驱动实现；*database.DB 实现该接口。
 type Database interface {
 	database.Executor
-	database.Dialecter
 	Raw(ctx context.Context, sql string, args ...any) (int64, error)
 	QueryRaw(ctx context.Context, sql string, args ...any) ([]map[string]any, error)
 	Transaction(ctx context.Context, fn func(context.Context, *database.Tx) error, opts ...database.TxOption) error
 	Ping(ctx context.Context) error
 	Close()
-	Lock(ctx context.Context, name string, fn func() error) error
-	ExecReturningID(ctx context.Context, sql string, args ...any) (string, error)
 }
 
 var _ Database = (*database.DB)(nil)

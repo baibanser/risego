@@ -20,13 +20,13 @@ func (releaseFailQuerier) Exec(_ context.Context, sql string, _ ...any) (Result,
 	if strings.HasPrefix(sql, "RELEASE SAVEPOINT") {
 		return nil, errors.New("release failed")
 	}
-	return sqlResult{}, nil
+	return commandTagResult{}, nil
 }
 
 // TX-02：Savepoint RELEASE 失败时，该层 OnCommit 回调不得合并到外层。
 func TestTxNestedSavepointReleaseFailureDiscardsCallbacks(t *testing.T) {
 	ctx := context.Background()
-	tx := &Tx{q: releaseFailQuerier{}, depth: 1, logger: slog.Default(), dialect: DialectSQLite}
+	tx := &Tx{q: releaseFailQuerier{}, depth: 1, logger: slog.Default()}
 	outerFired := make(chan struct{})
 	innerFired := make(chan struct{})
 	tx.OnCommit(func() { close(outerFired) })

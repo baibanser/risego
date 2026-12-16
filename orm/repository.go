@@ -2,10 +2,7 @@ package orm
 
 import (
 	"context"
-	"crypto/rand"
-	"fmt"
 	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
 )
 
 type modelOpts[T any] struct {
@@ -46,10 +43,9 @@ var (
 
 // Repository 泛型仓储（文档 04 §5）：绑定 Executor，传 tx 即走事务（D10）。
 type Repository[T any] struct {
-	exec    database.Executor
-	meta    *metaData
-	hooks   *Hooks[T]
-	dialect database.Dialect // ADR-012：经 exec Dialecter 断言，默认 PG
+	exec  database.Executor
+	meta  *metaData
+	hooks *Hooks[T]
 }
 
 // New 构造仓储。模型元数据首次解析并缓存（D06：反射仅此处）。
@@ -67,11 +63,7 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 	if hooks == nil {
 		hooks = &Hooks[T]{}
 	}
-	d := database.DialectPostgres
-	if dl, ok := exec.(database.Dialecter); ok {
-		d = dl.Dialect()
-	}
-	return &Repository[T]{exec: exec, meta: meta, hooks: hooks, dialect: d}
+	return &Repository[T]{exec: exec, meta: meta, hooks: hooks}
 }
 
 // Table 模型表名（D20）。
@@ -82,9 +74,9 @@ func (r *Repository[T]) Hooks() *Hooks[T] {
 	return r.hooks
 }
 
-// qIdent 方言感知标识符引号（ADR-012：PG 双引号、MySQL backtick）。
+// qIdent 标识符引号（PostgreSQL 双引号）。
 func (r *Repository[T]) qIdent(name string) string {
-	q, err := database.QuoteIdent(name, r.dialect)
+	q, err := database.QuoteIdent(name)
 	if err != nil {
 		// 白名单校验失败的标识符属程序员错误（表名/列名来自模型定义）
 		panic(err)
@@ -92,23 +84,9 @@ func (r *Repository[T]) qIdent(name string) string {
 	return q
 }
 
-// ph 方言感知占位符（PG $n；MySQL/SQLite ?——顺序参数直接用 ?）。
+// ph PostgreSQL 占位符（$n）。
 func (r *Repository[T]) ph(n int) string {
-	if r.dialect == database.DialectPostgres {
-		return "$" + itoa(n)
-	}
-	return "?"
-}
-
-// newUUIDv4 客户端生成 UUID v4（crypto/rand；ADR-012 §4：MySQL/SQLite 无 RETURNING）。
-func newUUIDv4() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(errs.NewError("internal_error", "orm: UUID 生成失败: "+err.Error()))
-	}
-	b[6] = (b[6] & 0x0f) | 0x40 // version 4
-	b[8] = (b[8] & 0x3f) | 0x80 // variant 10
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	return "$" + itoa(n)
 }
 
 // queryRows / execSQL 统一执行入口（v1.7.5）：对实现 database.ObservedExecutor

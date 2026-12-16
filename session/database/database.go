@@ -1,4 +1,4 @@
-// Package database 实现 session.Store 的 PostgreSQL/SQLite 驱动（v1.1.x）。
+// Package database 实现 session.Store 的 PostgreSQL 驱动（v1.1.x）。
 // 表 rise_sessions（幂等建表）；JSON 序列化与 Redis/Memory 驱动语义一致。
 // 过期判定由 session.Load 双超时完成（惰性销毁）；物理记录清理经 Purge
 // （Q11）显式触发，或经 RegisterPurge 一行挂到 schedule.Runner（每分钟
@@ -18,7 +18,7 @@ import (
 	"github.com/baibanser/risego/session"
 )
 
-// Store session PostgreSQL/SQLite 驱动。
+// Store session PostgreSQL 驱动。
 // ttl 为 Purge 的默认空闲阈值（Q11 起生效）；会话本身的双超时判定仍由
 // session.Config（IdleTimeout/AbsoluteTimeout）驱动，与本字段无关。
 type Store struct {
@@ -42,11 +42,9 @@ func (s *Store) Ensure(ctx context.Context) error {
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "session/database: 建表失败")
 	}
-	if s.db.Dialect() == database.DialectPostgres {
-		if _, err := s.db.Raw(ctx, `ALTER TABLE "rise_sessions"
+	if _, err := s.db.Raw(ctx, `ALTER TABLE "rise_sessions"
   ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0`); err != nil {
-			return errs.Wrap(err, "internal_error", "session/database: 版本列迁移失败")
-		}
+		return errs.Wrap(err, "internal_error", "session/database: 版本列迁移失败")
 	}
 	return nil
 }
@@ -114,7 +112,7 @@ ON CONFLICT (id) DO UPDATE SET data = $2, last_seen = $4, version = "rise_sessio
 	return nil
 }
 
-// SaveVersion 实现 session.VersionedStore 的 CAS 写入（PG/SQLite ON CONFLICT 语法）。
+// SaveVersion 实现 session.VersionedStore 的 CAS 写入（ON CONFLICT 语法）。
 func (s *Store) SaveVersion(ctx context.Context, id string, d *session.Data, expectedVersion int64) (int64, error) {
 	raw, err := json.Marshal(d)
 	if err != nil {
@@ -132,9 +130,9 @@ ON CONFLICT (id) DO NOTHING`,
 			return 1, nil
 		}
 		n, err = s.db.Raw(ctx, `UPDATE "rise_sessions"
-SET data = $2, last_seen = $4, version = version + 1
+SET data = $2, last_seen = $3, version = version + 1
 WHERE id = $1 AND version = 0`,
-			id, string(raw), d.CreatedAt, d.LastSeen)
+			id, string(raw), d.LastSeen)
 		if err != nil {
 			return 0, errs.Wrap(err, "internal_error", "session/database: 写入失败")
 		}
@@ -197,8 +195,8 @@ const purgeBatch = 500
 // Purge 清理过期会话记录（Q11）：删除 last_seen 早于 now-idle 或
 // created_at 早于 now-absolute 的行；超时为 0 表示该条件不参与。
 // idle==0 && absolute==0 时以构造参数 ttl 作为 idle 阈值（ttl<=0 且无
-// 显式阈值 → invalid_argument）。内部按 purgeBatch 行批次循环（PG/SQLite
-// 兼容的 LIMIT 子查询），直到删空或 ctx 取消，返回删除总数。
+// 显式阈值 → invalid_argument）。内部按 purgeBatch 行批次循环（LIMIT 子查询），
+// 直到删空或 ctx 取消，返回删除总数。
 func (s *Store) Purge(ctx context.Context, idle, absolute time.Duration) (int64, error) {
 	if idle == 0 && absolute == 0 {
 		if s.ttl <= 0 {

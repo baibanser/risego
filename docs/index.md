@@ -4,7 +4,7 @@ TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架。
 
 - 显式装配，无全局容器（D03）：所有依赖经构造函数注入
 - 错误包络统一：`{"code": ..., "message": ..., "data": ...}`
-- PostgreSQL / MySQL / Redis 驱动；orm 泛型仓储 + 软删除 + RBAC（ADR-013）
+- PostgreSQL 驱动（ADR-035 单库收口）+ Redis 可选；orm 泛型仓储 + 软删除 + RBAC（ADR-013）
 - 队列（PG/Redis）/ 调度 / 会话 / 缓存 / 邮件 / 存储（local；S3 独立 module）开箱即用
 
 ## 快速开始
@@ -25,6 +25,6 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.7.9（评审整改与安全加固，ADR-034：正确性/稳定性、数据层默认池与显式超时/重试、迁移 checksum/预构建/锁超时与 MySQL 恢复测试、OIDC 加固、API 语义签名门禁、Release verify+security、ORM 分页上限 100、脚手架默认鉴权与文档一致性）。
+当前：v1.7.10（PostgreSQL 单库收口，ADR-035，BREAKING：移除 MySQL/SQLite 适配器与 Dialect 抽象，依赖面缩减，测试改为隔离 schema 的本地 PostgreSQL；修复 PostgreSQL uuid 映射与 session SaveVersion 参数编号）。
 文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`
 （仅 major 版本冻结，策略见[发布清单](release-checklist.md)）。

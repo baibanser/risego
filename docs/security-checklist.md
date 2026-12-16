@@ -44,7 +44,7 @@
 - **OIDC**：默认强制 HTTPS（本地测试显式 `AllowInsecureHTTP: true`）、重定向次数/scheme 限制、JWKS singleflight/冷却/负缓存与 `Cache-Control` max-age（60s–1h）、token 长度上限、多 `aud` `azp` 校验；`LoginState`/`StateStore`/`MemoryStateStore`/`AuthCodeURLWithState` 可选辅助，`Callback` 强制非空 code_verifier/nonce（`auth/oidc` 测试）。state/nonce 必须绑定浏览器会话并单次消费，多实例使用共享 Store。
 - **RBAC 缓存多实例边界**：`NewStoreWithCache` 已标记 Deprecated，仅限单实例且共用同一 Store；多实例/多进程必须使用实时查库的 `NewStore`（`auth/rbac/store.go`）。
 - **MFA**：新增 `Config.Strict=true` 允许 `Skew=0` 严格仅当前时间步（默认仍 ±1）；多实例重放防护需共享 ReplayGuard。
-- **数据层/迁移**：连接池默认值 20/2/30m；查询超时与启动重试默认关闭、仅显式选项启用；迁移预构建全部迁移后执行、checksum 不一致拒绝、锁等待超时参数化；MySQL 失败核对/幂等重试/人工补偿步骤见 `docs/04` §8 与 `docs/db-dialects.md`，集成测试覆盖 checksum 冲突、部分 DDL 恢复、锁超时与并发（需 CI MySQL）。
+- **数据层/迁移**：连接池默认值 20/2/30m；查询超时与启动重试默认关闭、仅显式选项启用；迁移预构建全部迁移后执行、checksum 不一致拒绝、锁等待超时参数化；PostgreSQL DDL 事务回滚与迁移失败恢复核对步骤见 `docs/04` §8 与 `docs/db-dialects.md`。
 - **异步边界**：OnCommit 默认有界执行器（队列满丢弃记录），audit 可选 `WithAsyncBuffer` 异步有界队列、`WithPath` 脱敏、`WithObserver` 结果回调；关键事件使用 `queue.DispatchTx`。
 - **脚手架**：生成 CRUD 与 `/admin` 默认经共享 `routes/auth.go requireAuth`（未认证 401），分页 `per_page` clamp 1..100；starter 地址变量 canonical `RISEGO_APP_ADDR`。
 - **ORM 分页**：`Paginate perPage` 与 `CursorPaginate limit` 上限 100（超限 `invalid_argument`）。

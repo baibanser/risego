@@ -104,18 +104,22 @@ func (timeoutFakeQ) Query(ctx context.Context, sql string, args ...any) (Rows, e
 
 func TestWithQueryTimeoutExplicitOnly(t *testing.T) {
 	// 默认不强制超时：30ms 操作在无显式 timeout 时应成功。
-	dbDefault := NewFromQueryExecer(timeoutFakeQ{})
-	if _, err := dbDefault.Exec(context.Background(), "UPDATE t SET x=1"); err != nil {
+	if _, err := queryWithTimeout(context.Background(), 0, timeoutFakeQ{}, "SELECT 1"); err != nil {
 		t.Fatalf("默认不应强制查询超时: %v", err)
 	}
 	// 显式设置短超时：同一操作应因派生 ctx 到期返回 DeadlineExceeded。
-	dbTimeout := NewFromQueryExecer(timeoutFakeQ{}, WithQueryTimeout(5*time.Millisecond))
 	start := time.Now()
-	_, err := dbTimeout.Exec(context.Background(), "UPDATE t SET x=1")
+	_, err := execWithTimeout(context.Background(), 5*time.Millisecond, timeoutFakeQ{}, "UPDATE t SET x=1")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("显式查询超时应返回 DeadlineExceeded，实际: %v", err)
 	}
 	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
 		t.Fatalf("查询超时耗时过长: %v", elapsed)
+	}
+	// WithQueryTimeout 仅设置字段，不改变默认语义。
+	db := &DB{}
+	WithQueryTimeout(5 * time.Millisecond)(db)
+	if db.queryTimeout != 5*time.Millisecond {
+		t.Fatalf("WithQueryTimeout 未生效: %v", db.queryTimeout)
 	}
 }

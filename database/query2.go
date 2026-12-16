@@ -193,10 +193,7 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 			}
 		}
 	}
-	maxParams := 65535
-	if b.dialect == DialectSQLite {
-		maxParams = 999
-	}
+	const maxParams = 65535
 	if len(cols) > maxParams {
 		return 0, errs.NewError("invalid_argument",
 			fmt.Sprintf("InsertAll 列数(%d)超过方言参数上限(%d)", len(cols), maxParams))
@@ -270,49 +267,24 @@ func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflict
 	if b.err != nil {
 		return 0, b.err
 	}
-	var sql string
-	if b.dialect == DialectMySQL {
-		// ADR-012：MySQL ON DUPLICATE KEY UPDATE（conflictCols 为唯一键前提）
-		sql = "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ") ON DUPLICATE KEY UPDATE "
-		if len(updateCols) == 0 {
-			// no-op：首列自赋值
-			sql += qcols[0] + " = " + qcols[0]
-		} else {
-			sets := make([]string, 0, len(updateCols))
-			for _, c := range updateCols {
-				qc := b.checkIdent("列", c)
-				if b.err != nil {
-					return 0, b.err
-				}
-				v, ok := data[c]
-				if !ok {
-					return 0, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
-				}
-				sets = append(sets, qc+" = "+phs.next())
-				args = append(args, v)
-			}
-			sql += strings.Join(sets, ", ")
-		}
+	sql := "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ") ON CONFLICT (" + strings.Join(qconf, ", ") + ")"
+	if len(updateCols) == 0 {
+		sql += " DO NOTHING"
 	} else {
-		sql = "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ") ON CONFLICT (" + strings.Join(qconf, ", ") + ")"
-		if len(updateCols) == 0 {
-			sql += " DO NOTHING"
-		} else {
-			sets := make([]string, 0, len(updateCols))
-			for _, c := range updateCols {
-				qc := b.checkIdent("列", c)
-				if b.err != nil {
-					return 0, b.err
-				}
-				v, ok := data[c]
-				if !ok {
-					return 0, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
-				}
-				sets = append(sets, qc+" = "+phs.next())
-				args = append(args, v)
+		sets := make([]string, 0, len(updateCols))
+		for _, c := range updateCols {
+			qc := b.checkIdent("列", c)
+			if b.err != nil {
+				return 0, b.err
 			}
-			sql += " DO UPDATE SET " + strings.Join(sets, ", ")
+			v, ok := data[c]
+			if !ok {
+				return 0, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
+			}
+			sets = append(sets, qc+" = "+phs.next())
+			args = append(args, v)
 		}
+		sql += " DO UPDATE SET " + strings.Join(sets, ", ")
 	}
 	tag, err := b.exec(ctx, sql, args...)
 	if err != nil {
@@ -415,15 +387,11 @@ func (b *QueryBuilder) OrJSONPath(col, path, op string, val any) *QueryBuilder {
 	return b.jsonPathCond("OR", col, path, op, val)
 }
 
-// OrJSONContains WhereJSONContains 的 OR 变体（PG-only 守卫，v1.4.0 C2）。
+// OrJSONContains WhereJSONContains 的 OR 变体。
 func (b *QueryBuilder) OrJSONContains(col string, val any) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
 		return b
-	}
-	if b.dialect != DialectPostgres {
-		return b.fail(errs.NewError("invalid_argument",
-			"OrJSONContains 仅支持 PostgreSQL（当前方言 "+dialectName(b.dialect)+"；PG-only 能力，见 docs/db-dialects.md）"))
 	}
 	b.conds = append(b.conds, cond{conn: "OR", kind: condRaw,
 		raw: c + ` @> ?`, vals: []any{val}})

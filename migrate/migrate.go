@@ -35,7 +35,7 @@ type Irreversible interface {
 type Runner struct {
 	db          *database.DB
 	logger      *slog.Logger
-	lockTimeout time.Duration // 等待迁移锁超时；0 = 使用后端默认（PG 等待至 ctx，MySQL 30s）
+	lockTimeout time.Duration // 等待迁移锁超时；0 = 等待至 ctx 取消
 }
 
 // NewRunner 构造执行器。
@@ -78,7 +78,7 @@ type StatusRow struct {
 // ensureTable 版本表（幂等；DDL 经 schema.Builder 渲染，v1.4.0 C1b：
 // 消除第三份方言类型映射副本——列语义与旧硬编码 DDL 逐列等价）。
 func ensureTable(ctx context.Context, db *database.DB) error {
-	for _, ddl := range migrationsTableDDL(db.Dialect()) {
+	for _, ddl := range migrationsTableDDL() {
 		if _, err := db.Raw(ctx, ddl); err != nil {
 			return errs.Wrap(err, "internal_error", "migrate: 创建版本表失败")
 		}
@@ -86,37 +86,21 @@ func ensureTable(ctx context.Context, db *database.DB) error {
 	return ensureChecksumColumn(ctx, db)
 }
 
-// ensureChecksumColumn 为 v1.7.8 及更早的版本表补 checksum 列（幂等；MySQL DDL 隐式提交）。
+// ensureChecksumColumn 为 v1.7.8 及更早的版本表补 checksum 列（幂等）。
 func ensureChecksumColumn(ctx context.Context, db *database.DB) error {
-	d := db.Dialect()
-	var existsRows []map[string]any
-	var err error
-	switch d {
-	case database.DialectPostgres:
-		existsRows, err = db.QueryRaw(ctx, `SELECT 1 AS found FROM information_schema.columns
+	existsRows, err := db.QueryRaw(ctx, `SELECT 1 AS found FROM information_schema.columns
 WHERE table_schema = current_schema() AND table_name = 'rise_migrations' AND column_name = 'checksum'`)
-	case database.DialectMySQL:
-		existsRows, err = db.QueryRaw(ctx, "SELECT 1 AS found FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'rise_migrations' AND column_name = 'checksum'")
-	default:
-		existsRows, err = db.QueryRaw(ctx, `PRAGMA table_info("rise_migrations")`)
-	}
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "migrate: 检查版本表 checksum 列失败")
 	}
-	if d == database.DialectSQLite {
-		for _, row := range existsRows {
-			if name, _ := row["name"].(string); name == "checksum" {
-				return nil
-			}
-		}
-	} else if len(existsRows) > 0 {
+	if len(existsRows) > 0 {
 		return nil
 	}
-	tbl, qerr := database.QuoteIdent(migrationsTable, d)
+	tbl, qerr := database.QuoteIdent(migrationsTable)
 	if qerr != nil {
 		return qerr
 	}
-	col, qerr := database.QuoteIdent("checksum", d)
+	col, qerr := database.QuoteIdent("checksum")
 	if qerr != nil {
 		return qerr
 	}
@@ -126,9 +110,9 @@ WHERE table_schema = current_schema() AND table_name = 'rise_migrations' AND col
 	return nil
 }
 
-// migrationsTableDDL 版本表 DDL（按方言渲染；纯函数供离线断言）。
-func migrationsTableDDL(d database.Dialect) []string {
-	b := schema.NewBuilder().WithDialect(d)
+// migrationsTableDDL 版本表 DDL（纯函数供离线断言）。
+func migrationsTableDDL() []string {
+	b := schema.NewBuilder()
 	b.Create("rise_migrations", func(t *schema.Table) {
 		t.BigIncrements("version")
 		t.String("name", 255).Unique()
@@ -139,18 +123,8 @@ func migrationsTableDDL(d database.Dialect) []string {
 	return b.Statements()
 }
 
-// withLock 持有迁移互斥锁执行 fn：
-// PG = 池专用连接 advisory lock；MySQL/SQLite = 适配器 SingleConnLocker
-// （MySQL GET_LOCK 专用连接 / SQLite 单写者 no-op），ADR-012 §6。
+// withLock 持有迁移互斥锁（PostgreSQL advisory lock）执行 fn。
 func (r *Runner) withLock(ctx context.Context, fn func() error) error {
-	if r.db.Dialect() != database.DialectPostgres {
-		if r.lockTimeout > 0 {
-			lockCtx, cancel := context.WithTimeout(ctx, r.lockTimeout)
-			defer cancel()
-			return r.db.Lock(lockCtx, "risego_migrate", fn)
-		}
-		return r.db.Lock(ctx, "risego_migrate", fn)
-	}
 	return r.withAdvisoryLock(ctx, fn)
 }
 
@@ -439,9 +413,9 @@ func (r *Runner) appliedDetail(ctx context.Context) (map[string]appliedInfo, err
 	return out, nil
 }
 
-// batchSQL 当前批次查询 SQL（CORE-002：表名引用按方言——PG/SQLite 双引号、MySQL 反引号）。
-func batchSQL(d database.Dialect) (string, error) {
-	q, err := database.QuoteIdent(migrationsTable, d)
+// batchSQL 当前批次查询 SQL。
+func batchSQL() (string, error) {
+	q, err := database.QuoteIdent(migrationsTable)
 	if err != nil {
 		return "", err
 	}
@@ -451,9 +425,7 @@ func batchSQL(d database.Dialect) (string, error) {
 func (r *Runner) currentBatch(ctx context.Context) (int64, error) {
 	// 修复（v1.3.2）：原实现用 SUM(batch) 当批次号——Rollback/Fresh 定位错批次
 	// （batch>1 时静默 no-op）、Migrate 批次号错乱。MAX 才是「当前批次」语义。
-	// 修复（v1.3.3 CORE-002）：表名引用方言化——原硬编码 PG 双引号在 MySQL
-	// （非 ANSI_QUOTES 模式）下报错。复用 database.QuoteIdent（PG/SQLite 双引号、MySQL 反引号）。
-	sql, err := batchSQL(r.db.Dialect())
+	sql, err := batchSQL()
 	if err != nil {
 		return 0, errs.Wrap(err, "internal_error", "migrate: 版本表名非法")
 	}
@@ -565,8 +537,7 @@ func (r *Runner) Fresh(ctx context.Context, ms []Migration) error {
 				}
 			}
 		}
-		// 复用已持锁的内部实现：不能再调用公开 Migrate（会再次 withLock，
-		// PG 池连接/MySQL GET_LOCK 场景下必等待超时）。
+		// 复用已持锁的内部实现：不能再调用公开 Migrate（会再次 withLock 导致等待超时）。
 		return r.migrateLocked(ctx, ms, runnerOpts{})
 	})
 }

@@ -4,8 +4,6 @@ import (
 	"context"
 	"sync"
 	"time"
-
-	"github.com/baibanser/risego/errs"
 )
 
 // withTimeoutCtx 为显式查询超时派生 ctx；timeout<=0 或父 ctx 已有更短 deadline 时不额外派生。
@@ -50,14 +48,4 @@ func execWithTimeout(ctx context.Context, timeout time.Duration, q querier, sql 
 	r, err := q.Exec(qctx, sql, args...)
 	cancel()
 	return r, err
-}
-
-func execReturningIDWithTimeout(ctx context.Context, timeout time.Duration, q querier, sql string, args ...any) (string, error) {
-	qctx, cancel := withTimeoutCtx(ctx, timeout)
-	defer cancel()
-	ie, ok := q.(IDInsertExecer)
-	if !ok {
-		return "", errs.NewError("internal_error", "database: 当前后端不支持 ExecReturningID")
-	}
-	return ie.ExecReturningID(qctx, sql, args...)
 }

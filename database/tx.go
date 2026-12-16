@@ -31,38 +31,19 @@ type txKey struct{}
 
 // Transaction 执行事务闭包（D10：tx 显式传参）。
 // 闭包返回 error → 回滚；panic → 回滚后重抛；提交失败返回给调用者。
-// 后端路由（ADR-014）：pgx 池 → BeginTx（现状）；适配器（SQLite/MySQL）→
-// TxStarter.BeginSQL。pgx 路径零改动。
 func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *Tx) error, opts ...TxOption) error {
 	var to pgx.TxOptions
 	for _, f := range opts {
 		f(&to)
 	}
 	if db.pool == nil {
-		// ADR-014：适配器事务路径
-		starter, ok := db.q.(TxStarter)
-		if !ok {
-			return errs.NewError("internal_error", "database: 当前后端不支持事务")
-		}
-		stx, err := starter.BeginSQL(ctx, string(to.IsoLevel))
-		if err != nil {
-			return errs.Wrap(err, "internal_error", "database: 开启事务失败")
-		}
-		t := &Tx{q: stx, stx: stx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, dialect: db.dialect, onCommitExec: db.onCommitExec}
-		if err := t.run(ctx, fn); err != nil {
-			return err
-		}
-		if err := stx.Commit(); err != nil {
-			return errs.Wrap(err, "internal_error", "database: 提交事务失败")
-		}
-		t.fireOnCommit()
-		return nil
+		return errs.NewError("internal_error", "database: 无可用连接池")
 	}
 	tx, err := db.pool.BeginTx(ctx, to)
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "database: 开启事务失败")
 	}
-	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, dialect: db.dialect, onCommitExec: db.onCommitExec}
+	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, onCommitExec: db.onCommitExec}
 	if err := t.run(ctx, fn); err != nil {
 		return err
 	}
@@ -126,8 +107,6 @@ func (tx *Tx) runOnCommitCallback(fn func()) {
 // Tx 事务句柄。闭包内所有操作 MUST 使用 tx（文档 04 §7）。
 type Tx struct {
 	q             querier
-	stx           SQLTx   // ADR-014：适配器事务句柄（pgx 路径为 nil）
-	dialect       Dialect // ADR-012：转发自父 DB
 	pt            pgx.Tx
 	depth         int // SAVEPOINT 嵌套深度
 	logger        *slog.Logger
@@ -141,9 +120,6 @@ type Tx struct {
 
 func (tx *Tx) Table(name string) *QueryBuilder {
 	b := newQueriedBuilder(tx.q, name)
-	if b.dialect == DialectPostgres && tx.dialect != DialectPostgres {
-		b.dialect = tx.dialect // Tx.q 是 pgx.Tx 时 newQueriedBuilder 断言不到方言，转发
-	}
 	b.metrics = tx.metrics
 	b.logger = tx.logger
 	b.queryTimeout = tx.queryTimeout
@@ -167,22 +143,6 @@ func (tx *Tx) ExecObserved(ctx context.Context, table, sqlStr string, args ...an
 	tag, err := execWithTimeout(ctx, tx.queryTimeout, tx.q, sqlStr, args...)
 	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
 	return tag, err
-}
-
-// ExecReturningIDObserved 带指标/慢日志的 INSERT 主键回填（v1.7.5，ADR-030）。
-func (tx *Tx) ExecReturningIDObserved(ctx context.Context, table, sqlStr string, args ...any) (string, error) {
-	start := time.Now()
-	id, err := tx.ExecReturningID(ctx, sqlStr, args...)
-	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
-	return id, err
-}
-
-// Dialect 返回方言（ADR-012：*Tx 实现 Dialecter，orm 断言用）。
-func (tx *Tx) Dialect() Dialect { return tx.dialect }
-
-// ExecReturningID 转发（事务内同连接，LastInsertId 可靠）。
-func (tx *Tx) ExecReturningID(ctx context.Context, sql string, args ...any) (string, error) {
-	return execReturningIDWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
 }
 
 // Raw 事务内执行原生 SQL（Exec 语义；MUST 参数化，仅限 Repository 内部）。
@@ -229,18 +189,12 @@ func (tx *Tx) run(ctx context.Context, fn func(ctx context.Context, tx *Tx) erro
 	return nil
 }
 
-// abort 失败回滚（ADR-014 §1 + 修复嵌套语义）：
-//   - 适配器根事务 → stx.Rollback()；
-//   - pgx 根事务 → pt.Rollback() 归还池连接（裸 SQL ROLLBACK 不会释放
+// abort 失败回滚：
+//   - 根事务 → pt.Rollback() 归还池连接（裸 SQL ROLLBACK 不会释放
 //     pgxpool 连接，连接不足时会导致交替测试/迁移锁等待永久阻塞）；
 //   - 嵌套事务（depth>1）→ 不做全量回滚，由外层 Transaction 的
-//     ROLLBACK TO SAVEPOINT 处理（修复：原实现内层裸 ROLLBACK 会回滚整个事务，
-//     外层 savepoint 语句静默失败——与文档 04 §7.5「回滚内层」语义相悖）。
+//     ROLLBACK TO SAVEPOINT 处理。
 func (tx *Tx) abort(ctx context.Context) {
-	if tx.stx != nil {
-		_ = tx.stx.Rollback()
-		return
-	}
 	if tx.depth > 1 {
 		return
 	}
@@ -262,7 +216,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if _, err := tx.q.Exec(ctx, "SAVEPOINT "+sp); err != nil {
 		return errs.Wrap(err, "internal_error", "database: SAVEPOINT 失败")
 	}
-	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, queryTimeout: tx.queryTimeout, dialect: tx.dialect, onCommitExec: tx.onCommitExec}
+	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, queryTimeout: tx.queryTimeout, onCommitExec: tx.onCommitExec}
 	// v1.7.7 P1-02：内层闭包 panic 时 inner.run 只对 depth>1 做空 abort 后重抛；
 	// 此处必须回滚到本层 SAVEPOINT 并丢弃本层回调，否则外层 recover 吞掉 panic
 	// 后提交会把本应回滚的内层写入一并落库。

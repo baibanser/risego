@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
 )
 
 // PostgresBackend PostgreSQL 队列驱动（D13 默认）。
@@ -57,15 +56,11 @@ ON CONFLICT (unique_key) WHERE unique_key IS NOT NULL DO NOTHING`,
 }
 
 // EnqueueTx 事务内投递（v1.4.0 D，ADR-018）：INSERT 在给定事务内执行，
-// 与业务写同事务原子提交。仅接受 PG 事务（DispatchTx 守卫；本方法为
-// 后端级公开形态，常规路径用 DispatchTx）。SQL 与 Enqueue 一致：
+// 与业务写同事务原子提交。本方法为后端级公开形态，常规路径用 DispatchTx。
+// SQL 与 Enqueue 一致：
 // unique_key 为 NULL 时 partial unique 谓词不命中（不冲突）；
 // 非 NULL 冲突 → ON CONFLICT DO NOTHING（与 Enqueue 静默语义一致）。
 func (b *PostgresBackend) EnqueueTx(ctx context.Context, tx *database.Tx, spec EnqueueSpec) error {
-	if tx.Dialect() != database.DialectPostgres {
-		return errs.NewError("invalid_argument",
-			"queue: EnqueueTx 仅支持 PostgreSQL 事务（ADR-018）")
-	}
 	var uniqueKey any
 	if spec.UniqueKey != "" {
 		uniqueKey = spec.UniqueKey

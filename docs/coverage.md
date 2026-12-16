@@ -49,9 +49,9 @@
 
 ## integration 口径（数据层真实环境，v1.4.0 E 后续挂棘轮）
 
-PG/MySQL 运行时路径（连接池、advisory lock、`queue/postgres.go`、
-`database/mysql` 全部 0% 函数）只能由 integration job 的真实库测试覆盖；
-本地无 DSN 时集成测试 skip，integration 口径与 quality 口径数值一致、不可复现。
+PostgreSQL 运行时路径（连接池、advisory lock、`queue/postgres.go` 等）由真实库测试覆盖
+（ADR-035 起移除 MySQL/SQLite 适配器；单元测试默认使用本地隔离 schema 的 PostgreSQL，
+`-short` 模式跳过依赖数据库的用例）；integration job 仍注入 PG/Redis services 复测。
 
 **已挂棘轮（v1.4.0 E 后续）**：integration job 的数据层覆盖率步骤升级为
 分项棘轮门槛（`docs/coverage-baseline-int.txt`，初值 70.1% 来自首个 CI
@@ -86,11 +86,11 @@ quality 口径全仓 total 实测 **74.7%**（阈值 61%）；分项基线全部
 auth/storage/config 等升至 80%+），仅 `cli`（79.9%）、数据层 `database`/`migrate`/`queue`/`orm`
 quality 口径仍低于 80/85 目标。integration 口径（PG 实测）total **79.3%**：database 75.46%、
 migrate 77.00%、orm 81.10%、queue 80.18%、cache 82.21%、session 87.34%；已扩展 integration 门禁覆盖
-queue/cache/session 并上调基线，但数据层 ≥85% 目标仍需继续补测（需 CI 注入 MySQL/Redis 服务复测）。
+queue/cache/session 并上调基线，但数据层 ≥85% 目标仍需继续补测（需 CI 注入 PostgreSQL/Redis 服务复测）。
 
 v1.7.9（2026-12-16）评审整改（ADR-034）：补充校验消息、readyz/停机 hook 稳定性、内存锁、Argon2 边界、Redis trace、数据库池默认值/超时选项、迁移 checksum/预构建/锁超时、OIDC 加固、API 语义签名、队列 PG 后端与文档一致性测试。
-quality 口径全仓 total 实测 **78.4%**（阈值 61%，较首轮 75.6% 与 v1.7.7 的 74.7% 提升）；分项全部高于既有基线，本轮按“补测 → 上调”提升 validate、crypt、cache、auth、database、migrate、queue、audit、openapi、risego 基线（未下调任何基线）；继续整改批补充 MySQL 适配器 DSN/配置单测与 OIDC/upload Fuzz 后 auth/database 覆盖小幅提升，基线相应上调。
-integration 口径本机 PG/Redis 实测 total **81.1%**：cache 85.11%、database 76.91%、migrate 81.43%、orm 81.19%、queue 85.61%、session 87.34%，六项基线同步上调并留 ≥1pp 余量（database 基线上调至 75.9%）；MySQL 本机未验证（无服务，新增迁移失败恢复/checksum 冲突/锁超时/并发集成测试在无 DSN 时跳过），由 CI 注入 MySQL 服务复测。数据层 quality 口径仍低于 85% 目标（database 73.0%、migrate 69.3%、queue 77.0%、orm 80.5%），继续补测推进。
+quality 口径全仓 total 实测 **78.4%**（阈值 61%，较首轮 75.6% 与 v1.7.7 的 74.7% 提升）；分项全部高于既有基线，本轮按“补测 → 上调”提升 validate、crypt、cache、auth、database、migrate、queue、audit、openapi、risego 基线（未下调任何基线）；继续整改批补充 OIDC/upload Fuzz 后 auth/database 覆盖小幅提升，基线相应上调。
+integration 口径本机 PG/Redis 实测 total **81.1%**：cache 85.11%、database 76.91%、migrate 81.43%、orm 81.19%、queue 85.61%、session 87.34%，六项基线同步上调并留 ≥1pp 余量（database 基线上调至 75.9%）。数据层 quality 口径仍低于 85% 目标（database 73.0%、migrate 69.3%、queue 77.0%、orm 80.5%），继续补测推进。
 
 ## 结论
 
@@ -98,4 +98,7 @@ integration 口径本机 PG/Redis 实测 total **81.1%**：cache 85.11%、databa
 （cli 79.9% 接近），数据层 quality 口径仍未达 85% 目标（integration 实测 81.1%，
 其中 queue/cache/session 已超 85%，database/migrate 仍低于 85%）。
 继续按「补测 → 上调基线」路径推进，禁止下调；integration 门禁已纳入
-queue/cache/session，需在 CI 注入 PG/MySQL/Redis services 后复测确认。
+queue/cache/session，需在 CI 注入 PostgreSQL/Redis services 后复测确认。
+
+> ADR-035（PostgreSQL 单库收口）移除了 MySQL/SQLite 适配器与方言分支，代码与测试口径已变化；
+> 分项基线与覆盖率数值以 CI 实测为准，变更后应同步更新基线并保持只升不降的原则。

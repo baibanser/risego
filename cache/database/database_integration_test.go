@@ -1,6 +1,6 @@
 //go:build integration
 
-// cache/database 的 PG 集成口径（Q3）：SQLite 单测不覆盖 PG 分支，
+// cache/database 的 PG 集成口径（Q3）：
 // Incr 的 bytea↔十进制文本转换与 TTL 语义需真库验证。
 package database_test
 

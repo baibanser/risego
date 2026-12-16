@@ -1,6 +1,6 @@
-// Package schema 是 DDL 构造器（文档 04 §8）：只生成 SQL，不执行。
+// Package schema 是 PostgreSQL DDL 构造器（文档 04 §8）：只生成 SQL，不执行。
 // 标识符与总纲 D20 一致（snake_case 单数），引号包裹覆盖 PG 保留字
-// （引号方言集中走 database.QuoteIdent，v1.4.0 C1a）。
+// （引号集中走 database.QuoteIdent，v1.4.0 C1a）。
 package schema
 
 import (
@@ -13,26 +13,18 @@ import (
 
 // Builder 收集一段迁移的 DDL 语句（顺序执行）。
 type Builder struct {
-	stmts   []string
-	dialect database.Dialect // ADR-012：默认 PG
+	stmts []string
 }
 
-// WithDialect 设置方言（ADR-012）：影响类型映射与标识符引号。链式。
-func (b *Builder) WithDialect(d database.Dialect) *Builder {
-	b.dialect = d
-	return b
-}
-
-// q 引号包裹（v1.4.0 C1a：复用 database.QuoteIdent，消除本地 backtick
-// 第二份实现——MySQL backtick、PG/SQLite 双引号行为由 database 层集中）。
+// q 引号包裹（v1.4.0 C1a：复用 database.QuoteIdent）。
 func (b *Builder) q(name string) (string, error) {
-	return database.QuoteIdent(name, b.dialect)
+	return database.QuoteIdent(name)
 }
 
 // NewBuilderForTest 测试钩子：构造空 Builder。
 func NewBuilderForTest() *Builder { return &Builder{} }
 
-// NewBuilder 构造空 Builder（生产路径；方言经 WithDialect 设置，缺省 PG）。
+// NewBuilder 构造空 Builder（生产路径）。
 func NewBuilder() *Builder { return &Builder{} }
 
 // Statements 返回生成的 DDL（按声明顺序）。
@@ -43,7 +35,7 @@ func (b *Builder) Raw(sql string) { b.stmts = append(b.stmts, sql) }
 
 // Create 建表。
 func (b *Builder) Create(table string, fn func(t *Table)) {
-	t := &Table{name: table, dialect: b.dialect, bq: b}
+	t := &Table{name: table, bq: b}
 	fn(t)
 	sql, err := t.build()
 	if err != nil {
@@ -75,7 +67,6 @@ func (b *Builder) AddColumn(table, colDDL string) {
 // Table 表定义。
 type Table struct {
 	name    string
-	dialect database.Dialect
 	bq      *Builder
 	cols    []string
 	indexes []string
@@ -95,16 +86,8 @@ func (t *Table) add(c colDef) *Column {
 	if err != nil {
 		panic(err)
 	}
-	// MySQL 列属性顺序约束（v1.3.3 CI 修复）：NOT NULL 必须位于
-	// AUTO_INCREMENT/PRIMARY KEY 之前（`BIGINT AUTO_INCREMENT PRIMARY KEY
-	// NOT NULL` 在 MySQL 8 为语法错误；SQLite 宽松、PG 原样，故仅在
-	// MySQL + AUTO_INCREMENT 时调整）。
-	typeSQL := mapType(c.sqlType, t.dialect)
+	typeSQL := c.sqlType
 	notNull := !c.nullable
-	if notNull && t.dialect == database.DialectMySQL && strings.Contains(typeSQL, "AUTO_INCREMENT") {
-		typeSQL = strings.Replace(typeSQL, "AUTO_INCREMENT", "NOT NULL AUTO_INCREMENT", 1)
-		notNull = false
-	}
 	sb.WriteString(q + " " + typeSQL)
 	if notNull {
 		sb.WriteString(" NOT NULL")
@@ -113,63 +96,10 @@ func (t *Table) add(c colDef) *Column {
 		sb.WriteString(" UNIQUE")
 	}
 	if c.def != "" {
-		if dv := mapDefault(c.def, t.dialect); dv != "" {
-			sb.WriteString(" DEFAULT " + dv)
-		}
+		sb.WriteString(" DEFAULT " + c.def)
 	}
 	t.cols = append(t.cols, sb.String())
 	return &Column{t: t, name: c.name}
-}
-
-// mapType PG 类型字面量 → 方言类型（ADR-012 映射表；PG 原样返回）。
-// 内部白名单字面量间的确定性替换，无用户输入参与。
-func mapType(pg string, d database.Dialect) string {
-	if d == database.DialectPostgres {
-		return pg
-	}
-	s := pg
-	switch d {
-	case database.DialectMySQL:
-		r := strings.NewReplacer(
-			"BIGSERIAL PRIMARY KEY", "BIGINT AUTO_INCREMENT PRIMARY KEY",
-			"SERIAL PRIMARY KEY", "INT AUTO_INCREMENT PRIMARY KEY",
-			"UUID", "CHAR(36)",
-			"BOOLEAN", "TINYINT(1)",
-			"JSONB", "JSON",
-			"TIMESTAMPTZ", "DATETIME(6)",
-			"NUMERIC(", "DECIMAL(",
-		)
-		s = r.Replace(s)
-	case database.DialectSQLite:
-		r := strings.NewReplacer(
-			"BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT",
-			"SERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT",
-			"UUID", "TEXT",
-			"JSONB", "TEXT",
-			"TIMESTAMPTZ", "TEXT",
-		)
-		s = r.Replace(s)
-	}
-	return s
-}
-
-// mapDefault DEFAULT 子句方言映射。
-func mapDefault(def string, d database.Dialect) string {
-	if d == database.DialectPostgres {
-		return def
-	}
-	if strings.Contains(def, "gen_random_uuid()") {
-		return "" // ADR-012 §4：uuidPK 在 MySQL/SQLite 由客户端生成，DDL 不设默认
-	}
-	if d == database.DialectMySQL && strings.Contains(def, "now()") {
-		// MySQL：now() 规范化为 CURRENT_TIMESTAMP(6)（与 DATETIME(6) 精度匹配）
-		return "CURRENT_TIMESTAMP(6)"
-	}
-	if d == database.DialectSQLite && strings.Contains(def, "now()") {
-		// SQLite：DEFAULT 必须常量或括号表达式（修复：DEFAULT now() 语法错误）
-		return "(datetime('now'))"
-	}
-	return def
 }
 
 // Column 列修饰符链。
@@ -200,14 +130,8 @@ func (c *Column) Index() *Column {
 	qc, err1 := c.t.bq.q(c.name)
 	qt, err2 := c.t.bq.q(c.t.name)
 	if err1 == nil && err2 == nil {
-		idxName := "idx_" + c.t.name + "_" + c.name
-		if c.t.dialect == database.DialectMySQL {
-			c.t.indexes = append(c.t.indexes,
-				"CREATE INDEX `"+idxName+"` ON "+qt+" ("+qc+")") // MySQL 不支持 IF NOT EXISTS（ADR-012）
-		} else {
-			c.t.indexes = append(c.t.indexes,
-				`CREATE INDEX IF NOT EXISTS "idx_`+c.t.name+`_`+c.name+`" ON `+qt+` (`+qc+`)`)
-		}
+		c.t.indexes = append(c.t.indexes,
+			`CREATE INDEX IF NOT EXISTS "idx_`+c.t.name+`_`+c.name+`" ON `+qt+` (`+qc+`)`)
 	}
 	return c
 }
@@ -270,8 +194,7 @@ func (t *Table) TimestampTZ(name string) *Column {
 }
 
 // TimestampTZNow 单个 timestamptz 列，NOT NULL DEFAULT now()（v1.4.0 C1b，
-// migrate 版本表使用）；DEFAULT 经 mapDefault 按方言渲染
-// （PG now() / MySQL CURRENT_TIMESTAMP(6) / SQLite (datetime('now'))）。
+// migrate 版本表使用）。
 func (t *Table) TimestampTZNow(name string) {
 	t.add(colDef{name: name, sqlType: "TIMESTAMPTZ", def: "now()"})
 }

@@ -1,24 +1,16 @@
 package rbac_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/baibanser/risego/auth/rbac"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/database/sqlite"
 )
 
 // TTL 缓存三段断言（ADR-013 预留优化，v1.3.1）：
 // 命中 → 写失效清空 → TTL 过期重查。
 func TestPermissionCache(t *testing.T) {
-	ctx := context.Background()
-	db, err := sqliteForCache(t.TempDir() + "/cache.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	ctx, db := openRBACDB(t)
 	if err := rbac.EnsureTables(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -75,12 +67,7 @@ func TestPermissionCache(t *testing.T) {
 
 // 默认 NewStore 无缓存：读两次，中间直删数据，第二次必须反映新值。
 func TestNoCacheByDefault(t *testing.T) {
-	ctx := context.Background()
-	db, err := sqliteForCache(t.TempDir() + "/nc.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	ctx, db := openRBACDB(t)
 	if err := rbac.EnsureTables(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -101,9 +88,4 @@ func TestNoCacheByDefault(t *testing.T) {
 	if err != nil || len(perms) != 0 {
 		t.Fatalf("默认无缓存应实时反映: %v %v", err, perms)
 	}
-}
-
-// sqliteForCache 缓存测试用 DB。
-func sqliteForCache(path string) (*database.DB, error) {
-	return sqlite.Open(path)
 }

@@ -10,10 +10,22 @@ import (
 	"time"
 
 	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/database/sqlite"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/event"
+	"github.com/baibanser/risego/internal/testpg"
 )
+
+func openEventDB(t *testing.T) *database.DB {
+	t.Helper()
+	ctx := context.Background()
+	pool, err := database.Open(ctx, database.Options{DSN: testpg.DSN(t)})
+	if err != nil {
+		t.Fatalf("打开测试库失败: %v", err)
+	}
+	db := database.New(pool)
+	t.Cleanup(db.Close)
+	return db
+}
 
 type userRegistered struct{ UserID int64 }
 type otherEvent struct{}
@@ -68,11 +80,7 @@ func TestContinueOnError(t *testing.T) {
 // EVT-01：提交后事件 listener panic 隔离（safeCall），普通 error 记日志后继续后续 listener；
 // 回滚不派发；单个 listener panic 不阻断同事务其他 OnCommit 回调。
 func TestDispatchAfterCommitPanicIsolation(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/event.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := openEventDB(t)
 
 	ctx := context.Background()
 	var buf bytes.Buffer
@@ -133,7 +141,7 @@ func TestDispatchAfterCommitPanicIsolation(t *testing.T) {
 		rb <- "should-not-fire"
 		return nil
 	})
-	err = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 		if err := event.DispatchAfterCommit(ctx, tx, bus2, userRegistered{UserID: 10}); err != nil {
 			return err
 		}
@@ -151,11 +159,7 @@ func TestDispatchAfterCommitPanicIsolation(t *testing.T) {
 
 // EVT-01：中间 listener panic 后继续；Savepoint rollback 注册的 listener 不执行。
 func TestDispatchAfterCommitMiddlePanicAndSavepointRollback(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/event2.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := openEventDB(t)
 	ctx := context.Background()
 
 	// 中间 listener panic，前/后均继续。
@@ -174,7 +178,7 @@ func TestDispatchAfterCommitMiddlePanicAndSavepointRollback(t *testing.T) {
 		events <- "c"
 		return nil
 	})
-	err = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 		return event.DispatchAfterCommit(ctx, tx, bus, userRegistered{UserID: 11})
 	})
 	if err != nil {

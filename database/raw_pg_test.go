@@ -1,22 +1,15 @@
 package database_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 
-	"github.com/baibanser/risego/database/sqlite"
 	"github.com/baibanser/risego/errs"
 )
 
-// F-04：SQLite 真执行 WhereRaw 字面量 ? 与占位符数量校验。
-func TestSQLiteWhereRawLiteralQuestionMark(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/raw.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
+// F-04：真库执行 WhereRaw 字面量 ? 与占位符数量校验。
+func TestPGWhereRawLiteralQuestionMark(t *testing.T) {
+	ctx, db := openTestDB(t)
 	if _, err := db.Raw(ctx, `CREATE TABLE "raw_item" (id INTEGER PRIMARY KEY, note TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}

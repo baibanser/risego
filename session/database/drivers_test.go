@@ -9,26 +9,27 @@ import (
 
 	cachedatabase "github.com/baibanser/risego/cache/database"
 	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/database/sqlite"
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/internal/testpg"
 	"github.com/baibanser/risego/session"
 	sessiondatabase "github.com/baibanser/risego/session/database"
 )
 
-func sqliteDB(t *testing.T) (context.Context, *database.DB) {
+func openSessionTestDB(t *testing.T) (context.Context, *database.DB) {
 	t.Helper()
 	ctx := context.Background()
-	db, err := sqlite.Open(t.TempDir() + "/drivers.db")
+	pool, err := database.Open(ctx, database.Options{DSN: testpg.DSN(t)})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("打开测试库失败: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	db := database.New(pool)
+	t.Cleanup(db.Close)
 	return ctx, db
 }
 
-// session/database 全生命周期（ADR-010：sqlite 上可测）。
+// session/database 全生命周期（PostgreSQL）。
 func TestSessionDatabaseStore(t *testing.T) {
-	ctx, db := sqliteDB(t)
+	ctx, db := openSessionTestDB(t)
 	s := sessiondatabase.New(db, time.Hour)
 	if err := s.Ensure(ctx); err != nil {
 		t.Fatal(err)
@@ -55,7 +56,7 @@ func TestSessionDatabaseStore(t *testing.T) {
 
 // cache/database 全生命周期 + TTL 过期惰性删除。
 func TestCacheDatabaseStore(t *testing.T) {
-	ctx, db := sqliteDB(t)
+	ctx, db := openSessionTestDB(t)
 	s := cachedatabase.New(db)
 	if err := s.Ensure(ctx); err != nil {
 		t.Fatal(err)
@@ -100,7 +101,7 @@ func TestCacheDatabaseStore(t *testing.T) {
 
 // v1.7.0（ADR-025）：session/database VersionedStore CAS 语义。
 func TestSessionDatabaseSaveVersionCAS(t *testing.T) {
-	ctx, db := sqliteDB(t)
+	ctx, db := openSessionTestDB(t)
 	s := sessiondatabase.New(db, time.Hour)
 	if err := s.Ensure(ctx); err != nil {
 		t.Fatal(err)
@@ -127,7 +128,7 @@ func TestSessionDatabaseSaveVersionCAS(t *testing.T) {
 
 // 旧表记录 version=0 时 expected=0 首次版本化写入应成功（CAS 兼容旧数据）。
 func TestSessionDatabaseLegacyVersionZero(t *testing.T) {
-	ctx, db := sqliteDB(t)
+	ctx, db := openSessionTestDB(t)
 	s := sessiondatabase.New(db, time.Hour)
 	if err := s.Ensure(ctx); err != nil {
 		t.Fatal(err)

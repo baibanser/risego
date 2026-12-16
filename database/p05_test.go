@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/database/sqlite"
 	"github.com/baibanser/risego/errs"
 )
 
@@ -128,18 +127,12 @@ func TestWhereInCap(t *testing.T) {
 	}
 }
 
-// v1.7.4 P-05：慢查询输出结构化 Warn 日志（SQLite 真执行触发 observe）。
+// v1.7.4 P-05：慢查询输出结构化 Warn 日志（真库执行触发 observe）。
 func TestSlowQueryLogsWarn(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	db, err := sqlite.Open(t.TempDir()+"/slow.db",
-		database.WithLogger(logger), database.WithSlowQueryThreshold(time.Nanosecond))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
-	if _, err := db.Raw(ctx, `CREATE TABLE "slow_t" (id INTEGER PRIMARY KEY)`); err != nil {
+	ctx, db := openTestDB(t, database.WithLogger(logger), database.WithSlowQueryThreshold(time.Nanosecond))
+	if _, err := db.Raw(ctx, `CREATE TABLE "slow_t" (id BIGSERIAL PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Table("slow_t").NoLimit().Get(ctx); err != nil {

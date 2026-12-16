@@ -6,7 +6,8 @@ import (
 	"testing"
 
 	"github.com/baibanser/risego/cli"
-	"github.com/baibanser/risego/database/sqlite"
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/internal/testpg"
 	"github.com/baibanser/risego/migrate"
 	"github.com/baibanser/risego/schema"
 )
@@ -25,11 +26,12 @@ func (cliMig) Down(b *schema.Builder) error {
 
 // v1.7.5：migrate:status 经 cmd.OutOrStdout 输出（可被 Cobra SetOut 捕获）。
 func TestMigrateStatusUsesCmdOut(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/cli.db")
+	pool, err := database.Open(context.Background(), database.Options{DSN: testpg.DSN(t)})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("打开测试库失败: %v", err)
 	}
-	defer db.Close()
+	db := database.New(pool)
+	t.Cleanup(db.Close)
 	root := cli.NewRootCommand(cli.Options{
 		App:        testApp(),
 		DB:         db,

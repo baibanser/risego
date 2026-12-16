@@ -89,7 +89,7 @@ func (b *Builder[T]) WhereRaw(sql string, args ...any) *Builder[T] {
 	return b
 }
 
-// JSON 路径/包含查询（SEC-001：path 白名单；PG/MySQL/SQLite 方言差异沿用 database 层）。
+// JSON 路径/包含查询（SEC-001：path 白名单；PostgreSQL JSONB 语义）。
 func (b *Builder[T]) WhereJSONPath(col, path, op string, val any) *Builder[T] {
 	b.qb.WhereJSONPath(col, path, op, val)
 	return b
@@ -138,7 +138,7 @@ func (b *Builder[T]) WhereOrBetween(col string, a, b2 any) *Builder[T] {
 	return b
 }
 
-// Upsert 写终结（database 层：MySQL ON DUPLICATE KEY / PG ON CONFLICT）。
+// Upsert 写终结（database 层：PostgreSQL ON CONFLICT）。
 // 列校验（updateCols ⊆ data）由 database 层负责；主键/软删列由调用方自律。
 func (b *Builder[T]) Upsert(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (int64, error) {
 	return b.qb.Upsert(ctx, data, conflictCols, updateCols)

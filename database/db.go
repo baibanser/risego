@@ -26,16 +26,6 @@ type Options struct {
 	AfterConnect func(ctx context.Context, conn *pgx.Conn) error
 }
 
-// Dialect SQL 方言（ADR-012，v1.2.0）：影响占位符（$n vs ?）、标识符引号
-// （" vs backtick）、schema 类型映射、migrate 锁语句。
-type Dialect int
-
-const (
-	DialectPostgres Dialect = iota // 默认（零值 = 现状行为）
-	DialectMySQL
-	DialectSQLite
-)
-
 // ObservedExecutor 可选观测执行入口（v1.7.5，ADR-030）：ORM 等上层经此调用
 // 统一纳入 DB 指标与慢 SQL 日志（QueryBuilder 之外的执行路径）。
 type ObservedExecutor interface {
@@ -43,29 +33,11 @@ type ObservedExecutor interface {
 	ExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error)
 }
 
-// ObservedIDInsertExecer 可选带观测的 INSERT 回填主键入口（v1.7.5，ADR-030）：
-// ORM 在 MySQL/SQLite 等无 RETURNING 方言的 Create 路径经此纳入指标与慢 SQL 日志。
-type ObservedIDInsertExecer interface {
-	ExecReturningIDObserved(ctx context.Context, table, sqlStr string, args ...any) (string, error)
-}
-
-// ExecReturningIDObserved 带指标/慢日志的 INSERT 主键回填（v1.7.5）。
-func (db *DB) ExecReturningIDObserved(ctx context.Context, table, sqlStr string, args ...any) (string, error) {
-	CheckGuard(ctx, db)
-	start := time.Now()
-	id, err := db.ExecReturningID(ctx, sqlStr, args...)
-	observeDB(db.metrics, db.logger, db.slowQueryThreshold, table, sqlStr, time.Since(start))
-	return id, err
-}
-
 // PoolStats 返回连接池使用情况（used/inUse, idle, max）；不支持的后端返回零值。
 func (db *DB) PoolStats() (used, idle, max int) {
 	if db.pool != nil {
 		st := db.pool.Stat()
 		return int(st.AcquiredConns()), int(st.IdleConns()), int(st.MaxConns())
-	}
-	if ps, ok := db.q.(interface{ PoolStats() (int, int, int) }); ok {
-		return ps.PoolStats()
 	}
 	return 0, 0, 0
 }
@@ -86,41 +58,6 @@ func (db *DB) ExecObserved(ctx context.Context, table, sqlStr string, args ...an
 	tag, err := db.execRaw(ctx, sqlStr, args...)
 	observeDB(db.metrics, db.logger, db.slowQueryThreshold, table, sqlStr, time.Since(start))
 	return tag, err
-}
-
-// Dialecter 可选接口：非 pgx 后端（adapters）声明方言。
-// QueryBuilder/orm/migrate 从 exec 断言获取；缺省 DialectPostgres（PG 路径零改动）。
-type Dialecter interface {
-	Dialect() Dialect
-}
-
-// IDInsertExecer 可选接口（ADR-012 §4）：由 database/sql 驱动适配器实现——
-// INSERT 后经 Result.LastInsertId() 取回自增主键（同连接内由 driver 返回）。
-// 返回值统一字符串（调用方按模型主键类型转换）。
-type IDInsertExecer interface {
-	ExecReturningID(ctx context.Context, sql string, args ...any) (string, error)
-}
-
-// SingleConnLocker 可选接口（ADR-012 §6）：非 PG 后端的迁移互斥锁——
-// 由适配器在专用连接上持锁执行 fn（连接归还前释放）。SQLite 单写者 no-op。
-type SingleConnLocker interface {
-	WithLock(ctx context.Context, name string, fn func() error) error
-}
-
-// SQLTx 非 pgx 后端的事务句柄（ADR-014 §1；v1.7.1 起返回 Rows/Result）。
-// Query/Exec 形态与 QueryExecer 一致（不再暴露 pgx.Rows/CommandTag）。
-type SQLTx interface {
-	Query(ctx context.Context, sql string, args ...any) (Rows, error)
-	Exec(ctx context.Context, sql string, args ...any) (Result, error)
-	Commit() error
-	Rollback() error
-}
-
-// TxStarter 可选接口（ADR-014 §2）：非 pgx 后端开启事务。
-// isoLevel 为 IsolationLevel 字符串（如 "READ COMMITTED"）；空串 = 后端默认。
-// MySQL 映射 sql.Level*；SQLite 忽略隔离级别。
-type TxStarter interface {
-	BeginSQL(ctx context.Context, isoLevel string) (SQLTx, error)
 }
 
 // querier 是 DB 与 Tx 共同的最小查询能力。
@@ -145,12 +82,8 @@ type MetricsHook interface {
 
 // DB 是连接池句柄。App 持有它仅供框架内部使用（文档 02 §4.2），
 // 业务依赖经 bootstrap 注入。
-// pool 为 pgx 后端连接池（PG）；q 为非 pgx 后端（如 SQLite）的查询器。
-// Table/Query/Exec 经 q 优先路由（非 nil 时），否则走 pool。
 type DB struct {
 	pool               *pgxpool.Pool
-	q                  querier // 非 pgx 后端（SQLite 等）；Table/Query/Exec 优先走此
-	dialect            Dialect // ADR-012：从 q/pool 的 Dialecter 断言获取，默认 PG
 	logger             *slog.Logger
 	guard              bool
 	metrics            MetricsHook
@@ -183,51 +116,6 @@ func WithMetrics(h MetricsHook) DBOption { return func(d *DB) { d.metrics = h } 
 // Rows 在 Close 时释放派生 ctx，不修改调用方原 ctx。
 func WithQueryTimeout(d time.Duration) DBOption {
 	return func(db *DB) { db.queryTimeout = d }
-}
-
-// QueryExecer 是非 pgx 后端（SQLite/MySQL 等）需实现的最小接口（ADR-010/026）。
-// 驱动直接实现 database.Rows/Result，不再模拟 pgx 类型。
-type QueryExecer interface {
-	Query(ctx context.Context, sql string, args ...any) (Rows, error)
-	Exec(ctx context.Context, sql string, args ...any) (Result, error)
-}
-
-// NewFromQueryExecer 从非 pgx 后端构造 DB（ADR-010：SQLite 等测试驱动）。
-// Ping/Pool/Acquire 不可用（仅 Table/Query/Exec/Raw 路径可用）。
-// 方言经 q 的 Dialecter 断言获取（adapters 实现），缺省 PG。
-func NewFromQueryExecer(q QueryExecer, opts ...DBOption) *DB {
-	d := &DB{q: q, logger: slog.Default()}
-	if dl, ok := q.(Dialecter); ok {
-		d.dialect = dl.Dialect()
-	}
-	for _, f := range opts {
-		f(d)
-	}
-	if d.onCommitExec == nil {
-		d.onCommitExec = newOnCommitExecutor(OnCommitConfig{})
-	}
-	return d
-}
-
-// Dialect 返回方言（ADR-012：*DB 实现 Dialecter，orm/migrate 断言用）。
-func (db *DB) Dialect() Dialect { return db.dialect }
-
-// ExecReturningID 转发到后端适配器（ADR-012 §3：driver 同连接 LastInsertId）。
-// 后端不支持时返回错误（PG 走 RETURNING 路径，不经此方法）。
-func (db *DB) ExecReturningID(ctx context.Context, sql string, args ...any) (string, error) {
-	if db.q == nil {
-		return "", errNoExecutor()
-	}
-	return execReturningIDWithTimeout(ctx, db.queryTimeout, db.q, sql, args...)
-}
-
-// Lock 转发到后端适配器的单连接锁（ADR-012 §6：MySQL GET_LOCK/SQLite no-op）。
-// PG 后端不支持（migrate 走 advisory lock 路径）。
-func (db *DB) Lock(ctx context.Context, name string, fn func() error) error {
-	if l, ok := db.q.(SingleConnLocker); ok {
-		return l.WithLock(ctx, name, fn)
-	}
-	return errs.NewError("internal_error", "database: 当前后端不支持 Lock")
 }
 
 // buildPoolConfig 解析 DSN 并应用文档约定的连接池默认值（20/2/30m）。
@@ -351,11 +239,8 @@ func (db *DB) Table(name string) *QueryBuilder {
 	return b
 }
 
-// querierOr 返回可用查询器：q 非 nil → q；否则 pool（经 pgxSessionAdapter 适配）。
+// querierOr 返回可用查询器：pool 经 pgxSessionAdapter 适配；未连接时为 nil。
 func (db *DB) querierOr() querier {
-	if db.q != nil {
-		return db.q
-	}
 	if db.pool == nil {
 		return nil
 	}
@@ -378,24 +263,19 @@ func (db *DB) Close() {
 	}
 	if db.pool != nil {
 		db.pool.Close()
-	} else if closer, ok := db.q.(interface{ Close() error }); ok {
-		_ = closer.Close()
 	}
 }
 
 // Ping 健康检查用。
 func (db *DB) Ping(ctx context.Context) error {
-	if db.pool != nil {
-		return db.pool.Ping(ctx)
+	if db.pool == nil {
+		return errs.NewError("internal_error", "database: 无可用连接池")
 	}
-	if p, ok := db.q.(interface{ Ping(context.Context) error }); ok {
-		return p.Ping(ctx)
-	}
-	return errs.NewError("internal_error", "database: 当前后端不支持 Ping")
+	return db.pool.Ping(ctx)
 }
 
 // Pool 返回底层连接池（migrate/healthz 框架内部使用）。
-func (db *DB) Pool() *pgxpool.Pool { return db.pool } // 非 pgx 后端返回 nil
+func (db *DB) Pool() *pgxpool.Pool { return db.pool }
 
 // Logger 返回 DB 日志。
 func (db *DB) Logger() *slog.Logger { return db.logger }
@@ -463,23 +343,17 @@ func (db *DB) Exec(ctx context.Context, sql string, args ...any) (Result, error)
 	return r, nil
 }
 
-// query/execRaw 统一路由：q 非 nil → q；否则 pool（经 pgxSessionAdapter 适配为 Rows/Result）。
+// query/execRaw 统一经 pgx 连接池执行（经 pgxSessionAdapter 适配为 Rows/Result）。
 func (db *DB) query(ctx context.Context, sql string, args ...any) (Rows, error) {
-	if db.q != nil {
-		return queryWithTimeout(ctx, db.queryTimeout, db.q, sql, args...)
-	}
 	if db.pool == nil {
-		return nil, errs.NewError("internal_error", "database: 无可用后端")
+		return nil, errs.NewError("internal_error", "database: 无可用连接池")
 	}
 	return queryWithTimeout(ctx, db.queryTimeout, pgxSessionAdapter{s: db.pool}, sql, args...)
 }
 
 func (db *DB) execRaw(ctx context.Context, sql string, args ...any) (Result, error) {
-	if db.q != nil {
-		return execWithTimeout(ctx, db.queryTimeout, db.q, sql, args...)
-	}
 	if db.pool == nil {
-		return nil, errs.NewError("internal_error", "database: 无可用后端")
+		return nil, errs.NewError("internal_error", "database: 无可用连接池")
 	}
 	return execWithTimeout(ctx, db.queryTimeout, pgxSessionAdapter{s: db.pool}, sql, args...)
 }

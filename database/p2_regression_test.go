@@ -7,22 +7,17 @@ import (
 	"time"
 
 	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/database/sqlite"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/metrics"
 )
 
 // P2-04：InsertAll 空 map / 行键不一致返回 invalid_argument 且不产生部分写入。
 func TestInsertAllValidation(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/ins.db")
-	if err != nil {
+	ctx, db := openTestDB(t)
+	if _, err := db.Raw(ctx, `CREATE TABLE "ins_t" (id BIGSERIAL PRIMARY KEY, a TEXT, b TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	ctx := context.Background()
-	if _, err := db.Raw(ctx, `CREATE TABLE "ins_t" (id INTEGER PRIMARY KEY, a TEXT, b TEXT)`); err != nil {
-		t.Fatal(err)
-	}
+	var err error
 	if _, err := db.Table("ins_t").InsertAll(ctx, []map[string]any{{}}); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("空行 map 应 invalid_argument（不得除零 panic）: %v", err)
 	}
@@ -40,12 +35,8 @@ func TestInsertAllValidation(t *testing.T) {
 
 // P2-05：First/Value/DB.Query/Exec 统一返回 *errs.Error 错误模型。
 func TestQueryErrorModelNormalized(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/err.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
+	ctx, db := openTestDB(t)
+	var err error
 	check := func(name string, err error) {
 		t.Helper()
 		if err == nil {
@@ -79,14 +70,8 @@ func TestQueryErrorModelNormalized(t *testing.T) {
 // P2-06 / 慢查询阈值：InsertGetID 纳入观测；慢 SQL 指标使用配置阈值而非固定 200ms。
 func TestInsertGetIDObservedAndSlowThreshold(t *testing.T) {
 	m := metrics.New()
-	db, err := sqlite.Open(t.TempDir()+"/obs.db",
-		database.WithMetrics(m), database.WithSlowQueryThreshold(time.Nanosecond))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
-	if _, err := db.Raw(ctx, `CREATE TABLE "id_t" (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)`); err != nil {
+	ctx, db := openTestDB(t, database.WithMetrics(m), database.WithSlowQueryThreshold(time.Nanosecond))
+	if _, err := db.Raw(ctx, `CREATE TABLE "id_t" (id BIGSERIAL PRIMARY KEY, name TEXT)`); err != nil {
 		t.Fatal(err)
 	}
 	if id, err := db.Table("id_t").InsertGetID(ctx, map[string]any{"name": "a"}); err != nil || id == 0 {
@@ -119,8 +104,7 @@ func TestInsertGetIDObservedAndSlowThreshold(t *testing.T) {
 
 // P3-1 / P3-7：WithRetry attempts<=0 报 invalid_argument。
 func TestWithRetryInvalidAttempts(t *testing.T) {
-	db, _ := sqlite.Open(t.TempDir() + "/r.db")
-	defer db.Close()
+	_, db := openTestDB(t)
 	for _, n := range []int{0, -1} {
 		err := db.WithRetry(context.Background(), n, func(ctx context.Context) error { return nil })
 		if !errors.Is(err, errs.ErrInvalid) {

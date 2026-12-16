@@ -2,6 +2,35 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.10] — PostgreSQL 单库收口与 MySQL/SQLite 移除（ADR-035，BREAKING）
+
+### Removed（BREAKING）
+
+- 删除 `database/mysql`、`database/sqlite` 适配器包，移除 `github.com/go-sql-driver/mysql` 与 `modernc.org/sqlite` 依赖及其间接依赖。
+- 移除多方言抽象与导出符号：`database.Dialect`（`DialectPostgres/DialectMySQL/DialectSQLite`）、`Dialecter`、`IDInsertExecer`、`ObservedIDInsertExecer`、`SingleConnLocker`、`SQLTx`、`TxStarter`、`QueryExecer`、`NewFromQueryExecer`、`CommandTagFromSQL`、`ResultFromSQL`、`NormalizeDriverValue`；`DB.Dialect/ExecReturningID/ExecReturningIDObserved/Lock`、`Tx.Dialect/ExecReturningID/ExecReturningIDObserved`、`QueryBuilder.WithDialect`、`schema.Builder.WithDialect`。
+- `database.QuoteIdent` 签名收敛为 `QuoteIdent(name string) (string, error)`。
+- `plugin.Database` 接口移除 `Dialecter` 嵌入、`Lock`、`ExecReturningID`。
+- MySQL/SQLite 迁移恢复约定、`GET_LOCK`、SQLite 驱动边界、`?` 占位符/反引号/三种类型映射等方言分支一并移除。
+
+### Changed
+
+- `database`、`schema`、`migrate`、`orm`、`auth/rbac`、`cache/database`、`session/database`、`queue` 全部收敛为 PostgreSQL 单一代码路径（`$n` 占位符、双引号标识符、`RETURNING`、`ON CONFLICT`、JSONB 查询、`pg_try_advisory_lock`）。
+- 单元测试改用隔离 schema 的本地 PostgreSQL（`internal/testpg`，默认 `postgres://root:root@localhost:5432/postgres?sslmode=disable`，可用 `RISEGO_TEST_PG_DSN` 覆盖；`-short` 跳过数据库测试）；CI `quality` job 增加 PostgreSQL service，移除 MySQL service 与 MySQL 集成测试。
+- `docs/db-dialects.md` 改写为 PostgreSQL 单库契约表；README/01/02/04/05/index/queue-contract/release/security/coverage/llms/skill 文档同步更新；`api-surface.json` 重新生成。
+- 新增 `docs/adr/ADR-035-PostgreSQL单库收口与MySQL-SQLite移除.md`。
+
+### Fixed
+
+- ORM 读取 PostgreSQL `uuid` 列：pgx `Values()` 返回的 `[16]byte` 正确映射为 UUID 字符串（此前仅 SQLite TEXT 测试掩盖）。
+- `session/database.SaveVersion`：修正 `UPDATE` 语句未使用的 `$3` 参数编号，避免 PostgreSQL `42P18` 错误。
+
+### 升级说明（v1.7.10）
+
+- 仅使用 PostgreSQL 的项目通常无需修改业务代码；如直接引用 `database.Dialect`/`WithDialect`/`QuoteIdent(name, d)` 或非 pgx 后端接口，请按 ADR-035 移除相关调用。
+- 使用 `database/mysql` 或 `database/sqlite` 的项目请切回 PostgreSQL 或自行维护驱动适配。
+- 本版本包含有意 API 移除；按 ADR-015 兼容门禁，1.x module path 下无法通过放行检查，后续对外主版本发布需升级到 `/v2` module path。
+- 运行测试需要本地 PostgreSQL（或设置 `RISEGO_TEST_PG_DSN`）；`go test -short ./...` 会跳过依赖数据库的用例。
+
 ## [v1.7.9] — 评审整改与安全加固（ADR-034）
 
 ### Fixed

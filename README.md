@@ -7,7 +7,8 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.9（评审整改与安全加固，ADR-034）**：修复校验消息、`readyz`/停机 hook 稳定性、内存锁、Argon2 边界、Redis 队列 trace 与 `cache/database Set(Forever)`；数据层默认连接池 20/2/30m、显式查询超时/启动重试；迁移 checksum/预构建/锁超时与 MySQL 恢复测试；OIDC HTTPS/JWKS 冷缺/state 辅助；API 语义签名门禁；Release 依赖 `verify`+`security`；ORM 分页上限 100；脚手架共享 `requireAuth` 与文档一致性；
+- 当前版本：**v1.7.10（PostgreSQL 单库收口，ADR-035，BREAKING）**：移除 MySQL/SQLite 适配器与 `database.Dialect`/`Dialecter` 等方言抽象，依赖移除 `go-sql-driver/mysql`/`modernc.org/sqlite`；测试改为隔离 schema 的本地 PostgreSQL（`-short` 跳过），CI 移除 MySQL service；修复 ORM PostgreSQL `uuid` 列映射与 `session/database.SaveVersion` 参数编号；文档改为 PostgreSQL 单库契约；
+  v1.7.9（评审整改与安全加固，ADR-034）：修复校验消息、`readyz`/停机 hook 稳定性、内存锁、Argon2 边界、Redis 队列 trace 与 `cache/database Set(Forever)`；数据层默认连接池 20/2/30m、显式查询超时/启动重试；迁移 checksum/预构建/锁超时；OIDC HTTPS/JWKS 冷缺/state 辅助；API 语义签名门禁；Release 依赖 `verify`+`security`；ORM 分页上限 100；脚手架共享 `requireAuth` 与文档一致性；
   v1.7.8（CI 修复：Cosign bundle 签名与 GolangCI 告警清零）：修复 Release 签名配置与 lint 告警，行为/API 同 v1.7.7；
   v1.7.7（企业级加固：阻断缺陷清零、数据层/体验修复与阶段 2 能力）：中间件链逐层错误映射与观测最终状态码、CSRF 私有验证标记、嵌套事务 panic 回滚、SQLite/MySQL 事务错误分类、非 pgx Ping/Close、Redis 锁 TTL、内存缓存并发、PG 空队列 Lag、脚手架配置严格化与 CRUD 204、`(*Context).ServeHTTP` 直写（ADR-031）；剩余 P2/P3 修复（ORM 更新/元数据/关联、InsertAll/错误模型/绑定、慢查询阈值、队列元数据原子重投、Session 冲突明确错误等，ADR-032）；阶段 2 能力：`audit` 审计、`auth/oidc`、`auth/mfa`、`openapi`、traceparent 传播、队列失败运维 CLI/Lag 采集、`METRICS_TOKEN`、供应链 SBOM/签名与治理文件（ADR-033）；
   v1.7.5（生命周期、ORM/DB 边界与工程化）：`RunContext`/`WithListener` 与停机总预算统一、ORM 观测边界与跨方言错误映射、SQLite/MySQL 适配器配置、可选 metrics 周期采集器、config 严格解析与嵌套 env/时长、starter 安全默认接线与 `bootstrap.New` 返回 error、`migrate:status` 输出可捕获（ADR-030）；
@@ -28,7 +29,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.9
+go install github.com/baibanser/risego/cmd/rise@v1.7.10
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -397,7 +398,7 @@ cli.Execute(cli.Options{
 ```bash
 go test ./... -count=1            # 单元
 go test -race ./... -count=1      # 并发
-go test -tags integration ./...   # 集成测试（设置 RISEGO_TEST_PG_DSN / RISEGO_TEST_MYSQL_DSN / RISEGO_TEST_REDIS_ADDR；CI 由 services 注入）
+go test -tags integration ./...   # 集成测试（设置 RISEGO_TEST_PG_DSN / RISEGO_TEST_REDIS_ADDR；CI 由 services 注入）
 go run ./internal/doctest ./docs  # 文档示例编译门禁
 ```
 
@@ -453,21 +454,22 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…034 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…035 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 
 ## 里程碑
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.9**，见 ADR-034/CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.10**，见 ADR-035/CHANGELOG）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.7.9）
+## 已知限制（v1.7.10）
 
-- **v1.7.9（ADR-034）**：OIDC 默认仅允许 HTTPS 端点（本地 HTTP 开发需显式 `AllowInsecureHTTP: true`），新增 `LoginState`/`StateStore` 辅助与 JWKS `Cache-Control` 边界；`database.Open` 默认连接池为 `MaxConns=20/MinConns=2/ConnMaxLifetime=30m`（显式参数优先）；查询超时与启动重试默认不启用，分别通过 `database.WithQueryTimeout` 与 `Options.ConnectRetries/ConnectRetryBackoff` 显式开启；`OnCommit` 默认有界执行器（2 worker/256 队列，队列满丢弃记录）；`audit` 支持 `WithAsyncBuffer/WithPath/WithObserver`；迁移预构建全部迁移并支持 `WithLockTimeout`，MySQL 失败恢复约定见文档 04/db-dialects；RBAC `NewStoreWithCache` 仅限单实例且共用同一 Store 实例（多实例必须使用 `NewStore` 实时查库）；ORM `Paginate`/`CursorPaginate` 单页上限 100；脚手架 CRUD 与 `/admin` 默认 `requireAuth` 与分页 1..100；Release 依赖 `verify`+`security` 并执行 `version-check.sh --release`。
-- `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
-  path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
-  `WhereJSONContains`/`WhereJSONKeyExists` 为 PG-only（其余方言守卫报错）。
+- **v1.7.10（ADR-035，BREAKING）**：框架仅支持 PostgreSQL；MySQL/SQLite 适配器、`Dialect`/`Dialecter` 与非 pgx 后端接口已移除，升级迁移说明见 CHANGELOG v1.7.10。
+- **v1.7.9（ADR-034）**：OIDC 默认仅允许 HTTPS 端点（本地 HTTP 开发需显式 `AllowInsecureHTTP: true`），新增 `LoginState`/`StateStore` 辅助与 JWKS `Cache-Control` 边界；`database.Open` 默认连接池为 `MaxConns=20/MinConns=2/ConnMaxLifetime=30m`（显式参数优先）；查询超时与启动重试默认不启用，分别通过 `database.WithQueryTimeout` 与 `Options.ConnectRetries/ConnectRetryBackoff` 显式开启；`OnCommit` 默认有界执行器（2 worker/256 队列，队列满丢弃记录）；`audit` 支持 `WithAsyncBuffer/WithPath/WithObserver`；迁移预构建全部迁移并支持 `WithLockTimeout`；RBAC `NewStoreWithCache` 仅限单实例且共用同一 Store 实例（多实例必须使用 `NewStore` 实时查库）；ORM `Paginate`/`CursorPaginate` 单页上限 100；脚手架 CRUD 与 `/admin` 默认 `requireAuth` 与分页 1..100；Release 依赖 `verify`+`security` 并执行 `version-check.sh --release`。
+- 框架仅支持 PostgreSQL（ADR-035：MySQL/SQLite 适配器与 `Dialect` 抽象已移除）。
+  `WhereJSONPath`/`OrJSONPath` 使用 PostgreSQL JSONB 语法（`#>>` 参数化）；
+  `WhereJSONContains`/`WhereJSONKeyExists` 使用 `@>` / `jsonb_exists`。
 - 读查询未声明 `Limit`/`Page`/`NoLimit` 默认返回空集（`LIMIT 0`）——安全策略，
   必须显式声明读取范围（见文档 04 §4.2 与 ADR-005）。
 - 本地 HTTP 开发使用 Session 时须显式改用非 `__Host-` Cookie 名、关闭
@@ -477,11 +479,11 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - 限流：`middleware.RateLimit` 为单实例内存实现；多实例部署使用
   `middleware.RedisRateLimit`（Q2b）。
 - cache 三驱动 `Incr` 语义统一：保留既有 TTL；键不存在/已过期从 0 起算且
-  新键无 TTL；`cache/database` 仅支持 PG/SQLite（MySQL 显式报错）。
+  新键无 TTL；`cache/database` 基于 PostgreSQL。
 - `session/database` 过期记录经 `Store.RegisterPurge` 一行挂到
   `schedule.Runner`（每分钟执行，多实例互斥由 Runner 的 LockStore 保证）。
-- `queue.DispatchTx` 事务内投递仅 PostgreSQL（SQLite/Redis 场景按
-  ADR-010/008 边界排除）；Redis 队列后端携带 trace_id，且失败归档与 `RetryFailed` 重投保留 trace（与 PG 一致，历史数据空串）。
+- `queue.DispatchTx` 事务内投递使用 PostgreSQL 事务（Redis 非事务存储按 ADR-008 边界排除）；
+  Redis 队列后端携带 trace_id，且失败归档与 `RetryFailed` 重投保留 trace（与 PG 一致，历史数据空串）。
 - 队列租约所有权（`Claimed.ClaimToken` + 可选 `queue.FencedBackend`）由内置
   PG/Redis 驱动实现并经 Worker 使用；外部自定义 `Backend` 未实现
   `FencedBackend` 时仍走旧语义、不具备旧 Worker 隔离保护（ADR-024，v2.0 统一）。
@@ -497,14 +499,13 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - `auth.SetCanFunc` 与 `middleware.RequirePermission` 保留兼容但已 Deprecated，新代码
   使用 `middleware.RequirePermissionWithPolicy(policy, action)`（ADR-025）；计划 **v2.0 移除**，
   全局 plugin 注册表同步收敛。
-- **v1.7.5（ADR-030）**：`config.Load` 严格拒绝未知 YAML 字段并支持嵌套环境变量（`PREFIX_<NAME>_<OUTER>_<INNER>`）与 `time.Duration`；SQLite 默认单连接/busy_timeout=5s/foreign_keys=ON/Ping，MySQL 默认池配置 25/10/5m/2m（可用 `OpenWithConfig` 覆盖）；SQLite/MySQL 唯一冲突/锁冲突映射为 `db.*` 规范错误；`bootstrap.New` 返回三值（含 error），脚手架默认接线 BodyLimit/Metrics/Trace/RateLimit/CORS/Session/CSRF 与 `/metrics`。
+- **v1.7.5（ADR-030）**：`config.Load` 严格拒绝未知 YAML 字段并支持嵌套环境变量（`PREFIX_<NAME>_<OUTER>_<INNER>`）与 `time.Duration`；`bootstrap.New` 返回三值（含 error），脚手架默认接线 BodyLimit/Metrics/Trace/RateLimit/CORS/Session/CSRF 与 `/metrics`。
 - **v1.7.4（ADR-029）**：404/405 `RoutePattern()` 固定为 `unmatched`/`method_not_allowed`；`AccessLog/Metrics` 记录映射后最终状态码；`context.Canceled` 返回 499 空响应；Redis 限流改为单 hash 令牌桶；`WhereIn` 上限 5000；慢查询新增 Warn 日志（默认 200ms）；Session 纯读取不再每请求写存储/重发 Cookie；调度同任务执行中跳过后续 tick。
 - **v1.7.3（ADR-028）**：CSRF Bearer 仅对 TokenAuth 已验证主体跳过、JSON 仅接受 `X-Csrf-Token` 头；Session 非 `__Host-` 关闭 Secure 需显式 `AllowInsecure`；SMTP 默认强制 STARTTLS（`RequireTLS` 显式 false 可放宽）；上传默认拒绝可渲染/可执行扩展名与嗅探不符并收紧权限 0600/0700；静态资源使用 `os.Root` 并设置 `Cache-Control`；`SecurityHeaders()` 默认下发 CSP/HSTS/Permissions-Policy；`readyz` 并行检查且响应脱敏。
 - **v1.7.2（ADR-027）**：默认请求体/上传总大小上限 8MB（含 JSON/表单，超限 413）；`WhereRaw` 校验占位符数量且引号内 `?` 不再改写；`WhereJSONKeyExists` 改为 `jsonb_exists`；`CursorPaginate` 保留 Builder 条件并由自有排序接管；`WithMaxUpload` 语义变为请求体总上限。
-- **v1.7.1 BREAKING（ADR-026）**：`database.Executor/SQLTx/QueryExecer`、`DB.Query/Exec`、
-  `Tx.Query/Exec` 返回 `database.Rows/Result`（不再暴露 `pgx.Rows`/`pgconn.CommandTag`），
-  `CommandTagFromSQL` 返回 `Result`（新增 `ResultFromSQL`）；`AdaptRows/AdaptResult`
-  参数为 `any` 并兼容旧调用。PG 连接管理入口（`Open/New/AfterConnect/Pool/Acquire/TxOption`）
+- **v1.7.1 BREAKING（ADR-026，后续 ADR-035 进一步移除 `SQLTx`/`QueryExecer`/`CommandTagFromSQL` 等非 pgx 符号）**：`database.Executor`、`DB.Query/Exec`、
+  `Tx.Query/Exec` 返回 `database.Rows/Result`（不再暴露 `pgx.Rows`/`pgconn.CommandTag`）；
+  `AdaptRows/AdaptResult` 参数为 `any` 并兼容旧调用。PG 连接管理入口（`Open/New/AfterConnect/Pool/Acquire/TxOption`）
   仍为显式 PostgreSQL 驱动 API。自定义实现与类型声明需按 CHANGELOG 迁移。
 - `plugin.Deps.DB` 为最小接口 `plugin.Database`；`plugin.Register` 同一 App 只允许调用一次。
 - `plugin` 包与插件契约标记**实验性**（v1.5.x 内可能调整）；官方插件

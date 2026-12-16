@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/database/sqlite"
 	"github.com/baibanser/risego/orm"
 )
 
@@ -29,20 +28,15 @@ func (UUIDCursorItem) TableName() string { return "orm_uuid_cursor_item" }
 
 // F-03：CursorPaginate 必须保留 Builder 上已累积的过滤条件；自定义 OrderBy 由
 // keyset 排序接管，且不修改原 Builder。
-func TestSQLiteCursorPaginatePreservesFilters(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/cursor_filter.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
+func TestPGCursorPaginatePreservesFiltersRealDB(t *testing.T) {
+	ctx, db := openTestDB(t)
 	if _, err := db.Raw(ctx, `CREATE TABLE "orm_cursor_item" (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id BIGSERIAL PRIMARY KEY,
   tenant_id INTEGER NOT NULL,
   name TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  deleted_at TEXT)`); err != nil {
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ)`); err != nil {
 		t.Fatal(err)
 	}
 	repo := orm.New[CursorItem](db)
@@ -118,20 +112,15 @@ func TestSQLiteCursorPaginatePreservesFilters(t *testing.T) {
 }
 
 // F-03：UUID 主键 composite 游标同样保留过滤条件。
-func TestSQLiteUUIDCursorPaginatePreservesFilters(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/uuid_cursor_filter.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
+func TestPGUUIDCursorPaginatePreservesFiltersRealDB(t *testing.T) {
+	ctx, db := openTestDB(t)
 	if _, err := db.Raw(ctx, `CREATE TABLE "orm_uuid_cursor_item" (
-  id TEXT PRIMARY KEY,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id INTEGER NOT NULL,
   name TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  deleted_at TEXT)`); err != nil {
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ)`); err != nil {
 		t.Fatal(err)
 	}
 	repo := orm.New[UUIDCursorItem](db, orm.WithUUIDPK[UUIDCursorItem]())

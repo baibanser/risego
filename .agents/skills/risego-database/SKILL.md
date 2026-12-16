@@ -32,8 +32,8 @@ docs/01–06、docs/adr/、CHANGELOG.md。
 // 批量操作
 n, _ := repo.CreateAll(ctx, []*model.User{u1, u2})
 n, _ = repo.UpdateByIDs(ctx, []any{1, 2}, map[string]any{"status": 9})
-// JSON 查询（PG-only；MySQL/SQLite 守卫报错）
+// JSON 查询（PostgreSQL JSONB）
 qb.WhereJSONContains("meta", []string{"a"})
-// 自定义类型 Scanner（decimal 等三库读取）
+// 自定义类型 Scanner（decimal 等读取）
 type Money struct{ /* 实现 sql.Scanner */ }
 ```

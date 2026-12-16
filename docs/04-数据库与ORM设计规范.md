@@ -20,7 +20,7 @@
 
 - `database`：连接池、`Executor`、`Tx`、QueryBuilder、Schema Builder、Migration。依赖仅：`errs`、pgx（PostgreSQL 驱动入口/内部适配）；公开查询接口自 v1.7.1（ADR-026）起返回 `database.Rows`/`Result`，不再暴露 pgx 类型。
 - `orm`：泛型仓储、元数据缓存、Hooks。依赖仅：`errs`、`database`。MUST NOT 依赖根包 `risego`（ADR-001：`Find` 未命中返回 `errs.ErrNotFound`）。
-- PG 首发直写（D07）；方言接口留 stub，MySQL v1.2、SQLite v1.1（仅测试）。
+- PostgreSQL 单库（D07；ADR-035：MySQL/SQLite 兼容与 `Dialect` 抽象已移除）。
 
 ```text
 // 已定
@@ -39,8 +39,8 @@ type Result interface { RowsAffected() int64 }
 
 > 实现演进：v1.0.2 记录的实际 `Executor = Table + Query(pgx.Rows) + Exec(CommandTag)` 已于
 > v1.7.1（ADR-026，BREAKING）收敛为 `Rows`/`Result`；`Raw` 保持 Exec 语义（返回受影响行数），
-> 行集语义由 `Query`/`QueryRaw` 提供。SQLite/MySQL 适配器直接实现 `Rows`/`Result`，
-> ORM 不再直接依赖 pgx/pgconn；PG 连接管理入口（Open/New/AfterConnect/Pool/Acquire/TxOption）
+> 行集语义由 `Query`/`QueryRaw` 提供。公开查询接口返回 `database.Rows/Result`，
+> ORM 不直接依赖 pgx/pgconn；PG 连接管理入口（Open/New/AfterConnect/Pool/Acquire/TxOption）
 > 仍为显式 PostgreSQL 驱动 API。
 
 ---
@@ -132,16 +132,16 @@ users, err := db.Table("user").
 | `WhereBetween(col, a, b)` | `a > b` → `errs.ErrInvalid` | |
 | `Limit(n)` | `n <= 0` → `errs.ErrInvalid`（ADR-005：总纲「Limit(0) 不限制」废止——与 SQL `LIMIT 0` 空集语义及 TP 行为冲突，且是防全表检查的漏洞） | 无限制读查询用显式 `NoLimit()` |
 | 读查询未声明 `Limit`/`Page`/`NoLimit` | 默认生成 `LIMIT 0`，返回**安全空集**（v1.3.3 CORE-004 契约明确化） | 这是框架主动的安全策略：调用方必须显式选择读取范围（单条 `First`/`Find`、分页 `Page`/`Paginate`、全量 `NoLimit`）；框架内部所有读取路径均已显式声明 |
-| `Value`/`Get`/`QueryRaw` 返回类型（CORE-003） | 文本类列（VARCHAR/CHAR/TEXT/ENUM/JSON 等）统一返回 `string`（三库一致，v1.3.3 起适配器按列类型把驱动 `[]byte` 归一为 `string`） | BINARY/VARBINARY/BLOB 保持 `[]byte`（不破坏二进制语义）；NULL → `nil`；MySQL DATETIME 经 `parseTime=true` 为 `time.Time`；未命中记录返回错误 |
+| `Value`/`Get`/`QueryRaw` 返回类型（CORE-003） | 文本类列（VARCHAR/CHAR/TEXT 等）返回 `string`（pgx 原生），JSON/JSONB 与数值类型按 pgx 驱动值返回；ORM UUID 主键列映射为字符串 | BINARY/BYTEA 保持 `[]byte`；NULL → `nil`；未命中记录返回错误 |
 | `Update/Delete` 无条件 | panic（防全表误操作；与 TP5.1 抛异常同构，TP 需显式传 `true`） | 逃生口 `AllowFullTable()` |
 
 ### 4.3 SQL 生成硬性规则（已定）
 
-1. 值一律参数化（PG `$n`、MySQL/SQLite `?`，构建期按方言直接输出占位符，v1.7.2 起取消执行期改写，ADR-027）；表名、列名、方向走白名单正则 `^[a-zA-Z_][a-zA-Z0-9_]*$`。`WhereRaw` 的引号/注释/dollar-quoted 内 `?` 视为字面量，真实占位符数量必须与绑定参数一致，不一致返回 `invalid_argument`；`WhereJSONKeyExists` 在 PG 下使用 `jsonb_exists(col, $n)`。
+1. 值一律参数化（PostgreSQL `$n`，构建期直接输出占位符，v1.7.2 起取消执行期改写，ADR-027）；表名、列名、方向走白名单正则 `^[a-zA-Z_][a-zA-Z0-9_]*$`。`WhereRaw` 的引号/注释/dollar-quoted 内 `?` 视为字面量，真实占位符数量必须与绑定参数一致，不一致返回 `invalid_argument`；`WhereJSONKeyExists` 使用 `jsonb_exists(col, $n)`。
 2. 链式对象 MUST NOT 并发复用，每次查询构造新对象。
-3. `InsertGetID`：PG 用 `INSERT ... RETURNING id`；MySQL/SQLite 经 `IDInsertExecer`（driver `LastInsertId`，ADR-012）。理由修正（ADR-005 注）：不依赖 `lastval()`/`lastInsertId` 的真正原因是**连接池**下它们不可靠——PG 的 `lastval()` 本身是会话级、传统连接模型下并不并发不安全（TP5.1 用的 `PDO::lastInsertId` 即连接级），表述已按事实修正。
+3. `InsertGetID`：`INSERT ... RETURNING id`。理由修正（ADR-005 注）：不依赖 `lastval()` 的真正原因是**连接池**下它不可靠——PG 的 `lastval()` 本身是会话级、传统连接模型下并不并发不安全（TP5.1 用的 `PDO::lastInsertId` 即连接级），表述已按事实修正。
 4. 所有方法接收 `ctx`，用于取消与超时。
-5. `WhereIn`/`WhereNotIn` 参数数量上限 5000（超限 `invalid_argument`）；`InsertAll` 按方言参数上限/列数动态分块（PG/MySQL 65535、SQLite 999，单块 ≤500 行）；`Insert`/`Update` 列顺序按列名排序稳定 SQL 文本（v1.7.4）。
+5. `WhereIn`/`WhereNotIn` 参数数量上限 5000（超限 `invalid_argument`）；`InsertAll` 按 PostgreSQL 参数上限 65535/列数动态分块（单块 ≤500 行）；`Insert`/`Update` 列顺序按列名排序稳定 SQL 文本（v1.7.4）。
 
 ---
 
@@ -204,7 +204,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 7. 序列化冲突（40001）提供 `db.WithRetry(3, fn)` 指数退避，仅幂等操作。
 8. ctx 取消 MUST 回滚并释放连接（测试覆盖）。
 9. 事务后钩子（ADR-003）：`tx.OnCommit(func())`；事件侧 `bus.DispatchAfterCommit(ctx, tx, event)` 显式传 tx，**删除**「检测 ctx 无事务自动派发」语义。
-10. 队列事务性投递（v1.4.0 D，ADR-018）：`queue.DispatchTx(ctx, tx, job, opts...)` 在业务事务内直插 `rise_jobs`——任务与业务写同事务原子提交（Transactional Outbox；仅 PostgreSQL，运行时方言守卫）；幂等消费责任边界见 `docs/queue-contract.md`。
+10. 队列事务性投递（v1.4.0 D，ADR-018）：`queue.DispatchTx(ctx, tx, job, opts...)` 在业务事务内直插 `rise_jobs`——任务与业务写同事务原子提交（Transactional Outbox，PostgreSQL）；幂等消费责任边界见 `docs/queue-contract.md`。
 
 ---
 
@@ -226,21 +226,13 @@ func Up(s *schema.Builder) {
 命令：`app migrate / migrate:status / migrate:rollback / migrate:fresh（生产拒绝，--force）`、`rise make:migration`。
 
 1. 版本表 `rise_migrations(version, name, batch, applied_at, checksum)`（v1.7.9 增加 checksum，老表自动补列）。
-2. 执行前互斥（方言差异，ADR-012）：PG `pg_advisory_lock`（多实例测试覆盖）、MySQL `GET_LOCK`、SQLite 单写者 no-op。
-3. 每个迁移必须有 Up + Down；迁移整体包事务（PG DDL 可事务化；MySQL DDL 隐式提交，不能保证整迁移事务回滚，需使用幂等/单语句 DDL 并准备失败恢复方案；SQLite 事务可覆盖 DDL）。v1.7.9 起执行前先构建并校验全部迁移（含 checksum/破坏性门禁），任一构建失败不会执行前序 DDL。
+2. 执行前互斥：PostgreSQL `pg_try_advisory_lock`（多实例测试覆盖，可取消/带等待超时）。
+3. 每个迁移必须有 Up + Down；迁移整体包事务（PostgreSQL DDL 可事务化，失败整体回滚）。v1.7.9 起执行前先构建并校验全部迁移（含 checksum/破坏性门禁），任一构建失败不会执行前序 DDL。
 4. 每次 Up 构建后计算语句序列 SHA-256 写入 checksum；已应用迁移再次构建 checksum 不一致返回 `conflict` 拒绝执行（老版本 NULL checksum 首次校验时回填）。
-5. 迁移锁等待超时可用 `(*Runner).WithLockTimeout(d)` 配置（不截断迁移执行阶段）：PG advisory lock 与 MySQL `GET_LOCK`（按 ctx deadline 取秒数，缺省 30s）超时返回 `timeout`。
+5. 迁移锁等待超时可用 `(*Runner).WithLockTimeout(d)` 配置（不截断迁移执行阶段）：advisory lock 等待超时返回 `timeout`。
 6. 破坏性操作文件名标 `_destructive`，执行需 `--allow-destructive`。
 7. 不可逆迁移文件头 `// irreversible: true`，rollback 拒绝并提示。
 8. 迁移文件仅 DDL 与必要回填；业务数据迁移走 `db:seed` 或独立脚本。
-
-MySQL 迁移失败恢复与核对步骤（v1.7.9）：
-
-1. 失败后先停写并核对 `rise_migrations` 与实际 schema：查询失败迁移 `name` 是否已写入版本表，逐条检查该迁移的 DDL 对象是否已因隐式提交残留。
-2. 版本表无记录但 DDL 已生效时，不要直接重复执行非幂等 DDL：将后续重试迁移改为 `IF NOT EXISTS`/幂等写法（或在确认对象完整后人工补偿），再以同一迁移名重跑；Runner 成功后写入版本记录与 checksum。
-3. 需要回退残留对象时先备份并按依赖逆序人工 `DROP`/反向 DDL，确认清理完成后删除同名版本记录（若存在），禁止移动已发布标签或修改已应用迁移内容。
-4. 已应用迁移 checksum 不一致返回 `conflict`：恢复原始迁移内容或在评审后按新迁移追加修复，不得直接改库中 checksum 绕过校验。
-5. 生产执行前备份；恢复过程记录变更 SQL 与最终 `migrate:status` 输出。
 
 ---
 
@@ -258,9 +250,9 @@ MySQL 迁移失败恢复与核对步骤（v1.7.9）：
 
 所有 SQL MUST 携带 ctx；MUST NOT 用 `context.Background()` 执行查询。
 
-- 适配器（v1.7.5）：`sqlite.DefaultConfig()`（单连接、`busy_timeout=5s`、`foreign_keys=ON`、WAL、Ping）与 `mysql.DefaultConfig()`（MaxOpen 25/MaxIdle 10/生命周期 5m/空闲 2m），均可用 `OpenWithConfig` 覆盖；`database.DB.PoolStats()` 返回 used/idle/max。
-- 跨方言错误：SQLite/MySQL 唯一冲突 → `db.unique_violation`、死锁/锁等待/忙 → `db.deadlock`（事务内同样映射）；`WithRetry` 识别规范错误与 PG 40001/40P01。
-- 健康检查与关闭（v1.7.7）：`DB.Ping` 对非 pgx 后端调用适配器 `Ping(ctx)`（SQLite/MySQL 转发 `sql.DB.PingContext`），不支持的后端返回 `internal_error`；`DB.Close` 透传关闭适配器连接池。
+- 连接池统计：`database.DB.PoolStats()` 返回 used/idle/max。
+- 错误映射：唯一冲突（23505）→ `db.unique_violation`，序列化冲突/死锁（40001/40P01）→ `db.deadlock`；`WithRetry` 识别规范错误与 40001/40P01。
+- 健康检查与关闭：`DB.Ping` 走 pgx 连接池 Ping；`DB.Close` 关闭连接池并等待 OnCommit 有界队列排空。
 
 ---
 

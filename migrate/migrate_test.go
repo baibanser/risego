@@ -5,18 +5,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/database/sqlite"
 	"github.com/baibanser/risego/migrate"
 	"github.com/baibanser/risego/schema"
 )
 
-// sqlite 迁移文件（方言声明 DDL）。
-type sqliteMig struct{}
+// 迁移文件定义（PostgreSQL）。
+type createUserMig struct{}
 
-func (sqliteMig) Name() string { return "0001_create_mig_user" }
-func (sqliteMig) Up(b *schema.Builder) error {
-	b.WithDialect(database.DialectSQLite).Create("mig_user", func(t *schema.Table) {
+func (createUserMig) Name() string { return "0001_create_mig_user" }
+func (createUserMig) Up(b *schema.Builder) error {
+	b.Create("mig_user", func(t *schema.Table) {
 		t.BigIncrements("id")
 		t.String("username", 32).Unique()
 		t.TimestampsTZ()
@@ -24,33 +22,28 @@ func (sqliteMig) Up(b *schema.Builder) error {
 	})
 	return nil
 }
-func (sqliteMig) Down(b *schema.Builder) error {
-	b.WithDialect(database.DialectSQLite).DropTable("mig_user")
+func (createUserMig) Down(b *schema.Builder) error {
+	b.DropTable("mig_user")
 	return nil
 }
 
-type sqliteMig2 struct{}
+type addEmailMig struct{}
 
-func (sqliteMig2) Name() string { return "0002_add_email_to_mig_user" }
-func (sqliteMig2) Up(b *schema.Builder) error {
-	b.WithDialect(database.DialectSQLite).AddColumn("mig_user", `"email" VARCHAR(128)`)
+func (addEmailMig) Name() string { return "0002_add_email_to_mig_user" }
+func (addEmailMig) Up(b *schema.Builder) error {
+	b.AddColumn("mig_user", `"email" VARCHAR(128)`)
 	return nil
 }
-func (sqliteMig2) Down(b *schema.Builder) error {
-	b.WithDialect(database.DialectSQLite).Raw(`ALTER TABLE "mig_user" DROP COLUMN "email"`)
+func (addEmailMig) Down(b *schema.Builder) error {
+	b.Raw(`ALTER TABLE "mig_user" DROP COLUMN "email"`)
 	return nil
 }
 
-// migrate SQLite 全流程（ADR-014：事务经适配器，无需 Docker/PG）。
-func TestSQLiteMigrateFlow(t *testing.T) {
-	ctx := context.Background()
-	db, err := sqlite.Open(t.TempDir() + "/mig.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+// 迁移全流程（PostgreSQL 隔离 schema 真库）。
+func TestPGMigrateFlow(t *testing.T) {
+	ctx, db := openMigrateDB(t)
 	r := migrate.NewRunner(db, nil)
-	ms := []migrate.Migration{sqliteMig{}, sqliteMig2{}}
+	ms := []migrate.Migration{createUserMig{}, addEmailMig{}}
 
 	// Migrate（GET 锁 no-op + 事务适配器 + 方言 DDL）
 	if err := r.Migrate(ctx, ms); err != nil {
@@ -98,16 +91,12 @@ func TestSQLiteMigrateFlow(t *testing.T) {
 }
 
 // Fresh 在单次持锁内完成回滚+重跑（F-01 回归：不得重入迁移锁）。
-func TestSQLiteFreshDoesNotReenterLock(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func TestPGFreshDoesNotReenterLock(t *testing.T) {
+	ctx, db := openMigrateDB(t)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	db, err := sqlite.Open(t.TempDir() + "/fresh.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
 	r := migrate.NewRunner(db, nil)
-	ms := []migrate.Migration{sqliteMig{}, sqliteMig2{}}
+	ms := []migrate.Migration{createUserMig{}, addEmailMig{}}
 
 	if err := r.Migrate(ctx, ms); err != nil {
 		t.Fatalf("Migrate: %v", err)

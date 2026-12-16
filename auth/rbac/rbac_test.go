@@ -7,18 +7,12 @@ import (
 
 	"github.com/baibanser/risego/auth/rbac"
 	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/database/sqlite"
 	"github.com/baibanser/risego/errs"
 )
 
 func rbacDB(t *testing.T) (context.Context, *database.DB, *rbac.Store) {
 	t.Helper()
-	ctx := context.Background()
-	db, err := sqlite.Open(t.TempDir() + "/rbac.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	ctx, db := openRBACDB(t)
 	if err := rbac.EnsureTables(ctx, db); err != nil {
 		t.Fatal(err)
 	}

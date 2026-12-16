@@ -56,7 +56,6 @@ type QueryBuilder struct {
 	logger        *slog.Logger
 	slowThreshold time.Duration
 	queryTimeout  time.Duration
-	dialect       Dialect // ADR-012：影响 toSQL 改写与标识符引号；默认 PG
 	table         string
 	alias         string
 	joins         []string
@@ -90,43 +89,20 @@ func (b *QueryBuilder) SetQuerierForTest(q querier) { b.q = q }
 func newQueriedBuilder(q querier, table string) *QueryBuilder {
 	b := NewQueryBuilder(table)
 	b.q = q
-	if d, ok := q.(Dialecter); ok {
-		b.dialect = d.Dialect()
-	}
 	return b
 }
 
 // quoteCache 标识符引号缓存：同一标识符只校验/包裹一次（热路径零分配）。
 var quoteCache sync.Map
 
-// Quote 导出标识符引号包裹（白名单校验），供 orm 等上层使用（PG/SQLite 双引号）。
+// Quote 导出标识符引号包裹（白名单校验），供 orm 等上层使用（PostgreSQL 双引号）。
 func Quote(name string) (string, error) {
 	return quote(name)
 }
 
-// QuoteIdent 按方言引号包裹标识符（ADR-012）：PG/SQLite 双引号、MySQL backtick。
-// 支持限定名（alias.column 逐段包裹）；白名单校验拒绝注入；orm/migrate 复用。
-func QuoteIdent(name string, d Dialect) (string, error) {
-	if d == DialectMySQL {
-		if !strings.Contains(name, ".") {
-			if !identRe.MatchString(name) {
-				return "", errIdentifier(name)
-			}
-			return "`" + name + "`", nil
-		}
-		parts := strings.Split(name, ".")
-		if len(parts) < 1 || len(parts) > 3 {
-			return "", errIdentifier(name)
-		}
-		var q []string
-		for _, p := range parts {
-			if !identRe.MatchString(p) {
-				return "", errIdentifier(name)
-			}
-			q = append(q, "`"+p+"`")
-		}
-		return strings.Join(q, "."), nil
-	}
+// QuoteIdent 引号包裹标识符（PostgreSQL 双引号）：支持限定名（alias.column 逐段包裹）；
+// 白名单校验拒绝注入；orm/migrate/cache/rbac 复用。
+func QuoteIdent(name string) (string, error) {
 	return quoteQualified(name)
 }
 
@@ -146,29 +122,6 @@ func quote(name string) (string, error) {
 // quoteQualified 限定标识符（alias.column / schema.table.column）：
 // 逐段校验并引号包裹，拒绝注入。单段走 quote 缓存快路径（零分配）。
 func quoteQualified(name string) (string, error) {
-	return quoteQualifiedDialect(name, DialectPostgres)
-}
-
-// quoteQualifiedDialect 方言感知限定标识符（ADR-012）：MySQL backtick，其余双引号。
-func quoteQualifiedDialect(name string, d Dialect) (string, error) {
-	if d == DialectMySQL {
-		if !strings.Contains(name, ".") {
-			return QuoteIdent(name, d)
-		}
-		parts := strings.Split(name, ".")
-		if len(parts) < 1 || len(parts) > 3 {
-			return "", errIdentifier(name)
-		}
-		var q []string
-		for _, p := range parts {
-			pq, err := QuoteIdent(p, d)
-			if err != nil {
-				return "", err
-			}
-			q = append(q, pq)
-		}
-		return strings.Join(q, "."), nil
-	}
 	if !strings.Contains(name, ".") {
 		return quote(name)
 	}
@@ -195,7 +148,7 @@ func (b *QueryBuilder) fail(err error) *QueryBuilder {
 }
 
 func (b *QueryBuilder) checkIdent(kind, name string) string {
-	q, err := quoteQualifiedDialect(name, b.dialect)
+	q, err := quoteQualified(name)
 	if err != nil {
 		b.fail(err)
 		return name
@@ -203,9 +156,9 @@ func (b *QueryBuilder) checkIdent(kind, name string) string {
 	return q
 }
 
-// quoteTable 方言感知的表名引号包裹（ADR-012：MySQL backtick）。
+// quoteTable 表名引号包裹（支持 schema.table 限定名）。
 func (b *QueryBuilder) quoteTable() (string, error) {
-	return quoteQualifiedDialect(b.table, b.dialect)
+	return quoteQualified(b.table)
 }
 
 // ---- 条件 ----
@@ -395,11 +348,8 @@ func allDigits(s string) bool {
 	return len(s) > 0
 }
 
-// jsonPathCond JSONB 路径条件公共实现（SEC-001）：
-//   - PostgreSQL：path 参数化，col #>> text[]（段数组作为绑定参数）。
-//   - MySQL/SQLite：保留既有 col->>'path' 字面语法（path 已严格校验，
-//     白名单字符集内不含引号/注释/运算符，无注入可能）；
-//     完整 JSON 方言函数分支（JSON_EXTRACT/json_extract）留待后续版本。
+// jsonPathCond JSONB 路径条件（SEC-001）：PostgreSQL 下 path 参数化，
+// col #>> text[]（段数组作为绑定参数）。
 func (b *QueryBuilder) jsonPathCond(conn, col, path, op string, val any) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
@@ -412,11 +362,6 @@ func (b *QueryBuilder) jsonPathCond(conn, col, path, op string, val any) *QueryB
 	if err != nil {
 		return b.fail(err)
 	}
-	if b.dialect == DialectMySQL || b.dialect == DialectSQLite {
-		b.conds = append(b.conds, cond{conn: conn, kind: condRaw,
-			raw: c + `->>'` + path + `' ` + op + ` ?`, vals: []any{val}})
-		return b
-	}
 	b.conds = append(b.conds, cond{conn: conn, kind: condRaw,
 		raw: c + ` #>> ? ` + op + ` ?`, vals: []any{segs, val}})
 	return b
@@ -428,47 +373,24 @@ func (b *QueryBuilder) WhereJSONPath(col, path, op string, val any) *QueryBuilde
 	return b.jsonPathCond("AND", col, path, op, val)
 }
 
-// dialectName 方言名（守卫错误消息用）。
-func dialectName(d Dialect) string {
-	switch d {
-	case DialectMySQL:
-		return "MySQL"
-	case DialectSQLite:
-		return "SQLite"
-	default:
-		return "PostgreSQL"
-	}
-}
-
 // WhereJSONContains JSONB 包含：col @> ?。
-// 仅 PostgreSQL（PG-only 能力，v1.4.0 C2 守卫；MySQL/SQLite 无 @> 运算符，
-// 此前渲染无效 SQL；见 docs/db-dialects.md）。
 func (b *QueryBuilder) WhereJSONContains(col string, val any) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
 		return b
-	}
-	if b.dialect != DialectPostgres {
-		return b.fail(errs.NewError("invalid_argument",
-			"WhereJSONContains 仅支持 PostgreSQL（当前方言 "+dialectName(b.dialect)+"；PG-only 能力，见 docs/db-dialects.md）"))
 	}
 	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw,
 		raw: c + ` @> ?`, vals: []any{val}})
 	return b
 }
 
-// WhereJSONKeyExists JSONB 键存在：PG 下生成等价的 jsonb_exists(col, key)。
-// 仅 PostgreSQL（PG-only 能力，v1.4.0 C2 守卫）。
+// WhereJSONKeyExists JSONB 键存在：生成等价的 jsonb_exists(col, key)。
 // v1.7.2（F-04）：不再使用裸 `?` 运算符（会被占位符渲染误判），改用 jsonb_exists
 // 函数调用，参数经统一占位符渲染绑定。
 func (b *QueryBuilder) WhereJSONKeyExists(col, key string) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
 		return b
-	}
-	if b.dialect != DialectPostgres {
-		return b.fail(errs.NewError("invalid_argument",
-			"WhereJSONKeyExists 仅支持 PostgreSQL（当前方言 "+dialectName(b.dialect)+"；PG-only 能力，见 docs/db-dialects.md）"))
 	}
 	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw,
 		raw: "jsonb_exists(" + c + ", ?)", vals: []any{key}})
@@ -543,35 +465,34 @@ func (b *QueryBuilder) AllowFullTable() *QueryBuilder {
 
 // Build 生成 SELECT 语句与参数；占位符为 ?（通用/离线形态，ADR-019）。
 // err 为构建期累积错误（如非法标识符、Limit<=0、WhereRaw 占位符数量不匹配）。
-// 方言执行形态由 SQL() 在构建期直接渲染（PG $n / MySQL、SQLite ?），不再做
-// 执行期全串替换（v1.7.2 F-04）。
+// 执行形态由 SQL() 在构建期直接渲染 PostgreSQL $n，不做执行期全串替换
+// （v1.7.2 F-04）。
 func (b *QueryBuilder) Build() (string, []any, error) {
 	return b.buildSelect(true)
 }
 
-// SQL 返回可直接执行的 SQL（PG 生成 $n；MySQL/SQLite 保留 ?）与参数。
+// SQL 返回可直接执行的 PostgreSQL SQL（$n 占位符）与参数。
 func (b *QueryBuilder) SQL() (string, []any, error) {
 	return b.buildSelect(false)
 }
 
 // phState 占位符渲染状态：generic=true 输出 ?（Build 离线形态）；
-// 否则按方言输出 PG $n 或 MySQL/SQLite ?，序号全局连续。
+// 否则输出 PostgreSQL $n，序号全局连续。
 type phState struct {
-	dialect Dialect
 	generic bool
 	n       int
 }
 
 func (p *phState) next() string {
 	p.n++
-	if p.generic || p.dialect != DialectPostgres {
+	if p.generic {
 		return "?"
 	}
 	return "$" + strconv.Itoa(p.n)
 }
 
 func (b *QueryBuilder) newPH(generic bool) *phState {
-	return &phState{dialect: b.dialect, generic: generic}
+	return &phState{generic: generic}
 }
 
 func (b *QueryBuilder) buildSelect(generic bool) (string, []any, error) {
@@ -810,9 +731,9 @@ func (b *QueryBuilder) buildWhere() (string, []any, bool) {
 }
 
 // DropNullCond 移除「col IS NULL」形态的条件（orm Unscoped 用：
-// 移除查询构造时置入的软删除过滤）。按当前方言引号匹配（ADR-027）。
+// 移除查询构造时置入的软删除过滤）。
 func (b *QueryBuilder) DropNullCond(col string) {
-	q, err := quoteQualifiedDialect(col, b.dialect)
+	q, err := quoteQualified(col)
 	if err != nil {
 		return
 	}
@@ -832,12 +753,6 @@ func sortedMapKeys(data map[string]any) []string {
 	}
 	sortStrings(keys)
 	return keys
-}
-
-// WithDialect 显式设置方言（直建 builder 用；DB.Table 路径自动从 exec 断言获取，ADR-012）。
-func (b *QueryBuilder) WithDialect(d Dialect) *QueryBuilder {
-	b.dialect = d
-	return b
 }
 
 // guardCheck WithTxGuard（Debug）检测：事务闭包内经 db 发起的操作直接 panic，
@@ -978,8 +893,7 @@ func (b *QueryBuilder) Value(ctx context.Context, col string) (any, error) {
 		}
 		return nil, errs.ErrNotFound
 	}
-	// 走 Values()（经适配器方言归一化，CORE-003）：直接 Scan(&v) 会绕过
-	// mysql/sqlite 适配器的文本列 []byte→string 转换，与 Get 契约不一致。
+	// 走 Values()：与 Get 契约一致。
 	vals, err := rows.Values()
 	if err != nil {
 		return nil, wrapDB(err)
@@ -1107,37 +1021,17 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 	if b.err != nil {
 		return 0, b.err
 	}
-	insertSQL := "INSERT INTO " + tbl + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ")"
-	if b.dialect == DialectPostgres {
-		// ADR-005：PG 走 RETURNING（连接池下 lastval 不可靠）；经 b.rows 统一
-		// guard + 观测（P2-06）。
-		rows, err := b.rows(ctx, insertSQL+" RETURNING id", args)
-		if err != nil {
-			return 0, wrapDB(err)
-		}
-		defer rows.Close()
-		if !rows.Next() {
-			return 0, wrapDB(rows.Err())
-		}
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return 0, wrapDB(err)
-		}
-		return id, nil
-	}
-	// ADR-012：MySQL/SQLite 经 IDInsertExecer（driver 同连接 LastInsertId）
-	ie, ok := b.q.(IDInsertExecer)
-	if !ok {
-		return 0, errs.NewError("internal_error", "database: 当前方言不支持 InsertGetID（缺少 IDInsertExecer）")
-	}
-	start := time.Now()
-	idStr, err := ie.ExecReturningID(ctx, insertSQL, args...)
-	b.observe(insertSQL, time.Since(start))
+	// PG 走 RETURNING（连接池下 lastval 不可靠）；经 b.rows 统一 guard + 观测（P2-06）。
+	rows, err := b.rows(ctx, "INSERT INTO "+tbl+" ("+strings.Join(cols, ", ")+") VALUES ("+strings.Join(ph, ", ")+") RETURNING id", args)
 	if err != nil {
 		return 0, wrapDB(err)
 	}
+	defer rows.Close()
+	if !rows.Next() {
+		return 0, wrapDB(rows.Err())
+	}
 	var id int64
-	if _, err := fmt.Sscan(idStr, &id); err != nil {
+	if err := rows.Scan(&id); err != nil {
 		return 0, wrapDB(err)
 	}
 	return id, nil

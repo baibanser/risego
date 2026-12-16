@@ -74,8 +74,9 @@ func TestDocumentationConsistencyGuards(t *testing.T) {
 		{"README.md", "", "恢复码"},
 		{"internal/templates/starter/.env.example.tmpl", "", "RISEGO_APP_ADDR=:8080"},
 		{"docs/04-数据库与ORM设计规范.md", "", "1..100"},
-		{"docs/04-数据库与ORM设计规范.md", "", "MySQL 迁移失败恢复"},
-		{"docs/db-dialects.md", "", "MySQL 迁移失败恢复约定"},
+		{"README.md", "", "ADR-001…035"},
+		{"docs/db-dialects.md", "三库（PostgreSQL / MySQL / SQLite）", "PostgreSQL 单库"},
+		{"docs/db-dialects.md", "MySQL 迁移失败恢复约定", "ADR-035"},
 		{"docs/security-checklist.md", "", "不生成恢复码"},
 		{"docs/en/security.md", "", "recovery/backup codes"},
 	}

@@ -21,7 +21,7 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
 
 - `gofmt -l .` 无输出、`go vet ./...`、`golangci-lint run`。
 - `go test ./... -count=1` 与 `go test -race ./...` 零失败、零告警。
-- `-tags integration`（CI services：PostgreSQL 16 + MySQL 8）通过。
+- `-tags integration`（CI services：PostgreSQL 16 + Redis 7）通过。
 - 覆盖率双轨棘轮：`scripts/coverage-check.sh`（`docs/coverage-baseline.txt`）；
   integration 口径（`docs/coverage-baseline-int.txt`）。
 - S01–S20（[安全清单](security-checklist.md)）全部有用例。
@@ -118,7 +118,8 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.7 | 2026-12-16 | 企业级加固：阻断缺陷清零与发布治理（ADR-031：逐层错误映射、CSRF 私有标记、嵌套事务 panic 回滚、事务错误分类、非 pgx Ping/Close、Redis 锁 TTL、内存缓存并发、PG 空队列 Lag、脚手架配置严格化、`Context.ServeHTTP`、CRUD 204、版本/文档门禁） | 无移除；新增 `(*Context).ServeHTTP` 已登记 surface；行为变化见 CHANGELOG 升级说明 |
 | v1.7.7（未完成发布） | 2026-12-16 | 企业级加固与阶段 2 能力（ADR-031/032/033）；Release 因 Cosign 签名参数失败 | 标签保留不移动；替代版本 v1.7.8 |
 | v1.7.8 | 2026-12-16 | CI 修复：Cosign bundle 签名、GolangCI 告警清零 | 无 API/行为变化；使用 v1.7.8 产物替代 v1.7.7 |
-| v1.7.9 | 2026-12-17 | 评审整改与安全加固（ADR-034：正确性/稳定性、数据层默认与显式超时/重试、迁移 checksum/预构建/锁超时与 MySQL 恢复测试、OIDC JWKS、API 语义签名门禁、Release verify+security、ORM 分页上限 100、脚手架默认鉴权与文档一致性） | 无符号移除；新增导出符号已登记 surface；行为变化见 CHANGELOG 升级说明 |
+| v1.7.9 | 2026-12-17 | 评审整改与安全加固（ADR-034：正确性/稳定性、数据层默认与显式超时/重试、迁移 checksum/预构建/锁超时、OIDC JWKS、API 语义签名门禁、Release verify+security、ORM 分页上限 100、脚手架默认鉴权与文档一致性） | 无符号移除；新增导出符号已登记 surface；行为变化见 CHANGELOG 升级说明 |
+| v1.7.10 | 2026-12-17 | PostgreSQL 单库收口（ADR-035）：移除 MySQL/SQLite 适配器、Dialect 抽象与非 pgx 路径，依赖移除 mysql/sqlite 驱动；测试改用隔离 schema 本地 PostgreSQL；修复 ORM UUID 映射与 session SaveVersion 参数编号 | BREAKING：移除导出符号（ADR-015 major≥2 放行条件未满足，1.x 门禁会拦截）；迁移说明见 CHANGELOG v1.7.10 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

@@ -22,7 +22,7 @@ func seedSession(t *testing.T, ctx context.Context, s *sessiondatabase.Store, id
 
 // TestPurgeRemovesExpiredRows Q11：双超时条件清理，未过期行保留。
 func TestPurgeRemovesExpiredRows(t *testing.T) {
-	ctx, db := sqliteDB(t)
+	ctx, db := openSessionTestDB(t)
 	s := sessiondatabase.New(db, 0)
 	if err := s.Ensure(ctx); err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestPurgeRemovesExpiredRows(t *testing.T) {
 // TestPurgeTTLFallback Q11：idle/absolute 均为 0 时以构造 ttl 作为 idle 阈值
 // （ttl 参数自此生效，修复前全仓零读取点）。
 func TestPurgeTTLFallback(t *testing.T) {
-	ctx, db := sqliteDB(t)
+	ctx, db := openSessionTestDB(t)
 	s := sessiondatabase.New(db, time.Hour)
 	if err := s.Ensure(ctx); err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func (f *fakeScheduler) EveryMinute(name string, fn func(ctx context.Context) er
 
 // TestRegisterPurge Q11：一分钟任务注册后执行即清理过期行（开箱接线）。
 func TestRegisterPurge(t *testing.T) {
-	ctx, db := sqliteDB(t)
+	ctx, db := openSessionTestDB(t)
 	s := sessiondatabase.New(db, 0)
 	if err := s.Ensure(ctx); err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestRegisterPurge(t *testing.T) {
 
 // TestRegisterPurgeRequiresThreshold 无 ttl 且无显式阈值 → 注册期即报错。
 func TestRegisterPurgeRequiresThreshold(t *testing.T) {
-	_, db := sqliteDB(t)
+	_, db := openSessionTestDB(t)
 	s := sessiondatabase.New(db, 0)
 	if err := s.RegisterPurge(&fakeScheduler{}, 0, 0); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("无可用阈值应报 ErrInvalid: %v", err)
@@ -122,7 +122,7 @@ func TestRegisterPurgeRequiresThreshold(t *testing.T) {
 
 // TestPurgeRequiresThreshold 无 ttl 且无显式阈值 → invalid_argument。
 func TestPurgeRequiresThreshold(t *testing.T) {
-	ctx, db := sqliteDB(t)
+	ctx, db := openSessionTestDB(t)
 	s := sessiondatabase.New(db, 0)
 	if err := s.Ensure(ctx); err != nil {
 		t.Fatal(err)

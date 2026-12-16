@@ -1,33 +1,26 @@
 package orm_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"testing"
 
-	"github.com/baibanser/risego/database/sqlite"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/orm"
 )
 
-// UUID 主键模型全生命周期（ADR-011，SQLite 测试）。
-// DDL 默认值模拟 PG gen_random_uuid()：Save 空主键 → Create → DB 生成 → RETURNING 回填。
-func TestSQLiteUUIDPKLifecycle(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/uuid.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
+// UUID 主键模型全生命周期（ADR-011，PostgreSQL）。
+// DDL 默认值 gen_random_uuid()：Save 空主键 → Create → DB 生成 → RETURNING 回填。
+func TestPGUUIDPKLifecycle(t *testing.T) {
+	ctx, db := openTestDB(t)
 
 	for _, ddl := range []string{
 		`CREATE TABLE IF NOT EXISTS "orm_uuid_doc" (
-  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6)))),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   title TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  deleted_at TEXT)`,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ)`,
 	} {
 		if _, err := db.Raw(ctx, ddl); err != nil {
 			t.Fatal(err)
@@ -90,23 +83,17 @@ func TestSQLiteUUIDPKLifecycle(t *testing.T) {
 		t.Fatalf("应返回 1 条: %d", len(page.Items))
 	}
 
-	// int64 模型回归：同库不同模型不受影响（见 sqlite_test.go 既有用例）
 }
 
 // UUID composite cursor 翻页（ADR-011 遗留补全，v1.2.0）。
-func TestSQLiteUUIDCursorPaginate(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/uuid-cursor.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
+func TestPGUUIDCursorPaginate(t *testing.T) {
+	ctx, db := openTestDB(t)
 	if _, err := db.Raw(ctx, `CREATE TABLE IF NOT EXISTS "orm_uuid_doc" (
-  id TEXT PRIMARY KEY,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   title TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  deleted_at TEXT)`); err != nil {
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ)`); err != nil {
 		t.Fatal(err)
 	}
 	repo := orm.New[UUIDDoc](db, orm.WithUUIDPK[UUIDDoc]())
@@ -150,27 +137,22 @@ func TestSQLiteUUIDCursorPaginate(t *testing.T) {
 }
 
 // UUID string 键关联加载（LoadHasManyStr/LoadBelongsToStr，v1.2.0）。
-func TestSQLiteUUIDRelations(t *testing.T) {
-	db, err := sqlite.Open(t.TempDir() + "/uuid-rel.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := context.Background()
+func TestPGUUIDRelations(t *testing.T) {
+	ctx, db := openTestDB(t)
 	for _, ddl := range []string{
 		`CREATE TABLE IF NOT EXISTS "orm_uuid_doc" (
-  id TEXT PRIMARY KEY,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   title TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  deleted_at TEXT)`,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ)`,
 		`CREATE TABLE IF NOT EXISTS "orm_uuid_post" (
-  id TEXT PRIMARY KEY,
-  doc_id TEXT NOT NULL,
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  doc_id UUID NOT NULL,
   body TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  deleted_at TEXT)`,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ)`,
 	} {
 		if _, err := db.Raw(ctx, ddl); err != nil {
 			t.Fatal(err)
