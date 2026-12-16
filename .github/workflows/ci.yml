@@ -12,20 +12,20 @@ jobs:
     strategy:
       matrix:
         go: ["1.27.x"] # v1.3.3（DEV-001）：统一 Go 1.27。保留 1.24/1.25/1.26 矩阵在 GOTOOLCHAIN=auto 下是虚假兼容（audit F-16：三个 job 实际都在跑 1.26 工具链）
-      services:
-        postgres:
-          image: postgres:16-alpine
-          env:
-            POSTGRES_DB: risego
-            POSTGRES_USER: risego
-            POSTGRES_PASSWORD: risego
-          ports:
-            - 5432:5432
-          options: >-
-            --health-cmd "pg_isready -U risego"
-            --health-interval 5s
-            --health-timeout 5s
-            --health-retries 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: risego
+          POSTGRES_USER: risego
+          POSTGRES_PASSWORD: risego
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U risego"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       GOTOOLCHAIN: local # 禁止隐式工具链下载，真实验证声明的 Go 版本可构建
       RISEGO_TEST_PG_DSN: postgres://risego:risego@localhost:5432/risego?sslmode=disable
