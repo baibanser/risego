@@ -45,7 +45,18 @@ nav:
   - 发布清单: release-checklist.md
   - 验收审计: audit-2026-12-12.md
   - ADR 索引: adr/README.md
-  - English: en/index.md
+  - English:
+      - Overview: en/index.md
+      - Quick Start: en/quick-start.md
+      - Handlers & Context: en/handler.md
+      - Routing & Groups: en/routing.md
+      - Middleware: en/middleware.md
+      - Database & ORM: en/orm.md
+      - Queue & Scheduler: en/queue.md
+      - Error Model: en/error-model.md
+      - Security & Identity: en/security.md
+      - Observability: en/observability.md
+      - Support Policy: en/support.md
 
 markdown_extensions:
   - admonition

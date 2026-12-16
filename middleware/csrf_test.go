@@ -1,7 +1,9 @@
 package middleware_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -143,6 +145,31 @@ func TestCSRFBearerSkipped(t *testing.T) {
 	}
 }
 
+// v1.7.7 P1-05：业务/会话中间件调用 SetUser 不得跳过 CSRF（仅 TokenAuth 验证标记跳过）。
+func TestCSRFNotSkippedBySetUser(t *testing.T) {
+	app := risego.New()
+	app.Use(
+		middleware.Session(memory.New(), session.Config{CookieName: "sid", AllowInsecure: true}),
+		func(next risego.Handler) risego.Handler {
+			return func(c *risego.Context) error {
+				c.SetUser(&auth.Principal{ID: 1, Username: "session-user"})
+				return next(c)
+			}
+		},
+		middleware.CSRF(),
+	)
+	app.Routes(func(r *risego.Router) {
+		r.Post("/transfer", func(c *risego.Context) error { return c.Success("ok", nil) })
+	})
+	req := httptest.NewRequest(http.MethodPost, "/transfer", strings.NewReader("_csrf=wrong"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("SetUser 后写请求仍应被 CSRF 拒绝 403，实际 %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 // S-03：JSON 请求只接受 X-Csrf-Token 头；body 中的 _csrf 不被接受且 body 不被消费。
 func TestCSRFJSONOnlyHeaderAndBodyPreserved(t *testing.T) {
 	var token string
@@ -193,5 +220,48 @@ func TestCSRFJSONOnlyHeaderAndBodyPreserved(t *testing.T) {
 	app.Handler().ServeHTTP(rec3, req3)
 	if rec3.Code != http.StatusOK || !strings.Contains(rec3.Body.String(), `"tom"`) {
 		t.Fatalf("JSON + 头令牌应放行且 body 可读: %d %s", rec3.Code, rec3.Body.String())
+	}
+}
+
+// v1.7.7 P3-3：multipart/form-data 表单的 _csrf 字段可用于 CSRF 双提交校验。
+func TestCSRFMultipartFormToken(t *testing.T) {
+	var issuedToken string
+	app := risego.New()
+	app.Use(middleware.Session(memory.New(), session.Config{CookieName: "sid", AllowInsecure: true}))
+	app.Use(middleware.CSRF())
+	app.Routes(func(r *risego.Router) {
+		r.Get("/token", func(c *risego.Context) error {
+			issuedToken = c.Session().CSRFToken()
+			return c.Success("ok", nil)
+		})
+		r.Post("/upload", func(c *risego.Context) error { return c.Success("ok", nil) })
+	})
+	req := httptest.NewRequest(http.MethodGet, "/token", nil)
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	sid := extractCookieValue(rec.Header().Get("Set-Cookie"), "sid")
+	if issuedToken == "" || sid == "" {
+		t.Fatalf("应取得令牌与会话: token=%q sid=%q", issuedToken, sid)
+	}
+	buildReq := func(token string) *http.Request {
+		var b bytes.Buffer
+		w := multipart.NewWriter(&b)
+		_ = w.WriteField("_csrf", token)
+		_ = w.WriteField("name", "file-field")
+		_ = w.Close()
+		r := httptest.NewRequest(http.MethodPost, "/upload", &b)
+		r.Header.Set("Content-Type", w.FormDataContentType())
+		r.AddCookie(&http.Cookie{Name: "sid", Value: sid})
+		return r
+	}
+	rec2 := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec2, buildReq(issuedToken))
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("multipart 合法 _csrf 应放行: %d %s", rec2.Code, rec2.Body.String())
+	}
+	rec3 := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec3, buildReq("wrong"))
+	if rec3.Code != http.StatusForbidden {
+		t.Fatalf("multipart 错误 _csrf 应 403: %d", rec3.Code)
 	}
 }

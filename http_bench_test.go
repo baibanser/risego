@@ -1,0 +1,53 @@
+package risego_test
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/middleware"
+)
+
+func benchRouter() http.Handler {
+	app := risego.New()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	app.Use(middleware.RequestID(), middleware.AccessLog(logger), middleware.Recover())
+	app.Routes(func(r *risego.Router) {
+		r.Get("/api/v1/users/{id}", func(c *risego.Context) error {
+			return c.Success("ok", map[string]any{"id": c.Param("id")})
+		})
+	})
+	return app.Handler()
+}
+
+// 路由分发 + 缓冲响应写出端到端基准。
+func BenchmarkHTTPRouterDispatch(b *testing.B) {
+	h := benchRouter()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/users/42", nil)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+	}
+}
+
+// 中间件链开销基线（RequestID + Recover，无 AccessLog 日志 I/O）。
+func BenchmarkHTTPMiddlewareChain(b *testing.B) {
+	app := risego.New()
+	app.Use(middleware.RequestID(), middleware.Recover())
+	app.Routes(func(r *risego.Router) {
+		r.Get("/ping", func(c *risego.Context) error { return c.Success("ok", nil) })
+	})
+	h := app.Handler()
+	req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+	}
+}

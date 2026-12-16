@@ -164,6 +164,11 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 	if err != nil {
 		return 0, err
 	}
+	// P2-04：先校验首行列非空，再校验所有行键集合一致（避免 maxParams/0 panic
+	// 与写到中途才发现键不一致导致部分批次已落库）。
+	if len(rows[0]) == 0 {
+		return 0, errs.NewError("invalid_argument", "InsertAll 首行不能为空且必须包含列")
+	}
 	cols := make([]string, 0, len(rows[0]))
 	for k := range rows[0] {
 		cols = append(cols, k)
@@ -175,6 +180,18 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 	}
 	if b.err != nil {
 		return 0, b.err
+	}
+	for i, row := range rows {
+		if len(row) != len(cols) {
+			return 0, errs.NewError("invalid_argument",
+				fmt.Sprintf("InsertAll 第 %d 行列数与首行不一致（期望 %d，实际 %d）", i+1, len(cols), len(row)))
+		}
+		for _, c := range cols {
+			if _, ok := row[c]; !ok {
+				return 0, errs.NewError("invalid_argument",
+					fmt.Sprintf("InsertAll 第 %d 行缺少列 %q", i+1, c))
+			}
+		}
 	}
 	maxParams := 65535
 	if b.dialect == DialectSQLite {

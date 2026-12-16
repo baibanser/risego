@@ -1,5 +1,6 @@
 # 数据库配置（D16；env RISEGO_DATABASE_DSN 覆盖优先）
-# 注意：DSN 为 required——未提供时应用以无数据库模式启动
+# DSN 可选：未提供时应用以无数据库模式启动；提供时接线连接并启用 /readyz
+# 配置解析/未知字段错误会阻止启动（不再静默降级）
 # dsn: postgres://user:pass@localhost:5432/myapp?sslmode=disable
-# max_conns: 20
-# min_conns: 2
+# max_conns: 20   # 连接池上限（可选，默认 20；env RISEGO_DATABASE_MAXCONNS）
+# min_conns: 2    # 连接池下限（可选，默认 2；env RISEGO_DATABASE_MINCONNS）

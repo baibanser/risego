@@ -34,13 +34,19 @@ func Session(store session.Store, cfg session.Config) risego.Middleware {
 			// 保存（含 Regenerate 旧 ID 销毁与 Set-Cookie）；
 			// 已 commit 的流式响应无法再写 Set-Cookie，仅保存数据。
 			if serr := s.Save(ctx, ctx.Writer()); serr != nil {
-				if err == nil && !errors.Is(serr, errs.ErrConflict) {
+				conflict := errors.Is(serr, errs.ErrConflict)
+				switch {
+				case err == nil && conflict && s.DataChanged() && !c.IgnoreSaveConflict:
+					// v1.7.7 P2-12：业务数据变更且 CAS 重试耗尽 → 返回明确 conflict，
+					// 不再静默丢弃会话更新（可由 IgnoreSaveConflict 显式降级回旧行为）。
+					ctx.Logger().Error("session save conflict", "msg", serr.Error(), "conflict", true)
 					err = serr
-				} else {
-					// handler 已成功时，保存冲突不得把成功响应覆盖为 409（F-06）；
-					// 非冲突保存错误仍按原逻辑上抛。
+				case err == nil && !conflict:
+					err = serr
+				default:
+					// 仅 LastSeen 续期冲突可安全忽略；handler 自身错误优先。
 					ctx.Logger().Error("session save failed", "msg", serr.Error(),
-						"conflict", errors.Is(serr, errs.ErrConflict))
+						"conflict", conflict)
 				}
 			}
 			return err

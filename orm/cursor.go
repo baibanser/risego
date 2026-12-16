@@ -61,7 +61,7 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 
 // cursorPaginateUUID composite keyset：ORDER BY created_at ASC, id ASC。
 func (b *Builder[T]) cursorPaginateUUID(ctx context.Context, cursor string, limit int) (*paginate.CursorResult[T], error) {
-	if b.repo.meta.created == "" {
+	if b.repo.meta.created == "" || len(b.repo.meta.createdI) == 0 {
 		return nil, errs.NewError("invalid_argument",
 			"orm: UUID 主键 CursorPaginate 需要模型含 created_at 列（composite cursor）")
 	}
@@ -103,7 +103,11 @@ func (b *Builder[T]) cursorPaginateUUID(ctx context.Context, cursor string, limi
 		if !createdField.IsValid() || !pkField.IsValid() {
 			return ""
 		}
-		ct := createdField.Interface().(time.Time).Format(time.RFC3339Nano)
+		ctVal, ok := createdField.Interface().(time.Time)
+		if !ok {
+			return ""
+		}
+		ct := ctVal.Format(time.RFC3339Nano)
 		return base64.StdEncoding.EncodeToString([]byte(ct + "|" + pkField.String()))
 	}, limit)
 }

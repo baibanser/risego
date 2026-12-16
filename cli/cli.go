@@ -321,6 +321,47 @@ func NewRootCommand(o Options) *cobra.Command {
 		},
 	})
 
+	queueFailedCmd := &cobra.Command{
+		Use:   "queue:failed",
+		Short: "列出归档的失败任务",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.Worker == nil {
+				return errs.NewError("internal_error", "queue:failed 需要 cli.Options.Worker")
+			}
+			limit, _ := cmd.Flags().GetInt("limit")
+			items, err := o.Worker.Failed(cmd.Context(), limit)
+			if err != nil {
+				return err
+			}
+			for _, f := range items {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\tmax_attempts=%d\tpriority=%d\ttrace=%s\terror=%s\n",
+					f.ID, f.Name, f.MaxAttempts, f.Priority, f.TraceID, f.Error); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	queueFailedCmd.Flags().Int("limit", 20, "最多返回的失败任务数")
+	root.AddCommand(queueFailedCmd)
+
+	root.AddCommand(&cobra.Command{
+		Use:   "queue:retry <id> [id...]",
+		Short: "重投失败任务（原子恢复元数据）",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.Worker == nil {
+				return errs.NewError("internal_error", "queue:retry 需要 cli.Options.Worker")
+			}
+			n, err := o.Worker.RetryFailed(cmd.Context(), args)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "requeued %d\n", n)
+			return err
+		},
+	})
+
 	root.AddCommand(&cobra.Command{
 		Use:   "schedule:run",
 		Short: "启动调度器常驻进程",

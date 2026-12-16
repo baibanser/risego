@@ -17,7 +17,6 @@ import (
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/event"
 	"github.com/baibanser/risego/queue"
-	tcpg "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
 var (
@@ -30,19 +29,11 @@ func qTestDB(t *testing.T) *database.DB {
 	t.Helper()
 	qOnce.Do(func() {
 		ctx := context.Background()
-		if dsn := os.Getenv("RISEGO_TEST_PG_DSN"); dsn != "" {
-			pool, err := database.Open(ctx, database.Options{DSN: dsn})
-			qDB, qErr = database.New(pool), err
+		dsn := os.Getenv("RISEGO_TEST_PG_DSN")
+		if dsn == "" {
+			qErr = errors.New("未设置 RISEGO_TEST_PG_DSN")
 			return
 		}
-		ctr, err := tcpg.Run(ctx, "postgres:16-alpine",
-			tcpg.WithDatabase("risego"), tcpg.WithUsername("risego"), tcpg.WithPassword("risego"))
-		if err != nil {
-			qErr = err
-			return
-		}
-		t.Cleanup(func() { _ = ctr.Terminate(ctx) })
-		dsn, _ := ctr.ConnectionString(ctx, "sslmode=disable")
 		pool, err := database.Open(ctx, database.Options{DSN: dsn})
 		qDB, qErr = database.New(pool), err
 	})
@@ -578,5 +569,71 @@ func TestPGQueueLeaseRenew(t *testing.T) {
 	}
 	if err := b.CompleteClaimed(ctx, *c2); err != nil {
 		t.Fatalf("清理测试任务失败: %v", err)
+	}
+}
+
+// v1.7.7 P1-09：空队列 Lag 返回 0（不得因 NULL 扫描报错）。
+func TestPGQueueLagEmpty(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	lag, err := queue.NewPostgresBackend(db).Lag(context.Background())
+	if err != nil {
+		t.Fatalf("空队列 Lag 不应报错: %v", err)
+	}
+	if lag != 0 {
+		t.Fatalf("空队列 Lag 应为 0: %v", lag)
+	}
+}
+
+// v1.7.7 P2-12：失败任务归档保留元数据，RetryFailed 在事务中恢复 max_attempts/priority/trace_id。
+func TestPGQueueRetryFailedRestoresMetadata(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	ctx := context.Background()
+	q, err := db.Query(ctx, `INSERT INTO "rise_failed_jobs" (name, payload, error, max_attempts, priority, trace_id)
+VALUES ('meta_job', '{"k":1}'::jsonb, 'boom', 7, 4, 'trace-abc') RETURNING id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !q.Next() {
+		q.Close()
+		t.Fatal("插入失败任务未返回 id")
+	}
+	var fid int64
+	if err := q.Scan(&fid); err != nil {
+		q.Close()
+		t.Fatal(err)
+	}
+	q.Close()
+
+	backend := queue.NewPostgresBackend(db)
+	failed, err := backend.Failed(ctx, 10)
+	if err != nil || len(failed) != 1 {
+		t.Fatalf("Failed: %v %+v", err, failed)
+	}
+	f := failed[0]
+	if f.MaxAttempts != 7 || f.Priority != 4 || f.TraceID != "trace-abc" {
+		t.Fatalf("FailedJob 元数据未读取: %+v", f)
+	}
+	n, err := backend.RetryFailed(ctx, []string{f.ID})
+	if err != nil || n != 1 {
+		t.Fatalf("RetryFailed: n=%d err=%v", n, err)
+	}
+	rows, err := db.Query(ctx, `SELECT max_attempts, priority, trace_id FROM "rise_jobs" WHERE name = 'meta_job'`)
+	if err != nil || !rows.Next() {
+		t.Fatalf("重投后 rise_jobs 应存在: %v", err)
+	}
+	var maxAttempts, priority int
+	var traceID *string
+	if err := rows.Scan(&maxAttempts, &priority, &traceID); err != nil {
+		rows.Close()
+		t.Fatal(err)
+	}
+	rows.Close()
+	if maxAttempts != 7 || priority != 4 || traceID == nil || *traceID != "trace-abc" {
+		t.Fatalf("重投元数据未恢复: max=%d priority=%d trace=%v", maxAttempts, priority, traceID)
+	}
+	if nFailed, err := db.Table("rise_failed_jobs").Count(ctx); err != nil || nFailed != 0 {
+		t.Fatalf("重投后失败表应清空: n=%d err=%v", nFailed, err)
 	}
 }

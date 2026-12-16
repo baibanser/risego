@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/baibanser/risego/errs"
@@ -213,8 +214,7 @@ func (c *Context) queryInt64(key string, def int64) int64 {
 	if v == "" {
 		return def
 	}
-	var n int64
-	_, err := fmtSscan(v, &n)
+	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil {
 		return def
 	}
@@ -224,8 +224,10 @@ func (c *Context) queryInt64(key string, def int64) int64 {
 func (c *Context) Param(key string) string { return c.req.PathValue(key) }
 
 func (c *Context) ParamInt64(key string) int64 {
-	var n int64
-	_, _ = fmtSscan(c.Param(key), &n)
+	n, err := strconv.ParseInt(c.Param(key), 10, 64)
+	if err != nil {
+		return 0
+	}
 	return n
 }
 
@@ -333,8 +335,15 @@ func (c *Context) bodyMap() map[string]any {
 
 func (c *Context) parseForm() error {
 	if !c.formParsed {
-		c.formErr = c.req.ParseForm()
 		c.formParsed = true
+		if strings.HasPrefix(contentTypeOf(c.req), "multipart/form-data") {
+			// multipart 表单：有界解析（请求体已由 MaxBytesReader 限制；临时文件由
+			// runRoute defer MultipartForm.RemoveAll 清理），使 Context.Post/Bind 与
+			// CSRF 的 _csrf 表单字段一致工作（v1.7.7 P3-3）。
+			c.formErr = c.req.ParseMultipartForm(32 << 20)
+		} else {
+			c.formErr = c.req.ParseForm()
+		}
 	}
 	return c.formErr
 }

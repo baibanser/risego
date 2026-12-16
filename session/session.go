@@ -60,6 +60,10 @@ type Config struct {
 	IdleTimeout     time.Duration // 空闲超时，默认 30m
 	AbsoluteTimeout time.Duration // 绝对超时，默认 24h
 	AllowInsecure   bool          // 显式允许非 __Host- Cookie 关闭 Secure（仅本地 HTTP 开发，v1.7.3）
+	// IgnoreSaveConflict 兼容降级开关（v1.7.7）：默认 false——业务数据变更在版本
+	// 冲突重试耗尽后返回明确 conflict 错误；置 true 时保留旧行为（保留成功响应并
+	// 仅记录错误日志，可能丢失会话更新）。仅续期 LastSeen 的冲突始终忽略。
+	IgnoreSaveConflict bool
 }
 
 // WithDefaults 填充配置默认值并做 S04 强制项（HttpOnly 强制开启）。
@@ -175,6 +179,10 @@ const lastSeenRefreshEvery = time.Minute
 
 // ID 当前会话 ID。
 func (s *Session) ID() string { return s.id }
+
+// DataChanged 报告本次请求是否修改了会话业务数据（Set/Delete/Regenerate/Destroy/
+// CSRFToken 等；区别于仅 LastSeen 续期）。中间件据此区分冲突处理策略（v1.7.7）。
+func (s *Session) DataChanged() bool { return s != nil && s.dataChanged }
 
 // Set 写入会话值。
 func (s *Session) Set(key string, v any) {

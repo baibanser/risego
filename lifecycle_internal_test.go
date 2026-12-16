@@ -431,3 +431,22 @@ func TestLifecycleRunContextWithListener(t *testing.T) {
 		t.Fatal("RunContext 未退出")
 	}
 }
+
+// v1.7.7 P3-9：Shutdown 在 Run 之前调用也必须关闭注入的 WithListener 监听器。
+func TestLifecycleShutdownBeforeRunClosesListener(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := New(WithListener(ln))
+	app.Routes(func(r *Router) {
+		r.Get("/ping", func(c *Context) error { return c.Success("pong", nil) })
+	})
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if conn, err := ln.Accept(); err == nil {
+		_ = conn.Close()
+		t.Fatal("Shutdown 后注入监听器应已关闭")
+	}
+}

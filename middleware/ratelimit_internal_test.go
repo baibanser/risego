@@ -114,3 +114,26 @@ func TestRateLimitConcurrent(t *testing.T) {
 		t.Fatalf("key 数超上限: %d", got)
 	}
 }
+
+// v1.7.7：P2-07 复核为原报告误报（基线已有参数校验）；补回归锁定非法参数 panic。
+func TestRateLimitKeyInvalidParamsPanic(t *testing.T) {
+	cases := []struct {
+		n      int
+		window time.Duration
+	}{
+		{0, time.Second},
+		{-1, time.Second},
+		{10, 0},
+		{10, -time.Second},
+	}
+	for _, tc := range cases {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("RateLimitKey(n=%d, window=%v) 应构造期 panic", tc.n, tc.window)
+				}
+			}()
+			RateLimit(tc.n, tc.window)
+		}()
+	}
+}

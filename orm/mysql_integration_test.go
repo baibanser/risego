@@ -13,29 +13,18 @@ import (
 	"github.com/baibanser/risego/database/mysql"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/orm"
-	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
 )
 
 func ormMySQLDB(t *testing.T) (context.Context, *database.DB) {
 	t.Helper()
 	ctx := context.Background()
-	if dsn := os.Getenv("RISEGO_TEST_MYSQL_DSN"); dsn != "" {
-		db, err := mysql.Open(dsn)
-		if err != nil {
-			t.Skipf("MySQL 不可用: %v", err)
-		}
-		return ctx, db
+	dsn := os.Getenv("RISEGO_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("未设置 RISEGO_TEST_MYSQL_DSN")
 	}
-	tc, err := tcmysql.Run(ctx, "mysql:8.0",
-		tcmysql.WithDatabase("risego"), tcmysql.WithUsername("risego"), tcmysql.WithPassword("risego"))
-	if err != nil {
-		t.Skipf("testcontainers MySQL 不可用（本地无 Docker）: %v", err)
-	}
-	t.Cleanup(func() { _ = tc.Terminate(ctx) })
-	dsn, _ := tc.ConnectionString(ctx, "parseTime=true")
 	db, err := mysql.Open(dsn)
 	if err != nil {
-		t.Skipf("MySQL 连接失败: %v", err)
+		t.Skipf("MySQL 不可用: %v", err)
 	}
 	return ctx, db
 }

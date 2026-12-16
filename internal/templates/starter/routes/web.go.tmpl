@@ -6,7 +6,7 @@ import "github.com/baibanser/risego"
 
 // RegisterWeb 注册首页、静态资源{{if .IsAdmin}}与 /admin 页面{{end}}。
 // 模板名 = resources/view 下的相对路径（去后缀）：index/index → resources/view/index/index.html。
-// 由 bootstrap 的 loadViews 递归加载并经 risego.WithTemplates 注入（html/template，自动转义）。
+// 由 bootstrap 经 risego.WithViewConfig 按目录加载渲染（html/template 兼容，自动转义）。
 func RegisterWeb(r *risego.Router) {
 	r.Static("/assets", "public/assets")
 	r.Get("/", func(c *risego.Context) error {
@@ -30,6 +30,6 @@ import "github.com/baibanser/risego"
 // RegisterWeb 注册 Web 路由。
 func RegisterWeb(r *risego.Router) {
 	// 使用 --template web|admin 生成的项目会启用页面与静态资源路由。
-	// 手工启用 ctx.View 前需在 bootstrap 注册模板：risego.WithTemplates。
+	// 手工启用 ctx.View 前需在 bootstrap 装配模板：risego.WithViewConfig 或 WithTemplates。
 }
 {{- end}}

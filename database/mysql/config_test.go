@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -45,5 +46,17 @@ func TestMySQLPoolConfig(t *testing.T) {
 	_, _, max := db.PoolStats()
 	if max != 7 {
 		t.Fatalf("MaxOpenConns 配置未生效: max=%d", max)
+	}
+}
+
+// v1.7.7 P1-04：MySQL 适配器支持 DB.Ping/Close 透传；底层连接池关闭后 Ping 失败。
+func TestMySQLPingAfterClose(t *testing.T) {
+	db, err := Open("risego:risego@tcp(127.0.0.1:1)/risego?timeout=1s")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	db.Close()
+	if err := db.Ping(context.Background()); err == nil {
+		t.Fatal("关闭后 Ping 应返回错误")
 	}
 }

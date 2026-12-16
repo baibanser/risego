@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    groups:
+      go-deps:
+        patterns: ["*"]
+    labels: ["dependencies"]
+  - package-ecosystem: "gomod"
+    directory: "/storage/s3"
+    schedule:
+      interval: "weekly"
+    groups:
+      s3-deps:
+        patterns: ["*"]
+    labels: ["dependencies"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]
+    labels: ["dependencies"]

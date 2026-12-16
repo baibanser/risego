@@ -16,8 +16,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Version CLI 版本；模板版本与之绑定（.risego-version 校验，总纲 §7.5）。
-const Version = "v1.7.5"
+// Version CLI 版本（唯一版本来源；模板版本与之绑定，发布可用
+// `-ldflags "-X main.Version=vX.Y.Z"` 注入，见 .goreleaser.yaml）。
+var Version = "v1.7.7"
 
 func main() {
 	root := &cobra.Command{

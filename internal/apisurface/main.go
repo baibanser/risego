@@ -17,7 +17,9 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -200,12 +202,74 @@ func runDiff(args []string) {
 			}
 		}
 	}
-	if removed > 0 && os.Getenv("API_SURFACE_ALLOW_REMOVALS") != "1" {
-		fmt.Fprintf(os.Stderr, "api-surface diff: 移除/改名 %d 个导出符号——兼容性门禁失败。"+
-			"有意的 BREAKING 须附 ADR 与 CHANGELOG 迁移说明，并设 API_SURFACE_ALLOW_REMOVALS=1 放行本次 CI。\n", removed)
-		os.Exit(1)
+	if removed > 0 {
+		if os.Getenv("API_SURFACE_ALLOW_REMOVALS") != "1" {
+			fmt.Fprintf(os.Stderr, "api-surface diff: 移除/改名 %d 个导出符号——兼容性门禁失败。"+
+				"1.x 内禁止 BREAKING；有意的 major 变更须附 ADR 与 CHANGELOG 迁移说明，并设置 "+
+				"API_SURFACE_ALLOW_REMOVALS=1 与 API_SURFACE_BREAKING_ADR=<ADR 文件前缀/文件名>。\n", removed)
+			os.Exit(1)
+		}
+		adrPath, err := checkBreakingAllowed(root)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "api-surface diff: 移除/改名 %d 个导出符号但 BREAKING 放行条件不满足：%v\n", removed, err)
+			os.Exit(1)
+		}
+		fmt.Printf("api-surface BREAKING 放行：ADR=%s（移除 %d，新增 %d）\n", adrPath, removed, added)
+		return
 	}
-	fmt.Printf("api-surface diff: 移除 %d，新增 %d（移除即失败，逃生口 API_SURFACE_ALLOW_REMOVALS=1）\n", removed, added)
+	fmt.Printf("api-surface diff: 移除 %d，新增 %d（移除即失败，逃生口仅限 major≥2 且附 ADR）\n", removed, added)
+}
+
+// checkBreakingAllowed 校验 BREAKING 逃生口：仅 major≥2 模块且提供真实 ADR 文件。
+// 返回用于审计输出的 ADR 相对路径。
+func checkBreakingAllowed(root string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return "", fmt.Errorf("读取 go.mod 失败: %w", err)
+	}
+	modRe := regexp.MustCompile(`(?m)^module\s+(\S+)`)
+	m := modRe.FindSubmatch(raw)
+	if m == nil {
+		return "", fmt.Errorf("go.mod 缺少 module 声明")
+	}
+	modulePath := strings.Trim(string(m[1]), `"`)
+	major := 1
+	verRe := regexp.MustCompile(`/v(\d+)$`)
+	if vm := verRe.FindStringSubmatch(modulePath); vm != nil {
+		n, err := strconv.Atoi(vm[1])
+		if err != nil {
+			return "", fmt.Errorf("模块路径 major 版本非法: %s", modulePath)
+		}
+		major = n
+	}
+	if major < 2 {
+		return "", fmt.Errorf("模块 %s 为 1.x（major=%d），1.x 禁止移除/改名导出符号；BREAKING 仅限 major≥2", modulePath, major)
+	}
+	adr := strings.TrimSpace(os.Getenv("API_SURFACE_BREAKING_ADR"))
+	if adr == "" {
+		return "", fmt.Errorf("缺少 API_SURFACE_BREAKING_ADR（须指向 docs/adr/ 下真实 ADR 文件）")
+	}
+	if filepath.Base(adr) != adr || !strings.HasPrefix(adr, "ADR-") {
+		return "", fmt.Errorf("API_SURFACE_BREAKING_ADR 非法（须为 ADR- 前缀的文件名或前缀）: %q", adr)
+	}
+	adrDir := filepath.Join(root, "docs", "adr")
+	matches, err := filepath.Glob(filepath.Join(adrDir, adr+"*.md"))
+	if err != nil {
+		return "", err
+	}
+	if len(matches) == 0 && strings.HasSuffix(adr, ".md") {
+		if st, serr := os.Stat(filepath.Join(adrDir, adr)); serr == nil && !st.IsDir() {
+			matches = append(matches, filepath.Join(adrDir, adr))
+		}
+	}
+	if len(matches) == 0 {
+		return "", fmt.Errorf("未找到 ADR 文件 docs/adr/%s*.md", adr)
+	}
+	rel, err := filepath.Rel(root, matches[0])
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 func dirHasGo(dir string) bool {

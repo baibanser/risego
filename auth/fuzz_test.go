@@ -1,0 +1,31 @@
+package auth_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baibanser/risego/auth"
+)
+
+// FuzzTokenParse 确保 JWT 解析对任意字节串不 panic（错误模型返回 error）。
+func FuzzTokenParse(f *testing.F) {
+	iss, err := auth.NewHS256([]byte(strings.Repeat("k", 32)), "api")
+	if err != nil {
+		f.Fatal(err)
+	}
+	tok, err := iss.Issue("42", time.Hour)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(tok)
+	f.Add("")
+	f.Add("a.b.c")
+	f.Add("eyJhbGciOiJub25lIn0.e30.")
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 8192 {
+			t.Skip()
+		}
+		_, _ = iss.Parse(raw)
+	})
+}

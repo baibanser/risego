@@ -44,12 +44,10 @@ func LoadHasMany[P, C any](ctx context.Context, childRepo *Repository[C], parent
 	seen := make(map[int64]bool, len(parents))
 	for i := range parents {
 		pv := deref(reflect.ValueOf(&parents[i]))
-		f := fieldByIndex(pv, fieldIndexByName(pv, parentField))
-		if !f.IsValid() {
-			return nil, errs.NewError("invalid_argument",
-				fmt.Sprintf("orm: LoadHasMany 父字段 %q 不存在", parentField))
+		k, err := keyField[int64](pv, parentField, "LoadHasMany 父")
+		if err != nil {
+			return nil, err
 		}
-		k := f.Int()
 		if !seen[k] {
 			seen[k] = true
 			keys = append(keys, k)
@@ -69,7 +67,10 @@ func LoadHasMany[P, C any](ctx context.Context, childRepo *Repository[C], parent
 				return nil, errs.NewError("invalid_argument",
 					fmt.Sprintf("orm: 子模型缺少外键列 %q 的字段映射", childFK))
 			}
-			fk := fieldByIndex(cv, fkIdx).Int()
+			fk, err := keyAt[int64](fieldByIndex(cv, fkIdx), childFK, "子模型外键")
+			if err != nil {
+				return nil, err
+			}
 			out[fk] = append(out[fk], children[j])
 		}
 	}
@@ -94,6 +95,50 @@ func fieldIndexByName(v reflect.Value, name string) []int {
 
 func fieldIndexOfCol(m *metaData, col string) []int {
 	return m.colIndex[col]
+}
+
+// keyField 安全读取父/关联字段并转换为目标键类型 K（P2-03）：字段缺失、
+// 未导出或类型不匹配返回 invalid_argument，不 panic。
+func keyField[K comparable](pv reflect.Value, name, role string) (K, error) {
+	var zero K
+	idx := fieldIndexByName(pv, name)
+	if len(idx) == 0 {
+		return zero, errs.NewError("invalid_argument",
+			fmt.Sprintf("orm: %s 字段 %q 不存在或未导出", role, name))
+	}
+	return keyAt[K](fieldByIndex(pv, idx), name, role)
+}
+
+func keyAt[K comparable](f reflect.Value, name, role string) (K, error) {
+	var zero K
+	if !f.IsValid() {
+		return zero, errs.NewError("invalid_argument",
+			fmt.Sprintf("orm: %s 字段 %q 无法取值", role, name))
+	}
+	kt := reflect.TypeOf((*K)(nil)).Elem()
+	out := reflect.New(kt).Elem()
+	switch kt.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if !isIntKind(f.Kind()) {
+			return zero, errs.NewError("invalid_argument",
+				fmt.Sprintf("orm: %s 字段 %q 类型应为整数（实际 %s）", role, name, f.Type()))
+		}
+		if out.OverflowInt(f.Int()) {
+			return zero, errs.NewError("invalid_argument",
+				fmt.Sprintf("orm: %s 字段 %q 值溢出目标键类型 %s", role, name, kt))
+		}
+		out.SetInt(f.Int())
+	case reflect.String:
+		if f.Kind() != reflect.String {
+			return zero, errs.NewError("invalid_argument",
+				fmt.Sprintf("orm: %s 字段 %q 类型应为 string（实际 %s）", role, name, f.Type()))
+		}
+		out.SetString(f.String())
+	default:
+		return zero, errs.NewError("invalid_argument",
+			fmt.Sprintf("orm: %s 字段 %q 的键类型 %s 不受支持", role, name, kt))
+	}
+	return out.Interface().(K), nil
 }
 
 // ---- string 键变体（ADR-011 遗留补全，v1.2.0：UUID 关联加载） ----
@@ -135,12 +180,10 @@ func loadMany[P any, C any, K comparable](ctx context.Context, childRepo *Reposi
 	seen := make(map[K]bool, len(parents))
 	for i := range parents {
 		pv := deref(reflect.ValueOf(&parents[i]))
-		f := fieldByIndex(pv, fieldIndexByName(pv, parentField))
-		if !f.IsValid() {
-			return nil, errs.NewError("invalid_argument",
-				fmt.Sprintf("orm: 关联加载父字段 %q 不存在", parentField))
+		k, kerr := keyField[K](pv, parentField, "关联加载父")
+		if kerr != nil {
+			return nil, kerr
 		}
-		k := extract(f)
 		var zero K
 		// 跳过零值键（未关联）
 		if any(k) == any(zero) {
@@ -169,7 +212,10 @@ func loadMany[P any, C any, K comparable](ctx context.Context, childRepo *Reposi
 		}
 		for j := range children {
 			cv := deref(reflect.ValueOf(&children[j]))
-			fk := extract(fieldByIndex(cv, fkIdx))
+			fk, kerr := keyAt[K](fieldByIndex(cv, fkIdx), childFK, "子模型外键")
+			if kerr != nil {
+				return nil, kerr
+			}
 			out[fk] = append(out[fk], children[j])
 		}
 	}

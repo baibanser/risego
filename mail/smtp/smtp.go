@@ -105,7 +105,10 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	if err := w.Close(); err != nil {
 		return errs.Wrap(err, "mail.unavailable", "结束 DATA 失败")
 	}
-	return cl.Quit()
+	if err := cl.Quit(); err != nil {
+		return errs.Wrap(err, "internal_error", "mail: SMTP 退出失败")
+	}
+	return nil
 }
 
 // buildMIME 构造 multipart MIME（Text/HTML + 附件）。

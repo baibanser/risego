@@ -28,13 +28,21 @@ type Attachment struct {
 	Content  []byte
 }
 
-// Validate 消息校验。
+// Validate 消息校验（含邮件头 CR/LF 注入防护）。
 func (m Message) Validate(maxAttachment int64) error {
 	if len(m.To) == 0 {
 		return errs.NewError("invalid_argument", "mail: 收件人不能为空")
 	}
 	if strings.TrimSpace(m.Subject) == "" {
 		return errs.NewError("invalid_argument", "mail: 主题不能为空")
+	}
+	for _, addr := range append(append([]string{}, m.To...), m.Cc...) {
+		if strings.ContainsAny(addr, "\r\n") {
+			return errs.NewError("invalid_argument", "mail: 收件人地址不得包含 CR/LF")
+		}
+	}
+	if strings.ContainsAny(m.Subject, "\r\n") {
+		return errs.NewError("invalid_argument", "mail: 主题不得包含 CR/LF")
 	}
 	if m.Text == "" && m.HTML == "" {
 		return errs.NewError("invalid_argument", "mail: 正文不能为空")
@@ -82,6 +90,9 @@ func (c SMTPConfig) ValidateConfig() error {
 	}
 	if strings.TrimSpace(c.From) == "" {
 		return errs.NewError("internal_error", "mail: 发件人必须配置")
+	}
+	if strings.ContainsAny(c.From, "\r\n") {
+		return errs.NewError("internal_error", "mail: 发件人不得包含 CR/LF")
 	}
 	return nil
 }

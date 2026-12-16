@@ -389,3 +389,40 @@ func TestTxIsolationIgnoredOnSQLite(t *testing.T) {
 		t.Fatalf("提交后应 1 行: %d", n)
 	}
 }
+
+// v1.7.7 P1-02：嵌套事务 panic 被外层 recover 后，内层写入必须已回滚且回调丢弃。
+func TestTxNestedPanicRollbackOnOuterRecover(t *testing.T) {
+	ctx, db := txDB(t)
+	events := make(chan string, 4)
+	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Table("tx_t").Insert(ctx, map[string]any{"v": "outer"}); err != nil {
+			return err
+		}
+		tx.OnCommit(func() { events <- "root" })
+		func() {
+			defer func() { _ = recover() }()
+			_ = tx.Transaction(ctx, func(ctx context.Context, inner *database.Tx) error {
+				if _, err := inner.Table("tx_t").Insert(ctx, map[string]any{"v": "inner"}); err != nil {
+					return err
+				}
+				inner.OnCommit(func() { events <- "inner" })
+				panic("nested boom")
+			})
+		}()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("外层 recover 后提交应成功: %v", err)
+	}
+	rows, err := db.Table("tx_t").Field("v").NoLimit().Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0]["v"] != "outer" {
+		t.Fatalf("内层 panic 应回滚，仅保留 outer 行: %v", rows)
+	}
+	if got := waitEvents(t, events, 1); got[0] != "root" {
+		t.Fatalf("根回调应执行: %v", got)
+	}
+	assertNoEvent(t, events)
+}

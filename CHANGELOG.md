@@ -2,6 +2,49 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.7] — 企业级加固：阻断缺陷清零、数据层/体验修复与阶段 2 能力（ADR-031/032/033）
+
+### Added
+
+- **HTTP 直写入口（P2-10）**：新增 `(*Context).ServeHTTP(h http.Handler)`——先复制缓冲 Header 并标记 committed，再直写底层 ResponseWriter；首次写出的状态码同步到 `Response` 供 AccessLog/Metrics/Trace 读取，HEAD 丢弃 body，支持缓冲 Header（如安全头）保留；`middleware.WrapHTTP` 复用该路径，不再绕过缓冲 Header 或重复写出；starter 的 `/metrics` 路由改用该入口。
+- **脚手架配置接线**：`DatabaseConfig` 新增 `max_conns`/`min_conns`（传递到 `database.Options`）；配置 DSN 时自动 `WithDB(db)`（启用 `/healthz`、`/readyz`）并注册 `StageClose` 关闭数据库。
+- **发布治理**：新增 ADR-031/032/033；`cmd/rise/version_test.go` 校验 CHANGELOG 顶部、git 标签与 README `go install` 版本；CI 新增文档 strict 构建 job、跨平台 job（macOS 单测/Windows 构建）、security job（CodeQL/gitleaks/DAST 基线）与 perf 夜间 workflow；`scripts/version-check.sh`/`release-check.sh`/`upgrade-check.sh`/`dast-baseline.sh`。
+- **供应链治理**：Tag 触发 `release.yml`（goreleaser + Syft SBOM + Cosign keyless 签名）；Actions 全部固定提交 SHA；`govulncheck` 通过 `go.mod tool` 可复现；移除 testcontainers 自动容器依赖（集成测试统一 `RISEGO_TEST_*` 环境变量）；新增 dependabot 与治理文件（CONTRIBUTING/CODEOWNERS/SUPPORT/Issue/PR 模板）。
+- **可观测性与运维（阶段2）**：`middleware.Trace` 提取 W3C `traceparent`；`queue.Worker` 新增 `WithLagMetrics`（可选周期 Lag 采集）；CLI 新增 `queue:failed`/`queue:retry`；starter `/metrics` 支持 `METRICS_TOKEN` Bearer 鉴权；新增 `audit` 审计日志包；OTel metrics 决策见 ADR-033。
+- **企业安全与 API 能力（阶段2）**：新增 `auth/oidc`（授权码+PKCE/JWKS/RS·ES 校验）、`auth/mfa`（RFC 6238 TOTP + 重放防护）、`openapi`（显式元数据 OpenAPI 3.1 生成/Schema 反射）；新增 ADR-032/033、英文核心文档扩展；`metrics.ObserveDBQueryWithSlowThreshold`。
+
+### Fixed
+
+- **全局中间件错误观测（P1-01）**：中间件链在每一层（全局/分组/路由/handler）完成后映射错误；全局 RateLimit/CSRF/Session 等提前返回的错误在交给外层观测中间件前已完成缓冲响应映射，AccessLog/Metrics/Trace 记录最终状态码（429/403/500 等）。
+- **CSRF 跳过条件（P1-05）**：CSRF 改为检查 `TokenAuth` 验证成功后写入的私有 context 标记，不再读取公开可写的 `ctx.User()`；会话/业务中间件调用 `SetUser` 不再误绕过 CSRF。
+- **嵌套事务 panic（P1-02）**：`Tx.Transaction` 在 panic 路径执行 `ROLLBACK TO SAVEPOINT`/`RELEASE SAVEPOINT` 并丢弃本层 OnCommit 回调后再重抛；外层 `recover` 后提交不再包含内层写入。
+- **SQLite/MySQL 事务错误分类（P1-03）**：`sqlTxer`/`mysqlTxer` 的 Query/Exec/ExecReturningID 统一经 `classifyErr`，事务内唯一冲突/死锁映射 `db.unique_violation`/`db.deadlock`。
+- **非 pgx 后端健康检查与关闭（P1-04）**：SQLite/MySQL 适配器实现 `Ping`/`Close`；`DB.Ping` 在 `pool == nil` 时调用适配器 Ping（不支持后端返回明确错误，不再恒 nil）；`DB.Close` 透传关闭适配器连接池。
+- **Redis 锁 TTL 校验（P1-06）**：`AcquireLock`/`ExtendLock` 拒绝非正或子毫秒 TTL，返回 `invalid_argument`，防止永不过期锁或误删锁却报告续期成功。
+- **内存缓存并发安全（P1-07）**：`Get`/`Exists` 在锁内完成过期判断与值拷贝；`Incr`/`Expire` 以新条目替换而非就地修改共享对象，消除并发数据竞争。
+- **PostgreSQL 队列空队列 Lag（P1-09）**：Lag SQL 增加 `COALESCE(..., 0)`，空闲队列返回 0 而非扫描 NULL 报错。
+- **脚手架配置错误与生成物（P1-08/P2-09）**：starter `bootstrap.New` 不再静默吞配置错误（解析失败/未知字段返回 error）；`database.yaml` 的 DSN 改为可选（未配置则以无数据库模式启动）；CRUD 生成控制器 `Destroy` 成功返回 204 `NoContent`；修正 starter 配置/路由模板过时注释。
+- **发布文档**：版本同步至 v1.7.7；`SECURITY.md` 移除占位邮箱并更新支持版本策略；修正 `docs/04` 的 UUID ORM 选项名漂移（`orm.WithUUIDPK[T]()`）。
+- **ORM/数据层 P2（P2-01/02/03/04/05/06/08）**：`UpdateByID/UpdateByIDs` 拒绝主键/软删除/自动时间戳列并固定 SET 列序；模型缺默认时间戳/软删除字段时关闭对应能力、覆盖缺字段构造期报错；关联加载非法字段返回 `invalid_argument`；`InsertAll` 预校验空行/行键一致；`wrapDB` 透传所有 `*errs.Error`，`First/Value` 与 `DB/Tx.Query/Exec` 统一错误模型；`InsertGetID` 走 TxGuard 与观测；表单绑定按字段位宽解析并校验溢出。
+- **慢查询阈值与队列/Session（P2-12）**：慢 SQL 指标按实际配置阈值统计；`rise_failed_jobs` 增量列保存并恢复 `max_attempts/priority/trace_id`，`FailedJob` 增加 `TraceID`，PG `RetryFailed` 单事务原子重投；Session 数据变更冲突默认返回明确 `409 conflict`（`IgnoreSaveConflict` 可降级），新增 `Session.DataChanged()`。
+- **P3 体验项**：`WithRetry(attempts<1)` 返回 `invalid_argument`；`QueryBuilder.NoLimit` 清空分页状态、UUID 游标校验字段；`Context` 支持有界 multipart 表单绑定与 CSRF `_csrf` 字段；`view` Globals 合并保留 json/db 标签别名；starter 观测中间件位于 Recover 外侧（panic 仍记录 500）并提示内存 Session 仅单实例；SMTP 拒绝 CR/LF 头注入并包装 Quit 错误；`QueryInt/ParamInt64` 与 `schedule At` 严格整数解析；`Shutdown` 保证关闭注入监听器；补直写响应交互文档。
+- **P2-07 更正**：复核确认基线 `RateLimitKey` 已有参数校验（原报告误报），补回归测试锁定。
+
+### 升级说明（v1.7.7）
+
+- **观测**：全局中间件短路错误（429/403/401/5xx）现在以最终映射状态码进入 AccessLog/Metrics/Trace（此前可能记为 200）；依赖旧行为的仪表盘/告警需同步。
+- **CSRF**：仅 `TokenAuth` 验证通过的请求跳过 CSRF；自定义会话中间件调用 `ctx.SetUser` 不再跳过（修复预期）。
+- **缓存**：Redis `AcquireLock`/`ExtendLock` 的 TTL 必须 ≥1ms 且 >0，非法参数返回 `invalid_argument`。
+- **数据层**：非 pgx 后端 `DB.Ping` 实际执行适配器 Ping，不支持的后端返回 `internal_error`（此前恒 nil）；`DB.Close` 会关闭 SQLite/MySQL 连接池；SQLite/MySQL 事务内唯一冲突/死锁映射规范 `db.*` 错误；嵌套事务 panic 会回滚内层并丢弃该层回调。
+- **脚手架**：`config/database.yaml` 解析失败或未知字段会阻止启动；DSN 未配置时以无数据库模式启动；新增 `max_conns`/`min_conns` 支持；`/metrics` 直写保留安全头，生产环境建议置于内网或加鉴权；生成 CRUD `DELETE` 成功响应由 200 空体变为 204。
+- **ORM**：更新主键/软删除/created_at/updated_at 等自动维护列返回 `invalid_argument`；缺默认时间戳/软删除字段的模型不再生成对应列 SQL。
+- **Session**：数据变更 + 版本冲突重试耗尽默认返回 `conflict`（409）；需要旧降级行为显式设置 `session.Config{IgnoreSaveConflict: true}`。
+- **队列**：升级后先执行 `queue.EnsureTables` 为 `rise_failed_jobs` 增量补列；`RetryFailed` 恢复元数据。
+- **输入/CSRF**：`QueryInt/ParamInt64`、`schedule At` 拒绝尾随杂质；multipart 表单可用于 `Bind`/`Post` 与 `_csrf`。
+- **starter**：`/metrics` 配置 `METRICS_TOKEN` 时需 Bearer 令牌；中间件顺序调整（panic 仍产生 500 观测）；默认内存 Session 仅建议开发/单实例。
+- **供应链/CI**：集成测试不再自动启动容器（需 `RISEGO_TEST_*` 环境变量）；Actions 固定 SHA；`govulncheck` 改为 `go tool govulncheck`。
+- **兼容性**：无导出符号移除/改名；新增 `(*Context).ServeHTTP`、`audit`、`auth/oidc`、`auth/mfa`、`openapi`、`FailedJob.TraceID`、`Session.DataChanged`、`session.Config.IgnoreSaveConflict`、`queue.WithLagMetrics`、`metrics.ObserveDBQueryWithSlowThreshold` 等已登记 `api-surface.json`（ADR-031/032/033）。
+
 ## [v1.7.5] — 生命周期、ORM/DB 边界与工程化（ADR-030）
 
 ### Added

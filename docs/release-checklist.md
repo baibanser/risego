@@ -46,6 +46,21 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 
 校验 `checksums.txt` 后确认 pkg.go.dev 索引可访问。
 
+- **标签只增不改**：已推送的 `v*` 标签禁止移动或删除。历史 `v1.7.5`/`v1.7.6`
+  曾指向同一提交（版本常量仍为 v1.7.5）属历史异常；后续按新版本递增发布，
+  不再复用/移动旧标签。
+- 发布前运行 `go test ./cmd/rise -run TestVersion` 与 `bash scripts/version-check.sh`：
+  校验 `Version`、README/docs、README `go install @version`、CHANGELOG 顶部与 git 标签不领先常量。
+- `bash scripts/release-check.sh [--full]` 为发布前预检（工作区干净、标签未占用、版本一致、
+  gofmt/vet/单测/race/doctest/apisurface；`--full` 追加覆盖率与基准门禁）；脚本不自动打 tag/push。
+- GB 供应链：tag 触发 `.github/workflows/release.yml` 运行 goreleaser，使用 syft 生成 SBOM 并以
+  cosign keyless 签名 `checksums.txt`；本地/维护者按 release 页面产物校验：
+  `sha256sum -c checksums.txt`、`cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig checksums.txt`
+  （以 GitHub Actions OIDC 身份约束）；SBOM 可使用 `syft`/SCA 工具读取。
+- Go 支持策略：最低 Go 1.27；CI 以 Go 1.27.x 运行完整质量/集成门禁，macOS 运行 `-short` 单测，
+  Windows 执行构建；更早 Go 版本、其它 OS/架构不承诺完整测试（欢迎 issue/PR）。
+- 本地未安装 `mkdocs` 时，CI `docs` job 执行 `mkdocs build --strict` 作为文档门禁。
+
 ### 1.5 文档快照策略
 
 - 仅 **major（`x.0.0`）** 冻结 `docs/snapshots/<version>/`；minor/patch 以
@@ -60,6 +75,19 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
   并显式设置 `API_SURFACE_ALLOW_REMOVALS=1` 放行（需评审）。
 - v1.0.0 首版曾执行 `gorelease -version=v1.0.0 -base=none`（输出
   “v1.0.0 is a valid semantic version for this release.”），仅存档，不再作为门禁依据。
+- **SemVer 与弃用政策（ADR-031）**：1.x 内禁止 BREAKING（公开签名、返回类型、
+  导出符号移除/改名）；弃用必须标注 `// Deprecated:` 并至少保留 2 个 minor
+  过渡期；移除/改名仅在 2.0 且附 ADR；`API_SURFACE_ALLOW_REMOVALS=1` 仅允许
+  在 major 分支且对应 ADR 已合入时使用。
+
+### 2.1 发布前人工治理检查（GitHub 仓库设置，无法仅靠仓库文件强制）
+
+- [ ] 分支保护启用：`main` 要求 PR + 至少 1（关键路径建议 2）名评审通过 + 必需 CI 检查（quality/integration/docs/security）
+- [ ] CODEOWNERS 生效：ADR/安全/发布/数据层/认证目录变更由所有者评审
+- [ ] 发布 tag 由受保护分支创建；Release workflow 使用 `id-token: write` 完成 cosign keyless 签名
+- [ ] 外部渗透测试/安全评审完成（记录范围、日期与未关闭项；Critical/High 清零）
+- [ ] 声明 LTS 版本（如适用）：更新 SUPPORT.md / 本文件终止日期
+- [ ] 确认依赖更新（dependabot）与安全公告无未处置的 Critical/High
 
 ## 3. 历史发布记录
 
@@ -83,6 +111,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.3 | 2026-12-16 | 安全基线（ADR-028：ServerConfig/安全头/CORS、双层登录限流、JWT 轮换/吊销、Argon2 边界、CSRF/Session/readyz、上传/静态/SMTP 加固） | 无移除；新增安全选项/构造器已登记 surface；行为收紧见 CHANGELOG 升级说明 |
 | v1.7.4 | 2026-12-16 | 性能与可观测性（ADR-029：validate 去锁、中间件预编译、路由索引/固定标签、限流分片/O(1) Redis、SQL 热路径、队列调度优化、Session 节流、错误映射前移） | 无移除；新增 `database.WithSlowQueryThreshold` 已登记 surface；行为变化见 CHANGELOG 升级说明 |
 | v1.7.5 | 2026-12-16 | 生命周期、ORM/DB 边界与工程化（ADR-030：RunContext/WithListener、停机预算统一、ORM 观测、跨方言错误映射、适配器配置、metrics 采集器、config 严格化、starter 安全接线） | 无移除；新增导出符号已登记 surface；行为变化见 CHANGELOG 升级说明 |
+| v1.7.7 | 2026-12-16 | 企业级加固：阻断缺陷清零与发布治理（ADR-031：逐层错误映射、CSRF 私有标记、嵌套事务 panic 回滚、事务错误分类、非 pgx Ping/Close、Redis 锁 TTL、内存缓存并发、PG 空队列 Lag、脚手架配置严格化、`Context.ServeHTTP`、CRUD 204、版本/文档门禁） | 无移除；新增 `(*Context).ServeHTTP` 已登记 surface；行为变化见 CHANGELOG 升级说明 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

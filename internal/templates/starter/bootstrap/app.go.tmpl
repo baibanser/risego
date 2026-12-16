@@ -3,6 +3,7 @@ package bootstrap
 
 import (
 	"context"
+	"crypto/subtle"
 	"log/slog"
 	"os"
 	"time"
@@ -22,53 +23,79 @@ import (
 )
 
 // DatabaseConfig 数据库配置（config/database.yaml；env RISEGO_DATABASE_DSN 覆盖优先，ADR-007）。
+// DSN 可选：未配置时应用以无数据库模式启动；配置存在但解析/校验失败 MUST 返回错误。
 type DatabaseConfig struct {
-	DSN string `config:"required"`
+	DSN      string `yaml:"dsn"`
+	MaxConns int    `yaml:"max_conns"`
+	MinConns int    `yaml:"min_conns"`
 }
 
-// New 构造应用。配置了数据库 DSN（yaml 或 env）时接线数据库连接。
+// New 构造应用。配置了数据库 DSN（yaml 或 env）时接线数据库连接与就绪检查。
 // v1.7.5：返回 error 由调用方（Execute/main）决定退出，不在构造期 os.Exit。
+// v1.7.7：配置解析失败向上返回（不再静默降级为无数据库模式）；数据库关闭挂接停机钩子。
 func New() (*risego.App, *database.DB, error) {
-{{- if .IsWeb}}
-	// 页面模板：resources/view 下按相对路径命名（index/index → index/index.html）。
-	// 配置或模板语法错误在 New 期 panic（启动即失败），见 docs/template/。
-	app := risego.New(
-		risego.WithAddr(envOr("APP_ADDR", ":8080")),
-		risego.WithViewConfig(view.Config{Directory: "resources/view"}),
-	)
-{{- else}}
-	app := risego.New(risego.WithAddr(envOr("APP_ADDR", ":8080")))
-{{- end}}
-	mt := metrics.New()
-	app.Use(
-		middleware.Recover(),
-		middleware.RequestID(),
-		middleware.AccessLog(slog.Default()),
-		middleware.SecurityHeaders(),
-		middleware.BodyLimit(1<<20),
-		middleware.Metrics(mt),
-		middleware.Trace(),
-		middleware.RateLimit(600, time.Minute),
-		middleware.CORS(middleware.CORSOptions{}),
-		middleware.Session(memory.New(), session.Config{}),
-		middleware.CSRF(),
-	)
-
-	// D16：config/database.yaml 或 env RISEGO_DATABASE_DSN 提供即可接线
+	dbCfg, err := config.Load[DatabaseConfig]("database")
+	if err != nil {
+		return nil, nil, err
+	}
 	var db *database.DB
-	if cfg, err := config.Load[DatabaseConfig]("database"); err == nil && cfg.DSN != "" {
+	opts := []risego.Option{risego.WithAddr(envOr("APP_ADDR", ":8080"))}
+	if dbCfg.DSN != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		pool, err := database.Open(ctx, database.Options{DSN: cfg.DSN})
+		pool, err := database.Open(ctx, database.Options{
+			DSN:      dbCfg.DSN,
+			MaxConns: int32(dbCfg.MaxConns),
+			MinConns: int32(dbCfg.MinConns),
+		})
 		if err != nil {
 			return nil, nil, err
 		}
 		db = database.New(pool)
+		opts = append(opts, risego.WithDB(db))
+	}
+{{- if .IsWeb}}
+	// 页面模板：resources/view 下按相对路径命名（index/index → index/index.html）。
+	// 配置或模板语法错误在 New 期 panic（启动即失败），见 docs/template/。
+	opts = append(opts, risego.WithViewConfig(view.Config{Directory: "resources/view"}))
+{{- end}}
+	app := risego.New(opts...)
+	mt := metrics.New()
+	app.Use(
+		middleware.RequestID(),
+		middleware.AccessLog(slog.Default()),
+		middleware.Metrics(mt),
+		middleware.Trace(),
+		// Recover 位于观测中间件内侧：panic 请求仍写入 AccessLog/Metrics 500。
+		middleware.Recover(),
+		middleware.SecurityHeaders(),
+		middleware.BodyLimit(1<<20),
+		middleware.RateLimit(600, time.Minute),
+		middleware.CORS(middleware.CORSOptions{}),
+		// 默认内存 Session 仅适合单实例/开发；生产请替换为 session/redis 或
+		// session/database 等共享存储，并配置 Secure/SameSite 等安全项。
+		middleware.Session(memory.New(), session.Config{}),
+		middleware.CSRF(),
+	)
+	if db != nil {
+		app.OnShutdown(risego.StageClose, "database", func(ctx context.Context) error {
+			db.Close()
+			return nil
+		})
 	}
 
+	metricsToken := os.Getenv("METRICS_TOKEN")
 	app.Routes(func(r *risego.Router) {
+		// /metrics：配置 METRICS_TOKEN 时要求 Authorization: Bearer <token>（常量时间比较）；
+		// 未配置时仅建议内网暴露，生产环境应置于内网或配置令牌/网关鉴权。
 		r.Get("/metrics", func(c *risego.Context) error {
-			mt.Handler().ServeHTTP(c.Writer(), c.Request())
+			if metricsToken != "" {
+				got := c.Header("Authorization")
+				if subtle.ConstantTimeCompare([]byte(got), []byte("Bearer "+metricsToken)) != 1 {
+					return risego.ErrUnauthorized
+				}
+			}
+			c.ServeHTTP(mt.Handler())
 			return nil
 		})
 		routes.Register(r)

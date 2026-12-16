@@ -189,3 +189,46 @@ func TestStrictYAMLAndNestedDurationEnv(t *testing.T) {
 		t.Fatalf("整数尾随垃圾应报错: %v", err)
 	}
 }
+
+// v1.7.7：覆盖 WithEnvPrefix、MustLoad 与严格环境变量解析失败分支。
+func TestConfigOptionsAndStrictEnvErrors(t *testing.T) {
+	type cfg struct {
+		N int `config:"required"`
+		B bool
+		S string
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "x.yaml"), []byte("n: 1\nb: true\ns: ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg1, err := config.Load[cfg]("x", config.WithDir(dir), config.WithEnvPrefix("CUSTOM"))
+	if err != nil || cfg1.N != 1 || !cfg1.B {
+		t.Fatalf("WithEnvPrefix/Load: %+v %v", cfg1, err)
+	}
+	t.Setenv("CUSTOM_X_N", "12")
+	cfg2, err := config.Load[cfg]("x", config.WithDir(dir), config.WithEnvPrefix("CUSTOM"))
+	if err != nil || cfg2.N != 12 {
+		t.Fatalf("自定义前缀 env 未生效: %+v %v", cfg2, err)
+	}
+	if got := config.MustLoad[cfg]("x", config.WithDir(dir)); got.N != 1 {
+		t.Fatalf("MustLoad: %+v", got)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("MustLoad 缺失必填应 panic")
+			}
+		}()
+		_ = config.MustLoad[cfg]("missing_required", config.WithDir(dir))
+	}()
+	for _, tc := range []struct{ k, v string }{
+		{"CUSTOM_X_N", "12abc"},
+		{"CUSTOM_X_B", "notbool"},
+	} {
+		t.Setenv(tc.k, tc.v)
+		if _, err := config.Load[cfg]("x", config.WithDir(dir), config.WithEnvPrefix("CUSTOM")); err == nil {
+			t.Fatalf("非法环境变量 %s=%q 应报错", tc.k, tc.v)
+		}
+		os.Unsetenv(tc.k)
+	}
+}

@@ -91,6 +91,9 @@ func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool
 
 // AcquireLock SET NX PX + 持有者 token（总纲 §9.1）。
 func (s *Store) AcquireLock(ctx context.Context, key string, ttl time.Duration) (string, bool, error) {
+	if ttl <= 0 || ttl < time.Millisecond {
+		return "", false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数且至少 1ms")
+	}
 	token := newToken()
 	ok, err := s.client.SetNX(ctx, "lock:"+key, token, ttl).Result()
 	if err != nil {
@@ -114,6 +117,9 @@ func (s *Store) ReleaseLock(ctx context.Context, key, token string) error {
 
 // ExtendLock Lua 校验持有者后 PEXPIRE（Q4，LockExtender）。
 func (s *Store) ExtendLock(ctx context.Context, key, token string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 || ttl < time.Millisecond {
+		return false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数且至少 1ms")
+	}
 	const lua = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`
 	res, err := s.client.Eval(ctx, lua, []string{"lock:" + key}, token, ttl.Milliseconds()).Result()
 	if err != nil {

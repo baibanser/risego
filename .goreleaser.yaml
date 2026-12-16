@@ -20,7 +20,7 @@ builds:
     goarch: [amd64, arm64]
     goamd64: [v3]
     ldflags:
-      - -s -w -X main.version={{.Version}}
+      - -s -w -X main.Version={{.Version}}
 
 archives:
   - formats: [tar.gz]
@@ -36,6 +36,22 @@ archives:
 
 checksum:
   name_template: checksums.txt
+
+# R5 供应链：Syft 生成 SBOM（每个归档产物）；Cosign keyless 签名校验和文件。
+sboms:
+  - artifacts: archive
+
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    output: true
+    certificate: "${artifact}.pem"
+    args:
+      - sign-blob
+      - "--yes"
+      - "--output-certificate=${certificate}"
+      - "--output-signature=${signature}"
+      - "${artifact}"
 
 snapshot:
   version_template: "{{ incpatch .Version }}-next"

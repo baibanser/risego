@@ -132,13 +132,22 @@ func (m *Metrics) DecInflight() {
 // SlowSQLThreshold 慢 SQL 阈值（总纲 §8.8）。
 const SlowSQLThreshold = 200 * time.Millisecond
 
-// ObserveDBQuery 记录查询耗时；超阈值计入慢 SQL。
+// ObserveDBQuery 记录查询耗时；超默认阈值（200ms）计入慢 SQL。
 func (m *Metrics) ObserveDBQuery(table, op string, d time.Duration) {
+	m.ObserveDBQueryWithSlowThreshold(table, op, d, SlowSQLThreshold)
+}
+
+// ObserveDBQueryWithSlowThreshold 按实际配置的慢 SQL 阈值记录耗时与慢查询计数
+// （v1.7.7：与 database.WithSlowQueryThreshold / 慢日志阈值保持一致）。
+func (m *Metrics) ObserveDBQueryWithSlowThreshold(table, op string, d, threshold time.Duration) {
 	if m == nil {
 		return
 	}
+	if threshold <= 0 {
+		threshold = SlowSQLThreshold
+	}
 	m.dbQueryDuration.WithLabelValues(table, op).Observe(d.Seconds())
-	if d > SlowSQLThreshold {
+	if d > threshold {
 		m.dbSlow.WithLabelValues(table).Inc()
 	}
 }

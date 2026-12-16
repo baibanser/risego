@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# 发布前预检（R1）：版本一致 + 工作区检查 + 基础门禁。
+# 用法：bash scripts/release-check.sh [--full] [--allow-dirty]
+# 不创建标签、不推送；正式发布按 docs/release-checklist.md 手工执行。
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+
+FULL=0
+ALLOW_DIRTY=0
+for arg in "$@"; do
+  case "$arg" in
+    --full) FULL=1 ;;
+    --allow-dirty) ALLOW_DIRTY=1 ;;
+    *) echo "未知参数: $arg" >&2; exit 2 ;;
+  esac
+done
+
+VER=$(bash scripts/version-check.sh | sed -n 's/^version: //p')
+if [[ -z "$VER" ]]; then
+  echo "release-check: 无法读取版本" >&2
+  exit 1
+fi
+
+if (( ALLOW_DIRTY == 0 )) && [[ -n "$(git status --porcelain)" ]]; then
+  echo "release-check: 工作区不干净；请先提交或在预检时显式加 --allow-dirty" >&2
+  git status --short
+  exit 1
+fi
+
+if git rev-parse -q --verify "refs/tags/${VER}" >/dev/null 2>&1; then
+  echo "release-check: 标签 ${VER} 已存在（已发布标签不可复用/移动）" >&2
+  exit 1
+fi
+
+test -z "$(gofmt -l .)" || { echo "release-check: gofmt 未通过"; gofmt -l .; exit 1; }
+go vet ./...
+go test ./... -count=1
+go test -race ./... -count=1
+go run ./internal/doctest -strict ./docs ./examples
+TMP_SURF=$(mktemp)
+trap 'rm -f "$TMP_SURF"' EXIT
+go run ./internal/apisurface . "$TMP_SURF"
+diff -u api-surface.json "$TMP_SURF"
+
+if (( FULL == 1 )); then
+  go test -coverpkg=./... -coverprofile=/tmp/risego-release-cov.txt ./... >/dev/null
+  COV_FILE=/tmp/risego-release-cov.txt bash scripts/coverage-check.sh
+  bash scripts/bench-check.sh
+fi
+
+echo "release-check: 通过（${VER}）。打标签与推送请按 docs/release-checklist.md 手工执行。"

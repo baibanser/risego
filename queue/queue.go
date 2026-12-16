@@ -90,6 +90,10 @@ func EnsureTables(ctx context.Context, db *database.DB) error {
 		`ALTER TABLE "rise_jobs" ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64)`,
 		// v1.6.1：租约所有权令牌（ADR-024；存量表兼容）
 		`ALTER TABLE "rise_jobs" ADD COLUMN IF NOT EXISTS claim_token TEXT`,
+		// v1.7.7：失败任务归档元数据（RetryFailed 恢复优先级/最大尝试/trace）
+		`ALTER TABLE "rise_failed_jobs" ADD COLUMN IF NOT EXISTS max_attempts INTEGER NOT NULL DEFAULT 5`,
+		`ALTER TABLE "rise_failed_jobs" ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE "rise_failed_jobs" ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64)`,
 	} {
 		if _, err := db.Raw(ctx, ddl); err != nil {
 			return errs.Wrap(err, "internal_error", "queue: 建表失败")

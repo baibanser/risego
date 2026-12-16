@@ -7,6 +7,7 @@ package queue_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/queue"
-	tcpg "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
 var (
@@ -26,24 +26,16 @@ var (
 	k9Err  error
 )
 
-// k9TestDB 自包含 PG 环境助手（testcontainers / RISEGO_TEST_PG_DSN 双模式）。
+// k9TestDB PG 集成助手（通过 RISEGO_TEST_PG_DSN 配置，缺失时跳过）。
 func k9TestDB(t *testing.T) *database.DB {
 	t.Helper()
 	k9Once.Do(func() {
 		ctx := context.Background()
-		if dsn := os.Getenv("RISEGO_TEST_PG_DSN"); dsn != "" {
-			pool, err := database.Open(ctx, database.Options{DSN: dsn})
-			k9DB, k9DSN, k9Err = database.New(pool), dsn, err
+		dsn := os.Getenv("RISEGO_TEST_PG_DSN")
+		if dsn == "" {
+			k9Err = errors.New("未设置 RISEGO_TEST_PG_DSN")
 			return
 		}
-		ctr, err := tcpg.Run(ctx, "postgres:16-alpine",
-			tcpg.WithDatabase("risego"), tcpg.WithUsername("risego"), tcpg.WithPassword("risego"))
-		if err != nil {
-			k9Err = err
-			return
-		}
-		t.Cleanup(func() { _ = ctr.Terminate(ctx) })
-		dsn, _ := ctr.ConnectionString(ctx, "sslmode=disable")
 		pool, err := database.Open(ctx, database.Options{DSN: dsn})
 		k9DB, k9DSN, k9Err = database.New(pool), dsn, err
 	})

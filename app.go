@@ -379,7 +379,7 @@ func (a *App) Routes(fn func(r *Router)) {
 	a.mu.Unlock()
 	a.router.compile(globalSnapshot)
 	notFoundEntry := &routeEntry{pattern: unmatchedRoutePattern, handler: a.notFoundHandler()}
-	notFoundEntry.compiled = chain(globalSnapshot, a.notFoundHandler())
+	notFoundEntry.compiled = a.compileChain(globalSnapshot, nil, a.notFoundHandler())
 	// 未匹配路由兜底（v1.4.0 A2）：可选尾斜杠 301 → 405 包络（路径命中
 	// pattern 但方法不符，Allow 头）→ 404 包络。ServeMux 原生 405 被
 	// "/" 兜底屏蔽，故在兜底内自研段匹配。
@@ -397,7 +397,7 @@ func (a *App) Routes(fn func(r *Router)) {
 		}
 		if methods, ok := a.router.matchMethods(req.URL.Path); ok && !slices.Contains(methods, req.Method) {
 			entry := &routeEntry{pattern: methodNotAllowedRoutePattern, handler: a.methodNotAllowedHandler(methods)}
-			entry.compiled = chain(globalSnapshot, a.wrapMapped(entry.handler))
+			entry.compiled = a.compileChain(globalSnapshot, nil, entry.handler)
 			a.runRoute(w, req, entry)
 			return
 		}
@@ -535,6 +535,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 		done := make(chan struct{})
 		a.shutdownDone = done
 		srv := a.srv
+		ln := a.listener
 		hooks := a.snapshotHooksLocked()
 		a.hooks = nil
 		a.mu.Unlock()
@@ -554,6 +555,15 @@ func (a *App) Shutdown(ctx context.Context) error {
 				errsList = append(errsList, err)
 				if a.logger != nil {
 					a.logger.Warn("shutdown_timeout", "stage", "server", "msg", err.Error())
+				}
+			}
+		}
+		// v1.7.7 P3-9：注入的监听器在 Serve 尚未接管或 Shutdown 先于 Run 调用时
+		// 也必须关闭（幂等；Serve 已关闭时忽略 net.ErrClosed）。
+		if ln != nil {
+			if cerr := ln.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+				if a.logger != nil {
+					a.logger.Warn("shutdown_listener_close", "msg", cerr.Error())
 				}
 			}
 		}
@@ -654,11 +664,29 @@ func (a *App) wrapMapped(h Handler) Handler {
 		if c.resp.committed {
 			return err // 流式已 commit：不覆盖响应，runRoute 仅记日志
 		}
+		if c.errHandled {
+			return err // 内层已映射：外层观测仍收到错误，不重复写出
+		}
 		c.resp.Abandon()
 		a.errorHandler.Handle(c, err)
 		c.errHandled = true
 		return err
 	}
+}
+
+// compileChain 编译「全局 → 路由中间件 → handler」链，并在每一层映射错误（v1.7.7）：
+// 任一中间件提前返回错误（RateLimit/CSRF/Session 等）时，在返回给其外层观测
+// 中间件之前已完成缓冲响应映射，AccessLog/Metrics/Trace 读取到最终状态码；
+// 已映射的错误经 wrapMapped 透传，不重复写出。
+func (a *App) compileChain(global, route []Middleware, h Handler) Handler {
+	h = a.wrapMapped(h)
+	for i := len(route) - 1; i >= 0; i-- {
+		h = a.wrapMapped(route[i](h))
+	}
+	for i := len(global) - 1; i >= 0; i-- {
+		h = a.wrapMapped(global[i](h))
+	}
+	return h
 }
 
 func (a *App) maxUploadLimit() int64 {
@@ -689,7 +717,7 @@ func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry *routeEnt
 
 	h := entry.compiled
 	if h == nil { // 兜底：理论上 Routes 已预编译，保留兼容路径
-		h = chain(a.global, a.wrapMapped(chain(entry.mws, entry.handler)))
+		h = a.compileChain(a.global, entry.mws, entry.handler)
 	}
 	err := h(c)
 

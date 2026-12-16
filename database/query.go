@@ -506,9 +506,14 @@ func (b *QueryBuilder) Limit(n int) *QueryBuilder {
 	return b
 }
 
-// NoLimit 显式声明读查询不限行数；不豁免写操作的空条件检查。
+// NoLimit 显式声明读查询不限行数；同时清除既有 Limit/Page 状态（后调用者
+// 优先，避免克隆 Builder 携带分页状态时拼接出重复 LIMIT）；不豁免写操作空条件检查。
 func (b *QueryBuilder) NoLimit() *QueryBuilder {
 	b.noLimit = true
+	b.page = 0
+	b.perPage = 0
+	b.hasLimit = false
+	b.limit = 0
 	return b
 }
 
@@ -879,11 +884,17 @@ func (b *QueryBuilder) observe(sql string, d time.Duration) {
 
 // observeDB 统一 DB 观测：指标上报 + 慢查询结构化 Warn 日志（v1.7.5：ORM 与 QueryBuilder 共用）。
 func observeDB(metrics MetricsHook, logger *slog.Logger, threshold time.Duration, table, sqlStr string, d time.Duration) {
-	if metrics != nil {
-		metrics.ObserveDBQuery(table, sqlOp(sqlStr), d)
-	}
 	if threshold <= 0 {
 		threshold = 200 * time.Millisecond
+	}
+	if metrics != nil {
+		if m, ok := metrics.(interface {
+			ObserveDBQueryWithSlowThreshold(string, string, time.Duration, time.Duration)
+		}); ok {
+			m.ObserveDBQueryWithSlowThreshold(table, sqlOp(sqlStr), d, threshold)
+		} else {
+			metrics.ObserveDBQuery(table, sqlOp(sqlStr), d)
+		}
 	}
 	if logger != nil && d >= threshold {
 		q := sqlStr
@@ -933,7 +944,7 @@ func (b *QueryBuilder) First(ctx context.Context) (map[string]any, error) {
 	}
 	rows, err := b.rows(ctx, sql, args)
 	if err != nil {
-		return nil, err
+		return nil, wrapDB(err)
 	}
 	defer rows.Close()
 	got, err := collect(rows)
@@ -957,7 +968,7 @@ func (b *QueryBuilder) Value(ctx context.Context, col string) (any, error) {
 	}
 	rows, err := sel.rows(ctx, sql, args)
 	if err != nil {
-		return nil, err
+		return nil, wrapDB(err)
 	}
 	defer rows.Close()
 	if !rows.Next() {
@@ -1073,6 +1084,11 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 	if b.err != nil {
 		return 0, b.err
 	}
+	// P2-06：与 Row/Exec 路径一致走 TxGuard 与观测。
+	b.guardCheck(ctx)
+	if b.err != nil {
+		return 0, b.err
+	}
 	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
@@ -1092,8 +1108,9 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 	}
 	insertSQL := "INSERT INTO " + tbl + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ")"
 	if b.dialect == DialectPostgres {
-		// ADR-005：PG 走 RETURNING（连接池下 lastval 不可靠）
-		rows, err := b.q.Query(ctx, insertSQL+" RETURNING id", args...)
+		// ADR-005：PG 走 RETURNING（连接池下 lastval 不可靠）；经 b.rows 统一
+		// guard + 观测（P2-06）。
+		rows, err := b.rows(ctx, insertSQL+" RETURNING id", args)
 		if err != nil {
 			return 0, wrapDB(err)
 		}
@@ -1112,7 +1129,9 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 	if !ok {
 		return 0, errs.NewError("internal_error", "database: 当前方言不支持 InsertGetID（缺少 IDInsertExecer）")
 	}
+	start := time.Now()
 	idStr, err := ie.ExecReturningID(ctx, insertSQL, args...)
+	b.observe(insertSQL, time.Since(start))
 	if err != nil {
 		return 0, wrapDB(err)
 	}
@@ -1258,9 +1277,9 @@ func wrapDB(err error) error {
 	if err == nil {
 		return nil
 	}
-	// 已标准化（如适配器返回的 db.* 规范错误）直接透传。
+	// 已标准化错误（db.* 或业务/校验错误）直接透传，不降级为 internal_error。
 	var ee *errs.Error
-	if errors.As(err, &ee) && strings.HasPrefix(ee.Code, "db.") {
+	if errors.As(err, &ee) {
 		return err
 	}
 	var pgErr *pgconn.PgError

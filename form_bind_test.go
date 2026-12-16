@@ -275,3 +275,33 @@ func TestBindJSONPathUnaffected(t *testing.T) {
 		t.Fatal("JSON 解析错误不应为 500")
 	}
 }
+
+// v1.7.7 P2-08：窄整型/浮点绑定越界必须报错，不得静默截断。
+func TestFillFormNarrowIntegerOverflow(t *testing.T) {
+	type widths struct {
+		I8  int8    `form:"i8"`
+		I16 int16   `form:"i16"`
+		U8  uint8   `form:"u8"`
+		F32 float32 `form:"f32"`
+	}
+	bad := []url.Values{
+		{"i8": {"999"}},
+		{"i16": {"40000"}},
+		{"u8": {"300"}},
+		{"u8": {"-1"}},
+		{"f32": {"1e40"}},
+	}
+	for _, vs := range bad {
+		var dst widths
+		if err := fillForm(vs, &dst); err == nil {
+			t.Fatalf("越界值应报错: %v → %+v", vs, dst)
+		}
+	}
+	var ok widths
+	if err := fillForm(url.Values{"i8": {"-128"}, "i16": {"32767"}, "u8": {"255"}, "f32": {"3.5"}}, &ok); err != nil {
+		t.Fatalf("边界合法值应通过: %v", err)
+	}
+	if ok.I8 != -128 || ok.I16 != 32767 || ok.U8 != 255 || ok.F32 != 3.5 {
+		t.Fatalf("合法边界绑定不符: %+v", ok)
+	}
+}

@@ -178,10 +178,10 @@ func (b *PostgresBackend) FailClaimed(ctx context.Context, c Claimed, nextAttemp
 		n, err := b.db.Raw(ctx, `WITH del AS (
   DELETE FROM "rise_jobs"
   WHERE id = $1 AND claim_token = $2 AND status = 'running'
-  RETURNING name, payload
+  RETURNING name, payload, max_attempts, priority, trace_id
 )
-INSERT INTO "rise_failed_jobs" (name, payload, error)
-SELECT name, payload, $3 FROM del`, c.ID, c.ClaimToken, lastErr)
+INSERT INTO "rise_failed_jobs" (name, payload, error, max_attempts, priority, trace_id)
+SELECT name, payload, $3, max_attempts, priority, trace_id FROM del`, c.ID, c.ClaimToken, lastErr)
 		if err != nil {
 			return wrapDB(err)
 		}
@@ -206,8 +206,8 @@ WHERE id = $1 AND claim_token = $5 AND status = 'running'`,
 func (b *PostgresBackend) failUnfenced(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
 	if nextAttempt >= c.MaxAttempts {
 		// 超过最大次数 → rise_failed_jobs（总纲 §9.2）
-		if _, err := b.db.Raw(ctx, `INSERT INTO "rise_failed_jobs" (name, payload, error)
-SELECT name, payload, $2 FROM "rise_jobs" WHERE id = $1`, c.ID, lastErr); err != nil {
+		if _, err := b.db.Raw(ctx, `INSERT INTO "rise_failed_jobs" (name, payload, error, max_attempts, priority, trace_id)
+SELECT name, payload, $2, max_attempts, priority, trace_id FROM "rise_jobs" WHERE id = $1`, c.ID, lastErr); err != nil {
 			return wrapDB(err)
 		}
 		_, err := b.db.Raw(ctx, `DELETE FROM "rise_jobs" WHERE id = $1`, c.ID)
@@ -229,8 +229,8 @@ func (b *PostgresBackend) RequeueExpired(ctx context.Context) (int64, error) {
   WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()
 ),
 archived AS (
-  INSERT INTO "rise_failed_jobs" (name, payload, error)
-  SELECT j.name, j.payload, $1
+  INSERT INTO "rise_failed_jobs" (name, payload, error, max_attempts, priority, trace_id)
+  SELECT j.name, j.payload, $1, j.max_attempts, j.priority, j.trace_id
   FROM "rise_jobs" j
   JOIN expired e ON e.id = j.id
   WHERE e.attempts + 1 >= e.max_attempts
@@ -258,7 +258,7 @@ func (b *PostgresBackend) Failed(ctx context.Context, limit int) ([]FailedJob, e
 		limit = 500
 	}
 	rows, err := b.db.Query(ctx,
-		`SELECT id, name, payload::text AS payload, error, failed_at FROM "rise_failed_jobs" ORDER BY id DESC LIMIT $1`, limit)
+		`SELECT id, name, payload::text AS payload, error, failed_at, max_attempts, priority, trace_id FROM "rise_failed_jobs" ORDER BY id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, wrapDB(err)
 	}
@@ -287,6 +287,24 @@ func (b *PostgresBackend) Failed(ctx context.Context, limit int) ([]FailedJob, e
 				if t, ok := vals[i].(time.Time); ok {
 					fj.FailedAt = t
 				}
+			case "max_attempts":
+				switch n := vals[i].(type) {
+				case int32:
+					fj.MaxAttempts = int(n)
+				case int64:
+					fj.MaxAttempts = int(n)
+				}
+			case "priority":
+				switch n := vals[i].(type) {
+				case int32:
+					fj.Priority = int(n)
+				case int64:
+					fj.Priority = int(n)
+				}
+			case "trace_id":
+				if s, ok := vals[i].(string); ok {
+					fj.TraceID = s
+				}
 			}
 		}
 		out = append(out, fj)
@@ -299,35 +317,54 @@ func (b *PostgresBackend) RetryFailed(ctx context.Context, ids []string) (int64,
 		return 0, nil
 	}
 	var n int64
-	for _, id := range ids {
-		rows, err := b.db.Query(ctx, `SELECT name, payload FROM "rise_failed_jobs" WHERE id = $1`, id)
-		if err != nil {
-			return n, wrapDB(err)
-		}
-		if !rows.Next() {
+	// P2-12：重投在单事务内完成（SELECT 元数据 → INSERT rise_jobs → DELETE
+	// rise_failed_jobs），进程崩溃不会出现重复或丢失，并恢复 max_attempts/
+	// priority/trace_id（v1.7.7）。
+	err := b.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		n = 0
+		for _, id := range ids {
+			rows, err := tx.Query(ctx, `SELECT name, payload::text, max_attempts, priority, trace_id FROM "rise_failed_jobs" WHERE id = $1`, id)
+			if err != nil {
+				return wrapDB(err)
+			}
+			if !rows.Next() {
+				rows.Close()
+				continue
+			}
+			var name, payload string
+			var maxAttempts, priority int
+			var traceID *string
+			if err := rows.Scan(&name, &payload, &maxAttempts, &priority, &traceID); err != nil {
+				rows.Close()
+				return wrapDB(err)
+			}
 			rows.Close()
-			continue
+			var tid any
+			if traceID != nil {
+				tid = *traceID
+			}
+			if _, err := tx.Raw(ctx, `INSERT INTO "rise_jobs"
+  (name, payload, max_attempts, priority, trace_id)
+VALUES ($1, $2, $3, $4, $5)`, name, payload, maxAttempts, priority, tid); err != nil {
+				return wrapDB(err)
+			}
+			if _, err := tx.Raw(ctx, `DELETE FROM "rise_failed_jobs" WHERE id = $1`, id); err != nil {
+				return wrapDB(err)
+			}
+			n++
 		}
-		var name, payload string
-		if err := rows.Scan(&name, &payload); err != nil {
-			rows.Close()
-			return n, wrapDB(err)
-		}
-		rows.Close()
-		if _, err := b.db.Raw(ctx, `INSERT INTO "rise_jobs" (name, payload) VALUES ($1, $2)
-ON CONFLICT DO NOTHING`, name, payload); err != nil {
-			return n, wrapDB(err)
-		}
-		if _, err := b.db.Raw(ctx, `DELETE FROM "rise_failed_jobs" WHERE id = $1`, id); err != nil {
-			return n, wrapDB(err)
-		}
-		n++
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
 	return n, nil
 }
 
 func (b *PostgresBackend) Lag(ctx context.Context) (float64, error) {
-	rows, err := b.db.Query(ctx, `SELECT EXTRACT(EPOCH FROM now() - MIN(created_at))
+	// v1.7.7 P1-09：空队列时 MIN(created_at) 为 NULL，COALESCE 避免把 NULL
+	// 扫描到 float64 报错（空闲队列应返回 0）。
+	rows, err := b.db.Query(ctx, `SELECT COALESCE(EXTRACT(EPOCH FROM now() - MIN(created_at)), 0)
 FROM "rise_jobs" WHERE status = 'pending'`)
 	if err != nil {
 		return 0, wrapDB(err)

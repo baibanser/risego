@@ -391,7 +391,7 @@ func (r *Router) compile(global []Middleware) {
 	r.buildMethodIndex()
 	for _, methods := range r.named {
 		for _, entry := range methods {
-			entry.compiled = chain(global, r.app.wrapMapped(chain(entry.mws, entry.handler)))
+			entry.compiled = r.app.compileChain(global, entry.mws, entry.handler)
 		}
 	}
 }

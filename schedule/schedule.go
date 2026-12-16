@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -223,12 +224,13 @@ func parseAt(s string) (int, int, error) {
 	if len(parts) != 2 {
 		return 0, 0, errs.NewError("invalid_argument", "schedule: At 格式必须为 HH:MM")
 	}
-	var hh, mm int
-	if _, err := fmt.Sscan(parts[0], &hh); err != nil {
-		return 0, 0, err
+	hh, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return 0, 0, errs.NewError("invalid_argument", "schedule: At 小时必须为数字")
 	}
-	if _, err := fmt.Sscan(parts[1], &mm); err != nil {
-		return 0, 0, err
+	mm, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return 0, 0, errs.NewError("invalid_argument", "schedule: At 分钟必须为数字")
 	}
 	if hh < 0 || hh > 23 || mm < 0 || mm > 59 {
 		return 0, 0, errs.NewError("invalid_argument", "schedule: At 超出范围")

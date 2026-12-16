@@ -4,8 +4,7 @@
 
 安全漏洞请**私密**报告，不要公开 Issue：
 
-- 邮箱：security@baibanser.dev（占位域名，v1.0.0 发布前替换为实际邮箱）
-- GitHub：Security → Advisories → Report a vulnerability
+- GitHub：Security → Advisories → [Report a vulnerability](https://github.com/baibanser/risego/security/advisories/new)
 
 请包含：影响版本、复现步骤/最小 PoC、影响评估、修复建议（如有）。
 
@@ -24,8 +23,9 @@
 
 | 版本 | 支持 |
 | --- | --- |
-| v1.0.x | ✅ 完整支持（安全补丁） |
-| < v1.0.0 | ❌ 请升级 |
+| v1.7.x | ✅ 完整支持（安全补丁） |
+| v1.6.x | ⚠️ 仅严重漏洞（Critical / High） |
+| < v1.6.0 | ❌ 请升级 |
 
 ## 安全设计基线
 

@@ -14,10 +14,10 @@ jobs:
     env:
       GOTOOLCHAIN: local # 禁止隐式工具链下载，真实验证声明的 Go 版本可构建
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0 # Q10：API 兼容性门禁需要基线提交（merge-base/上个 tag）
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: ${{ matrix.go }}
           check-latest: true # govulncheck 门禁要求最新补丁工具链（默认用 runner 缓存会停在旧 patch，v1.3.3 CI 失败根因）
@@ -26,7 +26,7 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Static analysis
-        uses: golangci/golangci-lint-action@v7 # v6 不支持 golangci-lint v2 版本串（CI 2026-12-11 失败根因）
+        uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7.0.1
         with:
           version: v2.16.0 # DEV-002：固定版本（支持 Go 1.27；latest 会随上游漂移）
       - name: Unit tests
@@ -40,8 +40,8 @@ jobs:
           MIN_COVERAGE=61 bash scripts/coverage-check.sh
       - name: Bench regression check（总纲 §13.3）
         run: bash scripts/bench-check.sh
-      - name: Govulncheck（S19，DEV-002/004：固定版本）
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Govulncheck（S19；go.mod tool 固定版本，可复现）
+        run: go tool govulncheck ./...
       - name: Doctest（文档示例编译门禁，严格模式——伪代码必须标注 ```text）
         run: go run ./internal/doctest -strict ./docs ./examples
       - name: API surface 校验（再生成无 diff）
@@ -112,8 +112,8 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: "1.27.x" # DEV-001：与 quality job 一致
           check-latest: true
@@ -144,10 +144,45 @@ jobs:
         env:
           RISEGO_TEST_PG_DSN: postgres://risego:risego@localhost:5432/risego?sslmode=disable
           RISEGO_TEST_REDIS_ADDR: 127.0.0.1:6379
-          MIN_COVERAGE: 70
+          MIN_COVERAGE: 75
           COV_FILE: cov-int.txt
           BASELINE: docs/coverage-baseline-int.txt
         run: |
-          go test -tags integration -coverpkg=./database/...,./orm/...,./migrate/... -coverprofile=cov-int.txt ./...
+          go test -tags integration -coverpkg=./database/...,./orm/...,./migrate/...,./queue/...,./cache/...,./session/... -coverprofile=cov-int.txt ./...
           go tool cover -func=cov-int.txt | tail -1
           bash scripts/coverage-check.sh
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install mkdocs
+        run: pip install -r requirements-docs.txt
+      - name: Build docs (strict)
+        run: mkdocs build --strict
+
+  cross-platform:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            mode: test
+          - os: windows-latest
+            mode: build
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+      - name: Unit tests (macOS)
+        if: matrix.mode == 'test'
+        run: go test ./... -short -count=1
+      - name: Build (Windows)
+        if: matrix.mode == 'build'
+        run: go build ./...

@@ -1,28 +1,30 @@
 # 覆盖率分项棘轮基线（Q6）：<包名>\t<最低覆盖率>
 # 语义：防回归棘轮，不是目标值——核心包 ≥80%、数据层 ≥85% 为逐步逼近目标
 # （docs/coverage.md）。只允许上调；有意下调必须同步 CHANGELOG 说明。
-# 初值来源：v1.3.4 实测（go test -coverpkg=./...，语句加权、块去重），留 0.5pp 余量。
+# 数值随版本实测上调（当前对应 v1.7.7 实测；留 ~0.5pp 余量）。
 paginate	99.5
-plugin	95.7
-lang	95.2
-schedule	87.7
-validate	87.2
-middleware	86.1
-session	85.6
-crypt	83.7
-schema	80.1
-errs	80.7
+plugin	96.8
+lang	95.1
+schedule	92.9
+validate	88.0
+middleware	89.3
+session	86.8
+crypt	87.7
+schema	81.6
+errs	93.2
 view	81.4
-auth	76.5
-metrics	76.0
-cache	74.8
-storage	73.6
-orm	73.0
-config	70.6
-risego	70.2
-event	66.2
-database	64.0
-cli	60.7
-migrate	55.4
-mail	52.2
-queue	46.5
+auth	80.5
+metrics	83.0
+cache	81.7
+storage	85.3
+orm	79.9
+config	83.4
+risego	83.2
+event	97.1
+database	70.8
+cli	79.3
+migrate	64.5
+mail	86.8
+queue	52.1
+audit	67.5
+openapi	82.4

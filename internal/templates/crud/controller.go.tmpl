@@ -69,7 +69,10 @@ func (c *{{.Name}}Controller) Create(ctx *risego.Context) error {
 
 // Destroy DELETE /{{.Table}}/{id}
 func (c *{{.Name}}Controller) Destroy(ctx *risego.Context) error {
-	return c.svc.Delete(ctx, ctx.ParamInt64("id"))
+	if err := c.svc.Delete(ctx, ctx.ParamInt64("id")); err != nil {
+		return err
+	}
+	return ctx.NoContent()
 }
 
 func itoa(n int64) string {

@@ -97,6 +97,12 @@ type adapter struct{ db *sql.DB }
 
 func (a *adapter) Dialect() database.Dialect { return database.DialectMySQL }
 
+// Ping 供 database.DB.Ping 做非 pgx 后端就绪检查（v1.7.7 P1-04）。
+func (a *adapter) Ping(ctx context.Context) error { return a.db.PingContext(ctx) }
+
+// Close 关闭底层连接池（v1.7.7：DB.Close 透传）。
+func (a *adapter) Close() error { return a.db.Close() }
+
 // PoolStats 返回连接池统计（供 metrics.Collector 采集）。
 func (a *adapter) PoolStats() (used, idle, max int) {
 	st := a.db.Stats()
@@ -241,7 +247,7 @@ func (t *mysqlTxer) Dialect() database.Dialect { return t.d }
 func (t *mysqlTxer) Query(ctx context.Context, sqlStr string, args ...any) (database.Rows, error) {
 	rows, err := t.tx.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
-		return nil, err
+		return nil, classifyErr(err)
 	}
 	return &sqlRows{rows: rows}, nil
 }
@@ -249,7 +255,7 @@ func (t *mysqlTxer) Query(ctx context.Context, sqlStr string, args ...any) (data
 func (t *mysqlTxer) Exec(ctx context.Context, sqlStr string, args ...any) (database.Result, error) {
 	res, err := t.tx.ExecContext(ctx, sqlStr, args...)
 	if err != nil {
-		return nil, err
+		return nil, classifyErr(err)
 	}
 	return database.ResultFromSQL(sqlStr, res)
 }
@@ -257,7 +263,7 @@ func (t *mysqlTxer) Exec(ctx context.Context, sqlStr string, args ...any) (datab
 func (t *mysqlTxer) ExecReturningID(ctx context.Context, sqlStr string, args ...any) (string, error) {
 	res, err := t.tx.ExecContext(ctx, sqlStr, args...)
 	if err != nil {
-		return "", err
+		return "", classifyErr(err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {

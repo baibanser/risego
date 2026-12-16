@@ -16,8 +16,9 @@ import (
 func CSRF() risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
-			// 仅已验证的 Token 认证主体跳过（不可被第三方页面自动携带）
-			if c.User() != nil {
+			// 仅经 TokenAuth 验证通过的主体跳过（不可被第三方页面自动携带；
+			// 不读取可被业务 SetUser 写入的 c.User()，防会话认证误绕过 CSRF）
+			if tokenAuthVerified(c) {
 				return next(c)
 			}
 			// 安全方法跳过

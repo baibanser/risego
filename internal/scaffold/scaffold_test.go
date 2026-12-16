@@ -39,6 +39,21 @@ func TestNewProjectAPITemplate(t *testing.T) {
 	if strings.Contains(bootstrap, "WithTemplates") {
 		t.Fatal("api 模板不应启用模板渲染")
 	}
+	order := []string{
+		"middleware.RequestID()", "middleware.AccessLog", "middleware.Metrics",
+		"middleware.Trace()", "middleware.Recover()",
+	}
+	last := -1
+	for _, tok := range order {
+		idx := strings.Index(bootstrap, tok)
+		if idx < 0 || idx <= last {
+			t.Fatalf("starter 中间件顺序应满足观测在 Recover 外侧且含 %s: %s", tok, bootstrap)
+		}
+		last = idx
+	}
+	if !strings.Contains(bootstrap, "默认内存 Session 仅适合单实例/开发") {
+		t.Fatal("starter 应提示默认内存 Session 仅单实例/开发")
+	}
 	web := readFile(t, filepath.Join(root, "routes/web.go"))
 	if strings.Contains(web, "r.Static(") {
 		t.Fatal("api 模板不应注册静态资源")

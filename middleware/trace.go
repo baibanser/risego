@@ -4,6 +4,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/baibanser/risego"
@@ -18,7 +19,9 @@ func Trace() risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
 			name := c.Request().Method + " " + c.RoutePattern()
-			ctx, span := tracer.Start(c.Context, name, trace.WithSpanKind(trace.SpanKindServer))
+			// v1.7.7：提取 W3C traceparent 接入上游链路（跨服务传播）；无效/缺失时新建根 span。
+			parent := propagation.TraceContext{}.Extract(c.Context, propagation.HeaderCarrier(c.Request().Header))
+			ctx, span := tracer.Start(parent, name, trace.WithSpanKind(trace.SpanKindServer))
 			c.Context = ctx
 			defer span.End()
 

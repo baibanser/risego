@@ -29,6 +29,8 @@ type Worker struct {
 	logger       *slog.Logger
 	metrics      *metrics.Metrics
 	leaseRenewal bool
+	lagEvery     time.Duration
+	queueName    string
 
 	runMu   sync.Mutex
 	running bool
@@ -42,6 +44,16 @@ func WithLease(d time.Duration) WorkerOption        { return func(w *Worker) { w
 func WithPollInterval(d time.Duration) WorkerOption { return func(w *Worker) { w.pollEvery = d } }
 func WithLogger(l *slog.Logger) WorkerOption        { return func(w *Worker) { w.logger = l } }
 func WithMetrics(m *metrics.Metrics) WorkerOption   { return func(w *Worker) { w.metrics = m } }
+
+// WithLagMetrics 显式开启队列积压 Lag 周期采集（v1.7.7 阶段2）：Worker.Run 期间
+// 按 interval 调用 Backend.Lag 并上报 risego_queue_lag_seconds{queue=queueName}；
+// 随 Worker ctx 停止，无全局 goroutine。未配置时不启动采集（保持既有语义）。
+func WithLagMetrics(queueName string, interval time.Duration) WorkerOption {
+	return func(w *Worker) {
+		w.queueName = queueName
+		w.lagEvery = interval
+	}
+}
 
 // WithLeaseRenewal 控制是否对实现了 RenewingBackend 且带 ClaimToken 的后端
 // 自动续期（v1.7.0，ADR-025）；默认启用，显式 false 时保留 lease 超时语义。
@@ -149,6 +161,35 @@ func (w *Worker) Run(ctx context.Context) error {
 			for c := range jobs {
 				if err := w.process(ctx, c); err != nil {
 					once.Do(func() { workerErr = err })
+				}
+			}
+		}()
+	}
+	if w.metrics != nil && w.lagEvery > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			name := w.queueName
+			if name == "" {
+				name = "default"
+			}
+			ticker := time.NewTicker(w.lagEvery)
+			defer ticker.Stop()
+			collect := func() {
+				lag, err := w.backend.Lag(ctx)
+				if err != nil {
+					w.logError(err)
+					return
+				}
+				w.metrics.SetQueueLag(name, lag)
+			}
+			collect()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					collect()
 				}
 			}
 		}()

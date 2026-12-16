@@ -2,10 +2,12 @@ package orm
 
 import (
 	"context"
+	"reflect"
+	"sort"
+	"time"
+
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
-	"reflect"
-	"time"
 )
 
 // Save 主键为零值 → 插入（Create 全语义含钩子）；否则全字段更新
@@ -83,24 +85,9 @@ func (r *Repository[T]) UpdateByID(ctx context.Context, id any, data map[string]
 	if len(data) == 0 {
 		return errs.NewError("invalid_argument", "UpdateByID 数据不能为空")
 	}
-	sets := make([]string, 0, len(data)+1)
-	args := make([]any, 0, len(data)+1)
-	n := 0
-	for col, v := range data {
-		if _, ok := r.meta.colIndex[col]; !ok {
-			return errs.NewError("invalid_argument", "orm: 未知列 "+col)
-		}
-		if col == r.meta.pkCol || col == r.meta.deleted {
-			return errs.NewError("invalid_argument", "orm: 禁止更新主键/软删除列")
-		}
-		n++
-		sets = append(sets, r.qIdent(col)+" = "+r.ph(n))
-		args = append(args, v)
-	}
-	if r.meta.updated != "" {
-		n++
-		sets = append(sets, r.qIdent(r.meta.updated)+" = "+r.ph(n))
-		args = append(args, time.Now().UTC())
+	sets, args, n, err := r.updateSetClause(data)
+	if err != nil {
+		return err
 	}
 	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + joinCols(sets) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(n+1)
 	args = append(args, id)
@@ -117,18 +104,26 @@ func (r *Repository[T]) UpdateByID(ctx context.Context, id any, data map[string]
 	return nil
 }
 
-// updateSetsByIDs 构造批量 UPDATE 的 SET 子句与参数（updated_at 自动
-// 维护，docs/04 §2.6）；列白名单/禁改列校验与 UpdateByID 同款。
-func (r *Repository[T]) updateSetsByIDs(data map[string]any) (sets []string, args []any, n int, err error) {
-	if len(data) == 0 {
-		return nil, nil, 0, errs.NewError("invalid_argument", "UpdateByIDs 数据不能为空")
+// updateSetClause 构造 UPDATE 的 SET 子句与参数（列排序确定性；拒绝主键/
+// 软删除/自动维护时间戳列，避免重复 SET 与不确定 SQL——P2-01）。
+func (r *Repository[T]) updateSetClause(data map[string]any) (sets []string, args []any, n int, err error) {
+	keys := make([]string, 0, len(data))
+	for col := range data {
+		keys = append(keys, col)
 	}
-	for col, v := range data {
+	sort.Strings(keys)
+	sets = make([]string, 0, len(keys)+1)
+	args = make([]any, 0, len(keys)+1)
+	for _, col := range keys {
+		v := data[col]
 		if _, ok := r.meta.colIndex[col]; !ok {
 			return nil, nil, 0, errs.NewError("invalid_argument", "orm: 未知列 "+col)
 		}
 		if col == r.meta.pkCol || col == r.meta.deleted {
 			return nil, nil, 0, errs.NewError("invalid_argument", "orm: 禁止更新主键/软删除列")
+		}
+		if col == r.meta.created || col == r.meta.updated {
+			return nil, nil, 0, errs.NewError("invalid_argument", "orm: 禁止更新自动维护时间戳列 "+col)
 		}
 		n++
 		sets = append(sets, r.qIdent(col)+" = "+r.ph(n))
@@ -140,6 +135,15 @@ func (r *Repository[T]) updateSetsByIDs(data map[string]any) (sets []string, arg
 		args = append(args, time.Now().UTC())
 	}
 	return sets, args, n, nil
+}
+
+// updateSetsByIDs 构造批量 UPDATE 的 SET 子句与参数（updated_at 自动
+// 维护，docs/04 §2.6）；列白名单/禁改列校验与 UpdateByID 同款。
+func (r *Repository[T]) updateSetsByIDs(data map[string]any) (sets []string, args []any, n int, err error) {
+	if len(data) == 0 {
+		return nil, nil, 0, errs.NewError("invalid_argument", "UpdateByIDs 数据不能为空")
+	}
+	return r.updateSetClause(data)
 }
 
 // UpdateByIDs 按主键集合批量更新指定列 + updated_at 自动维护（v1.4.0 B2）。

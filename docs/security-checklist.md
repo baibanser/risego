@@ -24,3 +24,17 @@
 | S20 | 密钥管理 | ✅ | `cli config:check`（必需变量 + 密钥强度 + .env 提示）+ `middleware/observability_test.go` |
 
 结论：S01–S20 每项至少 1 个自动化用例或显式评审记录，§13.5 门禁 #2 满足。
+
+
+## v1.7.7 企业能力安全门禁（增量）
+
+| 项 | 机制/用例 |
+| --- | --- |
+| 全局中间件错误观测/CSRF 私有标记 | `middleware/p07_observability_test.go`、`middleware/csrf_test.go`（`SetUser` 不绕过、multipart `_csrf`） |
+| OIDC | `auth/oidc/oidc_test.go`：PKCE、nonce/iss/aud/exp/nbf、签名篡改、RS256/ES256 kid 轮换 |
+| MFA TOTP | `auth/mfa/mfa_test.go`：RFC 6238 测试向量、时间窗、重放防护 |
+| 审计日志 | `audit/audit_test.go`：字段白名单/不记录请求体/sink 失败隔离 |
+| SMTP 头注入 | `mail/mail_test.go`：To/Cc/Subject/From CR/LF 拒绝 |
+| 供应链 | release workflow：Syft SBOM + Cosign keyless 签名；codeql/gitleaks security workflow |
+| DAST 基线 | `scripts/dast-baseline.sh`（安全头、/metrics 401、CSRF 403、404 包络） |
+| 外部渗透测试 | 发布前人工检查项（release-checklist） |

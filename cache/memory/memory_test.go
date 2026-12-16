@@ -3,6 +3,7 @@ package memory_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,4 +112,32 @@ func TestMemoryIncrInvalidValueErrors(t *testing.T) {
 	if _, err := s.Incr(ctx, "bad", 1); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("非法存量值 Incr 应报 invalid_argument: %v", err)
 	}
+}
+
+// v1.7.7 P1-07：同一键并发 Get/Exists/Incr/Expire/Set 在 -race 下无数据竞争。
+func TestMemoryConcurrentAccessNoRace(t *testing.T) {
+	ctx := context.Background()
+	s := memory.New()
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 300; i++ {
+				switch (g + i) % 5 {
+				case 0:
+					_ = s.Set(ctx, "hot", []byte("1"), time.Minute)
+				case 1:
+					_, _ = s.Get(ctx, "hot")
+				case 2:
+					_, _ = s.Incr(ctx, "hot", 1)
+				case 3:
+					_, _ = s.Expire(ctx, "hot", time.Minute)
+				case 4:
+					_, _ = s.Exists(ctx, "hot")
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }

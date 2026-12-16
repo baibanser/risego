@@ -1,0 +1,36 @@
+name: Bug Report
+description: 报告可复现的缺陷（安全漏洞请走私密 Advisory）
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: RiseGo 版本
+      placeholder: v1.7.7
+    validations:
+      required: true
+  - type: input
+    id: go
+    attributes:
+      label: Go 版本与 OS
+      placeholder: go1.27.5 darwin/arm64
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 最小复现步骤
+      description: 请去掉业务敏感信息
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为与实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 错误日志/堆栈（已脱敏）
+      render: text

@@ -1,7 +1,8 @@
 //go:build integration
 
-// ORM PG 集成测试（文档 05 §1）。运行方式同 database 包集成测试：
-// RISEGO_TEST_PG_DSN 或本机 Docker（testcontainers），否则跳过。
+// ORM PG 集成测试（文档 05 §1）。
+// 运行方式：RISEGO_TEST_PG_DSN="postgres://..." go test -tags integration ./...
+// 未设置 DSN 时自动跳过（CI integration job 已注入 PG service）。
 package orm_test
 
 import (
@@ -15,7 +16,6 @@ import (
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/orm"
-	tcpg "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
 var (
@@ -28,19 +28,11 @@ func ormTestDB(t *testing.T) *database.DB {
 	t.Helper()
 	ormOnce.Do(func() {
 		ctx := context.Background()
-		if dsn := os.Getenv("RISEGO_TEST_PG_DSN"); dsn != "" {
-			pool, err := database.Open(ctx, database.Options{DSN: dsn})
-			ormDB, ormErr = database.New(pool), err
+		dsn := os.Getenv("RISEGO_TEST_PG_DSN")
+		if dsn == "" {
+			ormErr = errors.New("未设置 RISEGO_TEST_PG_DSN")
 			return
 		}
-		ctr, err := tcpg.Run(ctx, "postgres:16-alpine",
-			tcpg.WithDatabase("risego"), tcpg.WithUsername("risego"), tcpg.WithPassword("risego"))
-		if err != nil {
-			ormErr = err
-			return
-		}
-		t.Cleanup(func() { _ = ctr.Terminate(ctx) })
-		dsn, _ := ctr.ConnectionString(ctx, "sslmode=disable")
 		pool, err := database.Open(ctx, database.Options{DSN: dsn})
 		ormDB, ormErr = database.New(pool), err
 	})

@@ -301,15 +301,20 @@ func (db *DB) Close() {
 	}
 	if db.pool != nil {
 		db.pool.Close()
+	} else if closer, ok := db.q.(interface{ Close() error }); ok {
+		_ = closer.Close()
 	}
 }
 
 // Ping 健康检查用。
 func (db *DB) Ping(ctx context.Context) error {
-	if db.pool == nil {
-		return nil // 非 pgx 后端（SQLite）
+	if db.pool != nil {
+		return db.pool.Ping(ctx)
 	}
-	return db.pool.Ping(ctx)
+	if p, ok := db.q.(interface{ Ping(context.Context) error }); ok {
+		return p.Ping(ctx)
+	}
+	return errs.NewError("internal_error", "database: 当前后端不支持 Ping")
 }
 
 // Pool 返回底层连接池（migrate/healthz 框架内部使用）。
@@ -364,13 +369,21 @@ func (db *DB) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
 // Query 原生查询（Rows）；供 orm 等上层使用，MUST 参数化。
 func (db *DB) Query(ctx context.Context, sql string, args ...any) (Rows, error) {
 	CheckGuard(ctx, db)
-	return db.query(ctx, sql, args...)
+	r, err := db.query(ctx, sql, args...)
+	if err != nil {
+		return nil, wrapDB(err)
+	}
+	return r, nil
 }
 
 // Exec 原生执行（Result）；供 orm 等上层使用，MUST 参数化。
 func (db *DB) Exec(ctx context.Context, sql string, args ...any) (Result, error) {
 	CheckGuard(ctx, db)
-	return db.execRaw(ctx, sql, args...)
+	r, err := db.execRaw(ctx, sql, args...)
+	if err != nil {
+		return nil, wrapDB(err)
+	}
+	return r, nil
 }
 
 // query/execRaw 统一路由：q 非 nil → q；否则 pool（经 pgxSessionAdapter 适配为 Rows/Result）。

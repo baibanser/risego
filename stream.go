@@ -60,6 +60,50 @@ func (c *Context) directWriter() io.Writer {
 	return headWriter{w: c.w, head: c.req.Method == http.MethodHead}
 }
 
+// directResponseWriter 桥接标准库 http.Handler 的直写（v1.7.7 P2-10）：
+// 首次 WriteHeader 同步状态码到缓冲 Response（供观测中间件读取），
+// HEAD 请求丢弃 body，并暴露 Unwrap 兼容 http.ResponseController。
+type directResponseWriter struct {
+	c           *Context
+	head        bool
+	wroteHeader bool
+}
+
+func (d *directResponseWriter) Header() http.Header { return d.c.w.Header() }
+
+func (d *directResponseWriter) WriteHeader(code int) {
+	if d.wroteHeader {
+		return
+	}
+	d.wroteHeader = true
+	d.c.resp.status = code
+	d.c.w.WriteHeader(code)
+}
+
+func (d *directResponseWriter) Write(p []byte) (int, error) {
+	if !d.wroteHeader {
+		d.WriteHeader(http.StatusOK)
+	}
+	if d.head {
+		return len(p), nil
+	}
+	return d.c.w.Write(p)
+}
+
+func (d *directResponseWriter) Unwrap() http.ResponseWriter { return d.c.w }
+
+// ServeHTTP 将标准库 http.Handler 直接挂到当前请求（v1.7.7 P2-10）：
+// 先复制缓冲 Header 并标记 committed，再直写底层 ResponseWriter；不经过
+// 缓冲响应（适用于 /metrics、pprof 等直写型处理器），写出后 runRoute 不再
+// 重复写出。已写出的状态码同步到 Context.Response，供 AccessLog/Metrics/Trace 读取。
+func (c *Context) ServeHTTP(h http.Handler) {
+	if h == nil || c.resp.committed {
+		return
+	}
+	c.flushHeaders()
+	h.ServeHTTP(&directResponseWriter{c: c, head: c.req.Method == http.MethodHead}, c.req)
+}
+
 // Stream 流式输出：立即 commit，之后 error 只能记录日志（D09 例外）。
 func (c *Context) Stream(contentType string, fn func(w io.Writer) error) error {
 	c.resp.header.Set("Content-Type", contentType)

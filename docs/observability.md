@@ -51,7 +51,7 @@ Code/Message/cause/request_id，MUST NOT 记录请求体（S18）。
 
 | 指标 | 类型 | 标签 | 说明 |
 | --- | --- | --- | --- |
-| `risego_http_requests_total` | counter | method, route, status | route 为路由模板；未匹配固定 `unmatched`、方法不允许固定 `method_not_allowed`；status 为错误映射后的最终状态码（v1.7.4） |
+| `risego_http_requests_total` | counter | method, route, status | route 为路由模板；未匹配固定 `unmatched`、方法不允许固定 `method_not_allowed`；status 为错误映射后的最终状态码（含全局中间件提前返回错误，v1.7.7） |
 | `risego_http_request_duration_seconds` | histogram | method, route | RED 时延维度 |
 | `risego_http_inflight_requests` | gauge | — | 进行中请求 |
 | `risego_db_query_duration_seconds` | histogram | table, op | buckets 1ms-5s |
@@ -118,3 +118,23 @@ OTel pgx 集成（总纲 §11.3 承诺）v1.4.0 未落地——DB 观测当前�
 - 采集侧需与 `TestMetricNamesFrozen` 冻结的指标名同步（改名 MUST 评审）。
 - 停机顺序（总纲 §11.5）：Server → AfterRequests → Scheduler → Queue →
   Flush（日志/trace exporter）→ Close。
+
+
+## 4. Trace 上游传播与队列运维（v1.7.7）
+
+- `middleware.Trace` 提取 W3C `traceparent` 并接入 server span；`X-Trace-Id`、`ctx.TraceID()`、
+  logger `trace_id` 与队列 `trace_id` 同源贯穿。跨服务调用请确保上游发送 `traceparent`。
+- 队列 Lag 采集：`queue.WithLagMetrics("queueName", interval)` 在 `Worker.Run` 期间周期调用
+  `Backend.Lag` 并上报 `risego_queue_lag_seconds`，随 Worker ctx 停止且无常驻全局 goroutine。
+- 失败任务运维 CLI（`cli.Options.Worker` 注入后可用）：
+  `queue:failed --limit N` 列出失败任务（含 max_attempts/priority/trace_id/error），
+  `queue:retry <id>...` 原子重投并恢复元数据。
+- starter `/metrics`：设置 `METRICS_TOKEN` 后要求 `Authorization: Bearer <token>`（常量时间校验，失败 401）；
+  未设置时应置于内网或加网关鉴权。
+
+## 5. 审计日志（audit 包）
+
+`audit.Middleware(sink, opts...)` 在 handler 返回后记录结构化 `audit.Event`（request_id/trace_id/user_id/
+action/resource/method/path/route/status/duration_ms/ip/error_code），**不记录请求体**；默认经 `SlogSink`
+输出，业务可实现 `audit.Sink` 写入数据库/消息系统。`WithAction/WithResource/WithSkip` 可定制字段与过滤；
+sink 写入失败只记录错误日志，不覆盖业务响应。

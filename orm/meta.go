@@ -171,6 +171,29 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 	if err := m.walk(typ, nil, 0); err != nil {
 		return nil, err
 	}
+	// P2-02：显式覆盖的列必须有对应字段；默认时间戳/软删除列缺失时关闭对应能力，
+	// 避免生成指向不存在列的 SQL 条件（SQLite 下会静默空集/0 行）。
+	if o.createdCol != "" && m.createdI == nil {
+		return nil, errs.NewError("internal_error",
+			fmt.Sprintf("orm: %s 定义 created 列覆盖 %q 但模型无对应 time.Time 字段", typ, o.createdCol))
+	}
+	if o.updatedCol != "" && m.updatedI == nil {
+		return nil, errs.NewError("internal_error",
+			fmt.Sprintf("orm: %s 定义 updated 列覆盖 %q 但模型无对应 time.Time 字段", typ, o.updatedCol))
+	}
+	if o.deletedCol != "" && m.deletedI == nil {
+		return nil, errs.NewError("internal_error",
+			fmt.Sprintf("orm: %s 定义 deleted 列覆盖 %q 但模型无对应 *time.Time 字段", typ, o.deletedCol))
+	}
+	if m.createdI == nil {
+		m.created = ""
+	}
+	if m.updatedI == nil {
+		m.updated = ""
+	}
+	if m.deletedI == nil {
+		m.deleted = ""
+	}
 	if m.pkCol == "" {
 		return nil, errs.NewError("internal_error",
 			fmt.Sprintf("orm: %s 缺少主键列（默认字段 ID → id）", typ))

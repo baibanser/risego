@@ -32,6 +32,9 @@
 | ADR-028 | v1.7.3 安全基线：ServerConfig/安全头/CORS、双层登录限流、JWT 校验与轮换、Argon2 参数边界、CSRF/Session/readyz、上传/静态/SMTP 加固 | 已采纳（v1.7.3） | 2026-12-16 | 02、03、06、middleware、auth、crypt、session、mail、static、docs/security-checklist、docs/observability、api-surface |
 | ADR-029 | v1.7.4 性能与可观测性：validate 去锁、中间件预编译、路由索引与固定标签、限流分片/O(1) Redis、数据层热路径、队列调度优化、Session 节流、错误映射前移 | 已采纳（v1.7.4） | 2026-12-16 | 02、03、04、06、docs/observability、docs/queue-contract、validate、middleware、database、orm、queue、schedule、session、api-surface |
 | ADR-030 | v1.7.5 生命周期、ORM/DB 边界、适配器配置与错误映射、metrics 采集、config 严格化、脚手架安全接线、内部 upload 拆分 | 已采纳（v1.7.5） | 2026-12-16 | 02、03、04、06、docs/observability、database、sqlite、mysql、orm、metrics、config、cli、internal/templates、api-surface |
+| ADR-031 | v1.7.7 企业级加固：阻断缺陷清零、`Context.ServeHTTP` 直写与 SemVer/发布治理 | 已采纳（v1.7.7） | 2026-12-16 | 02、03、04、06、observability、release-checklist、security-checklist、README、CHANGELOG、cmd/rise、api-surface、ci.yml |
+| ADR-032 | v1.7.7 数据层正确性、并发语义与体验修复（P2/P3、Session 冲突策略、队列元数据、慢查询阈值与发布/供应链治理） | 已采纳（v1.7.7） | 2026-12-16 | 03、04、06、observability、database、orm、queue、session、middleware、mail、metrics、cli、api-surface |
+| ADR-033 | 阶段 2 企业能力：审计、OIDC、MFA、OpenAPI、traceparent/队列运维、安全扫描与治理 | 已采纳（v1.7.7） | 2026-12-16 | 03、06、observability、security-checklist、release-checklist、SUPPORT、README、CHANGELOG、api-surface |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

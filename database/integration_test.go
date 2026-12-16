@@ -1,11 +1,8 @@
 //go:build integration
 
 // PG 集成测试（文档 05 §1：数据层测试 ≥85%，含 PG 真实环境）。
-// 运行方式二选一：
-//  1. RISEGO_TEST_PG_DSN="postgres://..." go test -tags integration ./...
-//  2. 本机有 Docker 时自动启动 postgres:16-alpine（testcontainers）
-//
-// 两种前提都不满足时自动跳过（本地无 Docker 环境）。
+// 运行方式：RISEGO_TEST_PG_DSN="postgres://..." go test -tags integration ./...
+// 未设置 DSN 时自动跳过（CI integration job 已注入 PG service）。
 package database_test
 
 import (
@@ -21,8 +18,6 @@ import (
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/migrate"
 	"github.com/baibanser/risego/schema"
-	"github.com/testcontainers/testcontainers-go"
-	tcpg "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
 var (
@@ -35,28 +30,16 @@ func testDB(t *testing.T) *database.DB {
 	t.Helper()
 	pgOnce.Do(func() {
 		ctx := context.Background()
-		if dsn := os.Getenv("RISEGO_TEST_PG_DSN"); dsn != "" {
-			pool, err := database.Open(ctx, database.Options{DSN: dsn})
-			pgPool, pgErr = database.New(pool), err
+		dsn := os.Getenv("RISEGO_TEST_PG_DSN")
+		if dsn == "" {
+			pgErr = errors.New("未设置 RISEGO_TEST_PG_DSN")
 			return
 		}
-		ctr, err := tcpg.Run(ctx, "postgres:16-alpine",
-			tcpg.WithDatabase("risego"),
-			tcpg.WithUsername("risego"),
-			tcpg.WithPassword("risego"),
-			testcontainers.WithCmdArgs("-c", "fsync=off"),
-		)
-		if err != nil {
-			pgErr = err // 通常为无 Docker：由调用方 Skip
-			return
-		}
-		t.Cleanup(func() { _ = ctr.Terminate(ctx) })
-		dsn, _ := ctr.ConnectionString(ctx, "sslmode=disable")
 		pool, err := database.Open(ctx, database.Options{DSN: dsn})
 		pgPool, pgErr = database.New(pool), err
 	})
 	if pgErr != nil {
-		t.Skipf("PG 集成环境不可用（无 Docker 且未设 RISEGO_TEST_PG_DSN）: %v", pgErr)
+		t.Skipf("PG 集成环境不可用（未设 RISEGO_TEST_PG_DSN）: %v", pgErr)
 	}
 	return pgPool
 }
@@ -265,11 +248,11 @@ func TestPGTransactionSavepointAndGuard(t *testing.T) {
 
 // 回归：根事务错误/panic 回滚必须归还 pgxpool 连接（裸 SQL ROLLBACK 会泄漏连接，
 // 小连接池下导致后续测试或迁移 advisory lock 永久等待）。
-// 仅 RISEGO_TEST_PG_DSN 模式执行（Docker 发现模式不单独建池）。
+// 仅 RISEGO_TEST_PG_DSN 模式执行（独立建连接池验证 MaxConns=1）。
 func TestPGTransactionRollbackReleasesConnection(t *testing.T) {
 	dsn := os.Getenv("RISEGO_TEST_PG_DSN")
 	if dsn == "" {
-		t.Skip("需要 RISEGO_TEST_PG_DSN（Docker 模式不单独建连接池）")
+		t.Skip("需要 RISEGO_TEST_PG_DSN")
 	}
 	ctx := context.Background()
 	pool, err := database.Open(ctx, database.Options{DSN: dsn, MaxConns: 1})
@@ -598,5 +581,59 @@ func TestPGMigrationLockCancel(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "等待迁移锁被取消") {
 		t.Fatalf("错误应带锁等待诊断: %v", err)
+	}
+}
+
+// v1.7.7 P1-02：真实 PostgreSQL 嵌套事务 panic 被外层 recover 后内层写入回滚。
+func TestPGTransactionNestedPanicRollback(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "tx_panic_t"`)
+	if _, err := db.Raw(ctx, `CREATE TABLE "tx_panic_t" (id BIGSERIAL PRIMARY KEY, v TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Raw(context.Background(), `DROP TABLE IF EXISTS "tx_panic_t"`)
+	})
+	events := make(chan string, 4)
+	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Table("tx_panic_t").Insert(ctx, map[string]any{"v": "outer"}); err != nil {
+			return err
+		}
+		tx.OnCommit(func() { events <- "root" })
+		func() {
+			defer func() { _ = recover() }()
+			_ = tx.Transaction(ctx, func(ctx context.Context, inner *database.Tx) error {
+				if _, err := inner.Table("tx_panic_t").Insert(ctx, map[string]any{"v": "inner"}); err != nil {
+					return err
+				}
+				inner.OnCommit(func() { events <- "inner" })
+				panic("nested boom")
+			})
+		}()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("外层 recover 后提交应成功: %v", err)
+	}
+	rows, err := db.Table("tx_panic_t").Field("v").NoLimit().Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0]["v"] != "outer" {
+		t.Fatalf("内层 panic 应回滚，仅保留 outer: %v", rows)
+	}
+	select {
+	case v := <-events:
+		if v != "root" {
+			t.Fatalf("仅根回调应执行，实际: %s", v)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("根回调未执行")
+	}
+	select {
+	case v := <-events:
+		t.Fatalf("内层回滚回调不应执行: %s", v)
+	case <-time.After(50 * time.Millisecond):
 	}
 }

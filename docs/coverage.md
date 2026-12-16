@@ -77,8 +77,18 @@ v1.7.1（2026-12-16）查询接口去 pgx 与剩余审计项闭环：公开 Rows
 输出明确化；全仓 total 实测 71.7%（阈值 61%），所有包均高于分项基线（database 因
 pgx 适配代码删除后统计口径变化略降）；quality 基线维持现状。
 
+v1.7.7（2026-12-16）企业级加固、P2/P3 与阶段 2 能力：新增逐层错误映射、CSRF/嵌套事务/事务错误分类、
+Ping/Close、Redis 锁 TTL、内存缓存并发、PG 空队列 Lag、starter 配置/CRUD/`/metrics` 鉴权、`Context.ServeHTTP`、
+P2/P3 数据层与体验修复、`audit`/`auth/oidc`/`auth/mfa`/`openapi`、traceparent/队列 CLI/Lag 等测试。
+quality 口径全仓 total 实测 **74.7%**（阈值 61%）；分项基线全部上调并通过（新增 `audit`/`openapi` 登记；
+auth/storage/config 等升至 80%+），仅 `cli`（79.9%）、数据层 `database`/`migrate`/`queue`/`orm`
+quality 口径仍低于 80/85 目标。integration 口径（PG 实测）total **79.3%**：database 75.46%、
+migrate 77.00%、orm 81.10%、queue 80.18%、cache 82.21%、session 87.34%；已扩展 integration 门禁覆盖
+queue/cache/session 并上调基线，但数据层 ≥85% 目标仍需继续补测（需 CI 注入 MySQL/Redis 服务复测）。
+
 ## 结论
 
-24 个顶层包全部纳入分项棘轮；7 个包低于目标值（核心 3：auth/cache/config；
-数据层 4：orm/database/migrate/queue；risego 根包升至 80.8% 达标），按「先报告、
-后固化阈值」路径逐版本补测上调（总纲 §13.5 #1）。
+顶层公开包全部纳入分项棘轮，新包（audit/openapi）已登记基线；当前核心包大多 ≥80%
+（cli 79.9% 接近），数据层 quality/integration 口径仍未达 85% 目标（integration 实测约 75–87%）。
+继续按「补测 → 上调基线」路径推进，禁止下调；integration 门禁已纳入
+queue/cache/session，需在 CI 注入 PG/MySQL/Redis services 后复测确认。

@@ -141,6 +141,7 @@ type Context struct {
 | `Download(path, filename string) error` | 文件下载，支持 Range/ETag/RFC 5987 | 200 | 已定 |
 | `Stream(contentType string, fn func(w io.Writer) error) error` | 流式输出，立即 commit | 200 | 已定 |
 | `SSE(fn func(ev *SSEWriter) error) error` | Server-Sent Events，立即 commit | 200 | 已定 |
+| `ServeHTTP(h http.Handler)` | 标准库 `http.Handler` 直写：先复制缓冲 Header 并标记 committed，再直写底层 ResponseWriter；首写状态码同步到 `Response` 供观测中间件读取，HEAD 丢弃 body（v1.7.7，ADR-031） | 由 h 决定 | 已定（v1.7.7） |
 
 `*SSEWriter` 的方法面（`Event(name, data string) error`、`Retry(ms int)`）已于 M2 实装并冻结，状态：已定。
 
@@ -165,6 +166,19 @@ type Encoder interface {
 ### 5.3 流式例外
 
 `Stream`/`SSE` 一旦开始写入即 commitment 生效：`ctx.ResponseCommitted() == true`，后续 error 只能记录日志，MUST NOT 再改状态码。
+
+### 5.4 直写响应与中间件交互（v1.7.7）
+
+`ServeHTTP`、`Stream`、`SSE`、`Download`、`Static` 属于直写接口：先复制缓冲 Header 并标记
+`ResponseCommitted()==true`，再直接写底层 `ResponseWriter`。
+
+| 中间件 | 直写响应下的行为 |
+| --- | --- |
+| `Compress` | 只处理未 commit 的缓冲响应；直写/流式响应 MUST NOT 压缩（仍可带 `Vary` 之外不做处理） |
+| `RequestTimeout` | 对 handler 的 `ctx` 设置 deadline；已 commit 的直写输出无法被撤销/改写，只影响后续未写出的处理 |
+| `Trace` | 记录 span 属性与最终状态码；直写首写状态码同步到 `Response` 供其读取 |
+| `AccessLog` / `Metrics` | 读取最终状态码（`ServeHTTP` 写出状态会同步）；panic 恢复依赖 `Recover` 位于观测中间件内侧时仍产生 500 记录 |
+| `SecurityHeaders` | 直写前已写入的缓冲 Header（含安全头）由 `ServeHTTP`/flushHeaders 复制到底层响应 |
 
 ---
 
@@ -321,6 +335,7 @@ type Middleware func(next Handler) Handler
 
 ```text
 func WrapHTTP(h http.Handler) Middleware       // 已定：标准库 handler 转中间件
+func (c *Context) ServeHTTP(h http.Handler)    // v1.7.7（ADR-031）：handler 内直写标准库处理器（/metrics、pprof 等）
 ```
 
 > **修订（ADR-016，v1.4.0）**：原 §10.4 承诺的 `ToHTTPHandler(mw, h) http.Handler`
@@ -328,6 +343,9 @@ func WrapHTTP(h http.Handler) Middleware       // 已定：标准库 handler 转
 > requestID 均为 App 内部能力），自由函数只能做残缺版。net/http 互操作保留
 > `WrapHTTP` 单方向；Middleware + Handler → http.Handler 场景经 `(*App).Handler()`
 > 与全局中间件注册达成。
+>
+> **修订（ADR-031，v1.7.7）**：`WrapHTTP` 与 `Context.ServeHTTP` 均先复制缓冲
+> Header、标记 committed 并同步最终状态码；不再绕过安全头或导致重复写出。
 
 5. v1 内置中间件清单（均已定，M2 实装）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`（v1.7.3 默认含 HSTS/Permissions-Policy/CSP，可覆盖/禁用）、`CORS`（v1.7.3 `AllowHeaders` 白名单与 `ExposeHeaders`）、`RateLimit(n, window)`、`LoginRateLimitDual`（v1.7.3 纯 IP + IP+账号双层）、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5；v1.7.3：仅已验证主体跳过，JSON 仅接受 `X-Csrf-Token` 头）、`Auth`（M5）。
 6. panic 恢复边界：`Recover` MUST 覆盖 handler、中间件、监听器三个位置；Job 内 panic 由 worker 恢复（文档 05 失败矩阵）。
@@ -386,6 +404,7 @@ M0 退出标准核对依据。共 48 个签名/契约项：**已定 48，待定 
 | 47 | DTO/投影输出规则 | 已定 | §11.4 |
 | 48 | `WithViewConfig` / `WithViewFuncs` / `view.Config` / `view.Renderer` | 已定（v1.6.0 M1–M4 实装） | §5.1、ADR-022 |
 | 49 | `DevErrorHandler` / `App.ViewManager` / `view.TemplateInfo` / `view.ErrorLocation` / `view.Location` / `Manager.Check`·`Templates`·`Compiled` / `view:check`·`view:list` | 已定（v1.6.0 M4 实装） | ADR-023 |
+| 50 | `(*Context).ServeHTTP(h http.Handler)`（直写标准库 handler） | 已定（v1.7.7） | §5.1、§10.4、ADR-031 |
 
 ---
 

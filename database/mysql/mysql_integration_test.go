@@ -1,6 +1,6 @@
 //go:build integration
 
-// MySQL 方言集成测试（ADR-012，testcontainers mysql:8；本地无 Docker 自动跳过）。
+// MySQL 方言集成测试（ADR-012；需设置 RISEGO_TEST_MYSQL_DSN，否则跳过）。
 package mysql_test
 
 import (
@@ -12,30 +12,18 @@ import (
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/database/mysql"
 	"github.com/baibanser/risego/errs"
-	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
 )
 
 func mysqlDB(t *testing.T) (context.Context, *database.DB) {
 	t.Helper()
 	ctx := context.Background()
-	if dsn := os.Getenv("RISEGO_TEST_MYSQL_DSN"); dsn != "" {
-		db, err := mysql.Open(dsn)
-		if err != nil {
-			t.Skipf("MySQL 不可用: %v", err)
-		}
-		return ctx, db
+	dsn := os.Getenv("RISEGO_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("未设置 RISEGO_TEST_MYSQL_DSN")
 	}
-	// testcontainers（CI 无预置 DSN 时自动起容器）
-	tc, err := tcmysql.Run(ctx, "mysql:8.0",
-		tcmysql.WithDatabase("risego"), tcmysql.WithUsername("risego"), tcmysql.WithPassword("risego"))
-	if err != nil {
-		t.Skipf("testcontainers MySQL 不可用（本地无 Docker）: %v", err)
-	}
-	t.Cleanup(func() { _ = tc.Terminate(ctx) })
-	dsn, _ := tc.ConnectionString(ctx, "parseTime=true")
 	db, err := mysql.Open(dsn)
 	if err != nil {
-		t.Skipf("MySQL 连接失败: %v", err)
+		t.Skipf("MySQL 不可用: %v", err)
 	}
 	return ctx, db
 }
@@ -134,5 +122,26 @@ func TestMySQLValueTypeContract(t *testing.T) {
 	}
 	if s, ok := v.(string); !ok || s != "hello" {
 		t.Fatalf("Value TEXT 应返回 string, got %T: %v", v, v)
+	}
+}
+
+// v1.7.7 P1-03：MySQL 事务内唯一冲突同样映射为 db.unique_violation。
+func TestMySQLTxErrorClassification(t *testing.T) {
+	ctx, db := mysqlDB(t)
+	if _, err := db.Raw(ctx, "CREATE TABLE IF NOT EXISTS `mq_tx_u` (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(32) NOT NULL UNIQUE)"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Raw(context.Background(), "DROP TABLE IF EXISTS `mq_tx_u`")
+	})
+	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Table("mq_tx_u").Insert(ctx, map[string]any{"name": "a"}); err != nil {
+			return err
+		}
+		_, err := tx.Table("mq_tx_u").Insert(ctx, map[string]any{"name": "a"})
+		return err
+	})
+	if !errors.Is(err, errs.ErrUniqueViolation) {
+		t.Fatalf("MySQL 事务内唯一冲突应映射 db.unique_violation: %v", err)
 	}
 }

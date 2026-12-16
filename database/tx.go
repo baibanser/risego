@@ -197,12 +197,20 @@ func (tx *Tx) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
 
 // Query 事务内原生查询（Rows）；供 orm 使用。
 func (tx *Tx) Query(ctx context.Context, sql string, args ...any) (Rows, error) {
-	return tx.q.Query(ctx, sql, args...)
+	r, err := tx.q.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, wrapDB(err)
+	}
+	return r, nil
 }
 
 // Exec 事务内原生执行（Result）；供 orm 使用。
 func (tx *Tx) Exec(ctx context.Context, sql string, args ...any) (Result, error) {
-	return tx.q.Exec(ctx, sql, args...)
+	r, err := tx.q.Exec(ctx, sql, args...)
+	if err != nil {
+		return nil, wrapDB(err)
+	}
+	return r, nil
 }
 
 func (tx *Tx) run(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) (err error) {
@@ -256,6 +264,17 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 		return errs.Wrap(err, "internal_error", "database: SAVEPOINT 失败")
 	}
 	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, dialect: tx.dialect, onCommitExec: tx.onCommitExec}
+	// v1.7.7 P1-02：内层闭包 panic 时 inner.run 只对 depth>1 做空 abort 后重抛；
+	// 此处必须回滚到本层 SAVEPOINT 并丢弃本层回调，否则外层 recover 吞掉 panic
+	// 后提交会把本应回滚的内层写入一并落库。
+	defer func() {
+		if r := recover(); r != nil {
+			_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+sp)
+			_, _ = tx.q.Exec(context.WithoutCancel(ctx), "RELEASE SAVEPOINT "+sp)
+			inner.onCommit = nil
+			panic(r)
+		}
+	}()
 	err := inner.run(ctx, fn)
 	if err != nil {
 		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+sp)
@@ -289,6 +308,9 @@ func itoaDepth(n int) string {
 // WithRetry 序列化冲突（40001）重试：指数退避（50ms 起步，封顶 1s），
 // 仅用于幂等操作（文档 04 §7.7）。
 func (db *DB) WithRetry(ctx context.Context, attempts int, fn func(ctx context.Context) error) error {
+	if attempts < 1 {
+		return errs.NewError("invalid_argument", "database: WithRetry attempts 必须 >= 1")
+	}
 	var last error
 	backoff := 50 * time.Millisecond
 	for i := 0; i < attempts; i++ {

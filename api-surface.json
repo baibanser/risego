@@ -1,5 +1,23 @@
 [
   {
+    "package": "audit",
+    "types": [
+      "Event",
+      "Option",
+      "Sink",
+      "SlogSink"
+    ],
+    "funcs": [
+      "Middleware",
+      "WithAction",
+      "WithResource",
+      "WithSkip"
+    ],
+    "methods": [
+      "SlogSink.Write"
+    ]
+  },
+  {
     "package": "auth",
     "types": [
       "Claims",
@@ -40,6 +58,48 @@
       "Claims.MarshalJSON",
       "PolicyFunc.Can",
       "permissionPolicy.Can"
+    ]
+  },
+  {
+    "package": "auth/mfa",
+    "types": [
+      "Config",
+      "MemoryReplayGuard",
+      "ReplayGuard"
+    ],
+    "funcs": [
+      "GenerateSecret",
+      "HOTP",
+      "NewMemoryReplayGuard",
+      "ProvisioningURI",
+      "TOTP",
+      "Validate"
+    ],
+    "methods": [
+      "*MemoryReplayGuard.Allow"
+    ]
+  },
+  {
+    "package": "auth/oidc",
+    "types": [
+      "Claims",
+      "Config",
+      "Discovery",
+      "Provider",
+      "Token"
+    ],
+    "funcs": [
+      "New",
+      "NewPKCE",
+      "RandomState"
+    ],
+    "methods": [
+      "*Claims.Principal",
+      "*Provider.AuthCodeURL",
+      "*Provider.Callback",
+      "*Provider.Discovery",
+      "*Provider.Exchange",
+      "*Provider.VerifyIDToken"
     ]
   },
   {
@@ -381,9 +441,11 @@
     ],
     "methods": [
       "*adapter.BeginSQL",
+      "*adapter.Close",
       "*adapter.Dialect",
       "*adapter.Exec",
       "*adapter.ExecReturningID",
+      "*adapter.Ping",
       "*adapter.PoolStats",
       "*adapter.Query",
       "*adapter.WithLock",
@@ -419,9 +481,11 @@
     ],
     "methods": [
       "*rowsAdapter.BeginSQL",
+      "*rowsAdapter.Close",
       "*rowsAdapter.Dialect",
       "*rowsAdapter.Exec",
       "*rowsAdapter.ExecReturningID",
+      "*rowsAdapter.Ping",
       "*rowsAdapter.PoolStats",
       "*rowsAdapter.Query",
       "*rowsAdapter.WithLock",
@@ -579,6 +643,7 @@
       "*Metrics.IncQueueJob",
       "*Metrics.IncScheduleRun",
       "*Metrics.ObserveDBQuery",
+      "*Metrics.ObserveDBQueryWithSlowThreshold",
       "*Metrics.ObserveHTTP",
       "*Metrics.ObserveQueueJobDuration",
       "*Metrics.Registry",
@@ -639,6 +704,27 @@
       "*Runner.Migrate",
       "*Runner.Rollback",
       "*Runner.Status"
+    ]
+  },
+  {
+    "package": "openapi",
+    "types": [
+      "Info",
+      "Operation",
+      "Parameter",
+      "Registry",
+      "Response",
+      "Schema"
+    ],
+    "funcs": [
+      "New",
+      "SchemaOf"
+    ],
+    "methods": [
+      "*Registry.Add",
+      "*Registry.Handler",
+      "*Registry.JSON",
+      "*Registry.Spec"
     ]
   },
   {
@@ -785,6 +871,7 @@
       "Unique",
       "WithConcurrency",
       "WithDispatchMetrics",
+      "WithLagMetrics",
       "WithLease",
       "WithLeaseRenewal",
       "WithLogger",
@@ -928,6 +1015,7 @@
       "*Context.ResponseCommitted",
       "*Context.RoutePattern",
       "*Context.SSE",
+      "*Context.ServeHTTP",
       "*Context.Session",
       "*Context.SetLocale",
       "*Context.SetRoutePattern",
@@ -977,6 +1065,10 @@
       "*UploadedFile.OriginalName",
       "*UploadedFile.Save",
       "*UploadedFile.Size",
+      "*directResponseWriter.Header",
+      "*directResponseWriter.Unwrap",
+      "*directResponseWriter.Write",
+      "*directResponseWriter.WriteHeader",
       "DefaultEncoder.EncodeError",
       "DefaultEncoder.EncodeSuccess",
       "DefaultErrorHandler.Handle",
@@ -1062,6 +1154,7 @@
     ],
     "methods": [
       "*Session.CSRFToken",
+      "*Session.DataChanged",
       "*Session.Destroy",
       "*Session.Get",
       "*Session.GetInt64",

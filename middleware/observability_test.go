@@ -202,3 +202,35 @@ func TestConfigCheckSecretStrength(t *testing.T) {
 		t.Fatalf("强密钥应通过: %v", err)
 	}
 }
+
+// v1.7.7 阶段2：Trace 提取上游 W3C traceparent，trace_id 贯穿日志/响应头。
+func TestTraceExtractsUpstreamTraceparent(t *testing.T) {
+	tp := sdktrace.NewTracerProvider()
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	defer otel.SetTracerProvider(prev)
+
+	app := risego.New()
+	app.Use(middleware.Trace())
+	var got string
+	app.Routes(func(r *risego.Router) {
+		r.Get("/echo", func(c *risego.Context) error {
+			got = c.TraceID()
+			return c.Success("ok", nil)
+		})
+	})
+	const (
+		traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+		parent  = "00-" + traceID + "-00f067aa0ba902b7-01"
+	)
+	req := httptest.NewRequest(http.MethodGet, "/echo", nil)
+	req.Header.Set("traceparent", parent)
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if got != traceID {
+		t.Fatalf("Context.TraceID 应继承上游 traceparent: got=%q", got)
+	}
+	if rec.Header().Get("X-Trace-Id") != traceID {
+		t.Fatalf("响应 X-Trace-Id 应为上游 trace id: %q", rec.Header().Get("X-Trace-Id"))
+	}
+}

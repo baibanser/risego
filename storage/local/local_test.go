@@ -191,3 +191,35 @@ func TestConcurrentSymlinkReplacement(t *testing.T) {
 		t.Fatal("并发替换符号链接期间发生根目录外写入")
 	}
 }
+
+type failReader struct{}
+
+func (failReader) Read([]byte) (int, error) { return 0, errors.New("read boom") }
+
+// v1.7.7：补充 New 创建目录/Put 读取失败清理/Get 不存在/非法 key 分支。
+func TestLocalErrorPaths(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "nested", "root")
+	s, err := local.New(root)
+	if err != nil {
+		t.Fatalf("New 应创建不存在的根目录: %v", err)
+	}
+	ctx := context.Background()
+	if err := s.Put(ctx, "a/b.txt", failReader{}); err == nil {
+		t.Fatal("读取失败应返回错误")
+	}
+	if _, err := s.Get(ctx, "missing.txt"); err == nil {
+		t.Fatal("不存在 key 应报错")
+	}
+	if err := s.Put(ctx, "../escape", strings.NewReader("x")); err == nil {
+		t.Fatal("非法 key 应报错")
+	}
+	if err := s.Delete(ctx, "../escape"); err == nil {
+		t.Fatal("非法 key 删除应报错")
+	}
+	if err := s.Put(ctx, "ok.txt", strings.NewReader("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, "ok.txt"); err != nil {
+		t.Fatal(err)
+	}
+}

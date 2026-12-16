@@ -15,8 +15,6 @@ var (
 	timePtrType = reflect.TypeOf((*time.Time)(nil))
 )
 
-func fmtSscan(s string, dst any) (int, error) { return fmt.Sscan(s, dst) }
-
 func toString(v any) string {
 	switch x := v.(type) {
 	case string:
@@ -202,15 +200,15 @@ func setPrimitive(fv reflect.Value, s string, path string) error {
 	case reflect.String:
 		fv.SetString(s)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			return bindInvalid("字段 %s 需要整数，得到 %q", path, s)
+		n, err := strconv.ParseInt(s, 10, fv.Type().Bits())
+		if err != nil || fv.OverflowInt(n) {
+			return bindInvalid("字段 %s 需要 %s 范围内的整数，得到 %q", path, fv.Type(), s)
 		}
 		fv.SetInt(n)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		n, err := strconv.ParseUint(s, 10, 64)
-		if err != nil {
-			return bindInvalid("字段 %s 需要无符号整数，得到 %q", path, s)
+		n, err := strconv.ParseUint(s, 10, fv.Type().Bits())
+		if err != nil || fv.OverflowUint(n) {
+			return bindInvalid("字段 %s 需要 %s 范围内的无符号整数，得到 %q", path, fv.Type(), s)
 		}
 		fv.SetUint(n)
 	case reflect.Bool:
@@ -220,9 +218,9 @@ func setPrimitive(fv reflect.Value, s string, path string) error {
 		}
 		fv.SetBool(b)
 	case reflect.Float32, reflect.Float64:
-		n, err := strconv.ParseFloat(s, 64)
-		if err != nil {
-			return bindInvalid("字段 %s 需要数字，得到 %q", path, s)
+		n, err := strconv.ParseFloat(s, fv.Type().Bits())
+		if err != nil || fv.OverflowFloat(n) {
+			return bindInvalid("字段 %s 需要 %s 范围内的数字，得到 %q", path, fv.Type(), s)
 		}
 		fv.SetFloat(n)
 	default:

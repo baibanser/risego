@@ -64,10 +64,11 @@ func (User) TableName() string { return "user" }
 1. 表名默认 snake_case **单数**（D20，与 TP5.1 一致，源码已核实 `Loader::parseName` 不变形）；`TableName()` 可覆盖。
 2. 金额仅 `decimal.Decimal`；Schema 校验遇 `float32/float64` 直接报错（D18）。
 3. 时间 `time.Time` + `timestamptz` + UTC（D19）；禁止字符串存时间。
-4. 主键默认 int64 自增；UUID 需显式 `orm.WithUUIDPrimaryKey()`。
+4. 主键默认 int64 自增；UUID 需显式 `orm.WithUUIDPK[T]()`。
 5. 软删除：`DeletedAt IS NULL` 自动追加，`Unscoped()` 关闭。
 6. 时间戳在 Create/Update 路径自动维护；批量 Update 也 MUST 更新 `updated_at`。
 7. JSONB 用 `datatypes.JSON`；`.JSONPath()` 查询扩展 P1。
+8. v1.7.7：`UpdateByID`/`UpdateByIDs` 拒绝主键、软删除与自动维护时间戳列并固定 SET 列顺序；模型缺少默认时间戳/软删除字段时关闭对应能力（不生成不存在的列条件），显式列覆盖选项缺少对应字段时构造期报错。
 
 ### 2.1 时间戳/软删除列名（ADR-004，已定）
 
@@ -197,7 +198,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 2. 事务内误用 `db`：Debug 构建 `WithTxGuard` 检测并 panic。
 3. 闭包 error → 回滚；panic → 回滚后重抛（Recover 转 500）。
 4. 提交失败 MUST 返回调用者。
-5. 嵌套：`tx.Transaction` 用 `SAVEPOINT`，默认两层，超三层 Debug 告警。错误传播契约（v1.3.3 CORE-005 明确）：内层失败执行 `ROLLBACK TO SAVEPOINT` 并将错误**返回给调用方**；调用方捕获错误后继续返回 nil → 外层可提交；调用方透传错误 → 外层整体回滚。panic 一律整体回滚并向上传播。
+5. 嵌套：`tx.Transaction` 用 `SAVEPOINT`，默认两层，超三层 Debug 告警。错误传播契约（v1.3.3 CORE-005 明确）：内层失败执行 `ROLLBACK TO SAVEPOINT` 并将错误**返回给调用方**；调用方捕获错误后继续返回 nil → 外层可提交；调用方透传错误 → 外层整体回滚。panic 一律整体回滚并向上传播；v1.7.7 起嵌套层 panic 在重抛前先回滚到本层 SAVEPOINT 并丢弃本层 OnCommit 回调（外层 recover 后提交不会包含内层写入）。
 6. 隔离级别选项 `database.Isolation(Serializable)`；默认 ReadCommitted。
 7. 序列化冲突（40001）提供 `db.WithRetry(3, fn)` 指数退避，仅幂等操作。
 8. ctx 取消 MUST 回滚并释放连接（测试覆盖）。
@@ -247,9 +248,19 @@ func Up(s *schema.Builder) {
 所有 SQL MUST 携带 ctx；MUST NOT 用 `context.Background()` 执行查询。
 
 - 适配器（v1.7.5）：`sqlite.DefaultConfig()`（单连接、`busy_timeout=5s`、`foreign_keys=ON`、WAL、Ping）与 `mysql.DefaultConfig()`（MaxOpen 25/MaxIdle 10/生命周期 5m/空闲 2m），均可用 `OpenWithConfig` 覆盖；`database.DB.PoolStats()` 返回 used/idle/max。
-- 跨方言错误：SQLite/MySQL 唯一冲突 → `db.unique_violation`、死锁/锁等待/忙 → `db.deadlock`；`WithRetry` 识别规范错误与 PG 40001/40P01。
+- 跨方言错误：SQLite/MySQL 唯一冲突 → `db.unique_violation`、死锁/锁等待/忙 → `db.deadlock`（事务内同样映射）；`WithRetry` 识别规范错误与 PG 40001/40P01。
+- 健康检查与关闭（v1.7.7）：`DB.Ping` 对非 pgx 后端调用适配器 `Ping(ctx)`（SQLite/MySQL 转发 `sql.DB.PingContext`），不支持的后端返回 `internal_error`；`DB.Close` 透传关闭适配器连接池。
 
 ---
+
+### 9.1 数据层错误与批量写入补充（v1.7.7）
+
+- `InsertAll` 在执行前校验首行列非空与全部行列键集合一致，避免除零 panic 与写到中途失败产生部分批次；
+  分批写入跨批非原子，需整体原子请置于事务内。
+- `QueryBuilder.First/Value`、`DB/Tx.Query/Exec` 统一返回 `*errs.Error`；`wrapDB` 透传所有已标准化错误。
+- `QueryBuilder.InsertGetID` 纳入 TxGuard 与慢查询/指标观测。
+- 队列 `RetryFailed` 在单事务内恢复 `max_attempts/priority/trace_id`（`FailedJob.TraceID` 可读取）。
+- 慢查询日志与指标使用 `WithSlowQueryThreshold` 配置阈值（`metrics.ObserveDBQueryWithSlowThreshold`）。
 
 ## 10. 附录：TP → RiseGo 迁移对照表（M1 产出初版，本文档预登记行）
 

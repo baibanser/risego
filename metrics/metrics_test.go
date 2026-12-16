@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baibanser/risego"
 	"github.com/baibanser/risego/metrics"
@@ -100,5 +101,27 @@ func TestMetricsHandler(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("指标输出缺少 %q", want)
 		}
+	}
+}
+
+// v1.7.7 P2-12：慢 SQL 指标按实际阈值统计（旧 ObserveDBQuery 保持默认 200ms 兼容）。
+func TestObserveDBQueryWithSlowThreshold(t *testing.T) {
+	m := metrics.New()
+	m.ObserveDBQuery("user", "select", 10*time.Millisecond) // 默认阈值 200ms → 不计慢
+	m.ObserveDBQueryWithSlowThreshold("user", "select", 2*time.Millisecond, time.Millisecond)
+	mfs, err := m.Registry().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slow float64
+	for _, mf := range mfs {
+		if mf.GetName() == metrics.MetricDBSlow {
+			for _, met := range mf.GetMetric() {
+				slow += met.GetCounter().GetValue()
+			}
+		}
+	}
+	if slow != 1 {
+		t.Fatalf("仅自定义阈值下的 1 次查询应计入慢 SQL，实际 %v", slow)
 	}
 }

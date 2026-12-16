@@ -87,3 +87,42 @@ func TestSQLiteOpenWithConfig(t *testing.T) {
 	}
 	_ = database.Options{}
 }
+
+// v1.7.7 P1-03：SQLite 事务内唯一冲突/锁冲突同样经 classifyErr 映射（不再退化为 internal_error）。
+func TestSQLiteTxErrorClassification(t *testing.T) {
+	db, err := sqlite.Open(t.TempDir() + "/txerr.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if _, err := db.Raw(ctx, `CREATE TABLE "tx_u" (id INTEGER PRIMARY KEY, name TEXT UNIQUE)`); err != nil {
+		t.Fatal(err)
+	}
+	err = db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Table("tx_u").Insert(ctx, map[string]any{"name": "a"}); err != nil {
+			return err
+		}
+		_, err := tx.Table("tx_u").Insert(ctx, map[string]any{"name": "a"})
+		return err
+	})
+	if !errors.Is(err, errs.ErrUniqueViolation) {
+		t.Fatalf("事务内唯一冲突应映射 db.unique_violation: %v", err)
+	}
+}
+
+// v1.7.7 P1-04：SQLite 适配器支持 DB.Ping 与 DB.Close 透传；关闭后就绪检查失败。
+func TestSQLitePingAndClose(t *testing.T) {
+	db, err := sqlite.Open(t.TempDir() + "/ping.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := db.Ping(ctx); err != nil {
+		t.Fatalf("打开后 Ping 应成功: %v", err)
+	}
+	db.Close()
+	if err := db.Ping(ctx); err == nil {
+		t.Fatal("关闭后 Ping 应返回错误")
+	}
+}

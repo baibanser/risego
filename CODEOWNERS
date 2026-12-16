@@ -1,0 +1,10 @@
+# 默认代码所有者（分支保护中要求至少 1 名所有者评审）
+* @baibanser
+
+# 安全/发布/数据层与公共 API 变更要求额外评审
+/docs/adr/ @baibanser
+/.github/ @baibanser
+/security/ @baibanser
+/database/ @baibanser
+/orm/ @baibanser
+/auth/ @baibanser

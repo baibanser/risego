@@ -108,11 +108,12 @@ func AccessLog(logger *slog.Logger) risego.Middleware {
 }
 
 // WrapHTTP 标准库 http.Handler 转中间件（文档 03 §10.4）。
-// 注意：其写入绕过缓冲响应，应在响应写出前生效的中间件位置使用。
+// v1.7.7：经 Context.ServeHTTP 直写（复制缓冲 Header、标记 committed 并
+// 同步状态码供观测中间件读取），不再绕过安全头或导致重复写出。
 func WrapHTTP(h http.Handler) risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
-			h.ServeHTTP(c.Writer(), c.Request())
+			c.ServeHTTP(h)
 			return nil
 		}
 	}

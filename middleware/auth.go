@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,7 @@ func TokenAuthWithEnrich(issuer *auth.TokenIssuer, enrich func(c *risego.Context
 				}
 			}
 			applyUser(c, p)
+			c.Context = context.WithValue(c.Context, tokenAuthVerifiedKey{}, true)
 			return next(c)
 		}
 	}
@@ -124,4 +126,12 @@ func LoginRateLimitDual(perAccount, perIP int, window time.Duration, usernameKey
 func applyUser(c *risego.Context, p *auth.Principal) {
 	c.SetUser(p)
 	c.Context = auth.WithUser(c.Context, p)
+}
+
+// tokenAuthVerifiedKey 私有 context key：只有 TokenAuthWithEnrich 解析并验证
+// 成功后写入，CSRF 据此跳过；业务 SetUser 不产生该标记（v1.7.7 P1-05）。
+type tokenAuthVerifiedKey struct{}
+
+func tokenAuthVerified(c *risego.Context) bool {
+	return c.Context != nil && c.Context.Value(tokenAuthVerifiedKey{}) == true
 }
