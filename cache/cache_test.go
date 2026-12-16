@@ -267,3 +267,26 @@ func TestRememberSameKeyDifferentCodec(t *testing.T) {
 		t.Fatalf("不同 Codec 同 key 不应共享结果: %v / %v", v1, v2)
 	}
 }
+
+// v1.7.11 P1-02：loader panic 必须隔离为错误返回，不能终止进程或泄漏 flight。
+func TestRememberLoaderPanicIsolated(t *testing.T) {
+	ctx := context.Background()
+	store := memory.New()
+	key := cache.MustKey("panic", "loader")
+	_, err := cache.Remember[string](ctx, store, key, time.Minute, func(context.Context) (string, error) {
+		panic("boom in Remember loader")
+	})
+	if err == nil {
+		t.Fatal("loader panic 应返回错误")
+	}
+	if !errors.Is(err, errs.ErrInternal) {
+		t.Fatalf("panic 应映射 internal_error: %v", err)
+	}
+	// panic 后 flight 必须清理，同 key 重试可正常计算并缓存。
+	got, err := cache.Remember[string](ctx, store, key, time.Minute, func(context.Context) (string, error) {
+		return "recovered", nil
+	})
+	if err != nil || got != "recovered" {
+		t.Fatalf("panic 后同 key 重试应成功: got=%q err=%v", got, err)
+	}
+}

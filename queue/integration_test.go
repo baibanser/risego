@@ -637,3 +637,68 @@ VALUES ('meta_job', '{"k":1}'::jsonb, 'boom', 7, 4, 'trace-abc') RETURNING id`)
 		t.Fatalf("重投后失败表应清空: n=%d err=%v", nFailed, err)
 	}
 }
+
+type drainMarkerJob struct{}
+
+func (drainMarkerJob) Name() string                 { return "drain_slow" }
+func (drainMarkerJob) Handle(context.Context) error { return nil }
+
+type blockingDrainJob struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (j *blockingDrainJob) Name() string { return "drain_slow" }
+func (j *blockingDrainJob) Handle(ctx context.Context) error {
+	close(j.started)
+	select {
+	case <-j.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// v1.7.11 P1-04：真实 PG 队列停机时在途任务在宽限期内完成并删除任务行，不被立即取消。
+func TestPGQueueGracefulDrainCompletesInFlight(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	ctx := context.Background()
+	if err := queue.DispatchDB(ctx, db, drainMarkerJob{}); err != nil {
+		t.Fatal(err)
+	}
+	job := &blockingDrainJob{started: make(chan struct{}), release: make(chan struct{})}
+	w := queue.NewWorker(queue.NewPostgresBackend(db), queue.HandlerRegistry{
+		"drain_slow": func([]byte) (queue.Job, error) { return job, nil },
+	}, queue.WithPollInterval(20*time.Millisecond), queue.WithShutdownTimeout(2*time.Second))
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+	select {
+	case <-job.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("任务未开始")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		t.Fatalf("停机不应在任务完成前返回: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(job.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("drain 完成应正常退出: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("任务完成后 Worker 未退出")
+	}
+	n, err := db.Table("rise_jobs").Count(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("在途任务应完成后删除任务行: %d", n)
+	}
+}

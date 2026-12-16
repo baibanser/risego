@@ -206,6 +206,9 @@ func waitLockCanceledErr(ctx context.Context, start time.Time) error {
 // Acquire/Exec 适配 database.DB 的原始执行（migrate 内部使用）。
 // Migrate 执行全部未应用迁移：整体按迁移逐个包事务（PG DDL 可事务化，文档 04 §8.3）。
 func (r *Runner) Migrate(ctx context.Context, ms []Migration, opts ...Option) error {
+	if err := validateMigrationList(ms); err != nil {
+		return err
+	}
 	o := runnerOpts{}
 	for _, f := range opts {
 		f(&o)
@@ -224,6 +227,16 @@ func (r *Runner) migrateLocked(ctx context.Context, ms []Migration, o runnerOpts
 	applied, err := r.appliedDetail(ctx)
 	if err != nil {
 		return err
+	}
+	known := make(map[string]struct{}, len(ms))
+	for _, m := range ms {
+		known[m.Name()] = struct{}{}
+	}
+	for name := range applied {
+		if _, ok := known[name]; !ok {
+			return errs.NewError("conflict",
+				"迁移 "+name+" 已应用但不在当前迁移清单中：禁止静默忽略版本表残留记录")
+		}
 	}
 	batch, err := r.currentBatch(ctx)
 	if err != nil {
@@ -455,8 +468,15 @@ func (r *Runner) Rollback(ctx context.Context, ms []Migration, step int) error {
 	if step <= 0 {
 		return errs.NewError("invalid_argument", "rollback step 必须 > 0")
 	}
+	if err := validateMigrationList(ms); err != nil {
+		return err
+	}
 	return r.withLock(ctx, func() error {
 		if err := ensureTable(ctx, r.db); err != nil {
+			return err
+		}
+		detail, err := r.appliedDetail(ctx)
+		if err != nil {
 			return err
 		}
 		for i := 0; i < step; i++ {
@@ -489,6 +509,9 @@ func (r *Runner) Rollback(ctx context.Context, ms []Migration, step int) error {
 					return errs.NewError("conflict",
 						"迁移 "+name+" 标记为 irreversible：拒绝回滚（文档 04 §8.5）")
 				}
+				if verr := verifyAppliedChecksum(m, detail[name]); verr != nil {
+					return verr
+				}
 				if err := r.runOne(ctx, m, batch, false); err != nil {
 					return err
 				}
@@ -502,8 +525,15 @@ func (r *Runner) Rollback(ctx context.Context, ms []Migration, step int) error {
 // Fresh 回滚全部已应用迁移（逐批倒序）后重新执行全部迁移。
 // 无法无损还原的迁移会直接失败——Fresh 的破坏性由 Down 的可逆性决定。
 func (r *Runner) Fresh(ctx context.Context, ms []Migration) error {
+	if err := validateMigrationList(ms); err != nil {
+		return err
+	}
 	return r.withLock(ctx, func() error {
 		if err := ensureTable(ctx, r.db); err != nil {
+			return err
+		}
+		detail, err := r.appliedDetail(ctx)
+		if err != nil {
 			return err
 		}
 		for {
@@ -532,6 +562,9 @@ func (r *Runner) Fresh(ctx context.Context, ms []Migration) error {
 				if ir, ok := m.(Irreversible); ok && ir.Irreversible() {
 					return errs.NewError("conflict", "迁移 "+name+" irreversible：Fresh 终止")
 				}
+				if verr := verifyAppliedChecksum(m, detail[name]); verr != nil {
+					return verr
+				}
 				if err := r.runOne(ctx, m, batch, false); err != nil {
 					return err
 				}
@@ -540,6 +573,41 @@ func (r *Runner) Fresh(ctx context.Context, ms []Migration) error {
 		// 复用已持锁的内部实现：不能再调用公开 Migrate（会再次 withLock 导致等待超时）。
 		return r.migrateLocked(ctx, ms, runnerOpts{})
 	})
+}
+
+// validateMigrationList 校验迁移清单：名称非空且唯一（重复名称会导致版本表冲突/语义不确定）。
+func validateMigrationList(ms []Migration) error {
+	seen := make(map[string]struct{}, len(ms))
+	for _, m := range ms {
+		if m == nil {
+			return errs.NewError("invalid_argument", "migrate: 迁移不能为 nil")
+		}
+		name := m.Name()
+		if strings.TrimSpace(name) == "" {
+			return errs.NewError("invalid_argument", "migrate: 迁移名称不能为空")
+		}
+		if _, dup := seen[name]; dup {
+			return errs.NewError("conflict", "migrate: 迁移名称重复: "+name)
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
+}
+
+// verifyAppliedChecksum 回滚前复核已应用迁移内容未被修改；旧记录 checksum 为空时兼容放行。
+func verifyAppliedChecksum(m Migration, info appliedInfo) error {
+	if info.checksum == "" {
+		return nil
+	}
+	_, sum, err := buildMigrationStatements(m, true)
+	if err != nil {
+		return err
+	}
+	if sum != info.checksum {
+		return errs.NewError("conflict",
+			"迁移 "+m.Name()+" 内容已变化（checksum 与已应用记录不一致）；禁止回滚/重置")
+	}
+	return nil
 }
 
 func migrationByName(ms []Migration) map[string]Migration {

@@ -76,3 +76,15 @@ func ExampleError() {
 	fmt.Println(errors.Is(w, errs.ErrDeadlock))
 	// Output: true
 }
+
+// v1.7.11 P2-05：非法状态码不得写入 *Error（保持默认或前序合法值）。
+func TestWithStatusRejectsInvalid(t *testing.T) {
+	e := errs.NewError("x.invalid", "bad", errs.WithStatus(0))
+	if e.Status != 500 {
+		t.Fatalf("非法状态码应保持默认 500，实际 %d", e.Status)
+	}
+	e2 := errs.NewError("x.invalid", "bad", errs.WithStatus(422), errs.WithStatus(999))
+	if e2.Status != 422 {
+		t.Fatalf("非法状态码不应覆盖已有合法状态，实际 %d", e2.Status)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/auth"
 	"github.com/baibanser/risego/cli"
 	"github.com/baibanser/risego/config"
 	"github.com/baibanser/risego/database"
@@ -16,10 +17,12 @@ import (
 	"github.com/baibanser/risego/middleware"
 	"github.com/baibanser/risego/session"
 	"github.com/baibanser/risego/session/memory"
+	sessionredis "github.com/baibanser/risego/session/redis"
 {{- if .IsWeb}}
 	"github.com/baibanser/risego/view"
 {{- end}}
 	"{{.Module}}/routes"
+	goredis "github.com/redis/go-redis/v9"
 )
 
 // DatabaseConfig 数据库配置（config/database.yaml；env RISEGO_DATABASE_DSN 覆盖优先，ADR-007）。
@@ -30,11 +33,22 @@ type DatabaseConfig struct {
 	MinConns int    `yaml:"min_conns"`
 }
 
+// AuthConfig 认证配置（config/auth.yaml 或 env：RISEGO_AUTH_SECRET / RISEGO_AUTH_AUDIENCE）。
+// Secret 为空表示未启用 JWT 认证（生成的 CRUD 路由将返回 401）。
+type AuthConfig struct {
+	Secret   string `yaml:"secret"`
+	Audience string `yaml:"audience"`
+}
+
 // New 构造应用。配置了数据库 DSN（yaml 或 env）时接线数据库连接与就绪检查。
 // v1.7.5：返回 error 由调用方（Execute/main）决定退出，不在构造期 os.Exit。
 // v1.7.7：配置解析失败向上返回（不再静默降级为无数据库模式）；数据库关闭挂接停机钩子。
 func New() (*risego.App, *database.DB, error) {
 	dbCfg, err := config.Load[DatabaseConfig]("database")
+	if err != nil {
+		return nil, nil, err
+	}
+	authCfg, err := config.Load[AuthConfig]("auth")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -62,7 +76,18 @@ func New() (*risego.App, *database.DB, error) {
 {{- end}}
 	app := risego.New(opts...)
 	mt := metrics.New()
-	app.Use(
+
+	// Session 存储：配置 REDIS_ADDR 时使用 Redis；未配置时退回内存存储（仅适合单实例/开发）。
+	var sessionStore session.Store = memory.New()
+	var redisClient *goredis.Client
+	if redisAddr := os.Getenv("REDIS_ADDR"); redisAddr != "" {
+		redisClient = goredis.NewClient(&goredis.Options{Addr: redisAddr})
+		sessionStore = sessionredis.New(redisClient, 24*time.Hour)
+	} else {
+		slog.Warn("默认内存 Session 仅适合单实例/开发；生产请配置 REDIS_ADDR 使用 Redis Session")
+	}
+
+	middlewares := []risego.Middleware{
 		middleware.RequestID(),
 		middleware.AccessLog(slog.Default()),
 		middleware.Metrics(mt),
@@ -70,35 +95,53 @@ func New() (*risego.App, *database.DB, error) {
 		// Recover 位于观测中间件内侧：panic 请求仍写入 AccessLog/Metrics 500。
 		middleware.Recover(),
 		middleware.SecurityHeaders(),
-		middleware.BodyLimit(1<<20),
+		middleware.BodyLimit(1 << 20),
 		middleware.RateLimit(600, time.Minute),
 		middleware.CORS(middleware.CORSOptions{}),
-		// 默认内存 Session 仅适合单实例/开发；生产请替换为 session/redis 或
-		// session/database 等共享存储，并配置 Secure/SameSite 等安全项。
-		middleware.Session(memory.New(), session.Config{}),
+	}
+	// 认证：配置 RISEGO_AUTH_SECRET（≥32 字节）后启用 Bearer JWT；未配置时生成的 CRUD 路由返回 401。
+	if authCfg.Secret != "" {
+		issuer, err := auth.NewHS256([]byte(authCfg.Secret), envOr(authCfg.Audience, "{{.Module}}"))
+		if err != nil {
+			return nil, nil, err
+		}
+		middlewares = append(middlewares, middleware.TokenAuth(issuer))
+	} else {
+		slog.Warn("未配置 RISEGO_AUTH_SECRET（或 config/auth.yaml secret），未启用 JWT 认证；生成的 CRUD 路由将返回 401")
+	}
+	middlewares = append(middlewares,
+		// 默认内存 Session 仅适合单实例/开发；生产请配置 REDIS_ADDR 使用 session/redis（或 session/database）
+		// 并配置 Secure/SameSite 等安全项。
+		middleware.Session(sessionStore, session.Config{}),
 		middleware.CSRF(),
 	)
+	app.Use(middlewares...)
 	if db != nil {
 		app.OnShutdown(risego.StageClose, "database", func(ctx context.Context) error {
 			db.Close()
 			return nil
 		})
 	}
+	if redisClient != nil {
+		app.OnShutdown(risego.StageClose, "redis", func(ctx context.Context) error {
+			return redisClient.Close()
+		})
+	}
 
 	metricsToken := os.Getenv("METRICS_TOKEN")
 	app.Routes(func(r *risego.Router) {
-		// /metrics：配置 METRICS_TOKEN 时要求 Authorization: Bearer <token>（常量时间比较）；
-		// 未配置时仅建议内网暴露，生产环境应置于内网或配置令牌/网关鉴权。
-		r.Get("/metrics", func(c *risego.Context) error {
-			if metricsToken != "" {
+		// /metrics：仅配置 METRICS_TOKEN 时注册并要求 Authorization: Bearer <token>（常量时间比较）；
+		// 未配置时不暴露端点，生产请同时置于内网/网关鉴权之后。
+		if metricsToken != "" {
+			r.Get("/metrics", func(c *risego.Context) error {
 				got := c.Header("Authorization")
 				if subtle.ConstantTimeCompare([]byte(got), []byte("Bearer "+metricsToken)) != 1 {
 					return risego.ErrUnauthorized
 				}
-			}
-			c.ServeHTTP(mt.Handler())
-			return nil
-		})
+				c.ServeHTTP(mt.Handler())
+				return nil
+			})
+		}
 		routes.Register(r)
 {{- if .IsWeb}}
 		routes.RegisterWeb(r)

@@ -187,7 +187,7 @@ func (c *Context) View(name string, data any) error {
 // Download 文件下载：http.ServeContent 提供 Range/ETag/If-Modified-Since；
 // Content-Disposition 按 RFC 5987 编码（兼容中文文件名，总纲 §6.2）。
 func (c *Context) Download(path, filename string) error {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // path 由业务调用方显式传入的服务端本地文件路径，非 HTTP 输入直通
 	if err != nil {
 		return errs.Wrap(err, "not_found", "文件不存在")
 	}

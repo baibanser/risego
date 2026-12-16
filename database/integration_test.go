@@ -637,3 +637,29 @@ func TestPGTransactionNestedPanicRollback(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// v1.7.11 P1-01：真实 PG 查询超时映射为 timeout（504）并保留 context 原因；
+// 取消上下文保留 Canceled 语义（HTTP 层映射 499），不得降级为 internal_error。
+func TestPGQueryTimeoutErrorMapping(t *testing.T) {
+	shared := testDB(t)
+	db := database.New(shared.Pool(), database.WithQueryTimeout(20*time.Millisecond))
+	ctx := context.Background()
+	_, err := db.Exec(ctx, "SELECT pg_sleep(0.2)")
+	if !errors.Is(err, errs.ErrTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("超时应映射 ErrTimeout 且保留 DeadlineExceeded: %v", err)
+	}
+	var ee *errs.Error
+	if !errors.As(err, &ee) || ee.Code != "timeout" || ee.Status != 504 {
+		t.Fatalf("超时错误类型/状态不符: %#v", err)
+	}
+
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = db.Exec(cctx, "SELECT 1")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消上下文应保留 Canceled: %v", err)
+	}
+	if errors.Is(err, errs.ErrInternal) {
+		t.Fatalf("取消不得映射为 internal_error: %v", err)
+	}
+}

@@ -62,7 +62,7 @@ func (User) TableName() string { return "user" }
 ```
 
 1. 表名默认 snake_case **单数**（D20，与 TP5.1 一致，源码已核实 `Loader::parseName` 不变形）；`TableName()` 可覆盖。
-2. 金额仅 `decimal.Decimal`；Schema 校验遇 `float32/float64` 直接报错（D18）。
+2. 金额仅 `decimal.Decimal`；ORM 模型任意 `float32/float64` 字段构造期报错（D18），Schema 校验值遇 float 同样报错。
 3. 时间 `time.Time` + `timestamptz` + UTC（D19）；禁止字符串存时间。
 4. 主键默认 int64 自增；UUID 需显式 `orm.WithUUIDPK[T]()`。
 5. 软删除：`DeletedAt IS NULL` 自动追加，`Unscoped()` 关闭。
@@ -230,6 +230,7 @@ func Up(s *schema.Builder) {
 3. 每个迁移必须有 Up + Down；迁移整体包事务（PostgreSQL DDL 可事务化，失败整体回滚）。v1.7.9 起执行前先构建并校验全部迁移（含 checksum/破坏性门禁），任一构建失败不会执行前序 DDL。
 4. 每次 Up 构建后计算语句序列 SHA-256 写入 checksum；已应用迁移再次构建 checksum 不一致返回 `conflict` 拒绝执行（老版本 NULL checksum 首次校验时回填）。
 5. 迁移锁等待超时可用 `(*Runner).WithLockTimeout(d)` 配置（不截断迁移执行阶段）：advisory lock 等待超时返回 `timeout`。
+5.1（v1.7.11）迁移名称必须非空且唯一；版本表存在已应用但不在当前迁移清单的记录时返回 `conflict`；Rollback/Fresh 执行 Down 前复核已应用 checksum（空 checksum 旧记录兼容放行），不一致返回 `conflict`。
 6. 破坏性操作文件名标 `_destructive`，执行需 `--allow-destructive`。
 7. 不可逆迁移文件头 `// irreversible: true`，rollback 拒绝并提示。
 8. 迁移文件仅 DDL 与必要回填；业务数据迁移走 `db:seed` 或独立脚本。

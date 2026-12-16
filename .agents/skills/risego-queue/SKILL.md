@@ -3,12 +3,12 @@
 适用版本：v1.7.1+（ risego）
 
 ## 模块用途
-PG SKIP LOCKED；失败入 rise_failed_jobs；优雅停机由 ctx 取消驱动。
+PG SKIP LOCKED；失败入 rise_failed_jobs；优雅停机由 ctx 取消驱动，在 WithShutdownTimeout 宽限期内等待在途任务完成，超时取消并显式重排。
 
 ## 正确 API（可编译）
 ```go
 queue.Dispatch(ctx, db, &SendEmail{UserID: 100}, queue.Unique("email:100"))
-w := queue.NewWorker(db, handlers, queue.WithConcurrency(4))
+w := queue.NewWorker(db, handlers, queue.WithConcurrency(4), queue.WithShutdownTimeout(30*time.Second))
 _ = w.Run(ctx)
 ```
 

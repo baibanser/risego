@@ -37,6 +37,7 @@
 | ADR-033 | 阶段 2 企业能力：审计、OIDC、MFA、OpenAPI、traceparent/队列运维、安全扫描与治理 | 已采纳（v1.7.7） | 2026-12-16 | 03、06、observability、security-checklist、release-checklist、SUPPORT、README、CHANGELOG、api-surface |
 | ADR-034 | v1.7.9 评审整改与安全加固：正确性/稳定性、数据层默认值与显式选项、迁移 checksum、OIDC JWKS、API 语义门禁、Release 与 RBAC 边界 | 已采纳（v1.7.9） | 2026-12-16 | README、04、05、observability、security-checklist、release-checklist、db-dialects、coverage、api-surface、CHANGELOG |
 | ADR-035 | PostgreSQL 单库收口与 MySQL/SQLite 兼容移除（删除适配器与 Dialect 抽象、PG-only 代码/测试/文档） | 已采纳（v1.7.10，BREAKING） | 2026-12-17 | README、01、02、04、05、db-dialects、queue-contract、release-checklist、security-checklist、coverage、api-surface、CHANGELOG、llms.txt、.agents/skills |
+| ADR-036 | v1.7.11 企业级审查整改与 1.x API 冻结（错误映射、Remember panic、队列 drain、指标/审计/OIDC/Starter/状态码/边界校验；记录 v1.7.10 历史例外并恢复 tag API 门禁） | 已采纳（v1.7.11） | 2026-12-17 | README、02、03、04、06、observability、security-checklist、release-checklist、queue-contract、coverage、api-surface、CHANGELOG、.agents/skills、ci.yml |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

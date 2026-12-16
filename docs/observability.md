@@ -51,8 +51,8 @@ Code/Message/cause/request_id，MUST NOT 记录请求体（S18）。
 
 | 指标 | 类型 | 标签 | 说明 |
 | --- | --- | --- | --- |
-| `risego_http_requests_total` | counter | method, route, status | route 为路由模板；未匹配固定 `unmatched`、方法不允许固定 `method_not_allowed`；status 为错误映射后的最终状态码（含全局中间件提前返回错误，v1.7.7） |
-| `risego_http_request_duration_seconds` | histogram | method, route | RED 时延维度 |
+| `risego_http_requests_total` | counter | method, route, status | route 为路由模板；未匹配固定 `unmatched`、方法不允许固定 `method_not_allowed`；status 为错误映射后的最终状态码（含全局中间件提前返回错误，v1.7.7）；method 仅保留 GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS，其余归一为 `OTHER`（v1.7.11 P2-01） |
+| `risego_http_request_duration_seconds` | histogram | method, route | RED 时延维度；method 同上归一为 `OTHER` |
 | `risego_http_inflight_requests` | gauge | — | 进行中请求 |
 | `risego_db_query_duration_seconds` | histogram | table, op | buckets 1ms-5s |
 | `risego_db_slow_queries_total` | counter | table | 慢 SQL（>200ms） |
@@ -127,8 +127,8 @@ OTel pgx 集成（总纲 §11.3 承诺）v1.4.0 未落地——DB 观测当前�
 - 失败任务运维 CLI（`cli.Options.Worker` 注入后可用）：
   `queue:failed --limit N` 列出失败任务（含 max_attempts/priority/trace_id/error），
   `queue:retry <id>...` 原子重投并恢复元数据。
-- starter `/metrics`：设置 `METRICS_TOKEN` 后要求 `Authorization: Bearer <token>`（常量时间校验，失败 401）；
-  未设置时应置于内网或加网关鉴权。
+- starter `/metrics`（v1.7.11）：仅配置 `METRICS_TOKEN` 时注册并要求 `Authorization: Bearer <token>`（常量时间校验，失败 401）；
+  未配置时不暴露端点（404），生产请同时置于内网/网关鉴权之后。
 
 ## 5. 审计日志（audit 包）
 
@@ -139,5 +139,6 @@ sink 写入失败只记录错误日志，不覆盖业务响应。
 
 - v1.7.9：`WithPath(fn)` 可覆盖路径字段（剥离路径参数/敏感段）；`WithAsyncBuffer(n)` 启用有界异步队列
   （worker 串行写 sink，队列满丢弃并记日志，不阻塞业务；默认同步）；`WithObserver(func(result string))`
-  回调 `ok`/`error`/`dropped` 供业务接指标。异步 worker 生命周期与中间件一致（应用级），进程内队列不保证跨实例/重启不丢。
+  回调 `ok`/`error`/`dropped` 供业务接指标。进程内队列不保证跨实例/重启不丢。
+- v1.7.11：异步队列在首次非跳过请求时绑定当前 `App` 的 `Shutdown` `StageFlush` 自动排空；sink 与 observer 的 panic 被隔离为 `error`（worker 继续处理后续事件），关闭后事件安全丢弃并记日志；observer 可能被请求 goroutine 与 worker 并发调用，须并发安全。
 - `Tx.OnCommit` v1.7.9 起默认有界执行器（2 worker/256 队列），队列满丢弃并记日志；进程崩溃仍可能丢失未执行回调，关键事件用 `queue.DispatchTx`。

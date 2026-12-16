@@ -239,6 +239,12 @@ func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflict
 	if b.err != nil {
 		return 0, b.err
 	}
+	if len(data) == 0 {
+		return 0, errs.NewError("invalid_argument", "Upsert 数据不能为空")
+	}
+	if len(conflictCols) == 0 {
+		return 0, errs.NewError("invalid_argument", "Upsert 需要至少一个冲突列")
+	}
 	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err

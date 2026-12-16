@@ -181,3 +181,51 @@ func TestPGDestructiveGate(t *testing.T) {
 		t.Fatalf("AllowDestructive 后应通过: %v", err)
 	}
 }
+
+// v1.7.11 P2-06：重复/空名称、未知已应用迁移与回滚前 checksum 校验。
+func TestPGMigrationListAndRollbackValidation(t *testing.T) {
+	ctx, db := openMigrateDB(t)
+	r := migrate.NewRunner(db, nil)
+
+	// 重复名称在构建/加锁前拒绝。
+	if err := r.Migrate(ctx, []migrate.Migration{checksumMig{}, checksumMig{}}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("重复迁移名应 conflict: %v", err)
+	}
+	// 空名称拒绝。
+	if err := r.Migrate(ctx, []migrate.Migration{emptyNameMig{}}); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("空迁移名应 invalid: %v", err)
+	}
+
+	if err := r.Migrate(ctx, []migrate.Migration{checksumMig{}}); err != nil {
+		t.Fatalf("应用 checksumMig: %v", err)
+	}
+	// 已应用但不在当前清单：不得静默忽略，也不得执行新迁移 DDL。
+	if err := r.Migrate(ctx, []migrate.Migration{prebuildOKMig{}}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("未知已应用迁移应 conflict: %v", err)
+	}
+	rows, _ := db.QueryRaw(ctx, `SELECT table_name FROM information_schema.tables
+WHERE table_schema = current_schema() AND table_name = 'prebuild_ok'`)
+	if len(rows) != 0 {
+		t.Fatalf("未知已应用迁移检查失败前不应执行新迁移 DDL: %v", rows)
+	}
+
+	// 回滚前检查迁移内容变化（checksum 不一致）必须拒绝，不得执行 Down。
+	if err := r.Rollback(ctx, []migrate.Migration{checksumMig{extra: "changed"}}, 1); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("回滚 checksum 不一致应 conflict: %v", err)
+	}
+	exists, qerr := db.QueryRaw(ctx, `SELECT table_name FROM information_schema.tables
+WHERE table_schema = current_schema() AND table_name = 'chk_demo'`)
+	if qerr != nil || len(exists) == 0 {
+		t.Fatalf("checksum 校验失败不应执行 Down（chk_demo 应存在）: %v %v", exists, qerr)
+	}
+	// 内容一致的回滚正常执行。
+	if err := r.Rollback(ctx, []migrate.Migration{checksumMig{}}, 1); err != nil {
+		t.Fatalf("正常回滚失败: %v", err)
+	}
+}
+
+type emptyNameMig struct{}
+
+func (emptyNameMig) Name() string                 { return "" }
+func (emptyNameMig) Up(b *schema.Builder) error   { return nil }
+func (emptyNameMig) Down(b *schema.Builder) error { return nil }

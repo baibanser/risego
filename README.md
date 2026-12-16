@@ -7,7 +7,8 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.10（PostgreSQL 单库收口，ADR-035，BREAKING）**：移除 MySQL/SQLite 适配器与 `database.Dialect`/`Dialecter` 等方言抽象，依赖移除 `go-sql-driver/mysql`/`modernc.org/sqlite`；测试改为隔离 schema 的本地 PostgreSQL（`-short` 跳过），CI 移除 MySQL service；修复 ORM PostgreSQL `uuid` 列映射与 `session/database.SaveVersion` 参数编号；文档改为 PostgreSQL 单库契约；
+- 当前版本：**v1.7.11（企业级审查整改与 1.x API 冻结，ADR-036）**：修复数据库超时/取消错误映射（504/499）、`cache.Remember` panic 隔离、队列停机 drain 宽限期（`WithShutdownTimeout`）、指标 `method` 高基数、异步审计排空与 panic 隔离、OIDC 内存状态清理/容量上限、Starter `/metrics`/认证/Redis Session 安全默认、非法状态码兜底与 Upsert/Dispatch/迁移边界校验；记录 v1.7.10 为历史兼容例外并恢复 tag API 兼容门禁；
+  v1.7.10（PostgreSQL 单库收口，ADR-035，历史兼容例外）：移除 MySQL/SQLite 适配器与 `database.Dialect`/`Dialecter` 等方言抽象，依赖移除 `go-sql-driver/mysql`/`modernc.org/sqlite`；测试改为隔离 schema 的本地 PostgreSQL（`-short` 跳过），CI 移除 MySQL service；修复 ORM PostgreSQL `uuid` 列映射与 `session/database.SaveVersion` 参数编号；文档改为 PostgreSQL 单库契约；
   v1.7.9（评审整改与安全加固，ADR-034）：修复校验消息、`readyz`/停机 hook 稳定性、内存锁、Argon2 边界、Redis 队列 trace 与 `cache/database Set(Forever)`；数据层默认连接池 20/2/30m、显式查询超时/启动重试；迁移 checksum/预构建/锁超时；OIDC HTTPS/JWKS 冷缺/state 辅助；API 语义签名门禁；Release 依赖 `verify`+`security`；ORM 分页上限 100；脚手架共享 `requireAuth` 与文档一致性；
   v1.7.8（CI 修复：Cosign bundle 签名与 GolangCI 告警清零）：修复 Release 签名配置与 lint 告警，行为/API 同 v1.7.7；
   v1.7.7（企业级加固：阻断缺陷清零、数据层/体验修复与阶段 2 能力）：中间件链逐层错误映射与观测最终状态码、CSRF 私有验证标记、嵌套事务 panic 回滚、SQLite/MySQL 事务错误分类、非 pgx Ping/Close、Redis 锁 TTL、内存缓存并发、PG 空队列 Lag、脚手架配置严格化与 CRUD 204、`(*Context).ServeHTTP` 直写（ADR-031）；剩余 P2/P3 修复（ORM 更新/元数据/关联、InsertAll/错误模型/绑定、慢查询阈值、队列元数据原子重投、Session 冲突明确错误等，ADR-032）；阶段 2 能力：`audit` 审计、`auth/oidc`、`auth/mfa`、`openapi`、traceparent 传播、队列失败运维 CLI/Lag 采集、`METRICS_TOKEN`、供应链 SBOM/签名与治理文件（ADR-033）；
@@ -29,7 +30,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.10
+go install github.com/baibanser/risego/cmd/rise@v1.7.11
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -238,7 +239,7 @@ page, _ := repo.Query(ctx).Where("status", 1).Paginate(ctx, 1, 15)
 ```
 
 模型事件：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/
-AfterUpdate/BeforeDelete/AfterDelete`；金额字段 float 直接构造期报错（D18）。
+AfterUpdate/BeforeDelete/AfterDelete`；模型任意 `float32/float64` 字段在构造期报错（D18；金额须用 decimal/pgtype.Numeric）。
 
 ### Schema 与迁移
 
@@ -323,7 +324,7 @@ worker := queue.NewWorker(db, handlers, queue.WithConcurrency(4), queue.WithMetr
 ```
 
 `SKIP LOCKED` 多 worker 认领；租约超时重投（**至少一次**，Job 必须幂等）；
-失败退避重试后入 `rise_failed_jobs`；Job panic 恢复；优雅停机。
+失败退避重试后入 `rise_failed_jobs`；Job panic 恢复；优雅停机（`WithShutdownTimeout` 默认 30s drain 在途任务）。
 
 ### Scheduler / Event / Storage / Mail
 
@@ -431,7 +432,7 @@ risego/
 3. PostgreSQL 首发（pgx/v5）；事务显式传参，不通过 ctx 隐式携带（D10）。
 4. 泛型 ORM（自研，基于 pgx），反射仅用于结构体→列映射且结果缓存（D06）。
 5. 错误模型：`errs.Error` 业务码与 HTTP 状态码解耦，生产响应永不泄漏内部信息（S17）。
-6. 金额禁 float（D18）；时间统一 UTC + `timestamptz`（D19）。
+6. 模型禁 `float32/float64`（D18；金额用 `decimal`/`pgtype.Numeric`）；时间统一 UTC + `timestamptz`（D19）。
 
 ## 文档
 ## 文档站点
@@ -454,17 +455,20 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…035 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…036 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 
 ## 里程碑
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.10**，见 ADR-035/CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.11**，见 ADR-036/CHANGELOG）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.7.10）
+## 已知限制（v1.7.11）
 
+- **v1.7.11（ADR-036）**：v1.7.10 在 1.x 内移除 MySQL/SQLite/Dialect API 记为**历史兼容例外**；自 v1.7.11 起 1.x 严格冻结公开 API，破坏性变更仅允许 `/v2`，CI tag/PR/main 均执行 API 兼容门禁。
+- **v1.7.11 队列/审计/OIDC/State 边界**：`queue.Worker` 停机默认等待在途任务最多 30s（`queue.WithShutdownTimeout` 可调），超时取消任务并立即按重试重排；Handler MUST 尊重 ctx。异步 `audit` 在 App Shutdown `StageFlush` 自动排空，observer 可能被并发调用（须并发安全）。`oidc.MemoryStateStore` 仅单实例/测试用（过期清理 + 上限 4096），多实例需共享 `StateStore`。
+- **v1.7.11 Starter 默认值**：`/metrics` 仅在配置 `METRICS_TOKEN` 时注册；配置 `RISEGO_AUTH_SECRET`（≥32 字节）才启用 `middleware.TokenAuth`；配置 `REDIS_ADDR` 使用 Redis Session，否则保留内存 Session（仅单实例/开发）并记录警告。
 - **v1.7.10（ADR-035，BREAKING）**：框架仅支持 PostgreSQL；MySQL/SQLite 适配器、`Dialect`/`Dialecter` 与非 pgx 后端接口已移除，升级迁移说明见 CHANGELOG v1.7.10。
 - **v1.7.9（ADR-034）**：OIDC 默认仅允许 HTTPS 端点（本地 HTTP 开发需显式 `AllowInsecureHTTP: true`），新增 `LoginState`/`StateStore` 辅助与 JWKS `Cache-Control` 边界；`database.Open` 默认连接池为 `MaxConns=20/MinConns=2/ConnMaxLifetime=30m`（显式参数优先）；查询超时与启动重试默认不启用，分别通过 `database.WithQueryTimeout` 与 `Options.ConnectRetries/ConnectRetryBackoff` 显式开启；`OnCommit` 默认有界执行器（2 worker/256 队列，队列满丢弃记录）；`audit` 支持 `WithAsyncBuffer/WithPath/WithObserver`；迁移预构建全部迁移并支持 `WithLockTimeout`；RBAC `NewStoreWithCache` 仅限单实例且共用同一 Store 实例（多实例必须使用 `NewStore` 实时查库）；ORM `Paginate`/`CursorPaginate` 单页上限 100；脚手架 CRUD 与 `/admin` 默认 `requireAuth` 与分页 1..100；Release 依赖 `verify`+`security` 并执行 `version-check.sh --release`。
 - 框架仅支持 PostgreSQL（ADR-035：MySQL/SQLite 适配器与 `Dialect` 抽象已移除）。

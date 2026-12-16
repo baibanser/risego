@@ -36,6 +36,7 @@
 | 重试退避 | `Fail` 按 attempts/max_attempts 重排：5s 起步 ×2，封顶 10min |
 | 归档 | 达到 MaxAttempts（默认 5）→ `rise_failed_jobs`（PG 单条 CTE 原子归档；Redis Lua）；`RetryFailed` 还原 attempts=0 并保留 max/priority（Redis 单条 Lua 原子重建失败列表）；Redis 失败列表 `LTRIM` 保留最新 10000 条 |
 | Handler 超时 | worker 以租约时长派生 ctx——**Handle 应尊重 ctx 取消**（长任务超租约将被重投，需幂等） |
+| 优雅停机（v1.7.11） | Worker 收到停机信号后停止认领新任务，在 `WithShutdownTimeout`（默认 30s，`d<=0` 非法）宽限期内等待在途任务完成（任务 ctx 不随停机信号立即取消，续租继续）；宽限期满取消任务 ctx，通过 `FailClaimed`/`Fail` 按 `attempts+1` 立即重排（不再等待租约过期）；Handler MUST 尊重 ctx，否则停机将继续等待其返回 |
 | Redis 原子性（v1.6.1） | Enqueue（unique + 写入）/Claim（弹出 + 写 token + 登记 running）/Complete/Fail/promote/RetryFailed 均为单条 Lua 脚本，消除崩溃丢任务窗口 |
 | Redis 任务 ID（v1.7.2） | 计数器键 `rise:jobs:seq` 由 `enqueueLua` 内 `INCR` 分配（多实例/重启唯一）；unique 冲突不消耗序号；首次使用若 seq 键不存在从旧 data/failed 数字 ID 校准；`RetryFailed` 复用旧 ID 后将 seq 推进到最大重投 ID |
 
@@ -63,6 +64,7 @@
 | 租约所有权 | 内置 PG/Redis 实现 FencedBackend（旧 Worker 不能删除/修改新租约任务） | 外部自定义 Backend 需实现 FencedBackend 才具备该保护（v2.0 强制） |
 | payload | JSON 编组校验 | Job 必须可 JSON 序列化还原 |
 | 超时 | 租约 ctx 派生 | Handle 遵守 ctx；长任务调大 lease |
+| 停机 | 停止认领 + 宽限期内等待在途任务；超时取消并立即重排 | Handle 及时响应 ctx 取消 |
 | 重试/归档 | backoff + max_attempts + rise_failed_jobs | MaxAttempts 按业务容忍度设置 |
 | 唯一性 | partial unique index | Unique(key) 设计（冲突静默） |
 | 顺序 | 不保证（优先级仅影响出队次序） | 有序场景用单 worker + 单队列键 |

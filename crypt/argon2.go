@@ -182,7 +182,7 @@ func (h *Hasher) Verify(hash, password string) (bool, error) {
 	if len(want) < 16 || len(want) > 1024 {
 		return false, fmt.Errorf("crypt: 哈希长度不在安全范围: %d", len(want))
 	}
-	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
+	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want))) //nolint:gosec // len(want) 已校验在 16..1024 内，转换安全
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 

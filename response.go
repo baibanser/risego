@@ -96,14 +96,18 @@ func writeBuffered(w http.ResponseWriter, r *Response, isHead, setLength bool) {
 			h.Add(k, v)
 		}
 	}
-	if r.status == http.StatusNoContent || r.status == http.StatusNotModified {
-		w.WriteHeader(r.status)
+	status := r.status
+	if status < 100 || status > 599 {
+		status = http.StatusInternalServerError
+	}
+	if status == http.StatusNoContent || status == http.StatusNotModified {
+		w.WriteHeader(status)
 		return
 	}
 	if setLength && h.Get("Content-Length") == "" && h.Get("Transfer-Encoding") == "" {
 		h.Set("Content-Length", strconv.Itoa(len(r.body)))
 	}
-	w.WriteHeader(r.status)
+	w.WriteHeader(status)
 	// HEAD：由 GET 路由承接但丢弃 body（文档 03 §7.2.8）
 	if !isHead && len(r.body) > 0 {
 		_, _ = w.Write(r.body)

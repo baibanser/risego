@@ -163,3 +163,14 @@ func TestIncrementDecrement(t *testing.T) {
 	b2.SetQuerierForTest(&fakeQuerier{})
 	_, _ = b2.Increment(context.Background(), "n", 1)
 }
+
+// v1.7.11 P2-06：Upsert 空数据/空冲突列构建期返回 invalid_argument。
+func TestUpsertValidatesEmptyArguments(t *testing.T) {
+	ctx := context.Background()
+	if _, err := database.NewQueryBuilder("t").Upsert(ctx, nil, []string{"id"}, nil); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("空 data 应 invalid_argument: %v", err)
+	}
+	if _, err := database.NewQueryBuilder("t").Upsert(ctx, map[string]any{"id": 1}, nil, nil); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("空 conflictCols 应 invalid_argument: %v", err)
+	}
+}

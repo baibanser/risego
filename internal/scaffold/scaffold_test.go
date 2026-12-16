@@ -54,6 +54,15 @@ func TestNewProjectAPITemplate(t *testing.T) {
 	if !strings.Contains(bootstrap, "默认内存 Session 仅适合单实例/开发") {
 		t.Fatal("starter 应提示默认内存 Session 仅单实例/开发")
 	}
+	if !strings.Contains(bootstrap, `if metricsToken != ""`) {
+		t.Fatal("starter 应在未配置 METRICS_TOKEN 时不注册 /metrics")
+	}
+	if !strings.Contains(bootstrap, "RISEGO_AUTH_SECRET") || !strings.Contains(bootstrap, "middleware.TokenAuth") {
+		t.Fatal("starter 应支持可选 TokenAuth 接线并提示 RISEGO_AUTH_SECRET")
+	}
+	if !strings.Contains(bootstrap, "sessionredis.New") || !strings.Contains(bootstrap, "REDIS_ADDR") {
+		t.Fatal("starter 应支持 REDIS_ADDR 切换 Redis Session")
+	}
 	web := readFile(t, filepath.Join(root, "routes", "web.go"))
 	if strings.Contains(web, "r.Static(") {
 		t.Fatal("api 模板不应注册静态资源")
@@ -69,6 +78,11 @@ func TestNewProjectAPITemplate(t *testing.T) {
 	for _, line := range strings.Split(env, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "APP_ADDR=") {
 			t.Fatalf(".env.example 不应再以旧 APP_ADDR 为主配置: %q", line)
+		}
+	}
+	for _, key := range []string{"METRICS_TOKEN", "RISEGO_AUTH_SECRET", "REDIS_ADDR"} {
+		if !strings.Contains(env, key) {
+			t.Fatalf(".env.example 应说明 %s", key)
 		}
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/baibanser/risego/plugin"
 )
 
-func main() {
+func newApp() (*risego.App, error) {
 	app := risego.New()
 	deps := plugin.Deps{Logger: slog.Default()}
 
@@ -25,7 +25,7 @@ func main() {
 	})
 
 	if err := plugin.Register(app, deps, hello); err != nil {
-		panic(err)
+		return nil, err
 	}
 
 	app.Routes(func(r *risego.Router) {
@@ -33,7 +33,14 @@ func main() {
 			return c.JSON(map[string]string{"plugin": "hello"})
 		})
 	})
+	return app, nil
+}
 
+func main() {
+	app, err := newApp()
+	if err != nil {
+		panic(err)
+	}
 	if err := app.Run(); err != nil {
 		panic(err)
 	}

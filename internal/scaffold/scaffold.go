@@ -105,7 +105,7 @@ func NewProject(root, module, version, templateName string) error {
 			return errs.NewError("invalid_argument", "rise new: 目标目录非空: "+root)
 		}
 	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
+	if err := os.MkdirAll(root, 0o755); err != nil { //nolint:gosec // 生成用户项目骨架目录需常规 0755 权限
 		return errs.Wrap(err, "internal_error", "rise new: 创建目录失败")
 	}
 	data := Data{
@@ -122,10 +122,10 @@ func NewProject(root, module, version, templateName string) error {
 				return rerr
 			}
 			target := filepath.Join(root, strings.TrimSuffix(rel, ".tmpl"))
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // 生成用户项目源码目录需常规 0755 权限
 				return errs.Wrap(err, "internal_error", "rise new: 创建目录失败")
 			}
-			return os.WriteFile(target, out, 0o644)
+			return os.WriteFile(target, out, 0o644) //nolint:gosec // 生成用户项目源码文件需常规 0644 权限
 		})
 		if err != nil {
 			return err
@@ -155,12 +155,12 @@ var placeholderDirs = []string{
 func createPlaceholderDirs(root string) error {
 	for _, d := range placeholderDirs {
 		p := filepath.Join(root, filepath.FromSlash(d))
-		if err := os.MkdirAll(p, 0o755); err != nil {
+		if err := os.MkdirAll(p, 0o755); err != nil { //nolint:gosec // 生成用户项目占位目录需常规 0755 权限
 			return errs.Wrap(err, "internal_error", "rise new: 创建占位目录失败")
 		}
 		gitkeep := filepath.Join(p, ".gitkeep")
 		if _, err := os.Stat(gitkeep); os.IsNotExist(err) {
-			if err := os.WriteFile(gitkeep, []byte(""), 0o644); err != nil {
+			if err := os.WriteFile(gitkeep, []byte(""), 0o644); err != nil { //nolint:gosec // .gitkeep 为常规可读占位文件
 				return errs.Wrap(err, "internal_error", "rise new: 写入 .gitkeep 失败")
 			}
 		}
@@ -236,10 +236,10 @@ func MakeCRUD(root, module, moduleDir, name string) error {
 		if _, err := os.Stat(target); err == nil {
 			return errs.NewError("conflict", "rise: 文件已存在，拒绝覆盖: "+t.rel)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // 生成用户项目源码目录需常规 0755 权限
 			return errs.Wrap(err, "internal_error", "rise: 创建目录失败")
 		}
-		if err := os.WriteFile(target, out, 0o644); err != nil {
+		if err := os.WriteFile(target, out, 0o644); err != nil { //nolint:gosec // 生成用户项目源码文件需常规 0644 权限
 			return errs.Wrap(err, "internal_error", "rise: 写入失败")
 		}
 	}
@@ -286,11 +286,11 @@ func (Migration{{.Number}}_{{.Name}}) Down(b *schema.Builder) error {
 		return "", err
 	}
 	dir := filepath.Join(root, "database", "migrations")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // 生成用户项目 migrations 目录需常规 0755 权限
 		return "", errs.Wrap(err, "internal_error", "rise: 创建目录失败")
 	}
 	target := filepath.Join(dir, fmt.Sprintf("%s_%s.go", num, name))
-	if err := os.WriteFile(target, out, 0o644); err != nil {
+	if err := os.WriteFile(target, out, 0o644); err != nil { //nolint:gosec // 生成用户项目迁移文件需常规 0644 权限
 		return "", errs.Wrap(err, "internal_error", "rise: 写入失败")
 	}
 	return target, nil
@@ -314,14 +314,14 @@ func MakeSimple(root, module, moduleDir, name, tmpl string) error {
 	if _, err := os.Stat(target); err == nil {
 		return errs.NewError("conflict", "rise: 文件已存在，拒绝覆盖: "+rel)
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // 生成用户项目源码目录需常规 0755 权限
 		return errs.Wrap(err, "internal_error", "rise: 创建目录失败")
 	}
 	out, err := render(content, data)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(target, out, 0o644); err != nil {
+	if err := os.WriteFile(target, out, 0o644); err != nil { //nolint:gosec // 生成用户项目源码文件需常规 0644 权限
 		return errs.Wrap(err, "internal_error", "rise: 写入失败")
 	}
 	fmt.Println("已生成", target)

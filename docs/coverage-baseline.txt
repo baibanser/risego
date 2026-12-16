@@ -1,7 +1,7 @@
 # 覆盖率分项棘轮基线（Q6）：<包名>\t<最低覆盖率>
 # 语义：防回归棘轮，不是目标值——核心包 ≥80%、数据层 ≥85% 为逐步逼近目标
 # （docs/coverage.md）。只允许上调；有意下调必须同步 CHANGELOG 说明。
-# 数值随版本实测上调（当前对应 v1.7.9 实测；留 ~0.5pp 余量）。
+# 数值随版本实测上调（当前对应 v1.7.11 实测；留 ~0.5pp 余量）。
 paginate	99.5
 plugin	96.8
 lang	95.1
@@ -17,14 +17,14 @@ auth	81.4
 metrics	83.0
 cache	84.3
 storage	85.3
-orm	79.9
+orm	89.0
 config	83.4
 risego	83.4
 event	97.1
-database	72.5
+database	87.5
 cli	79.3
-migrate	68.7
+migrate	85.0
 mail	86.8
-queue	76.5
+queue	86.0
 audit	88.2
 openapi	87.8

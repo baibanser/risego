@@ -229,7 +229,17 @@ type rememberFlight struct {
 }
 
 func (f *rememberFlight) run(ctx context.Context, key string, compute func(context.Context) (any, error)) {
-	val, err := compute(ctx)
+	var val any
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				val = nil
+				err = errs.NewError("internal_error", fmt.Sprintf("cache: Remember 计算发生 panic: %v", r))
+			}
+		}()
+		val, err = compute(ctx)
+	}()
 	rememberMu.Lock()
 	f.val, f.err = val, err
 	close(f.done)

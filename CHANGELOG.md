@@ -2,6 +2,42 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.11] — 企业级审查整改与 1.x API 冻结（ADR-036）
+
+### Fixed
+
+- **数据库上下文错误映射（P1-01）**：`database` 将 `context.DeadlineExceeded` 映射为 `errs.ErrTimeout`（HTTP 504，保留 cause），`context.Canceled` 保留取消语义（HTTP 499）；事务 `BeginTx`/`Commit`/`SAVEPOINT` 及 `DefaultErrorHandler` 同步统一，修复超时被映射为 500 `internal_error` 的问题。
+- **`cache.Remember` panic 隔离（P1-02）**：loader/Store/Codec panic 被 recover 转为 `internal_error` 返回，确保 `done` 关闭与 `rememberFlights` 清理，等待者不再永久挂起、进程不再崩溃。
+- **队列优雅停机（P1-04）**：`Worker` 停机后在 `WithShutdownTimeout`（默认 30s）内等待在途任务完成；超时取消任务 ctx 并通过 `FailClaimed`/`Fail` 立即重排，不再依赖 5 分钟租约过期；租约续期在 drain 期间持续生效。
+- **指标 `method` 基数（P2-01）**：`Metrics.ObserveHTTP` 将非标准 HTTP 方法统一归并为 `OTHER`，防止任意方法名制造无限 Prometheus 时间序列。
+- **异步审计生命周期（P2-02）**：`audit.Middleware` 的异步队列在首次请求绑定当前 `App` 的 `StageFlush` 自动排空；sink/observer panic 被隔离为 `error`，worker 后续事件继续处理；关闭后事件安全丢弃。
+- **OIDC 内存状态（P2-03）**：`MemoryStateStore.Save` 清理过期条目并限制进程内最大条目数（4096，超限淘汰最早到期项）。
+- **Starter 安全默认（P2-04）**：`/metrics` 仅在配置 `METRICS_TOKEN` 时注册并要求 Bearer 常量时间校验；配置 `RISEGO_AUTH_SECRET`（≥32 字节）自动装配 `middleware.TokenAuth`（可选 `RISEGO_AUTH_AUDIENCE`）；配置 `REDIS_ADDR` 使用 Redis Session 并注册关闭钩子，否则保留内存 Session 并输出生产警告。
+- **状态码校验（P2-05）**：`errs.WithStatus` 忽略 `100..599` 之外的值；`Context.Redirect` 仅接受 3xx；`writeErrorEnvelope`/`writeBuffered` 对非法状态码兜底 500；根包 `errInvalid` 统一映射 422。
+- **边界校验（P2-06）**：`QueryBuilder.Upsert` 拒绝空数据/空冲突列；`queue.Dispatch` 拒绝 nil backend/job；迁移拒绝非法/重复名称及版本表中不在当前清单的已应用迁移，Rollback/Fresh 执行 Down 前复核 checksum；修正 ORM float 限制文档措辞。
+
+### Changed
+
+- **数据层覆盖率收口**：补充 `database`（QueryBuilder 全条件/聚合/WithRetry/连接观测）、`migrate`（Status/Rollback/Fresh/checksum/锁超时/错误分支）、`orm`（Builder 透传/关联加载/Restore/Cursor 错误）、`queue`（Dispatch/Worker 选项/PostgresBackend 错误分支）回归测试；quality 口径本机实测 database **88.49%**、migrate **85.90%**、orm **89.91%**、queue **86.67%**（四包均 ≥85%，总覆盖率 82.7%），分项基线只升不降。
+- **示例烟雾测试**：`examples/plugin-hello` 增加插件注册/中间件/路由测试；`examples/blog-api` 增加迁移金丝雀测试（隔离 schema、`-short` 自动跳过）。
+- **API 兼容治理（P1-03）**：新增 ADR-036，记录 v1.7.10 在 1.x 内移除 MySQL/SQLite/Dialect API 为历史兼容例外；自 v1.7.11 起 1.x 严格禁止公开 API 移除/改名/不兼容签名变更。CI API 兼容性门禁恢复对 tag 发布执行（不再跳过 `refs/tags/v*`）。
+- **治理配置（P3）**：`.golangci.yml` 启用 `gosec`（测试夹具按规则排除，生产代码逐项处理）；更新 Observable/Queue/Security/Release/Design 文档、Skills 与覆盖率基线。
+
+### Added
+
+- `queue.WithShutdownTimeout(d time.Duration) WorkerOption`：配置队列停机等待在途任务完成的宽限期（默认 30s，`d <= 0` 启动校验返回 `invalid_argument`）。
+
+### 升级说明（v1.7.11）
+
+- **错误映射**：数据库查询超时经 HTTP 返回 504 `timeout` 包络；上下文取消返回 499 空响应（此前数据库路径可能返回 500 `internal_error`）。
+- **队列停机**：`queue:work` / Worker 停机等待在途任务最多 30s（默认）；宽限期满取消任务并按 `attempts+1` 立即重试重排（不依赖租约过期）。请确认 Handler 尊重 ctx，否则停机将等待其返回。
+- **指标**：自定义/非标准 HTTP 方法统一计入 `method="OTHER"`；依赖原始方法标签的监控/告警需同步调整。
+- **审计**：异步审计队列随 App Shutdown `StageFlush` 自动排空，sink/observer panic 被隔离；observer 可能被并发调用，须保证并发安全。
+- **OIDC**：`MemoryStateStore` 单实例容量上限 4096，超限淘汰最早到期项；多实例生产请使用共享 `StateStore`。
+- **Starter（仅新生成项目）**：`/metrics` 需配置 `METRICS_TOKEN` 才注册；配置 `RISEGO_AUTH_SECRET` 启用 JWT；配置 `REDIS_ADDR` 启用 Redis Session；已有项目请按模板差异同步。
+- **边界校验**：`WithStatus` 非法值被忽略；`Redirect` 非 3xx 返回 422；`errInvalid` 统一为 422；`Upsert` 空参数、`Dispatch` nil 返回 `invalid_argument`；迁移重复/空名称返回 `conflict`/`invalid_argument`，未知已应用迁移与回滚 checksum 不一致返回 `conflict`。
+- **API 兼容**：v1.7.11 为 1.x 增量兼容版本，唯一新增导出符号为 `queue.WithShutdownTimeout`；v1.7.10 的历史 BREAKING 例外按 ADR-036 记录，后续 breaking 仅允许 `/v2`。
+
 ## [v1.7.10] — PostgreSQL 单库收口与 MySQL/SQLite 移除（ADR-035，BREAKING）
 
 ### Removed（BREAKING）

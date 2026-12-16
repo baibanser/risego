@@ -18,7 +18,7 @@ import (
 
 // Version CLI 版本（唯一版本来源；模板版本与之绑定，发布可用
 // `-ldflags "-X main.Version=vX.Y.Z"` 注入，见 .goreleaser.yaml）。
-var Version = "v1.7.10"
+var Version = "v1.7.11"
 
 func main() {
 	root := &cobra.Command{
@@ -164,7 +164,7 @@ func makeCommands() []*cobra.Command {
 }
 
 func readModulePath(root string) string {
-	raw, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	raw, err := os.ReadFile(filepath.Join(root, "go.mod")) //nolint:gosec // root 为向上查找到的受控项目根目录
 	if err != nil {
 		return "myapp"
 	}

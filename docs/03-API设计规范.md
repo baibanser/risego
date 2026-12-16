@@ -136,7 +136,7 @@ type Context struct {
 | `Created(msg string, data any) error` | 包络 + 201 | 201 | 已定 |
 | `NoContent() error` | 空响应 | 204 | 已定 |
 | `Error(err error) error` | 用错误映射写出（文档 06 §5） | 由错误决定 | 已定 |
-| `Redirect(url string, code ...int) error` | 重定向；目标 MUST 为相对路径或白名单域（S13） | 302 | 已定 |
+| `Redirect(url string, code ...int) error` | 重定向；目标 MUST 为相对路径或白名单域（S13），显式 `code` MUST 为 3xx（非法返回 422） | 302 | 已定 |
 | `View(name string, data any) error` | `html/template` 渲染；名称支持「去后缀 / 带后缀」双模（ADR-022） | 200 | 已定 |
 | `Download(path, filename string) error` | 文件下载，支持 Range/ETag/RFC 5987 | 200 | 已定 |
 | `Stream(contentType string, fn func(w io.Writer) error) error` | 流式输出，立即 commit | 200 | 已定 |

@@ -234,3 +234,98 @@ func TestAuditPathObserverAndAsync(t *testing.T) {
 type sinkFunc func(ctx context.Context, e audit.Event) error
 
 func (f sinkFunc) Write(ctx context.Context, e audit.Event) error { return f(ctx, e) }
+
+type panicSink struct{}
+
+func (panicSink) Write(ctx context.Context, e audit.Event) error { panic("sink boom") }
+
+type syncMemSink struct {
+	mu     sync.Mutex
+	events []audit.Event
+}
+
+func (s *syncMemSink) Write(ctx context.Context, e audit.Event) error {
+	s.mu.Lock()
+	s.events = append(s.events, e)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *syncMemSink) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.events)
+}
+
+// v1.7.11 P2-02：异步队列在 App Shutdown StageFlush 自动排空；关闭后继续请求安全丢弃不 panic。
+func TestAuditAsyncDrainsOnShutdown(t *testing.T) {
+	sink := &syncMemSink{}
+	app := risego.New()
+	app.Use(audit.Middleware(sink, audit.WithAsyncBuffer(8)))
+	app.Routes(func(r *risego.Router) {
+		r.Get("/a", func(c *risego.Context) error { return c.Success("ok", nil) })
+	})
+	for i := 0; i < 5; i++ {
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/a", nil))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := app.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown 应排空审计队列: %v", err)
+	}
+	if got := sink.count(); got != 5 {
+		t.Fatalf("Shutdown 后应写出全部 5 条审计事件，实际 %d", got)
+	}
+	// 关闭后继续请求不应 panic（事件安全丢弃）
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/a", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("关闭后请求仍应正常响应: %d", rec.Code)
+	}
+}
+
+// v1.7.11 P2-02：sink panic 被隔离为 error，不终止进程/worker，后续事件继续处理。
+func TestAuditSinkPanicIsolated(t *testing.T) {
+	results := make(chan string, 4)
+	app := risego.New()
+	app.Use(audit.Middleware(panicSink{}, audit.WithObserver(func(r string) { results <- r })))
+	app.Routes(func(r *risego.Router) {
+		r.Get("/p", func(c *risego.Context) error { return c.Created("ok", nil) })
+	})
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/p", nil))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("sink panic 不应覆盖业务响应: %d", rec.Code)
+	}
+	if got := <-results; got != "error" {
+		t.Fatalf("observer 应收到 error，实际 %q", got)
+	}
+
+	asyncResults := make(chan string, 4)
+	asyncApp := risego.New()
+	asyncApp.Use(audit.Middleware(panicSink{}, audit.WithAsyncBuffer(2),
+		audit.WithObserver(func(r string) { asyncResults <- r })))
+	asyncApp.Routes(func(r *risego.Router) {
+		r.Get("/p", func(c *risego.Context) error { return c.NoContent() })
+	})
+	for i := 0; i < 2; i++ {
+		rec := httptest.NewRecorder()
+		asyncApp.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/p", nil))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := asyncApp.Shutdown(ctx); err != nil {
+		t.Fatalf("异步 sink panic 后仍应完成排空: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case got := <-asyncResults:
+			if got != "error" {
+				t.Fatalf("async observer 应收到 error，实际 %q", got)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("异步 worker 应在 sink panic 后继续处理后续事件")
+		}
+	}
+}

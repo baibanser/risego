@@ -125,3 +125,45 @@ func TestObserveDBQueryWithSlowThreshold(t *testing.T) {
 		t.Fatalf("仅自定义阈值下的 1 次查询应计入慢 SQL，实际 %v", slow)
 	}
 }
+
+// v1.7.11 P2-01：任意自定义 HTTP 方法不得成为 Prometheus 标签，统一归一为 OTHER。
+func TestHTTPMetricsMethodCardinality(t *testing.T) {
+	m := metrics.New()
+	app := risego.New()
+	app.Use(middleware.Metrics(m))
+	app.Routes(func(r *risego.Router) {
+		r.Get("/x", func(c *risego.Context) error { return c.NoContent() })
+	})
+	for _, method := range []string{"EVIL1", "EVIL2", "BREW"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/x", nil)
+		app.Handler().ServeHTTP(rec, req)
+		_ = rec
+	}
+	mfs, err := m.Registry().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundOther := false
+	for _, mf := range mfs {
+		if mf.GetName() != metrics.MetricHTTPRequests {
+			continue
+		}
+		for _, met := range mf.GetMetric() {
+			for _, lbl := range met.GetLabel() {
+				if lbl.GetName() != "method" {
+					continue
+				}
+				switch lbl.GetValue() {
+				case "EVIL1", "EVIL2", "BREW":
+					t.Fatalf("自定义方法不应作为标签: %q", lbl.GetValue())
+				case "OTHER":
+					foundOther = true
+				}
+			}
+		}
+	}
+	if !foundOther {
+		t.Fatal("自定义方法应归一化为 OTHER")
+	}
+}

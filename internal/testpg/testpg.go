@@ -16,7 +16,7 @@ import (
 )
 
 // DefaultDSN 本地开发默认 PostgreSQL DSN（root/root）。
-const DefaultDSN = "postgres://root:root@localhost:5432/postgres?sslmode=disable"
+const DefaultDSN = "postgres://root:root@localhost:5432/postgres?sslmode=disable" //nolint:gosec // 本地测试默认 DSN，CI/生产由 RISEGO_TEST_PG_DSN 注入
 
 // DSN 创建一个独立 schema 并返回 search_path 指向该 schema 的 DSN；
 // 测试结束后自动 DROP SCHEMA CASCADE。

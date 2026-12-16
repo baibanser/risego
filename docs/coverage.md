@@ -92,6 +92,9 @@ v1.7.9（2026-12-16）评审整改（ADR-034）：补充校验消息、readyz/�
 quality 口径全仓 total 实测 **78.4%**（阈值 61%，较首轮 75.6% 与 v1.7.7 的 74.7% 提升）；分项全部高于既有基线，本轮按“补测 → 上调”提升 validate、crypt、cache、auth、database、migrate、queue、audit、openapi、risego 基线（未下调任何基线）；继续整改批补充 OIDC/upload Fuzz 后 auth/database 覆盖小幅提升，基线相应上调。
 integration 口径本机 PG/Redis 实测 total **81.1%**：cache 85.11%、database 76.91%、migrate 81.43%、orm 81.19%、queue 85.61%、session 87.34%，六项基线同步上调并留 ≥1pp 余量（database 基线上调至 75.9%）。数据层 quality 口径仍低于 85% 目标（database 73.0%、migrate 69.3%、queue 77.0%、orm 80.5%），继续补测推进。
 
+v1.7.11（2026-12-17）企业级审查整改（ADR-036）：新增数据库超时/取消错误映射、Remember panic 隔离、队列 drain（WithShutdownTimeout）、指标 method 归一、异步审计排空/panic 隔离、OIDC 状态清理、Starter 安全默认与边界校验回归测试；补齐示例烟雾测试（`examples/plugin-hello` 插件路由、`examples/blog-api` 迁移金丝雀）。
+quality 口径本机（真实 PostgreSQL/Redis）实测 total **82.7%**（阈值 61%）：database **88.49%**、migrate **85.90%**、orm **89.91%**、queue **86.67%**、cache 85.54%、auth 83.01%、audit 89.52%、metrics 84.11%、risego 84.24%、storage 94.34%、errs 93.94%（其余包均高于既有基线）；**数据层四包均达到 ≥85% 目标**，本轮分项基线按实测上调（database 87.5、migrate 85.0、orm 89.0、queue 86.0，未下调任何基线）。integration 口径本轮 `-tags integration` 与 `-race` 全量通过（真实 PG + Redis 本地环境）。
+
 ## 结论
 
 顶层公开包全部纳入分项棘轮，新包（audit/openapi）已登记基线；当前核心包大多 ≥80%

@@ -91,7 +91,10 @@ func setValue(fv reflect.Value, v any) error {
 		}
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		if x, ok := v.(int64); ok {
-			fv.SetUint(uint64(x))
+			if x < 0 {
+				return scanFail(fv, v)
+			}
+			fv.SetUint(uint64(x)) //nolint:gosec // 已拒绝负值，非负 int64 转 uint64 安全
 			return nil
 		}
 	case reflect.String:

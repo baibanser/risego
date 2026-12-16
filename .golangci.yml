@@ -9,6 +9,14 @@ linters:
     - errcheck
     - depguard
     - misspell
+    - gosec
+  exclusions:
+    rules:
+      # 测试夹具中的弱密钥/不安全 Cookie/子进程等仅用于验证框架拒绝与回归路径；
+      # gosec 聚焦生产代码与 internal 工具源码。
+      - path: _test\.go
+        linters:
+          - gosec
   settings:
     depguard:
       rules:

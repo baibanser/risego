@@ -83,7 +83,7 @@ func Save(dir, ext string, src io.Reader) (string, error) {
 		return "", errs.Wrap(err, "internal_error", "创建上传目录失败")
 	}
 	dst := filepath.Join(dir, randomName()+strings.ToLower(ext))
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // dst 为受控上传目录 + 随机文件名；O_EXCL 防覆盖，扩展名来自 filepath.Ext
 	if err != nil {
 		return "", errs.Wrap(err, "internal_error", "写入上传文件失败")
 	}

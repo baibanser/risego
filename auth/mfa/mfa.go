@@ -5,7 +5,7 @@ package mfa
 import (
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // RFC 6238 TOTP 标准默认使用 HMAC-SHA1，兼容标准认证器
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
@@ -134,7 +134,11 @@ func HOTP(secret string, counter uint64, digits int) (string, error) {
 // TOTP 按时间生成 RFC 6238 一次性验证码。
 func TOTP(secret string, at time.Time, cfg Config) (string, error) {
 	cfg = cfg.withDefaults()
-	counter := uint64(at.Unix() / int64(cfg.Period.Seconds()))
+	sec := at.Unix() / int64(cfg.Period.Seconds())
+	if sec < 0 {
+		return "", fmt.Errorf("mfa: 时间早于 Unix epoch")
+	}
+	counter := uint64(sec) //nolint:gosec // 已校验 sec >= 0，转换安全
 	return HOTP(secret, counter, cfg.Digits)
 }
 

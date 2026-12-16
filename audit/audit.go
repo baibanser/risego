@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/baibanser/risego"
@@ -103,7 +104,8 @@ func WithSkip(fn func(c *risego.Context) bool) Option {
 }
 
 // WithAsyncBuffer 启用有界异步审计队列（容量 n>0）：worker 串行写 sink，队列满丢弃
-// 并记日志，不阻塞业务；默认 0 保持同步写。异步 goroutine 生命周期与中间件一致（应用级）。
+// 并记日志，不阻塞业务；默认 0 保持同步写。异步 worker 在首次请求时绑定当前 App 的
+// Shutdown StageFlush 自动排空；sink panic 被隔离为 error，不终止进程。
 func WithAsyncBuffer(n int) Option {
 	return func(o *config) {
 		if n > 0 {
@@ -122,26 +124,108 @@ func writeAudit(sink Sink, ctx context.Context, logger *slog.Logger, ev Event, o
 		if logger != nil {
 			logger.Error("audit queue full, event dropped")
 		}
-		if observer != nil {
-			observer("dropped")
-		}
+		notifyObserver(observer, "dropped")
 		return
 	}
-	if err := sink.Write(ctx, ev); err != nil {
+	if err := safeSinkWrite(sink, ctx, ev); err != nil {
 		if logger != nil {
 			logger.Error("audit write failed", "msg", err.Error())
 		}
-		if observer != nil {
-			observer("error")
-		}
+		notifyObserver(observer, "error")
 		return
 	}
-	if observer != nil {
-		observer("ok")
+	notifyObserver(observer, "ok")
+}
+
+// safeSinkWrite 隔离自定义 Sink panic，转换为写入错误交由 observer/日志处理。
+func safeSinkWrite(sink Sink, ctx context.Context, ev Event) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errs.NewError("internal_error", fmt.Sprintf("audit: sink panic: %v", r))
+		}
+	}()
+	return sink.Write(ctx, ev)
+}
+
+func notifyObserver(fn func(string), result string) {
+	if fn == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	fn(result)
+}
+
+// dispatcher 异步审计调度器：有界队列、单 worker 串行写 sink、可关闭排空。
+type dispatcher struct {
+	sink       Sink
+	observer   func(string)
+	queue      chan Event
+	workerDone chan struct{}
+
+	mu        sync.RWMutex
+	closed    bool
+	closeOnce sync.Once
+}
+
+func newDispatcher(sink Sink, size int, observer func(string)) *dispatcher {
+	d := &dispatcher{
+		sink:       sink,
+		observer:   observer,
+		queue:      make(chan Event, size),
+		workerDone: make(chan struct{}),
+	}
+	go d.worker()
+	return d
+}
+
+func (d *dispatcher) worker() {
+	defer close(d.workerDone)
+	for ev := range d.queue {
+		writeAudit(d.sink, context.Background(), slog.Default(), ev, d.observer, false)
+	}
+}
+
+func (d *dispatcher) enqueue(ctx context.Context, logger *slog.Logger, ev Event) {
+	d.mu.RLock()
+	if d.closed {
+		d.mu.RUnlock()
+		if logger != nil {
+			logger.Error("audit dispatcher closed, event dropped")
+		}
+		notifyObserver(d.observer, "dropped")
+		return
+	}
+	select {
+	case d.queue <- ev:
+		d.mu.RUnlock()
+	default:
+		d.mu.RUnlock()
+		writeAudit(d.sink, ctx, logger, ev, d.observer, true)
+	}
+}
+
+// close 停止接收新事件并排空队列；ctx 超时返回错误（worker 仍会完成剩余事件写入）。
+func (d *dispatcher) close(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	d.closeOnce.Do(func() {
+		d.mu.Lock()
+		d.closed = true
+		close(d.queue)
+		d.mu.Unlock()
+	})
+	select {
+	case <-d.workerDone:
+		return nil
+	case <-ctx.Done():
+		return errs.Wrap(ctx.Err(), "timeout", "audit: 等待异步审计队列排空超时")
 	}
 }
 
 // Middleware 构造审计中间件；sink 为 nil 时使用 SlogSink。
+// 使用 WithAsyncBuffer 时，首次非跳过请求会把队列排空绑定到当前 App 的 Shutdown StageFlush；
+// observer 可能被请求 goroutine 与后台 worker 并发调用，实现须并发安全。
 func Middleware(sink Sink, opts ...Option) risego.Middleware {
 	var cfg config
 	for _, f := range opts {
@@ -150,14 +234,27 @@ func Middleware(sink Sink, opts ...Option) risego.Middleware {
 	if sink == nil {
 		sink = SlogSink{}
 	}
-	var queue chan Event
+	var d *dispatcher
 	if cfg.asyncBuffer > 0 {
-		queue = make(chan Event, cfg.asyncBuffer)
-		go func() {
-			for ev := range queue {
-				writeAudit(sink, context.Background(), slog.Default(), ev, cfg.observer, false)
-			}
-		}()
+		d = newDispatcher(sink, cfg.asyncBuffer, cfg.observer)
+	}
+	var regMu sync.Mutex
+	var registeredApp *risego.App
+	ensureRegistered := func(c *risego.Context) {
+		if d == nil {
+			return
+		}
+		app := c.App()
+		if app == nil {
+			return
+		}
+		regMu.Lock()
+		defer regMu.Unlock()
+		if registeredApp == app {
+			return
+		}
+		registeredApp = app
+		app.OnShutdown(risego.StageFlush, "audit.async", d.close)
 	}
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
@@ -199,12 +296,9 @@ func Middleware(sink Sink, opts ...Option) risego.Middleware {
 					ev.ErrorCode = "internal_error"
 				}
 			}
-			if queue != nil {
-				select {
-				case queue <- ev:
-				default:
-					writeAudit(sink, c.Context, c.Logger(), ev, cfg.observer, true)
-				}
+			if d != nil {
+				ensureRegistered(c)
+				d.enqueue(c.Context, c.Logger(), ev)
 				return err
 			}
 			writeAudit(sink, c.Context, c.Logger(), ev, cfg.observer, false)

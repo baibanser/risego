@@ -58,7 +58,7 @@ func generate(args []string) {
 	if len(args) > 1 {
 		target = args[1]
 	}
-	if err := os.WriteFile(target, append(out, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(target, append(out, '\n'), 0o644); err != nil { //nolint:gosec // 仓库 API 清单产物需可读
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -142,7 +142,7 @@ func runDiff(args []string) {
 	root, currentFile, baseFile := args[0], args[1], args[2]
 
 	cur := scanAll(root)
-	raw, err := os.ReadFile(baseFile)
+	raw, err := os.ReadFile(baseFile) //nolint:gosec // baseFile 为 CLI 显式传入的基线文件路径
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "api-surface diff: 读取基线失败:", err)
 		os.Exit(1)
@@ -307,7 +307,7 @@ func diffSurfaces(cur, basePkgs []packageSurface) diffResult {
 // checkBreakingAllowed 校验 BREAKING 逃生口：仅 major≥2 模块且提供真实 ADR 文件。
 // 返回用于审计输出的 ADR 相对路径。
 func checkBreakingAllowed(root string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	raw, err := os.ReadFile(filepath.Join(root, "go.mod")) //nolint:gosec // root 为受控仓库根目录，非用户请求输入
 	if err != nil {
 		return "", fmt.Errorf("读取 go.mod 失败: %w", err)
 	}
@@ -342,7 +342,7 @@ func checkBreakingAllowed(root string) (string, error) {
 		return "", err
 	}
 	if len(matches) == 0 && strings.HasSuffix(adr, ".md") {
-		if st, serr := os.Stat(filepath.Join(adrDir, adr)); serr == nil && !st.IsDir() {
+		if st, serr := os.Stat(filepath.Join(adrDir, adr)); serr == nil && !st.IsDir() { //nolint:gosec // adr 已验 filepath.Base(adr)==adr 与 ADR- 前缀
 			matches = append(matches, filepath.Join(adrDir, adr))
 		}
 	}
@@ -364,7 +364,7 @@ func dirHasGo(dir string) bool {
 // isNestedModule 判断目录是否为独立 module（含 go.mod）：插件 module 有
 // 自身版本与 api-surface，不并入核心清单（ADR-021）。
 func isNestedModule(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, "go.mod"))
+	_, err := os.Stat(filepath.Join(dir, "go.mod")) //nolint:gosec // dir 来自仓库目录遍历的受控路径
 	return err == nil
 }
 

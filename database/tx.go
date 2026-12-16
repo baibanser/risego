@@ -41,14 +41,14 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	}
 	tx, err := db.pool.BeginTx(ctx, to)
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "database: 开启事务失败")
+		return wrapDBMessage(err, "database: 开启事务失败")
 	}
 	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, onCommitExec: db.onCommitExec}
 	if err := t.run(ctx, fn); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return errs.Wrap(err, "internal_error", "database: 提交事务失败")
+		return wrapDBMessage(err, "database: 提交事务失败")
 	}
 	// 提交成功后执行 OnCommit 回调（ADR-003）：在提交路径之外异步执行，
 	// 失败仅记日志，不阻塞响应。
@@ -214,7 +214,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	}
 	sp := "risego_sp_" + itoaDepth(tx.depth)
 	if _, err := tx.q.Exec(ctx, "SAVEPOINT "+sp); err != nil {
-		return errs.Wrap(err, "internal_error", "database: SAVEPOINT 失败")
+		return wrapDBMessage(err, "database: SAVEPOINT 失败")
 	}
 	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, queryTimeout: tx.queryTimeout, onCommitExec: tx.onCommitExec}
 	// v1.7.7 P1-02：内层闭包 panic 时 inner.run 只对 depth>1 做空 abort 后重抛；
@@ -235,7 +235,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 		return err
 	}
 	if _, err := tx.q.Exec(ctx, "RELEASE SAVEPOINT "+sp); err != nil {
-		return errs.Wrap(err, "internal_error", "database: RELEASE SAVEPOINT 失败")
+		return wrapDBMessage(err, "database: RELEASE SAVEPOINT 失败")
 	}
 	// 只有 Savepoint 成功释放后，该层回调才合并到父层；
 	// 内层回滚/释放失败时 inner.onCommit 随 inner 丢弃。

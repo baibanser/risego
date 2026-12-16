@@ -23,7 +23,7 @@ import (
 var fenceRe = regexp.MustCompile("(?s)```go\\n(.*?)```")
 
 func execGo(args ...string) *exec.Cmd {
-	cmd := exec.Command("go", args...)
+	cmd := exec.Command("go", args...) //nolint:gosec // 固定 go 工具子命令，参数由仓库文档路径构造
 	cmd.Dir = repoRoot()
 	return cmd
 }
@@ -68,11 +68,11 @@ func main() {
 
 	for i, b := range blocks {
 		dir := filepath.Join(tmp, fmt.Sprintf("blk%03d", i))
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "doc.go"), []byte(b.code), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "doc.go"), []byte(b.code), 0o600); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -143,7 +143,7 @@ func markdownFiles(roots []string) []string {
 func skippedCount(roots []string) int {
 	skipped := 0
 	for _, f := range markdownFiles(roots) {
-		b, _ := os.ReadFile(f)
+		b, _ := os.ReadFile(f) //nolint:gosec // f 来自仓库文档路径遍历（doctest 本地门禁）
 		for _, m := range fenceRe.FindAllStringSubmatch(string(b), -1) {
 			if !strings.Contains(m[1], "package ") {
 				skipped++
@@ -161,7 +161,7 @@ type block struct {
 func extract(roots []string) []block {
 	var out []block
 	for _, f := range markdownFiles(roots) {
-		b, err := os.ReadFile(f)
+		b, err := os.ReadFile(f) //nolint:gosec // f 来自仓库文档路径遍历（doctest 本地门禁）
 		if err != nil {
 			continue
 		}
@@ -189,7 +189,7 @@ func checkADRIndex(root string) {
 	if _, err := os.Stat(adrDir); err != nil {
 		return
 	}
-	idx, err := os.ReadFile(filepath.Join(adrDir, "README.md"))
+	idx, err := os.ReadFile(filepath.Join(adrDir, "README.md")) //nolint:gosec // ADR 索引位于受控仓库 docs/adr 目录
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "doctest: 读取 ADR 索引失败:", err)
 		os.Exit(1)

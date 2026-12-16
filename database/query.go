@@ -1168,9 +1168,19 @@ func collectRows(rows Rows) ([]map[string]any, error) {
 // WrapError 导出错误标准化入口（供 orm 等上层复用，不暴露 pgx 类型；v1.7.1，ADR-026）。
 func WrapError(err error) error { return wrapDB(err) }
 
-func wrapDB(err error) error {
+func wrapDB(err error) error { return wrapDBMessage(err, "数据库操作失败") }
+
+// wrapDBMessage 标准化数据库错误：上下文取消/超时优先于泛化包装，
+// 避免 RequestTimeout / WithQueryTimeout 被错误映射为 500 internal_error。
+func wrapDBMessage(err error, message string) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errs.ErrTimeout.WithCause(err)
+	}
+	if errors.Is(err, context.Canceled) {
+		return err
 	}
 	// 已标准化错误（db.* 或业务/校验错误）直接透传，不降级为 internal_error。
 	var ee *errs.Error
@@ -1186,5 +1196,5 @@ func wrapDB(err error) error {
 			return errs.Wrap(err, "db.deadlock", "数据库冲突，请重试")
 		}
 	}
-	return errs.Wrap(err, "internal_error", "数据库操作失败")
+	return errs.Wrap(err, "internal_error", message)
 }

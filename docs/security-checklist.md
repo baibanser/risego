@@ -50,3 +50,14 @@
 - **ORM 分页**：`Paginate perPage` 与 `CursorPaginate limit` 上限 100（超限 `invalid_argument`）。
 - **发布门禁**：`release.yml` 的 `security` job 复用 `security.yml`（CodeQL/gitleaks/DAST），`release` needs `[verify, security]` 并执行 `scripts/version-check.sh --release`。
 - **认证能力边界**：JWT `jti` 吊销仅 `WithRevocationCheck` 回调（多实例需业务提供共享吊销源）；MFA 不生成恢复码，`MemoryReplayGuard` 仅单实例（多实例需共享 `ReplayGuard`）。
+
+
+## v1.7.11 企业级审查整改安全门禁（ADR-036）
+
+- **错误映射与状态码**：数据库超时/取消映射 504 `timeout` / 499 空响应（`wrapDBMessage`、`DefaultErrorHandler`）；`WithStatus` 仅接受 100..599、`Redirect` 仅接受 3xx、`writeErrorEnvelope`/`writeBuffered` 非法状态兜底 500（`database/errors_test.go`、`errors_test.go`、`errs/errs_test.go`、`response_status_internal_test.go`）。
+- **panic 隔离**：`cache.Remember` loader/Store/Codec panic 转为 `internal_error` 并清理 flight（`cache/cache_test.go`）；异步审计 sink/observer panic 隔离且 worker 持续工作（`audit/audit_test.go`）。
+- **指标/Starter 安全默认**：HTTP `method` 标签归一 `OTHER`（`metrics/metrics_test.go`）；Starter `/metrics` 仅在 `METRICS_TOKEN` 非空时注册；`RISEGO_AUTH_SECRET` 可选启用 TokenAuth；`REDIS_ADDR` 可选 Redis Session（`internal/scaffold/scaffold_test.go`、`scripts/dast-baseline.sh`）。
+- **OIDC 内存状态**：`MemoryStateStore` 过期清理与容量上限 4096（`auth/oidc/state_internal_test.go`）；多实例仍需共享 Store。
+- **队列停机**：`WithShutdownTimeout` 默认 30s drain，超时取消在途任务并显式重排，避免依赖租约过期（`queue/worker_unit_test.go`、`queue/integration_test.go`）。
+- **边界校验**：Upsert 空参数、Dispatch nil、迁移重复/空名称/未知已应用/回滚 checksum 不一致均显式报错（`database/query2_test.go`、`queue/dispatch_validation_test.go`、`migrate/checksum_test.go`）。
+- **静态与依赖安全**：`.golangci.yml` 启用 `gosec`（测试夹具排除）；govulncheck、CodeQL、gitleaks、DAST 流程保持。

@@ -46,7 +46,7 @@ type surface struct {
 }
 
 func loadSurface(path string) (*surface, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // path 为 CLI 显式传入的 api-surface.json 路径
 	if err != nil {
 		return nil, fmt.Errorf("读取 %s: %w", path, err)
 	}
@@ -106,7 +106,7 @@ func check(skillsDir, surfacePath, maxVersion string) (issues []string, refs, fi
 			return nil
 		}
 		files++
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) //nolint:gosec // path 来自受控 skills 目录遍历
 		if err != nil {
 			return err
 		}

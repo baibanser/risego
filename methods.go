@@ -11,7 +11,7 @@ import (
 	"github.com/baibanser/risego/validate"
 )
 
-func errInvalid(msg string) error { return errs.NewError("invalid_argument", msg) }
+func errInvalid(msg string) error { return errs.ErrInvalid.WithMessage(msg) }
 
 // ---- 响应方法（文档 03 §5.1）：只记录意图，统一写出（D09） ----
 
@@ -63,6 +63,9 @@ func (c *Context) Redirect(target string, code ...int) error {
 	if len(code) > 0 {
 		status = code[0]
 	}
+	if status < 300 || status > 399 {
+		return errInvalid("Redirect 状态码必须为 3xx")
+	}
 	c.resp.status = status
 	c.resp.header.Set("Location", target)
 	return nil
@@ -103,7 +106,11 @@ func (c *Context) writeErrorEnvelope(e *errs.Error) {
 		return
 	}
 	setJSONHeader(c.resp)
-	c.resp.status = e.Status
+	status := e.Status
+	if status < 100 || status > 599 {
+		status = http.StatusInternalServerError
+	}
+	c.resp.status = status
 	c.resp.body = b
 }
 
@@ -128,18 +135,6 @@ func (DefaultErrorHandler) Handle(c *Context, err error) {
 		c.writeErrorEnvelope(e)
 		return
 	}
-	var ce *errs.Error
-	if errors.As(err, &ce) {
-		c.writeErrorEnvelope(ce)
-		return
-	}
-	// *http.MaxBytesError → 413（BodyLimit/上传超限，文档 06 §7）
-	var mbe *http.MaxBytesError
-	if errors.As(err, &mbe) {
-		c.writeErrorEnvelope(errs.ErrPayloadTooLarge.WithCause(err))
-		c.logError(err)
-		return
-	}
 	if errors.Is(err, context.Canceled) {
 		// 文档 06：client_closed → 499 空响应（v1.7.4：显式写入状态，避免观测记为 200）
 		c.resp.status = 499
@@ -149,6 +144,18 @@ func (DefaultErrorHandler) Handle(c *Context, err error) {
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		c.writeErrorEnvelope(errs.ErrTimeout.WithCause(err))
+		c.logError(err)
+		return
+	}
+	var ce *errs.Error
+	if errors.As(err, &ce) {
+		c.writeErrorEnvelope(ce)
+		return
+	}
+	// *http.MaxBytesError → 413（BodyLimit/上传超限，文档 06 §7）
+	var mbe *http.MaxBytesError
+	if errors.As(err, &mbe) {
+		c.writeErrorEnvelope(errs.ErrPayloadTooLarge.WithCause(err))
 		c.logError(err)
 		return
 	}

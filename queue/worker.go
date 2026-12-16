@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/metrics"
@@ -61,6 +63,46 @@ func WithLeaseRenewal(enabled bool) WorkerOption {
 	return func(w *Worker) { w.leaseRenewal = enabled }
 }
 
+// WithShutdownTimeout 设置优雅停机时等待在途任务完成的宽限期（默认 30s，与文档 02 §5 对齐）。
+// 宽限期满仍有任务未完成时取消任务 ctx 并按失败/重试路径立即重排，不再依赖租约过期；
+// d <= 0 时 Worker.Run 启动校验返回 invalid_argument。
+func WithShutdownTimeout(d time.Duration) WorkerOption {
+	return func(w *Worker) {
+		if w == nil {
+			return
+		}
+		wp := weak.Make(w)
+		workerTimeoutMu.Lock()
+		_, existed := workerShutdownTimeouts[wp]
+		workerShutdownTimeouts[wp] = d
+		workerTimeoutMu.Unlock()
+		if !existed {
+			runtime.AddCleanup(w, func(p weak.Pointer[Worker]) {
+				workerTimeoutMu.Lock()
+				delete(workerShutdownTimeouts, p)
+				workerTimeoutMu.Unlock()
+			}, wp)
+		}
+	}
+}
+
+const defaultShutdownTimeout = 30 * time.Second
+
+var (
+	workerTimeoutMu        sync.Mutex
+	workerShutdownTimeouts = map[weak.Pointer[Worker]]time.Duration{}
+)
+
+func (w *Worker) shutdownTimeoutValue() time.Duration {
+	workerTimeoutMu.Lock()
+	d, ok := workerShutdownTimeouts[weak.Make(w)]
+	workerTimeoutMu.Unlock()
+	if !ok {
+		return defaultShutdownTimeout
+	}
+	return d
+}
+
 // NewWorker 构造消费进程（ADR-008：经 Backend 抽象支持 PG/Redis）。
 // handlers 在构造时复制快照，调用方后续修改原 map 不影响已创建 Worker。
 func NewWorker(backend Backend, handlers HandlerRegistry, opts ...WorkerOption) *Worker {
@@ -83,7 +125,8 @@ func NewWorker(backend Backend, handlers HandlerRegistry, opts ...WorkerOption) 
 	return w
 }
 
-// Run 主循环：ctx 取消后停止取新任务，等待当前任务完成（优雅停机）。
+// Run 主循环：ctx 取消后停止取新任务，等待在途任务在 shutdownTimeout 宽限期内完成；
+// 宽限期满取消在途任务 ctx 并按失败重试路径重排（不再依赖租约过期）。
 func (w *Worker) Run(ctx context.Context) error {
 	if err := w.validate(); err != nil {
 		return err
@@ -101,12 +144,62 @@ func (w *Worker) Run(ctx context.Context) error {
 		w.runMu.Unlock()
 	}()
 
-	var wg sync.WaitGroup
+	// 在途任务生命周期与停机信号解耦（保留调用方 ctx 的值），由宽限期后 cancelJobs 强制取消。
+	jobBase := context.WithoutCancel(ctx)
+	jobsCtx, cancelJobs := context.WithCancel(jobBase)
+	defer cancelJobs()
+
 	jobs := make(chan Claimed)
 	var workerErr error
-	var once sync.Once
+	var errOnce sync.Once
 
+	var workersWG sync.WaitGroup
+	for i := 0; i < w.concurrency; i++ {
+		workersWG.Add(1)
+		go func() {
+			defer workersWG.Done()
+			for c := range jobs {
+				if err := w.process(jobsCtx, c); err != nil {
+					errOnce.Do(func() { workerErr = err })
+				}
+			}
+		}()
+	}
+
+	var auxWG sync.WaitGroup
+	if w.metrics != nil && w.lagEvery > 0 {
+		auxWG.Add(1)
+		go func() {
+			defer auxWG.Done()
+			name := w.queueName
+			if name == "" {
+				name = "default"
+			}
+			ticker := time.NewTicker(w.lagEvery)
+			defer ticker.Stop()
+			collect := func() {
+				lag, err := w.backend.Lag(ctx)
+				if err != nil {
+					w.logError(err)
+					return
+				}
+				w.metrics.SetQueueLag(name, lag)
+			}
+			collect()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					collect()
+				}
+			}
+		}()
+	}
+
+	loopDone := make(chan struct{})
 	go func() {
+		defer close(loopDone)
 		defer close(jobs)
 		// v1.7.4 P-06：空轮询指数退避（pollEvery 起，封顶 5s），有任务立即复位。
 		backoff := w.pollEvery
@@ -154,47 +247,32 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 	}()
 
-	for i := 0; i < w.concurrency; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for c := range jobs {
-				if err := w.process(ctx, c); err != nil {
-					once.Do(func() { workerErr = err })
-				}
-			}
-		}()
+	<-ctx.Done()
+	// 等待轮询协程退出并关闭 jobs，确保不再认领新任务。
+	<-loopDone
+
+	workersDone := make(chan struct{})
+	go func() {
+		workersWG.Wait()
+		close(workersDone)
+	}()
+	shutdownTimeout := w.shutdownTimeoutValue()
+	timer := time.NewTimer(shutdownTimeout)
+	var shutdownErr error
+	select {
+	case <-workersDone:
+		timer.Stop()
+	case <-timer.C:
+		w.logger.Warn("queue shutdown timeout: canceling in-flight jobs", "timeout", shutdownTimeout)
+		shutdownErr = errs.NewError("timeout", "queue: 停机等待在途任务超时，已取消在途任务")
+		cancelJobs()
+		// 在途任务必须尊重 ctx；取消后等待其退出以便安全归还/重排。
+		<-workersDone
 	}
-	if w.metrics != nil && w.lagEvery > 0 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			name := w.queueName
-			if name == "" {
-				name = "default"
-			}
-			ticker := time.NewTicker(w.lagEvery)
-			defer ticker.Stop()
-			collect := func() {
-				lag, err := w.backend.Lag(ctx)
-				if err != nil {
-					w.logError(err)
-					return
-				}
-				w.metrics.SetQueueLag(name, lag)
-			}
-			collect()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					collect()
-				}
-			}
-		}()
+	auxWG.Wait()
+	if shutdownErr != nil {
+		return shutdownErr
 	}
-	wg.Wait()
 	return workerErr
 }
 
@@ -209,6 +287,8 @@ func (w *Worker) validate() error {
 		return errs.NewError("invalid_argument", "queue: Worker lease 必须 > 0")
 	case w.pollEvery <= 0:
 		return errs.NewError("invalid_argument", "queue: Worker poll interval 必须 > 0")
+	case w.shutdownTimeoutValue() <= 0:
+		return errs.NewError("invalid_argument", "queue: Worker shutdown timeout 必须 > 0")
 	}
 	return nil
 }
@@ -288,19 +368,22 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 		return nil
 	}
 	if runErr != nil {
+		next := c.Attempts + 1
 		if ctx.Err() != nil {
-			logger.Warn("shutdown: 任务将由租约重投", "name", c.Name, "id", c.ID)
-			return nil
+			// 停机宽限期超时：任务 ctx 被取消，立即按失败重试路径重排，避免依赖租约过期。
+			w.observeQueueJobDuration(c.Name, "retry", duration)
+			w.incQueueJob(c.Name, "retry")
+			logger.Warn("shutdown timeout: requeue interrupted job", "name", c.Name, "id", c.ID, "error", runErr.Error())
+			return w.fail(context.WithoutCancel(ctx), c, next, time.Now().UTC(), runErr.Error())
 		}
 		w.observeQueueJobDuration(c.Name, "retry", duration)
 		w.incQueueJob(c.Name, "retry")
-		next := c.Attempts + 1
 		logger.Warn("job failed", "name", c.Name, "id", c.ID, "error", runErr.Error())
-		return w.fail(ctx, c, next, time.Now().UTC().Add(backoff(next)), runErr.Error())
+		return w.fail(context.WithoutCancel(ctx), c, next, time.Now().UTC().Add(backoff(next)), runErr.Error())
 	}
 	w.observeQueueJobDuration(c.Name, "done", duration)
 	w.incQueueJob(c.Name, "done")
-	return w.complete(ctx, c)
+	return w.complete(context.WithoutCancel(ctx), c)
 }
 
 // complete/fail 在 FencedBackend 上执行带租约 token 的操作，旧 Backend 回退旧方法。

@@ -389,11 +389,15 @@ func (a *App) Routes(fn func(r *Router)) {
 			if loc == "" {
 				loc = "/"
 			}
-			if req.URL.RawQuery != "" {
-				loc += "?" + req.URL.RawQuery
+			// 仅允许站内绝对路径，拒绝 //host 协议相对形式（防开放重定向）。
+			if strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
+				if req.URL.RawQuery != "" {
+					loc += "?" + req.URL.RawQuery
+				}
+				w.Header().Set("Location", loc)
+				w.WriteHeader(http.StatusMovedPermanently)
+				return
 			}
-			http.Redirect(w, req, loc, http.StatusMovedPermanently)
-			return
 		}
 		if methods, ok := a.router.matchMethods(req.URL.Path); ok && !slices.Contains(methods, req.Method) {
 			entry := &routeEntry{pattern: methodNotAllowedRoutePattern, handler: a.methodNotAllowedHandler(methods)}

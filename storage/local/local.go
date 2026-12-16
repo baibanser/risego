@@ -31,7 +31,7 @@ func New(root string) (*Store, error) {
 	}
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		if err := os.MkdirAll(abs, 0o755); err != nil {
+		if err := os.MkdirAll(abs, 0o755); err != nil { //nolint:gosec // 本地对象根目录按部署约定可读，内容由 os.Root 限制访问
 			return nil, errs.Wrap(err, "internal_error", "storage: 创建根目录失败")
 		}
 		real = abs

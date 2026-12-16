@@ -107,11 +107,24 @@ func (m *Metrics) ObserveHTTP(method, route string, status int, d time.Duration)
 	if m == nil {
 		return
 	}
+	method = normalizeHTTPMethod(method)
 	if route == "" {
 		route = "unmatched"
 	}
 	m.httpRequests.WithLabelValues(method, route, itoa(status)).Inc()
 	m.httpDuration.WithLabelValues(method, route).Observe(d.Seconds())
+}
+
+// normalizeHTTPMethod 限制 method 标签基数：仅保留常见标准方法，其余归为 OTHER。
+// net/http 可接受任意合法 token 作为请求方法，直接作为标签会造成高基数。
+func normalizeHTTPMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodHead, http.MethodOptions:
+		return method
+	default:
+		return "OTHER"
+	}
 }
 
 // IncInflight / DecInflight 进行中请求计数。

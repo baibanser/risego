@@ -1361,6 +1361,7 @@
       "WithLogger",
       "WithMetrics",
       "WithPollInterval",
+      "WithShutdownTimeout",
       "WithTraceID",
       "WithTraceIDValue"
     ],
@@ -1402,6 +1403,7 @@
       "func:WithLogger": "WithLogger(*slog.Logger) (WorkerOption)",
       "func:WithMetrics": "WithMetrics(*metrics.Metrics) (WorkerOption)",
       "func:WithPollInterval": "WithPollInterval(time.Duration) (WorkerOption)",
+      "func:WithShutdownTimeout": "WithShutdownTimeout(time.Duration) (WorkerOption)",
       "func:WithTraceID": "WithTraceID(string) (DispatchOption)",
       "func:WithTraceIDValue": "WithTraceIDValue(context.Context, string) (context.Context)",
       "method:*PostgresBackend.Claim": "(*PostgresBackend) Claim(context.Context, time.Duration) (*Claimed, error)",

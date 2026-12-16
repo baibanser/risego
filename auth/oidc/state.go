@@ -70,23 +70,48 @@ type MemoryStateStore struct {
 	now     func() time.Time
 }
 
+// memoryStateStoreMaxEntries 单实例内存状态容量上限，超出时先清过期再淘汰最早到期项。
+const memoryStateStoreMaxEntries = 4096
+
 // NewMemoryStateStore 构造内存登录状态存储。
 func NewMemoryStateStore() *MemoryStateStore {
-	return &MemoryStateStore{entries: map[string]LoginState{}, now: func() time.Time { return time.Now().UTC() }}
+	return &MemoryStateStore{
+		entries: map[string]LoginState{},
+		now:     func() time.Time { return time.Now().UTC() },
+	}
 }
 
 // Save 保存登录状态；key 为空或状态已过期返回 invalid_argument。
+// 每次保存会清理已过期条目，并在容量达到上限时淘汰最早到期的条目，避免内存无界增长。
 func (s *MemoryStateStore) Save(ctx context.Context, key string, state LoginState) error {
 	if key == "" {
 		return errs.NewError("invalid_argument", "oidc: StateStore key 不能为空")
 	}
-	if !state.Valid(s.now()) {
+	now := s.now()
+	if !state.Valid(now) {
 		return errs.NewError("invalid_argument", "oidc: LoginState 字段不完整或已过期")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.entries == nil {
 		s.entries = map[string]LoginState{}
+	}
+	for k, st := range s.entries {
+		if !now.Before(st.ExpiresAt) {
+			delete(s.entries, k)
+		}
+	}
+	if _, exists := s.entries[key]; !exists && len(s.entries) >= memoryStateStoreMaxEntries {
+		evictKey := ""
+		var earliest time.Time
+		for k, st := range s.entries {
+			if evictKey == "" || st.ExpiresAt.Before(earliest) {
+				evictKey, earliest = k, st.ExpiresAt
+			}
+		}
+		if evictKey != "" {
+			delete(s.entries, evictKey)
+		}
 	}
 	s.entries[key] = state
 	return nil

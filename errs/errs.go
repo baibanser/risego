@@ -64,8 +64,14 @@ func (e *Error) WithMessage(msg string) *Error {
 // Option 定制 *Error。
 type Option func(*Error)
 
-func WithStatus(status int) Option { return func(e *Error) { e.Status = status } }
-func WithCause(err error) Option   { return func(e *Error) { e.cause = err } }
+func WithStatus(status int) Option {
+	return func(e *Error) {
+		if status >= 100 && status <= 599 {
+			e.Status = status
+		}
+	}
+}
+func WithCause(err error) Option { return func(e *Error) { e.cause = err } }
 
 // NewError 构造错误。Code 非法（大写、空格、无双段点分隔）时 panic——
 // 这是程序员错误，必须在注册期暴露。

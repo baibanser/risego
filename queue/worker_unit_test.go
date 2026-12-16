@@ -383,6 +383,7 @@ func TestWorkerUnitRejectsInvalidOptions(t *testing.T) {
 		{"concurrency zero", queue.NewWorker(&fakeBackend{}, handler, queue.WithConcurrency(0))},
 		{"lease zero", queue.NewWorker(&fakeBackend{}, handler, queue.WithLease(0))},
 		{"poll zero", queue.NewWorker(&fakeBackend{}, handler, queue.WithPollInterval(0))},
+		{"shutdown timeout zero", queue.NewWorker(&fakeBackend{}, handler, queue.WithShutdownTimeout(0))},
 	}
 	for _, tc := range cases {
 		err := tc.w.Run(context.Background())
@@ -589,5 +590,117 @@ func TestWorkerUnitLeaseRenewalKeepsLongTaskAlive(t *testing.T) {
 	}
 	if calls == 0 {
 		t.Fatal("续期应至少调用一次")
+	}
+}
+
+// v1.7.11 P1-04：停机后给在途任务宽限期完成，不立即取消任务 ctx；完成后正常 Complete。
+type drainJob struct {
+	started chan struct{}
+	release chan struct{}
+	ctxDone chan struct{}
+}
+
+func (j *drainJob) Name() string { return "drain" }
+func (j *drainJob) Handle(ctx context.Context) error {
+	close(j.started)
+	select {
+	case <-j.release:
+		return nil
+	case <-ctx.Done():
+		close(j.ctxDone)
+		return ctx.Err()
+	}
+}
+
+func TestWorkerUnitGracefulDrainCompletesInFlight(t *testing.T) {
+	b := &fakeBackend{}
+	setScript(b, []*queue.Claimed{
+		{ID: "d1", Name: "drain", Payload: []byte("{}"), MaxAttempts: 5},
+	})
+	job := &drainJob{started: make(chan struct{}), release: make(chan struct{}), ctxDone: make(chan struct{})}
+	w := queue.NewWorker(b, queue.HandlerRegistry{
+		"drain": func([]byte) (queue.Job, error) { return job, nil },
+	}, queue.WithPollInterval(5*time.Millisecond), queue.WithLease(5*time.Second), queue.WithShutdownTimeout(time.Second))
+	runCtx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+	select {
+	case <-job.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("job 未开始")
+	}
+	stop()
+	// 停机信号不应立即取消在途任务 ctx
+	select {
+	case <-job.ctxDone:
+		t.Fatal("宽限期内不应取消在途任务 ctx")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(job.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("drain 完成应正常返回: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run 未在任务完成后退出")
+	}
+	complete, failed := b.snapshot()
+	if len(complete) != 1 || complete[0] != "d1" || len(failed) != 0 {
+		t.Fatalf("在途任务完成应 Complete 且不 Fail: complete=%v failed=%v", complete, failed)
+	}
+}
+
+type stuckJob struct {
+	started  chan struct{}
+	canceled chan struct{}
+}
+
+func (j *stuckJob) Name() string { return "stuck" }
+func (j *stuckJob) Handle(ctx context.Context) error {
+	close(j.started)
+	<-ctx.Done()
+	close(j.canceled)
+	return ctx.Err()
+}
+
+// v1.7.11 P1-04：宽限期满仍未完成 → 取消任务 ctx 并立即走失败重排，不再等租约过期。
+func TestWorkerUnitShutdownTimeoutCancelsAndRequeues(t *testing.T) {
+	b := &fakeBackend{}
+	setScript(b, []*queue.Claimed{
+		{ID: "t1", Name: "stuck", Payload: []byte("{}"), Attempts: 0, MaxAttempts: 5},
+	})
+	job := &stuckJob{started: make(chan struct{}), canceled: make(chan struct{})}
+	w := queue.NewWorker(b, queue.HandlerRegistry{
+		"stuck": func([]byte) (queue.Job, error) { return job, nil },
+	}, queue.WithPollInterval(5*time.Millisecond), queue.WithLease(5*time.Second), queue.WithShutdownTimeout(30*time.Millisecond))
+	runCtx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+	select {
+	case <-job.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("job 未开始")
+	}
+	stop()
+	select {
+	case <-job.canceled:
+	case <-time.After(time.Second):
+		t.Fatal("宽限期满应取消在途任务 ctx")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errs.ErrTimeout) {
+			t.Fatalf("停机超时应返回 timeout 错误，实际 %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run 未在取消后退出")
+	}
+	complete, failed := b.snapshot()
+	if len(complete) != 0 {
+		t.Fatalf("超时中断任务不应 Complete: %v", complete)
+	}
+	if len(failed) != 1 || failed[0].id != "t1" || failed[0].attempt != 1 {
+		t.Fatalf("超时中断任务应立即 Fail 重排: %+v", failed)
 	}
 }

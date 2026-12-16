@@ -104,6 +104,12 @@ func EnsureTables(ctx context.Context, db *database.DB) error {
 
 // Dispatch 投递任务（payload JSON + JobName 还原，总纲 §9.2）。
 func Dispatch(ctx context.Context, backend Backend, job Job, opts ...DispatchOption) error {
+	if backend == nil {
+		return errs.NewError("invalid_argument", "queue: Dispatch backend 不能为 nil")
+	}
+	if job == nil {
+		return errs.NewError("invalid_argument", "queue: Dispatch job 不能为 nil")
+	}
 	o := dispatchOpts{maxAttempt: 5}
 	for _, f := range opts {
 		f(&o)

@@ -76,7 +76,7 @@ func Load[T any](name string, opts ...Option) (T, error) {
 	// 1. yaml 文件（缺失视为空配置，全部交给 env/零值）
 	path := filepath.Join(o.Dir, name+".yaml")
 	var out T
-	if raw, err := os.ReadFile(path); err == nil {
+	if raw, err := os.ReadFile(path); err == nil { //nolint:gosec // name 已拒绝路径分隔符，path 由受控配置目录拼接
 		// v1.7.5：KnownFields(true) 拒绝未知 YAML 字段，拼错键不再静默忽略。
 		dec := yaml.NewDecoder(bytes.NewReader(raw))
 		dec.KnownFields(true)
@@ -129,7 +129,7 @@ func Check(dir string, names ...string) []string {
 	var problems []string
 	for _, name := range names {
 		path := filepath.Join(dir, name+".yaml")
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) //nolint:gosec // path 由受控配置目录 + 配置名校验后拼接
 		if err != nil {
 			if os.IsNotExist(err) {
 				problems = append(problems, name+".yaml 不存在")
