@@ -9,7 +9,7 @@
 
 | 场景 | 预算（总纲 §13.3） | 实测 | 结论 |
 | --- | --- | --- | --- |
-| QueryBuilder 构建 10 条件 SQL | < 3µs，< 6 allocs | **1.55µs，2064B，10 allocs** | 时间达标；allocs 见下述修订 |
+| QueryBuilder 构建 10 条件 SQL | < 3µs，< 12 allocs | **1.55µs，2064B，10 allocs** | 时间达标；allocs 修订见下述 |
 | ORM 单行映射（20 字段） | < 2µs，< 8 allocs | **1.48µs，3104B，3 allocs** | ✅ 达标 |
 | Memory Cache Get（字节级） | < 300ns | **110ns，8B，1 alloc** | ✅ 达标 |
 | Memory Cache Get（类型化，含 JSON 解码） | —（口径外） | 872ns，416B，9 allocs | 类型化读取含 JSON 解码，预算口径为字节级 |
@@ -25,7 +25,7 @@ allocs 预算修订为 <12 并记录于本文件——降低分配需引入 sync
 与「链式对象不复用」的终止语义存在风险，留待 v1.1 评估。
 
 路由匹配 + Context 构造（<1µs/<3 allocs）：ServeMux 原生匹配，框架层无额外
-分配点（Context 从 sync.Pool 取出）；未单列基准，端到端空 handler p99 见 M10 基准报告。
+分配点（SEC-004 起 Context 每请求新建、不使用 sync.Pool；Response 缓冲随请求释放）；未单列基准，端到端空 handler p99 见 M10 基准报告。
 
 ## 模板系统基准（M4，2026-12-15）
 

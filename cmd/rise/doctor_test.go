@@ -85,6 +85,23 @@ func TestDoctorDefaults(t *testing.T) {
 	}
 }
 
+// v1.7.9：databaseDSNFromEnv 优先 canonical RISEGO_DATABASE_DSN，兼容回退 RISEGO_DSN。
+func TestDatabaseDSNFromEnvPrecedence(t *testing.T) {
+	t.Setenv("RISEGO_DATABASE_DSN", "postgres://canonical/db")
+	t.Setenv("RISEGO_DSN", "postgres://legacy/db")
+	if got := databaseDSNFromEnv(); got != "postgres://canonical/db" {
+		t.Fatalf("应优先 RISEGO_DATABASE_DSN，得到 %q", got)
+	}
+	t.Setenv("RISEGO_DATABASE_DSN", "")
+	if got := databaseDSNFromEnv(); got != "postgres://legacy/db" {
+		t.Fatalf("应回退 RISEGO_DSN，得到 %q", got)
+	}
+	t.Setenv("RISEGO_DSN", "")
+	if got := databaseDSNFromEnv(); got != "" {
+		t.Fatalf("均未设置应返回空，得到 %q", got)
+	}
+}
+
 // TestDoctorDatabaseFlagRequiresDSN --database 强制执行：无 DSN 即失败。
 func TestDoctorDatabaseFlagRequiresDSN(t *testing.T) {
 	t.Setenv("RISEGO_DSN", "")
@@ -121,6 +138,14 @@ func TestDoctorConfigFlag(t *testing.T) {
 	out, err := runDoctor(t, "doctor", "--config")
 	if err == nil || !strings.Contains(out, "database") {
 		t.Fatalf("坏 yaml 应检出: %v\n%s", err, out)
+	}
+	// 修好 database.yaml 后应通过并提示仅语法/存在性校验，不代表 typed 校验。
+	if err := os.WriteFile(filepath.Join("config", "database.yaml"), []byte("# ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runDoctor(t, "doctor", "--config")
+	if err != nil || !strings.Contains(out, "未做 typed") && !strings.Contains(out, "不执行 typed") {
+		t.Fatalf("doctor --config 通过时应提示 typed 校验边界: %v\n%s", err, out)
 	}
 }
 

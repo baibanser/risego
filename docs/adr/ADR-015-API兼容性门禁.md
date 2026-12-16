@@ -23,9 +23,10 @@ docs/05 §8 政策要求「v1.0 后 minor 不破坏；API 变更 MUST 附 ADR」
 
 选 3（v1.3.4 落地），语义级比对留 v1.4 评估 apidiff 补强。
 
-- **机检范围**：导出符号集合的移除/改名（types/funcs/vars/consts/methods，
-  方法带接收者）。**局限**：签名变更（参数/返回类型）不在机检范围，仍靠
-  人工 + ADR 评审（§8 第 3/4 条不变）。
+- **机检范围（v1.7.9 升级，ADR-034）**：导出符号集合的移除/改名（types/funcs/vars/consts/methods，
+  方法带接收者），以及 `api-surface.json` 的 `signatures` 语义签名（函数/方法参数与返回类型、
+  类型定义/字段、接口方法、泛型参数/约束、变量/常量类型与值）变更；无 signatures 的旧基线
+  在首次升级时仅提示并跳过语义比较，新基线起生效。签名不兼容与移除/改名同样触发门禁失败。
 - **基线选择**：PR = `git merge-base <pr.base.sha> HEAD`；push main =
   上个 tag（`git describe --abbrev=0 --tags`，无 tag 回退 `HEAD~1`）。
   兼容性语义是「相对上一次发布/合流点」，不是 HEAD~1。

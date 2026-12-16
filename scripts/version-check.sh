@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
 # 版本一致性校验（R1）：以 cmd/rise/main.go 的 Version 为唯一版本来源。
-# 用法：bash scripts/version-check.sh
+# 用法：bash scripts/version-check.sh [--release]
+#   --release：发布 job 模式，要求 CHANGELOG.md 顶部第一段标题即当前 Version。
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
+
+RELEASE=0
+for arg in "$@"; do
+  case "$arg" in
+    --release) RELEASE=1 ;;
+    *)
+      echo "version-check: 未知参数 $arg（用法：version-check.sh [--release]）" >&2
+      exit 2
+      ;;
+  esac
+done
 
 VER=$(sed -nE 's/^var Version = "(v[0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' cmd/rise/main.go | head -1)
 if [[ -z "$VER" ]]; then
@@ -19,6 +31,13 @@ fail=0
 if ! grep -qE "^## \[${VER}\]" CHANGELOG.md; then
   echo "✗ CHANGELOG.md 顶部缺少 [${VER}] 段落" >&2
   fail=1
+fi
+if (( RELEASE == 1 )); then
+  first_heading=$(grep -m1 -E '^## ' CHANGELOG.md || true)
+  if [[ "$first_heading" != "## [${VER}]"* ]]; then
+    echo "✗ --release：CHANGELOG.md 第一条二级标题必须为 ## [${VER}]，实际: ${first_heading:-<缺失>}" >&2
+    fail=1
+  fi
 fi
 
 # README 当前版本声明与 go install

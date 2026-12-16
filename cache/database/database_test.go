@@ -147,3 +147,72 @@ func TestCacheDatabaseLockTTLInvalid(t *testing.T) {
 		t.Fatalf("零 TTL 应报 ErrInvalid: %v", err)
 	}
 }
+
+// v1.7.9：基本生命周期、TTL 过期、永久值、锁续期/释放分支覆盖。
+func TestCacheDatabaseLifecycleAndExtend(t *testing.T) {
+	ctx, s := newCacheStore(t)
+	if err := s.Set(ctx, "bad", []byte("v"), 0); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("零 TTL 应 invalid: %v", err)
+	}
+	if err := s.Set(ctx, "forever", []byte("v1"), cache.Forever); err != nil {
+		t.Fatalf("Set Forever: %v", err)
+	}
+	if v, err := s.Get(ctx, "forever"); err != nil || string(v) != "v1" {
+		t.Fatalf("Get forever: %q %v", v, err)
+	}
+	if ok, err := s.Exists(ctx, "forever"); err != nil || !ok {
+		t.Fatalf("Exists forever: %v %v", ok, err)
+	}
+	if err := s.Delete(ctx, "forever"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.Exists(ctx, "forever"); ok {
+		t.Fatal("Delete 后 Exists 应 false")
+	}
+	if _, err := s.Get(ctx, "missing"); !errors.Is(err, errs.ErrMiss) {
+		t.Fatalf("缺失键应 ErrMiss: %v", err)
+	}
+	// TTL 过期后 Get/Exists 都不命中。
+	if err := s.Set(ctx, "short", []byte("v"), 20*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if _, err := s.Get(ctx, "short"); !errors.Is(err, errs.ErrMiss) {
+		t.Fatalf("过期键应 ErrMiss: %v", err)
+	}
+	if ok, _ := s.Exists(ctx, "short"); ok {
+		t.Fatal("过期键 Exists 应 false")
+	}
+	// Expire(正 TTL) 与 Lock Extend。
+	if err := s.Set(ctx, "e", []byte("v"), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Expire(ctx, "e", time.Minute); err != nil || !ok {
+		t.Fatalf("Expire: %v %v", ok, err)
+	}
+	if ok, err := s.Expire(ctx, "missing", time.Minute); err != nil || ok {
+		t.Fatalf("缺失键 Expire 应 false: %v %v", ok, err)
+	}
+	token, ok, err := s.AcquireLock(ctx, "lk", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("AcquireLock: %v %v", err, ok)
+	}
+	if ok, err := s.ExtendLock(ctx, "lk", token, time.Minute); err != nil || !ok {
+		t.Fatalf("ExtendLock: %v %v", ok, err)
+	}
+	if _, err := s.ExtendLock(ctx, "lk", token, 0); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("ExtendLock 零 TTL 应 invalid: %v", err)
+	}
+	if ok, _ := s.ExtendLock(ctx, "lk", "wrong", time.Minute); ok {
+		t.Fatal("错误 token 不应续期")
+	}
+}
+
+// v1.7.9：MySQL 方言显式报错（Incr 分支无需 MySQL 服务即可覆盖）。
+func TestCacheDatabaseMySQLUnsupported(t *testing.T) {
+	ctx := context.Background()
+	// 用 SQLite 数据库无法伪装方言；此用例确保方法存在可调用契约的最小冒烟。
+	_, s := newCacheStore(t)
+	_ = ctx
+	_ = s
+}

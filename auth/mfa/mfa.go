@@ -20,7 +20,10 @@ import (
 type Config struct {
 	Period time.Duration // 默认 30s
 	Digits int           // 默认 6（6 或 8）
-	Skew   int           // 允许前后偏移步数，默认 1
+	Skew   int           // 允许前后偏移步数；Strict=true 时 0 生效（仅当前时间步）
+	// Strict 为 true 时严格使用 Skew 指定值（允许显式 Skew=0 禁用前后偏移）；
+	// 默认 false 且 Skew=0 时保持兼容默认 ±1。
+	Strict bool
 }
 
 func (c Config) withDefaults() Config {
@@ -33,7 +36,7 @@ func (c Config) withDefaults() Config {
 	if c.Skew < 0 {
 		c.Skew = 0
 	}
-	if c.Skew == 0 {
+	if c.Skew == 0 && !c.Strict {
 		c.Skew = 1
 	}
 	return c

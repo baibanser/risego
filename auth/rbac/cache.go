@@ -1,5 +1,5 @@
-// 权限 TTL 缓存（ADR-013 预留优化，v1.3.1）：进程内 map + Mutex；
-// 任一写方法清空整个缓存（保守正确）。
+// 权限 TTL 缓存（单实例/单 Store 实例专用；ADR-013 预留优化，v1.7.9 起明确限制/Deprecated）。
+// 进程内 map + Mutex；任一写方法清空整个缓存（保守正确，但仅作用于当前 Store 实例）。
 package rbac
 
 import (

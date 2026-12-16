@@ -59,7 +59,7 @@ Code/Message/cause/request_id，MUST NOT 记录请求体（S18）。
 | `risego_db_pool_conns` | gauge | state | 连接池 idle/used/max |
 | `risego_cache_ops_total` | counter | driver, op, result | 缓存操作 |
 | `risego_queue_jobs_total` | counter | queue, result | done/retry/failed + 投递侧 enqueued/enqueue_failed（DispatchTx+WithDispatchMetrics） |
-| `risego_queue_lag_seconds` | gauge | queue | 积压（PG=最早 pending 等待秒数；Redis=ready 条数）；由调用方周期读取 `Backend.Lag(ctx)` 后经 `Metrics.SetQueueLag(queueName, secs)` 上报（Worker 当前无队列名选项，不自动采集） |
+| `risego_queue_lag_seconds` | gauge | queue | 积压（PG=最早 pending 等待秒数；Redis=ready 条数）；可用 `queue.WithLagMetrics(queueName, interval)` 在 Worker 运行期自动采集，或由调用方周期调用 `Backend.Lag(ctx)` 后经 `Metrics.SetQueueLag(queueName, secs)` 上报 |
 | `risego_queue_job_duration_seconds` | histogram | queue, result | 任务执行耗时（v1.4.0 E3 补齐；buckets 10ms-30s） |
 | `risego_schedule_runs_total` | counter | task, result | 调度执行 ok/failed/skipped |
 
@@ -75,10 +75,8 @@ Code/Message/cause/request_id，MUST NOT 记录请求体（S18）。
 ### HTTP
 
 bootstrap 安装 OTel TracerProvider 后挂 `middleware.Trace()`：
-- 起 server span、写 `X-Trace-Id` 响应头、`SetTraceID` 同步 Context 与
-  c.Logger()（E1）。
-- 默认不透传上游 traceparent（net/http 不自动提取）；跨服务传播需
-  bootstrap 自行接 otelhttp（v1.5 评估）。
+- 提取 W3C `traceparent`（缺失/非法时新建根 span），起 server span、写 `X-Trace-Id` 响应头、`SetTraceID` 同步 Context 与 c.Logger()（E1/v1.7.7）。
+- 跨服务调用请确保上游发送 `traceparent`；trace_id 经 `ctx.TraceID()` 与日志 `trace_id` 贯穿。
 
 ### HTTP → Queue 贯穿（v1.4.0 E2，ADR-020；v1.4.1 覆盖 Redis）
 
@@ -93,7 +91,7 @@ HTTP handler（trace_id = otel TraceID）
 
 - PostgreSQL 与 Redis 队列后端均支持（v1.4.1 补齐 Redis 侧；
   DispatchTx 仍仅 PG，ADR-018/020）。
-- `RetryFailed` 重投不保留 trace（归档记录无该字段，PG/Redis 一致）。
+- `RetryFailed` 重投保留 trace（v1.7.9 起 PG/Redis 失败归档均保存 `TraceID` 并在重投恢复；历史无字段数据为空串）。
 - **不需要在 job 结构体里携带 trace 字段**——走 rise_jobs.trace_id / data
   hash 通道，HandlerRegistry 还原机制零改动。
 - 汇聚点示例：handler 内读 `c.TraceID()` 传给 service → service 调
@@ -138,3 +136,8 @@ OTel pgx 集成（总纲 §11.3 承诺）v1.4.0 未落地——DB 观测当前�
 action/resource/method/path/route/status/duration_ms/ip/error_code），**不记录请求体**；默认经 `SlogSink`
 输出，业务可实现 `audit.Sink` 写入数据库/消息系统。`WithAction/WithResource/WithSkip` 可定制字段与过滤；
 sink 写入失败只记录错误日志，不覆盖业务响应。
+
+- v1.7.9：`WithPath(fn)` 可覆盖路径字段（剥离路径参数/敏感段）；`WithAsyncBuffer(n)` 启用有界异步队列
+  （worker 串行写 sink，队列满丢弃并记日志，不阻塞业务；默认同步）；`WithObserver(func(result string))`
+  回调 `ok`/`error`/`dropped` 供业务接指标。异步 worker 生命周期与中间件一致（应用级），进程内队列不保证跨实例/重启不丢。
+- `Tx.OnCommit` v1.7.9 起默认有界执行器（2 worker/256 队列），队列满丢弃并记日志；进程崩溃仍可能丢失未执行回调，关键事件用 `queue.DispatchTx`。

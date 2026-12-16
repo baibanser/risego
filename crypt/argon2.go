@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/baibanser/risego/errs"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -22,6 +23,17 @@ type Params struct {
 	KeyLen  uint32
 	SaltLen uint32
 }
+
+// 参数安全边界（同时用于 NewHasher 校验与 Verify 外部哈希边界）。
+const (
+	maxMemoryKiB = 1 << 20 // 1 GiB
+	maxTime      = 10
+	maxThreads   = 16
+	minKeyLen    = 16
+	maxKeyLen    = 1024
+	minSaltLen   = 8
+	maxSaltLen   = 1024
+)
 
 // DefaultParams 生产默认（OWASP 2024 建议：m=64MiB, t=3, p=4 区间内取保守值）。
 func DefaultParams() Params {
@@ -37,12 +49,57 @@ func TestParams() Params {
 type Hasher struct {
 	p     Params
 	dummy string // 同参数预生成假哈希（S08 恒定时间路径）
+	err   error  // 构造参数非法时保留错误，Hash/Verify 返回而非 panic
+}
+
+// normalizeParams 将零值字段补为安全默认（非法边界不修正，由 validateParams 校验）。
+func normalizeParams(p Params) Params {
+	def := DefaultParams()
+	if p.Memory == 0 {
+		p.Memory = def.Memory
+	}
+	if p.Time == 0 {
+		p.Time = def.Time
+	}
+	if p.Threads == 0 {
+		p.Threads = def.Threads
+	}
+	if p.KeyLen == 0 {
+		p.KeyLen = def.KeyLen
+	}
+	if p.SaltLen == 0 {
+		p.SaltLen = def.SaltLen
+	}
+	return p
+}
+
+// validateParams 校验参数边界。
+func validateParams(p Params) error {
+	switch {
+	case p.Memory == 0 || p.Memory > maxMemoryKiB:
+		return fmt.Errorf("memory=%d 不在 1..%d KiB 范围", p.Memory, maxMemoryKiB)
+	case p.Time == 0 || p.Time > maxTime:
+		return fmt.Errorf("time=%d 不在 1..%d 范围", p.Time, maxTime)
+	case p.Threads == 0 || p.Threads > maxThreads:
+		return fmt.Errorf("threads=%d 不在 1..%d 范围", p.Threads, maxThreads)
+	case p.KeyLen < minKeyLen || p.KeyLen > maxKeyLen:
+		return fmt.Errorf("keyLen=%d 不在 %d..%d 范围", p.KeyLen, minKeyLen, maxKeyLen)
+	case p.SaltLen < minSaltLen || p.SaltLen > maxSaltLen:
+		return fmt.Errorf("saltLen=%d 不在 %d..%d 范围", p.SaltLen, minSaltLen, maxSaltLen)
+	}
+	return nil
 }
 
 // NewHasher 构造哈希器。dummy 哈希与生产参数一致，
 // 保证「用户不存在」与「密码错误」两条登录路径代价相同（S08）。
+// 零值参数按安全默认补齐；越界参数不会 panic 或分配大内存，而是保存参数错误由 Hash/Verify 返回。
 func NewHasher(p Params) *Hasher {
+	p = normalizeParams(p)
 	h := &Hasher{p: p}
+	if err := validateParams(p); err != nil {
+		h.err = errs.NewError("invalid_argument", "crypt: 非法 Argon2 参数: "+err.Error())
+		return h
+	}
 	salt := make([]byte, p.SaltLen)
 	for i := range salt {
 		salt[i] = byte(i)
@@ -57,6 +114,12 @@ func NewHasher(p Params) *Hasher {
 
 // Hash 生成 PHC 格式：$argon2id$v=19$m=..,t=..,p=..$salt$hash。
 func (h *Hasher) Hash(password string) (string, error) {
+	if h == nil {
+		return "", errs.NewError("invalid_argument", "crypt: Hasher 不能为空")
+	}
+	if h.err != nil {
+		return "", h.err
+	}
 	salt := make([]byte, h.p.SaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("crypt: 生成盐失败: %w", err)
@@ -71,6 +134,12 @@ func (h *Hasher) Hash(password string) (string, error) {
 // Verify 校验密码与哈希：仅接受 argon2id PHC（S06：MD5/SHA1 等 hash 粘贴即拒绝），
 // 比较 use constant-time（subtle）。
 func (h *Hasher) Verify(hash, password string) (bool, error) {
+	if h == nil {
+		return false, errors.New("crypt: Hasher 不能为空")
+	}
+	if h.err != nil {
+		return false, h.err
+	}
 	parts := strings.Split(hash, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		// 非 argon2id 哈希一律拒绝，不尝试任何弱算法（S06）
@@ -90,11 +159,6 @@ func (h *Hasher) Verify(hash, password string) (bool, error) {
 		return false, fmt.Errorf("crypt: 参数解析失败: %w", err)
 	}
 	// 外部/导入哈希参数上限（S-02）：拒绝构造超大内存/线程参数导致 OOM 或线程风暴。
-	const (
-		maxMemoryKiB = 1 << 20 // 1 GiB
-		maxTime      = 10
-		maxThreads   = 16
-	)
 	if m == 0 || m > maxMemoryKiB {
 		return false, fmt.Errorf("crypt: argon2 m 参数不在安全范围: %d", m)
 	}
@@ -128,6 +192,9 @@ func (h *Hasher) Verify(hash, password string) (bool, error) {
 // hash 为空（用户不存在）时对同参数 dummy 哈希执行同样代价的校验，
 // 两条路径耗时一致，无法通过计时区分用户是否存在。
 func (h *Hasher) VerifyOrDummy(hash, password string) bool {
+	if h == nil || h.err != nil || h.dummy == "" {
+		return false
+	}
 	if hash == "" {
 		_, _ = h.Verify(h.dummy, password)
 		return false

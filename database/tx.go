@@ -48,7 +48,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 		if err != nil {
 			return errs.Wrap(err, "internal_error", "database: 开启事务失败")
 		}
-		t := &Tx{q: stx, stx: stx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, dialect: db.dialect, onCommitExec: db.onCommitExec}
+		t := &Tx{q: stx, stx: stx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, dialect: db.dialect, onCommitExec: db.onCommitExec}
 		if err := t.run(ctx, fn); err != nil {
 			return err
 		}
@@ -62,7 +62,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "database: 开启事务失败")
 	}
-	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, dialect: db.dialect, onCommitExec: db.onCommitExec}
+	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, dialect: db.dialect, onCommitExec: db.onCommitExec}
 	if err := t.run(ctx, fn); err != nil {
 		return err
 	}
@@ -133,6 +133,7 @@ type Tx struct {
 	logger        *slog.Logger
 	metrics       MetricsHook
 	slowThreshold time.Duration
+	queryTimeout  time.Duration
 	onCommit      []func()
 
 	onCommitExec *onCommitExecutor // 可选有界执行器（ADR-025；嵌套 tx 继承）
@@ -145,6 +146,7 @@ func (tx *Tx) Table(name string) *QueryBuilder {
 	}
 	b.metrics = tx.metrics
 	b.logger = tx.logger
+	b.queryTimeout = tx.queryTimeout
 	if tx.slowThreshold > 0 {
 		b.slowThreshold = tx.slowThreshold
 	}
@@ -154,7 +156,7 @@ func (tx *Tx) Table(name string) *QueryBuilder {
 // QueryObserved 带指标/慢日志的原始查询（v1.7.5，ADR-030）。
 func (tx *Tx) QueryObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error) {
 	start := time.Now()
-	r, err := tx.q.Query(ctx, sqlStr, args...)
+	r, err := queryWithTimeout(ctx, tx.queryTimeout, tx.q, sqlStr, args...)
 	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
 	return r, err
 }
@@ -162,7 +164,7 @@ func (tx *Tx) QueryObserved(ctx context.Context, table, sqlStr string, args ...a
 // ExecObserved 带指标/慢日志的原始执行（v1.7.5，ADR-030）。
 func (tx *Tx) ExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error) {
 	start := time.Now()
-	tag, err := tx.q.Exec(ctx, sqlStr, args...)
+	tag, err := execWithTimeout(ctx, tx.queryTimeout, tx.q, sqlStr, args...)
 	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
 	return tag, err
 }
@@ -180,15 +182,12 @@ func (tx *Tx) Dialect() Dialect { return tx.dialect }
 
 // ExecReturningID 转发（事务内同连接，LastInsertId 可靠）。
 func (tx *Tx) ExecReturningID(ctx context.Context, sql string, args ...any) (string, error) {
-	if ie, ok := tx.q.(IDInsertExecer); ok {
-		return ie.ExecReturningID(ctx, sql, args...)
-	}
-	return "", errs.NewError("internal_error", "database: 当前后端不支持 ExecReturningID")
+	return execReturningIDWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
 }
 
 // Raw 事务内执行原生 SQL（Exec 语义；MUST 参数化，仅限 Repository 内部）。
 func (tx *Tx) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
-	tag, err := tx.q.Exec(ctx, sql, args...)
+	tag, err := execWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
 	if err != nil {
 		return 0, wrapDB(err)
 	}
@@ -197,7 +196,7 @@ func (tx *Tx) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
 
 // Query 事务内原生查询（Rows）；供 orm 使用。
 func (tx *Tx) Query(ctx context.Context, sql string, args ...any) (Rows, error) {
-	r, err := tx.q.Query(ctx, sql, args...)
+	r, err := queryWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
 	if err != nil {
 		return nil, wrapDB(err)
 	}
@@ -206,7 +205,7 @@ func (tx *Tx) Query(ctx context.Context, sql string, args ...any) (Rows, error) 
 
 // Exec 事务内原生执行（Result）；供 orm 使用。
 func (tx *Tx) Exec(ctx context.Context, sql string, args ...any) (Result, error) {
-	r, err := tx.q.Exec(ctx, sql, args...)
+	r, err := execWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
 	if err != nil {
 		return nil, wrapDB(err)
 	}
@@ -263,7 +262,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if _, err := tx.q.Exec(ctx, "SAVEPOINT "+sp); err != nil {
 		return errs.Wrap(err, "internal_error", "database: SAVEPOINT 失败")
 	}
-	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, dialect: tx.dialect, onCommitExec: tx.onCommitExec}
+	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, queryTimeout: tx.queryTimeout, dialect: tx.dialect, onCommitExec: tx.onCommitExec}
 	// v1.7.7 P1-02：内层闭包 panic 时 inner.run 只对 depth>1 做空 abort 后重抛；
 	// 此处必须回滚到本层 SAVEPOINT 并丢弃本层回调，否则外层 recover 吞掉 panic
 	// 后提交会把本应回滚的内层写入一并落库。

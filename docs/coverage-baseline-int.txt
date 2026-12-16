@@ -1,10 +1,10 @@
 # 数据层 integration 覆盖率棘轮基线（<包名>\t<最低覆盖率>）
 # 口径：go test -tags integration -coverpkg=./database/...,./orm/...,./migrate/...,./queue/...,./cache/...,./session/... -coverprofile=...
 # 语义：防回归棘轮（同 quality 基线），允许上调；CI 注入 PG/MySQL/Redis services。
-# 数值来源：v1.7.7 本机 PostgreSQL 实测（留 ≥1pp 余量；CI 含 Redis/MySQL 预期更高）。
-cache	80.5
-database	74.0
-migrate	75.5
-orm	79.5
-queue	78.5
-session	85.5
+# 数值来源：v1.7.9 本机 PostgreSQL/Redis 实测 total 81.1%（留 ≥1pp 余量；CI 含 MySQL 预期更高）。
+cache	84.1
+database	75.9
+migrate	80.4
+orm	80.1
+queue	84.6
+session	86.3

@@ -261,7 +261,7 @@ func TestRetryFailedPreservesMetadata(t *testing.T) {
 	b, _ := newTestBackend(t)
 	past := time.Now().Add(-time.Second)
 
-	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "heavy", Payload: []byte("x"), MaxAttempts: 7, Priority: 4}); err != nil {
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "heavy", Payload: []byte("x"), MaxAttempts: 7, Priority: 4, TraceID: "trace-heavy"}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
 	c, err := b.Claim(ctx, time.Minute)
@@ -290,6 +290,9 @@ func TestRetryFailedPreservesMetadata(t *testing.T) {
 	}
 	if c2.MaxAttempts != 7 {
 		t.Fatalf("重投 max=%d, want 7（v1.3.3 前硬编码 5）", c2.MaxAttempts)
+	}
+	if c2.TraceID != "trace-heavy" {
+		t.Fatalf("重投 trace=%q, want trace-heavy", c2.TraceID)
 	}
 }
 
@@ -407,7 +410,7 @@ func TestFencedStaleClaimRejected(t *testing.T) {
 func TestLeaseExpiryAttemptsAndArchive(t *testing.T) {
 	ctx := context.Background()
 	b, client := newTestBackend(t)
-	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "poison", Payload: []byte(`{"x":1}`), MaxAttempts: 2}); err != nil {
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "poison", Payload: []byte(`{"x":1}`), MaxAttempts: 2, TraceID: "trace-poison"}); err != nil {
 		t.Fatal(err)
 	}
 	c1, err := b.Claim(ctx, time.Minute)
@@ -439,7 +442,7 @@ func TestLeaseExpiryAttemptsAndArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(failed) != 1 || failed[0].Name != "poison" || string(failed[0].Payload) != `{"x":1}` ||
-		failed[0].MaxAttempts != 2 || failed[0].Error == "" {
+		failed[0].MaxAttempts != 2 || failed[0].Error == "" || failed[0].TraceID != "trace-poison" {
 		t.Fatalf("归档内容不符: %+v", failed)
 	}
 	if _, err := b.Claim(ctx, time.Minute); err != nil {
@@ -470,7 +473,7 @@ func TestClaimSkipsOrphanAndClaimsNext(t *testing.T) {
 func TestFailClaimedArchiveRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	b, _ := newTestBackend(t)
-	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "job", Payload: []byte(`{"a":"b"}`), MaxAttempts: 1, Priority: 3}); err != nil {
+	if err := b.Enqueue(ctx, queue.EnqueueSpec{Name: "job", Payload: []byte(`{"a":"b"}`), MaxAttempts: 1, Priority: 3, TraceID: "trace-arc"}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := b.Claim(ctx, time.Minute)
@@ -484,7 +487,8 @@ func TestFailClaimedArchiveRoundTrip(t *testing.T) {
 	if err != nil || len(failed) != 1 {
 		t.Fatalf("Failed: %v %+v", err, failed)
 	}
-	if failed[0].Name != "job" || string(failed[0].Payload) != `{"a":"b"}` || failed[0].Error != "boom" {
+	if failed[0].Name != "job" || string(failed[0].Payload) != `{"a":"b"}` || failed[0].Error != "boom" ||
+		failed[0].MaxAttempts != 1 || failed[0].Priority != 3 || failed[0].TraceID != "trace-arc" {
 		t.Fatalf("归档字段不符: %+v", failed[0])
 	}
 	if failed[0].FailedAt.IsZero() {
@@ -494,7 +498,8 @@ func TestFailClaimedArchiveRoundTrip(t *testing.T) {
 		t.Fatalf("RetryFailed: %d %v", n, err)
 	}
 	c2, err := b.Claim(ctx, time.Minute)
-	if err != nil || c2 == nil || string(c2.Payload) != `{"a":"b"}` || c2.MaxAttempts != 1 {
+	if err != nil || c2 == nil || string(c2.Payload) != `{"a":"b"}` || c2.MaxAttempts != 1 ||
+		c2.TraceID != "trace-arc" {
 		t.Fatalf("重投后任务不符: %v %+v", err, c2)
 	}
 }

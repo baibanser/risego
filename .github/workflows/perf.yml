@@ -28,5 +28,9 @@ jobs:
       - name: Fuzz smoke (short)
         run: |
           go test ./auth -run '^$' -fuzz FuzzTokenParse -fuzztime=10s
+          go test ./auth -run '^$' -fuzz FuzzClaimsJSON -fuzztime=10s
+          go test ./auth/oidc -run '^$' -fuzz FuzzParseClaims -fuzztime=10s
+          go test ./internal/upload -run '^$' -fuzz FuzzValidate -fuzztime=10s
           go test . -run '^$' -fuzz FuzzFillForm -fuzztime=10s
+          go test ./database -run '^$' -fuzz FuzzQueryBuilderBuild -fuzztime=10s
           go test ./view/internal/parser -run '^$' -fuzz FuzzParser -fuzztime=10s

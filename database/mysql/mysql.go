@@ -41,14 +41,6 @@ func OpenWithConfig(dsn string, cfg Config, opts ...database.DBOption) (*databas
 	if dsn == "" {
 		return nil, errs.NewError("invalid_argument", "mysql: DSN 不能为空")
 	}
-	// 追加连接参数（已含? 用 & 否则 ?；parseTime 保证 DATETIME 解析为 time.Time）
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	if !strings.Contains(dsn, "parseTime=") {
-		dsn += sep + "parseTime=true&loc=UTC"
-	}
 	if cfg.MaxOpenConns <= 0 {
 		cfg.MaxOpenConns = 25
 	}
@@ -64,7 +56,7 @@ func OpenWithConfig(dsn string, cfg Config, opts ...database.DBOption) (*databas
 	if cfg.ConnMaxIdleTime <= 0 {
 		cfg.ConnMaxIdleTime = 2 * time.Minute
 	}
-	raw, err := sql.Open("mysql", dsn)
+	raw, err := sql.Open("mysql", ensureDSNParams(dsn))
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "mysql: 打开数据库失败")
 	}
@@ -73,6 +65,19 @@ func OpenWithConfig(dsn string, cfg Config, opts ...database.DBOption) (*databas
 	raw.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	raw.SetConnMaxIdleTime(cfg.ConnMaxIdleTime)
 	return database.NewFromQueryExecer(&adapter{db: raw}, opts...), nil
+}
+
+// ensureDSNParams 在 DSN 未包含 parseTime 时追加 parseTime=true&loc=UTC
+// （已含 ? 用 & 连接；已有 parseTime= 时不改写，保留调用方显式设置）。
+func ensureDSNParams(dsn string) string {
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	if !strings.Contains(dsn, "parseTime=") {
+		dsn += sep + "parseTime=true&loc=UTC"
+	}
+	return dsn
 }
 
 // classifyErr 将 MySQL 驱动错误映射为框架规范 db.* 错误（v1.7.5）。
@@ -139,24 +144,49 @@ func (a *adapter) ExecReturningID(ctx context.Context, sqlStr string, args ...an
 }
 
 // WithLock 专用连接 GET_LOCK/RELEASE_LOCK（ADR-012 §6：迁移互斥）。
-// GET_LOCK 返回 1 = 获取成功；0 = 超时（30s）被其他实例占用。
+// 无 ctx 截止时间时默认等待 30s；带截止时间时按剩余秒数传入 GET_LOCK（v1.7.9 超时参数化）。
 func (a *adapter) WithLock(ctx context.Context, name string, fn func() error) error {
 	conn, err := a.db.Conn(ctx)
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "mysql: 获取专用连接失败")
 	}
 	defer func() { _ = conn.Close() }()
+	timeoutSec := getLockTimeoutSeconds(ctx)
 	var got int64
-	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 30)", name).Scan(&got); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", name, timeoutSec).Scan(&got); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errs.NewError("timeout", "mysql: 等待迁移锁超时")
+		}
 		return errs.Wrap(err, "internal_error", "mysql: GET_LOCK 失败")
 	}
 	if got != 1 {
+		if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errs.NewError("timeout", "mysql: 等待迁移锁超时")
+		}
 		return errs.NewError("internal_error", "migrate: 迁移锁被其他实例占用（GET_LOCK 超时）")
 	}
 	defer func() {
 		_, _ = conn.ExecContext(context.WithoutCancel(ctx), "SELECT RELEASE_LOCK(?)", name)
 	}()
 	return fn()
+}
+
+// getLockTimeoutSeconds 根据 ctx deadline 计算 GET_LOCK 等待秒数（默认 30s，向上取整，至少 1s）。
+func getLockTimeoutSeconds(ctx context.Context) int64 {
+	const defaultTimeout = 30
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return defaultTimeout
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return 1
+	}
+	sec := int64((remaining + time.Second - 1) / time.Second)
+	if sec < 1 {
+		sec = 1
+	}
+	return sec
 }
 
 // sqlRows 包装 *sql.Rows 实现 database.Rows（与 sqlite 适配器同模式）。

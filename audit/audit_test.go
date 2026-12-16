@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/baibanser/risego"
 	"github.com/baibanser/risego/audit"
@@ -120,3 +122,115 @@ func TestAuditOptionsAndDefaults(t *testing.T) {
 		t.Fatalf("匿名主体应为空: %+v", sink.events)
 	}
 }
+
+// v1.7.9：WithPath 脱敏路径、WithObserver 结果回调、WithAsyncBuffer 异步排队/丢弃。
+func TestAuditPathObserverAndAsync(t *testing.T) {
+	// 同步 + path 覆盖 + observer ok/error。
+	var results []string
+	var mu sync.Mutex
+	observe := func(r string) { mu.Lock(); results = append(results, r); mu.Unlock() }
+	sink := &memSink{}
+	app := risego.New()
+	app.Use(audit.Middleware(sink,
+		audit.WithPath(func(c *risego.Context) string { return "/users/{id}" }),
+		audit.WithObserver(observe),
+	))
+	app.Routes(func(r *risego.Router) {
+		r.Get("/users/{id}", func(c *risego.Context) error { return c.Success("ok", nil) })
+	})
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/users/123?token=secret", nil))
+	if len(sink.events) != 1 || sink.events[0].Path != "/users/{id}" {
+		t.Fatalf("WithPath 未生效: %+v", sink.events)
+	}
+	mu.Lock()
+	if len(results) != 1 || results[0] != "ok" {
+		t.Fatalf("observer 应记录 ok: %v", results)
+	}
+	mu.Unlock()
+
+	// 失败 sink → observer error，且不覆盖业务响应。
+	failResults := make(chan string, 2)
+	failApp := risego.New()
+	failApp.Use(audit.Middleware(failSink{}, audit.WithObserver(func(r string) {
+		select {
+		case failResults <- r:
+		default:
+		}
+	})))
+	failApp.Routes(func(r *risego.Router) {
+		r.Post("/x", func(c *risego.Context) error { return c.Created("ok", nil) })
+	})
+	rec2 := httptest.NewRecorder()
+	failApp.Handler().ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/x", nil))
+	if rec2.Code != http.StatusCreated {
+		t.Fatalf("sink 失败不应覆盖业务响应: %d", rec2.Code)
+	}
+	if got := <-failResults; got != "error" {
+		t.Fatalf("observer 应记录 error，得到 %q", got)
+	}
+
+	// 异步队列：buffer=1，首个事件阻塞 sink，第二个排队，第三个丢弃。
+	block := make(chan struct{})
+	started := make(chan struct{})
+	var once sync.Once
+	slow := sinkFunc(func(ctx context.Context, e audit.Event) error {
+		once.Do(func() { close(started) })
+		<-block
+		return nil
+	})
+	var asyncMu sync.Mutex
+	var asyncResults []string
+	asyncApp := risego.New()
+	asyncApp.Use(audit.Middleware(slow,
+		audit.WithAsyncBuffer(1),
+		audit.WithObserver(func(r string) {
+			asyncMu.Lock()
+			asyncResults = append(asyncResults, r)
+			asyncMu.Unlock()
+		}),
+	))
+	asyncApp.Routes(func(r *risego.Router) {
+		r.Get("/a", func(c *risego.Context) error { return c.Success("ok", nil) })
+	})
+	doReq := func() {
+		rec := httptest.NewRecorder()
+		asyncApp.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/a", nil))
+	}
+	doReq()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("异步 sink 未开始")
+	}
+	doReq() // 进入 buffer 队列
+	doReq() // 队列满丢弃
+	close(block)
+	deadline := time.Now().Add(time.Second)
+	for {
+		asyncMu.Lock()
+		okCount := 0
+		hasDrop := false
+		snapshot := append([]string(nil), asyncResults...)
+		for _, r := range asyncResults {
+			if r == "ok" {
+				okCount++
+			}
+			if r == "dropped" {
+				hasDrop = true
+			}
+		}
+		asyncMu.Unlock()
+		if hasDrop && okCount >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("异步 observer 结果不符: %v", snapshot)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+type sinkFunc func(ctx context.Context, e audit.Event) error
+
+func (f sinkFunc) Write(ctx context.Context, e audit.Event) error { return f(ctx, e) }

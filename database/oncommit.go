@@ -7,44 +7,58 @@ import (
 	"github.com/baibanser/risego/errs"
 )
 
-// OnCommitConfig 可选有界 OnCommit 回调执行器配置（v1.7.0，ADR-025）。
-// Workers <=0 取默认 2；Queue <=0 取默认 64。未配置时保持逐事务 goroutine 语义。
+// OnCommitConfig 有界 OnCommit 回调执行器配置（v1.7.0，ADR-025；v1.7.9 起默认启用）。
+// Workers <=0 取默认 2；Queue <=0 取默认 256。未显式配置时 DB 自动安装默认执行器。
 type OnCommitConfig struct {
 	Workers int
 	Queue   int
 }
 
+const (
+	defaultOnCommitWorkers = 2
+	defaultOnCommitQueue   = 256
+)
+
 type onCommitExecutor struct {
-	queue   chan func()
-	mu      sync.Mutex
-	pending int
-	idle    chan struct{}
+	workers   int
+	size      int
+	startOnce sync.Once
+	queue     chan func()
+	mu        sync.Mutex
+	pending   int
+	idle      chan struct{}
 }
 
 func newOnCommitExecutor(cfg OnCommitConfig) *onCommitExecutor {
 	workers := cfg.Workers
 	if workers <= 0 {
-		workers = 2
+		workers = defaultOnCommitWorkers
 	}
 	size := cfg.Queue
 	if size <= 0 {
-		size = 64
+		size = defaultOnCommitQueue
 	}
-	e := &onCommitExecutor{queue: make(chan func(), size)}
-	for i := 0; i < workers; i++ {
-		go func() {
-			for task := range e.queue {
-				func() {
-					defer e.finish()
-					task()
-				}()
-			}
-		}()
-	}
-	return e
+	return &onCommitExecutor{workers: workers, size: size}
+}
+
+func (e *onCommitExecutor) ensureStarted() {
+	e.startOnce.Do(func() {
+		e.queue = make(chan func(), e.size)
+		for i := 0; i < e.workers; i++ {
+			go func() {
+				for task := range e.queue {
+					func() {
+						defer e.finish()
+						task()
+					}()
+				}
+			}()
+		}
+	})
 }
 
 func (e *onCommitExecutor) submit(task func()) bool {
+	e.ensureStarted()
 	e.mu.Lock()
 	e.pending++
 	if e.idle == nil {

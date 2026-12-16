@@ -10,10 +10,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"os"
 	"path/filepath"
@@ -24,12 +26,13 @@ import (
 )
 
 type packageSurface struct {
-	Package string   `json:"package"`
-	Types   []string `json:"types,omitempty"`
-	Funcs   []string `json:"funcs,omitempty"`
-	Vars    []string `json:"vars,omitempty"`
-	Consts  []string `json:"consts,omitempty"`
-	Methods []string `json:"methods,omitempty"`
+	Package    string            `json:"package"`
+	Types      []string          `json:"types,omitempty"`
+	Funcs      []string          `json:"funcs,omitempty"`
+	Vars       []string          `json:"vars,omitempty"`
+	Consts     []string          `json:"consts,omitempty"`
+	Methods    []string          `json:"methods,omitempty"`
+	Signatures map[string]string `json:"signatures,omitempty"`
 }
 
 func main() {
@@ -129,8 +132,8 @@ func symbolSet(p packageSurface) map[string]string {
 	return m
 }
 
-// runDiff 比对当前扫描与基线 JSON：移除/改名导出符号 → ✗ 并 exit 1
-// （env API_SURFACE_ALLOW_REMOVALS=1 逃生口：仅报告）；新增仅报告。
+// runDiff 比对当前扫描与基线 JSON：移除/改名或语义签名变更 → ✗ 并 exit 1
+// （env API_SURFACE_ALLOW_REMOVALS=1 + API_SURFACE_BREAKING_ADR 逃生口仅限 major≥2）。
 func runDiff(args []string) {
 	if len(args) != 3 {
 		fmt.Fprintln(os.Stderr, "用法：apisurface -diff <root> <current.json> <base.json>")
@@ -138,10 +141,7 @@ func runDiff(args []string) {
 	}
 	root, currentFile, baseFile := args[0], args[1], args[2]
 
-	cur := map[string]map[string]string{}
-	for _, p := range scanAll(root) {
-		cur[p.Package] = symbolSet(p)
-	}
+	cur := scanAll(root)
 	raw, err := os.ReadFile(baseFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "api-surface diff: 读取基线失败:", err)
@@ -153,41 +153,142 @@ func runDiff(args []string) {
 		os.Exit(1)
 	}
 
-	added, removed := 0, 0
+	res := diffSurfaces(cur, basePkgs)
+	added, removed, changed := len(res.added), len(res.removed), len(res.changed)
 	fmt.Println("api-surface diff: 基线", baseFile, "vs 当前", currentFile)
-	baseByPkg := map[string]map[string]string{}
-	for _, bp := range basePkgs {
-		baseByPkg[bp.Package] = symbolSet(bp)
+	if res.legacyBaseline {
+		fmt.Println("提示：基线不含 signatures，跳过语义签名比较（首次启用平滑升级；新基线起生效）")
 	}
-	// 跨包全局索引：符号在本包消失但存在于其他包 → 报「移动」而非移除
-	// （兼容包键重命名/嵌套包归位；真正的删除仍会被拦截）
+	for _, line := range res.lines {
+		fmt.Println(line)
+	}
+	if removed > 0 || changed > 0 {
+		if os.Getenv("API_SURFACE_ALLOW_REMOVALS") != "1" {
+			fmt.Fprintf(os.Stderr, "api-surface diff: 不兼容变更（移除/改名 %d，签名变更 %d）——兼容性门禁失败。"+
+				"1.x 内禁止 BREAKING；有意的 major 变更须附 ADR 与 CHANGELOG 迁移说明，并设置 "+
+				"API_SURFACE_ALLOW_REMOVALS=1 与 API_SURFACE_BREAKING_ADR=<ADR 文件前缀/文件名>。\n", removed, changed)
+			os.Exit(1)
+		}
+		adrPath, err := checkBreakingAllowed(root)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "api-surface diff: 不兼容变更（移除 %d，签名变更 %d）但 BREAKING 放行条件不满足：%v\n", removed, changed, err)
+			os.Exit(1)
+		}
+		fmt.Printf("api-surface BREAKING 放行：ADR=%s（移除 %d，签名变更 %d，新增 %d）\n", adrPath, removed, changed, added)
+		return
+	}
+	fmt.Printf("api-surface diff: 移除 %d，签名变更 %d，新增 %d（不兼容即失败，逃生口仅限 major≥2 且附 ADR）\n", removed, changed, added)
+}
+
+type diffResult struct {
+	added          []string
+	removed        []string
+	changed        []string
+	lines          []string
+	legacyBaseline bool
+}
+
+// diffSurfaces 纯函数比对（供测试）：符号移除/改名与语义签名变更均为不兼容。
+func diffSurfaces(cur, basePkgs []packageSurface) diffResult {
+	var res diffResult
+	curByPkg := map[string]packageSurface{}
+	curSyms := map[string]map[string]string{}
+	for _, p := range cur {
+		curByPkg[p.Package] = p
+		curSyms[p.Package] = symbolSet(p)
+	}
+	baseByPkg := map[string]packageSurface{}
+	for _, bp := range basePkgs {
+		baseByPkg[bp.Package] = bp
+		if len(bp.Signatures) == 0 {
+			res.legacyBaseline = true
+		}
+	}
 	curGlobal := map[string]string{}
-	for pkg, c := range cur {
+	for pkg, c := range curSyms {
 		for k := range c {
 			if _, exists := curGlobal[k]; !exists {
 				curGlobal[k] = pkg
 			}
 		}
 	}
-	for pkg, b := range baseByPkg {
-		c, ok := cur[pkg]
-		if !ok {
+	pkgNames := make([]string, 0, len(baseByPkg))
+	for pkg := range baseByPkg {
+		pkgNames = append(pkgNames, pkg)
+	}
+	sort.Strings(pkgNames)
+	for _, pkg := range pkgNames {
+		bp := baseByPkg[pkg]
+		b := symbolSet(bp)
+		c := curSyms[pkg]
+		if c == nil {
 			c = map[string]string{}
 		}
+		removedKeys := make([]string, 0)
 		for k := range b {
-			if _, still := c[k]; still {
-				continue
+			if _, still := c[k]; !still {
+				removedKeys = append(removedKeys, k)
 			}
+		}
+		sort.Strings(removedKeys)
+		for _, k := range removedKeys {
 			if newPkg, moved := curGlobal[k]; moved {
-				fmt.Printf("~ %s: 移动 %s（现位于 %s）\n", pkg, k, newPkg)
+				res.lines = append(res.lines, fmt.Sprintf("~ %s: 移动 %s（现位于 %s）", pkg, k, newPkg))
 				continue
 			}
-			removed++
-			fmt.Printf("✗ %s: 移除 %s\n", pkg, k)
+			res.removed = append(res.removed, pkg+":"+k)
+			res.lines = append(res.lines, fmt.Sprintf("✗ %s: 移除 %s", pkg, k))
+		}
+		// 语义签名比对：仅比较基线与当前均存在且双方都有签名记录的符号。
+		if len(bp.Signatures) > 0 {
+			cp := curByPkg[pkg]
+			keys := make([]string, 0, len(bp.Signatures))
+			for k := range bp.Signatures {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				if _, still := c[k]; !still {
+					continue // 移除已单独报告
+				}
+				curSig, ok := cp.Signatures[k]
+				if !ok {
+					continue
+				}
+				oldSig := bp.Signatures[k]
+				if oldSig != curSig {
+					res.changed = append(res.changed, pkg+":"+k)
+					res.lines = append(res.lines, fmt.Sprintf("✗ %s: 签名变更 %s\n  - %s\n  + %s", pkg, k, oldSig, curSig))
+				}
+			}
 		}
 	}
-	for pkg, c := range cur {
-		b := baseByPkg[pkg]
+	pkgNames = pkgNames[:0]
+	for pkg := range curSyms {
+		if _, ok := baseByPkg[pkg]; !ok {
+			pkgNames = append(pkgNames, pkg)
+		}
+	}
+	sort.Strings(pkgNames)
+	for _, pkg := range pkgNames {
+		c := curSyms[pkg]
+		var newOnes []string
+		for k := range c {
+			newOnes = append(newOnes, k)
+		}
+		sort.Strings(newOnes)
+		for _, k := range newOnes {
+			res.added = append(res.added, pkg+":"+k)
+			res.lines = append(res.lines, fmt.Sprintf("+ %s: 新增 %s", pkg, k))
+		}
+	}
+	// 已有包内新增符号（原逻辑）。
+	for pkg, c := range curSyms {
+		bp, ok := baseByPkg[pkg]
+		if !ok {
+			continue
+		}
+		b := symbolSet(bp)
 		var newOnes []string
 		for k := range c {
 			if _, was := b[k]; !was {
@@ -195,29 +296,12 @@ func runDiff(args []string) {
 			}
 		}
 		sort.Strings(newOnes)
-		if len(newOnes) > 0 {
-			added += len(newOnes)
-			for _, k := range newOnes {
-				fmt.Printf("+ %s: 新增 %s\n", pkg, k)
-			}
+		for _, k := range newOnes {
+			res.added = append(res.added, pkg+":"+k)
+			res.lines = append(res.lines, fmt.Sprintf("+ %s: 新增 %s", pkg, k))
 		}
 	}
-	if removed > 0 {
-		if os.Getenv("API_SURFACE_ALLOW_REMOVALS") != "1" {
-			fmt.Fprintf(os.Stderr, "api-surface diff: 移除/改名 %d 个导出符号——兼容性门禁失败。"+
-				"1.x 内禁止 BREAKING；有意的 major 变更须附 ADR 与 CHANGELOG 迁移说明，并设置 "+
-				"API_SURFACE_ALLOW_REMOVALS=1 与 API_SURFACE_BREAKING_ADR=<ADR 文件前缀/文件名>。\n", removed)
-			os.Exit(1)
-		}
-		adrPath, err := checkBreakingAllowed(root)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "api-surface diff: 移除/改名 %d 个导出符号但 BREAKING 放行条件不满足：%v\n", removed, err)
-			os.Exit(1)
-		}
-		fmt.Printf("api-surface BREAKING 放行：ADR=%s（移除 %d，新增 %d）\n", adrPath, removed, added)
-		return
-	}
-	fmt.Printf("api-surface diff: 移除 %d，新增 %d（移除即失败，逃生口仅限 major≥2 且附 ADR）\n", removed, added)
+	return res
 }
 
 // checkBreakingAllowed 校验 BREAKING 逃生口：仅 major≥2 模块且提供真实 ADR 文件。
@@ -296,6 +380,7 @@ func scan(dir string) packageSurface {
 		return packageSurface{}
 	}
 	var ps packageSurface
+	ps.Signatures = map[string]string{}
 	for _, p := range pkgs {
 		ps.Package = p.Name
 		for _, f := range p.Files {
@@ -307,16 +392,20 @@ func scan(dir string) packageSurface {
 						case *ast.TypeSpec:
 							if token.IsExported(s.Name.Name) {
 								ps.Types = append(ps.Types, s.Name.Name)
+								ps.Signatures["type:"+s.Name.Name] = formatNode(fset, s)
 							}
 						case *ast.ValueSpec:
-							for _, n := range s.Names {
+							for i, n := range s.Names {
 								if !token.IsExported(n.Name) {
 									continue
 								}
+								sig := valueSpecSignature(fset, s, i)
 								if d.Tok == token.CONST {
 									ps.Consts = append(ps.Consts, n.Name)
+									ps.Signatures["const:"+n.Name] = sig
 								} else {
 									ps.Vars = append(ps.Vars, n.Name)
+									ps.Signatures["var:"+n.Name] = sig
 								}
 							}
 						}
@@ -328,12 +417,17 @@ func scan(dir string) packageSurface {
 					if d.Recv != nil {
 						recv := typeName(d.Recv.List[0].Type)
 						ps.Methods = append(ps.Methods, recv+"."+d.Name.Name)
+						ps.Signatures["method:"+recv+"."+d.Name.Name] = funcSignature(fset, d)
 					} else {
 						ps.Funcs = append(ps.Funcs, d.Name.Name)
+						ps.Signatures["func:"+d.Name.Name] = funcSignature(fset, d)
 					}
 				}
 			}
 		}
+	}
+	if len(ps.Signatures) == 0 {
+		ps.Signatures = nil
 	}
 	sortStrings(ps.Types)
 	sortStrings(ps.Funcs)
@@ -341,6 +435,68 @@ func scan(dir string) packageSurface {
 	sortStrings(ps.Consts)
 	sortStrings(ps.Methods)
 	return ps
+}
+
+func formatExpr(fset *token.FileSet, expr ast.Expr) string {
+	var buf bytes.Buffer
+	if err := printer.Fprint(&buf, fset, expr); err != nil {
+		return "<?>"
+	}
+	return buf.String()
+}
+
+func formatNode(fset *token.FileSet, node any) string {
+	var buf bytes.Buffer
+	if err := printer.Fprint(&buf, fset, node); err != nil {
+		return "<?>"
+	}
+	return buf.String()
+}
+
+// formatFieldListTypes 仅比较类型签名（忽略参数名，避免重命名造成误报）。
+func formatFieldListTypes(fset *token.FileSet, fl *ast.FieldList) string {
+	if fl == nil {
+		return "()"
+	}
+	var parts []string
+	for _, f := range fl.List {
+		typ := formatExpr(fset, f.Type)
+		count := len(f.Names)
+		if count == 0 {
+			count = 1
+		}
+		for i := 0; i < count; i++ {
+			parts = append(parts, typ)
+		}
+	}
+	return "(" + strings.Join(parts, ", ") + ")"
+}
+
+func funcSignature(fset *token.FileSet, d *ast.FuncDecl) string {
+	var sb strings.Builder
+	if d.Recv != nil && len(d.Recv.List) > 0 {
+		sb.WriteString("(" + formatExpr(fset, d.Recv.List[0].Type) + ") ")
+	}
+	sb.WriteString(d.Name.Name)
+	if d.Type.TypeParams != nil {
+		sb.WriteString(formatFieldListTypes(fset, d.Type.TypeParams))
+	}
+	sb.WriteString(formatFieldListTypes(fset, d.Type.Params))
+	if d.Type.Results != nil && len(d.Type.Results.List) > 0 {
+		sb.WriteString(" " + formatFieldListTypes(fset, d.Type.Results))
+	}
+	return sb.String()
+}
+
+func valueSpecSignature(fset *token.FileSet, s *ast.ValueSpec, idx int) string {
+	cp := *s
+	cp.Names = []*ast.Ident{s.Names[idx]}
+	if len(s.Values) == len(s.Names) {
+		cp.Values = []ast.Expr{s.Values[idx]}
+	}
+	cp.Comment = nil
+	cp.Doc = nil
+	return formatNode(fset, &cp)
 }
 
 func typeName(expr ast.Expr) string {

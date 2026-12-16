@@ -55,6 +55,7 @@ type QueryBuilder struct {
 	metrics       MetricsHook
 	logger        *slog.Logger
 	slowThreshold time.Duration
+	queryTimeout  time.Duration
 	dialect       Dialect // ADR-012：影响 toSQL 改写与标识符引号；默认 PG
 	table         string
 	alias         string
@@ -857,7 +858,7 @@ func (b *QueryBuilder) exec(ctx context.Context, sql string, args ...any) (Resul
 		return nil, errNoExecutor()
 	}
 	start := time.Now()
-	tag, err := b.q.Exec(ctx, sql, args...)
+	tag, err := execWithTimeout(ctx, b.queryTimeout, b.q, sql, args...)
 	b.observe(sql, time.Since(start))
 	return tag, err
 }
@@ -871,7 +872,7 @@ func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (Rows, 
 		return nil, errNoExecutor()
 	}
 	start := time.Now()
-	r, err := b.q.Query(ctx, sql, args...)
+	r, err := queryWithTimeout(ctx, b.queryTimeout, b.q, sql, args...)
 	b.observe(sql, time.Since(start))
 	return r, err
 }

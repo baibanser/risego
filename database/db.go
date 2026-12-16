@@ -15,10 +15,12 @@ import (
 
 // Options 连接池参数（默认值见文档 04 §9）。
 type Options struct {
-	DSN             string
-	MaxConns        int32         // 默认 20
-	MinConns        int32         // 默认 2
-	ConnMaxLifetime time.Duration // 默认 30m
+	DSN                 string
+	MaxConns            int32         // 默认 20
+	MinConns            int32         // 默认 2（显式 MaxConns 更小时收敛到不超过 MaxConns）
+	ConnMaxLifetime     time.Duration // 默认 30m
+	ConnectRetries      int           // 启动期 Ping 失败后的重试次数；默认 0（不重试，保持快速失败）
+	ConnectRetryBackoff time.Duration // 首次启动重试等待（默认 100ms，指数增长封顶 2s）
 	// AfterConnect 连接建立回调（v1.1.2）：注册 pgx codec 等。
 	// 第三方依赖隔离：如 decimal codec 经 database/decimal.Register 注入，核心包不引依赖。
 	AfterConnect func(ctx context.Context, conn *pgx.Conn) error
@@ -153,6 +155,7 @@ type DB struct {
 	guard              bool
 	metrics            MetricsHook
 	slowQueryThreshold time.Duration
+	queryTimeout       time.Duration // 显式查询超时（WithQueryTimeout；0 = 不强制）
 
 	onCommitExec *onCommitExecutor // 可选有界 OnCommit 执行器（ADR-025）
 }
@@ -175,6 +178,13 @@ func WithSlowQueryThreshold(d time.Duration) DBOption {
 // WithMetrics 挂接查询指标（risego_db_query_duration_seconds 等）。
 func WithMetrics(h MetricsHook) DBOption { return func(d *DB) { d.metrics = h } }
 
+// WithQueryTimeout 为经 DB/Tx/QueryBuilder 执行的查询与语句设置默认超时；
+// d <= 0 表示不强制（默认），调用方 ctx 仍可设置更短超时。超时通过派生 ctx 生效，
+// Rows 在 Close 时释放派生 ctx，不修改调用方原 ctx。
+func WithQueryTimeout(d time.Duration) DBOption {
+	return func(db *DB) { db.queryTimeout = d }
+}
+
 // QueryExecer 是非 pgx 后端（SQLite/MySQL 等）需实现的最小接口（ADR-010/026）。
 // 驱动直接实现 database.Rows/Result，不再模拟 pgx 类型。
 type QueryExecer interface {
@@ -193,6 +203,9 @@ func NewFromQueryExecer(q QueryExecer, opts ...DBOption) *DB {
 	for _, f := range opts {
 		f(d)
 	}
+	if d.onCommitExec == nil {
+		d.onCommitExec = newOnCommitExecutor(OnCommitConfig{})
+	}
 	return d
 }
 
@@ -202,10 +215,10 @@ func (db *DB) Dialect() Dialect { return db.dialect }
 // ExecReturningID 转发到后端适配器（ADR-012 §3：driver 同连接 LastInsertId）。
 // 后端不支持时返回错误（PG 走 RETURNING 路径，不经此方法）。
 func (db *DB) ExecReturningID(ctx context.Context, sql string, args ...any) (string, error) {
-	if ie, ok := db.q.(IDInsertExecer); ok {
-		return ie.ExecReturningID(ctx, sql, args...)
+	if db.q == nil {
+		return "", errNoExecutor()
 	}
-	return "", errs.NewError("internal_error", "database: 当前后端不支持 ExecReturningID")
+	return execReturningIDWithTimeout(ctx, db.queryTimeout, db.q, sql, args...)
 }
 
 // Lock 转发到后端适配器的单连接锁（ADR-012 §6：MySQL GET_LOCK/SQLite no-op）。
@@ -217,24 +230,37 @@ func (db *DB) Lock(ctx context.Context, name string, fn func() error) error {
 	return errs.NewError("internal_error", "database: 当前后端不支持 Lock")
 }
 
-// Open 建立连接池。启动期失败直接返回错误（运行期不静默重试）。
-func Open(ctx context.Context, opts Options) (*pgxpool.Pool, error) {
-	if opts.DSN == "" {
+// buildPoolConfig 解析 DSN 并应用文档约定的连接池默认值（20/2/30m）。
+// 显式参数优先；显式 MinConns 大于 MaxConns 返回错误；默认 MinConns 收敛到 MaxConns。
+func buildPoolConfig(dsn string, opts Options) (*pgxpool.Config, error) {
+	if dsn == "" {
 		return nil, errs.NewError("internal_error", "database: DSN 不能为空")
 	}
-	cfg, err := pgxpool.ParseConfig(opts.DSN)
+	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "database: DSN 解析失败")
 	}
-	if opts.MaxConns > 0 {
-		cfg.MaxConns = opts.MaxConns
+	maxConns := opts.MaxConns
+	if maxConns <= 0 {
+		maxConns = 20
 	}
-	if opts.MinConns > 0 {
-		cfg.MinConns = opts.MinConns
+	minConns := opts.MinConns
+	if minConns <= 0 {
+		minConns = 2
+		if minConns > maxConns {
+			minConns = maxConns
+		}
+	} else if minConns > maxConns {
+		return nil, errs.NewError("invalid_argument",
+			fmt.Sprintf("database: MinConns(%d) 不能大于 MaxConns(%d)", minConns, maxConns))
 	}
-	if opts.ConnMaxLifetime > 0 {
-		cfg.MaxConnLifetime = opts.ConnMaxLifetime
+	lifetime := opts.ConnMaxLifetime
+	if lifetime <= 0 {
+		lifetime = 30 * time.Minute
 	}
+	cfg.MaxConns = maxConns
+	cfg.MinConns = minConns
+	cfg.MaxConnLifetime = lifetime
 	// v1.1.2：AfterConnect 透传（codec 注册等；如 database/decimal.Register）
 	if opts.AfterConnect != nil {
 		userAfterConnect := opts.AfterConnect
@@ -242,15 +268,62 @@ func Open(ctx context.Context, opts Options) (*pgxpool.Pool, error) {
 			return userAfterConnect(ctx, conn)
 		}
 	}
+	return cfg, nil
+}
+
+// Open 建立连接池。启动期失败直接返回错误（默认不重试；ConnectRetries>0 时可显式开启退避重试）。
+func Open(ctx context.Context, opts Options) (*pgxpool.Pool, error) {
+	cfg, err := buildPoolConfig(opts.DSN, opts)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "database: 连接池创建失败")
 	}
-	if err := pool.Ping(ctx); err != nil {
+	backoff := opts.ConnectRetryBackoff
+	if backoff <= 0 {
+		backoff = 100 * time.Millisecond
+	}
+	if err := retryWithBackoff(ctx, opts.ConnectRetries, backoff, func() error {
+		return pool.Ping(ctx)
+	}); err != nil {
 		pool.Close()
 		return nil, errs.Wrap(err, "internal_error", "database: 连接失败")
 	}
 	return pool, nil
+}
+
+// retryWithBackoff 执行首次尝试并在失败时最多重试 retries 次；backoff 指数增长封顶 2s，尊重 ctx。
+func retryWithBackoff(ctx context.Context, retries int, backoff time.Duration, fn func() error) error {
+	if retries < 0 {
+		retries = 0
+	}
+	if backoff <= 0 {
+		backoff = 100 * time.Millisecond
+	}
+	err := fn()
+	for attempt := 1; err != nil && attempt <= retries; attempt++ {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		wait := backoff
+		for i := 1; i < attempt && wait < 2*time.Second; i++ {
+			wait *= 2
+		}
+		if wait > 2*time.Second {
+			wait = 2 * time.Second
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
+		err = fn()
+	}
+	return err
 }
 
 // New 用已有连接池构造 DB。
@@ -258,6 +331,9 @@ func New(pool *pgxpool.Pool, opts ...DBOption) *DB {
 	d := &DB{pool: pool, logger: slog.Default()}
 	for _, f := range opts {
 		f(d)
+	}
+	if d.onCommitExec == nil {
+		d.onCommitExec = newOnCommitExecutor(OnCommitConfig{})
 	}
 	return d
 }
@@ -268,6 +344,7 @@ func (db *DB) Table(name string) *QueryBuilder {
 	b.db = db
 	b.metrics = db.metrics
 	b.logger = db.logger
+	b.queryTimeout = db.queryTimeout
 	if db.slowQueryThreshold > 0 {
 		b.slowThreshold = db.slowQueryThreshold
 	}
@@ -389,22 +466,22 @@ func (db *DB) Exec(ctx context.Context, sql string, args ...any) (Result, error)
 // query/execRaw 统一路由：q 非 nil → q；否则 pool（经 pgxSessionAdapter 适配为 Rows/Result）。
 func (db *DB) query(ctx context.Context, sql string, args ...any) (Rows, error) {
 	if db.q != nil {
-		return db.q.Query(ctx, sql, args...)
+		return queryWithTimeout(ctx, db.queryTimeout, db.q, sql, args...)
 	}
 	if db.pool == nil {
 		return nil, errs.NewError("internal_error", "database: 无可用后端")
 	}
-	return pgxSessionAdapter{s: db.pool}.Query(ctx, sql, args...)
+	return queryWithTimeout(ctx, db.queryTimeout, pgxSessionAdapter{s: db.pool}, sql, args...)
 }
 
 func (db *DB) execRaw(ctx context.Context, sql string, args ...any) (Result, error) {
 	if db.q != nil {
-		return db.q.Exec(ctx, sql, args...)
+		return execWithTimeout(ctx, db.queryTimeout, db.q, sql, args...)
 	}
 	if db.pool == nil {
 		return nil, errs.NewError("internal_error", "database: 无可用后端")
 	}
-	return pgxSessionAdapter{s: db.pool}.Exec(ctx, sql, args...)
+	return execWithTimeout(ctx, db.queryTimeout, pgxSessionAdapter{s: db.pool}, sql, args...)
 }
 
 // InTransaction 报告 ctx 是否处于 Transaction 闭包内（诊断用）。

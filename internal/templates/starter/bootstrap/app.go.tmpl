@@ -39,7 +39,8 @@ func New() (*risego.App, *database.DB, error) {
 		return nil, nil, err
 	}
 	var db *database.DB
-	opts := []risego.Option{risego.WithAddr(envOr("APP_ADDR", ":8080"))}
+	// 监听地址统一 canonical RISEGO_APP_ADDR，兼容历史 APP_ADDR。
+	opts := []risego.Option{risego.WithAddr(envOr("RISEGO_APP_ADDR", envOr("APP_ADDR", ":8080")))}
 	if dbCfg.DSN != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

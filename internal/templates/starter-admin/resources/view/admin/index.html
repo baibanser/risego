@@ -11,8 +11,10 @@
     <h1>Admin</h1>
     <p>后台页面骨架已生成（<code>/admin</code>，模板 <code>resources/view/admin/index.html</code>）。</p>
     <p>
-      本模板不含登录与鉴权：按业务接入 <code>middleware.Session</code> /
-      <code>auth</code> / <code>auth/rbac</code>（ADR-013），再给该路由组加中间件。
+      本页默认经 <code>routes/auth.go</code> 的 <code>requireAuth</code> 保护（未认证返回 401）；
+      在 bootstrap 装配 <code>middleware.TokenAuth</code> 或
+      <code>middleware.Session</code> / <code>auth</code> / <code>auth/rbac</code>（ADR-013）
+      并确保写入 <code>c.SetUser</code> 后访问。本模板不生成登录页与密钥。
     </p>
     <p><a href="/">返回首页</a></p>
   </main>

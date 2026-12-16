@@ -74,7 +74,7 @@ type Claimed struct {
 	ClaimToken  string // 每次认领生成的租约所有权令牌（v1.6.1，ADR-024）
 	Attempts    int
 	MaxAttempts int
-	TraceID     string // PG/Redis 均回填（v1.4.0 E2）；RetryFailed 重投不保留 trace
+	TraceID     string // PG/Redis 均回填（v1.4.0 E2）；v1.7.9 起失败归档与 RetryFailed 重投保留该字段（历史数据为空串）
 }
 
 // FailedJob 归档的失败任务。

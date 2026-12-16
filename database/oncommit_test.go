@@ -85,6 +85,35 @@ func TestOnCommitBoundedExecutorAndWait(t *testing.T) {
 	}
 }
 
+// v1.7.9：未显式配置时默认启用有界 OnCommit 执行器，WaitOnCommit 可等待默认执行器排空。
+func TestDefaultOnCommitExecutorWaits(t *testing.T) {
+	ctx, db := txDBWithOptions(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	if err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		tx.OnCommit(func() {
+			once.Do(func() { close(started) })
+			<-release
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	wctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	if err := db.WaitOnCommit(wctx); err == nil {
+		t.Fatal("默认执行器有待处理回调时 WaitOnCommit 应等待超时")
+	}
+	cancel()
+	close(release)
+	wctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	if err := db.WaitOnCommit(wctx2); err != nil {
+		t.Fatalf("默认执行器排空失败: %v", err)
+	}
+}
+
 // v1.7.1（ADR-026）：DB.Close 关闭连接池前等待有界 OnCommit 回调排空（5s 宽限）。
 func TestDBCloseWaitsOnCommit(t *testing.T) {
 	ctx, db := txDBWithOptions(t, database.WithOnCommitConfig(database.OnCommitConfig{Workers: 1, Queue: 1}))

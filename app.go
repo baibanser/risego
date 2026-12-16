@@ -440,18 +440,40 @@ func (a *App) readyzHandler() Handler {
 		sort.Slice(checks, func(i, j int) bool { return checks[i].name < checks[j].name })
 		overall, cancel := context.WithTimeout(c.Context, time.Second)
 		defer cancel()
-		errsRes := make([]error, len(checks))
-		var wg sync.WaitGroup
+		type checkResult struct {
+			idx int
+			err error
+		}
+		results := make(chan checkResult, len(checks))
 		for i, chk := range checks {
-			wg.Add(1)
 			go func(i int, fn HealthCheck) {
-				defer wg.Done()
 				cctx, c2 := context.WithTimeout(overall, 500*time.Millisecond)
 				defer c2()
-				errsRes[i] = fn(cctx)
+				results <- checkResult{idx: i, err: runHealthCheckSafe(cctx, fn)}
 			}(i, chk.fn)
 		}
-		wg.Wait()
+		errsRes := make([]error, len(checks))
+		done := make([]bool, len(checks))
+		remaining := len(checks)
+		for remaining > 0 {
+			select {
+			case r := <-results:
+				if !done[r.idx] {
+					done[r.idx] = true
+					errsRes[r.idx] = r.err
+					remaining--
+				}
+			case <-overall.Done():
+				// 整体预算耗尽：忽略 ctx 的检查不再阻塞就绪响应。
+				for i := range checks {
+					if !done[i] {
+						done[i] = true
+						errsRes[i] = fmt.Errorf("readyz check %s: %w", checks[i].name, overall.Err())
+						remaining--
+					}
+				}
+			}
+		}
 		failedNames := make([]string, 0, len(checks))
 		for i, err := range errsRes {
 			if err != nil {
@@ -466,6 +488,16 @@ func (a *App) readyzHandler() Handler {
 		}
 		return c.Success("ok", map[string]any{"status": "ready"})
 	}
+}
+
+// runHealthCheckSafe 隔离健康检查 panic，转为错误交给 readyz 失败聚合。
+func runHealthCheckSafe(ctx context.Context, fn HealthCheck) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errs.NewError("internal_error", fmt.Sprintf("readyz check panic: %v", r))
+		}
+	}()
+	return fn(ctx)
 }
 
 // OnShutdown 注册停机钩子（总纲 §11.5 固定顺序）：
@@ -580,7 +612,16 @@ func (a *App) Shutdown(ctx context.Context) error {
 			for _, h := range hooks[stage] {
 				hctx, cancel := context.WithTimeout(stageCtx, a.shutdownCfg.hookTimeout(stageBudget))
 				ch := make(chan error, 1)
-				go func(h shutdownHook) { ch <- h.fn(hctx) }(h)
+				go func(h shutdownHook) {
+					var herr error
+					defer func() {
+						if r := recover(); r != nil {
+							herr = errs.NewError("internal_error", fmt.Sprintf("shutdown hook panic: %v", r))
+						}
+						ch <- herr
+					}()
+					herr = h.fn(hctx)
+				}(h)
 				var herr error
 				select {
 				case herr = <-ch:

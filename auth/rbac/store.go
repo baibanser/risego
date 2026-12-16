@@ -31,9 +31,12 @@ func NewStore(db *database.DB) *Store {
 	}
 }
 
-// NewStoreWithCache 构造并启用权限 TTL 缓存（v1.3.1，ADR-013 预留的性能优化）：
-// PermissionsForUser 命中未过期直接返回；任一写方法清空整个缓存
-// （保守正确——角色→多用户扩散；后续可细化按角色反向索引）。
+// NewStoreWithCache 构造并启用权限 TTL 缓存（v1.3.1，ADR-013 预留的性能优化）。
+//
+// Deprecated: 仅适用于单实例进程且所有写操作共用同一个 Store 实例的场景。
+// 缓存为进程内 map，授权/收权/角色变更只会清空本 Store 的缓存；多实例部署或
+// 创建多个 Store 实例会造成权限撤销在 TTL 内延迟生效（安全风险）。
+// 多实例/多进程必须使用实时查库的 NewStore（或由应用自行实现共享失效机制）。
 func NewStoreWithCache(db *database.DB, ttl time.Duration) *Store {
 	s := NewStore(db)
 	s.cache = &permCache{ttl: ttl, entries: map[int64]cacheEntry{}}

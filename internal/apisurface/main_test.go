@@ -72,3 +72,76 @@ func TestCheckBreakingAllowed(t *testing.T) {
 		}
 	})
 }
+
+// v1.7.9：语义签名变更必须被 diffSurfaces 判为不兼容；无签名旧基线平滑跳过。
+func TestDiffSurfacesSemanticSignatures(t *testing.T) {
+	base := []packageSurface{{
+		Package: "pkg",
+		Funcs:   []string{"Foo"},
+		Types:   []string{"S"},
+		Signatures: map[string]string{
+			"func:Foo": "Foo(int) string",
+			"type:S":   "S struct{ A int }",
+		},
+	}}
+	cur := []packageSurface{{
+		Package: "pkg",
+		Funcs:   []string{"Foo"},
+		Types:   []string{"S"},
+		Signatures: map[string]string{
+			"func:Foo": "Foo(string) string",
+			"type:S":   "S struct{ A int }",
+		},
+	}}
+	res := diffSurfaces(cur, base)
+	if len(res.changed) != 1 || res.changed[0] != "pkg:func:Foo" {
+		t.Fatalf("签名变更应被检出: changed=%v lines=%v", res.changed, res.lines)
+	}
+	// 只有新增不失败
+	add := []packageSurface{{
+		Package: "pkg",
+		Funcs:   []string{"Foo", "Bar"},
+		Types:   []string{"S"},
+		Signatures: map[string]string{
+			"func:Foo": "Foo(int) string",
+			"func:Bar": "Bar()",
+			"type:S":   "S struct{ A int }",
+		},
+	}}
+	if r := diffSurfaces(add, base); len(r.removed) != 0 || len(r.changed) != 0 || len(r.added) != 1 {
+		t.Fatalf("仅新增不应不兼容: %+v", r)
+	}
+	// 旧基线无 signatures 时不应误报签名变化
+	legacy := []packageSurface{{Package: "pkg", Funcs: []string{"Foo"}, Types: []string{"S"}}}
+	r2 := diffSurfaces(cur, legacy)
+	if !r2.legacyBaseline || len(r2.changed) != 0 || len(r2.removed) != 0 {
+		t.Fatalf("旧基线应平滑跳过签名比较: %+v", r2)
+	}
+}
+
+// v1.7.9：扫描器生成类型/字段/接口/泛型/变量/常量的规范化签名。
+func TestScanCapturesSignatures(t *testing.T) {
+	dir := t.TempDir()
+	src := `package demo
+
+type I interface { M(x int) error }
+type S struct { A int; b string }
+type G[T any] struct { V T }
+const Answer = 42
+var Global string
+func Foo(a, b int, c ...string) (string, error) { return "", nil }
+func (s *S) Method(x int) int { return x }
+`
+	if err := os.WriteFile(filepath.Join(dir, "demo.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ps := scan(dir)
+	for _, key := range []string{"func:Foo", "method:*S.Method", "type:S", "type:I", "type:G", "const:Answer", "var:Global"} {
+		if ps.Signatures[key] == "" {
+			t.Fatalf("缺少签名 %s: %+v", key, ps.Signatures)
+		}
+	}
+	if !strings.Contains(ps.Signatures["func:Foo"], "Foo(int, int, ...string) (string, error)") {
+		t.Fatalf("函数类型签名不规范: %q", ps.Signatures["func:Foo"])
+	}
+}

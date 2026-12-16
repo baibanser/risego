@@ -28,9 +28,11 @@ type Store struct {
 	ops   int                 // 写入/修改计数（摊还过期清扫）
 }
 
-// memLock 记录 token 与到期清理计时器（Q4：ExtendLock 需重置计时器）。
+// memLock 记录 token、generation 与到期清理计时器（ExtendLock 递增 generation，
+// 旧到期回调不得删除已续期锁）。
 type memLock struct {
 	token string
+	gen   uint64
 	timer *time.Timer
 }
 
@@ -210,16 +212,17 @@ func (s *Store) AcquireLock(ctx context.Context, key string, ttl time.Duration) 
 		return "", false, nil
 	}
 	l := &memLock{token: token}
-	l.timer = time.AfterFunc(ttl, func() { s.expireLock(key, token) })
+	gen := l.gen
+	l.timer = time.AfterFunc(ttl, func() { s.expireLock(key, token, gen) })
 	s.locks[key] = l
 	return token, true, nil
 }
 
-// expireLock 到期清理：仅当仍是当前持有者时删除（在 s.mu 持锁下调用）。
-func (s *Store) expireLock(key, token string) {
+// expireLock 到期清理：仅当仍是当前持有者且 generation 未变化时删除。
+func (s *Store) expireLock(key, token string, gen uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if cur, ok := s.locks[key]; ok && cur.token == token {
+	if cur, ok := s.locks[key]; ok && cur.token == token && cur.gen == gen {
 		delete(s.locks, key)
 	}
 }
@@ -248,6 +251,8 @@ func (s *Store) ExtendLock(ctx context.Context, key, token string, ttl time.Dura
 		return false, nil
 	}
 	l.timer.Stop()
-	l.timer = time.AfterFunc(ttl, func() { s.expireLock(key, token) })
+	l.gen++
+	gen := l.gen
+	l.timer = time.AfterFunc(ttl, func() { s.expireLock(key, token, gen) })
 	return true, nil
 }

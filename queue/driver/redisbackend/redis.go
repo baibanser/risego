@@ -160,6 +160,7 @@ local function archive_job(runningKey, dataKey, uniqueKey, failedKey, id, errTex
     redis.call('zrem', runningKey, id)
     return 0
   end
+  local trace = redis.call('hget', dataKey, id .. ':trace') or ''
   local fj = {
     ID = id,
     Name = obj.name or '',
@@ -168,6 +169,7 @@ local function archive_job(runningKey, dataKey, uniqueKey, failedKey, id, errTex
     FailedAt = failedAt,
     MaxAttempts = job_max(dataKey, id, obj),
     Priority = job_prio(dataKey, id),
+    TraceID = trace,
   }
   local raw = cjson.encode(fj)
   release_job(runningKey, dataKey, uniqueKey, id)
@@ -373,6 +375,7 @@ for _, raw in ipairs(raws) do
     local maxAttempts = tonumber(fj.MaxAttempts) or 0
     if maxAttempts <= 0 then maxAttempts = 5 end
     local prio = tonumber(fj.Priority) or 0
+    local trace = tostring(fj.TraceID or '')
     local blob = cjson.encode({name = fj.Name or '', payload = b64dec(fj.Payload or '')})
     local id = tostring(fj.ID)
     if string.match(id, '^%d+$') then
@@ -384,6 +387,9 @@ for _, raw in ipairs(raws) do
       id .. ':max', maxAttempts,
       id .. ':prio', prio,
       id .. ':unique', '')
+    if trace ~= '' then
+      redis.call('hset', KEYS[4], id .. ':trace', trace)
+    end
     redis.call('zadd', KEYS[1], ready_score(prio, id), id)
     n = n + 1
   else
@@ -555,6 +561,7 @@ func (b *RedisBackend) fail(ctx context.Context, c queue.Claimed, nextAttempt in
 			FailedAt:    time.Now().UTC(),
 			MaxAttempts: c.MaxAttempts,
 			Priority:    priority,
+			TraceID:     c.TraceID,
 		})
 		if err != nil {
 			return errs.Wrap(err, "internal_error", "queue: 失败任务序列化失败")

@@ -37,9 +37,11 @@ type Config struct {
 	ClientSecret string // 机密客户端使用；公开客户端（PKCE）可留空
 	RedirectURL  string
 	Scopes       []string      // 默认 ["openid","profile","email"]
-	HTTPClient   *http.Client  // 默认 10s 超时客户端
+	HTTPClient   *http.Client  // 默认 10s 超时客户端（带受限重定向策略）
 	ClockSkew    time.Duration // 默认 60s
 	Now          func() time.Time
+	// AllowInsecureHTTP 显式允许 http:// OIDC 端点（仅本地开发/测试；生产保持 false 强制 HTTPS）。
+	AllowInsecureHTTP bool
 }
 
 // Discovery 发现文档所需字段。
@@ -57,9 +59,12 @@ type Provider struct {
 	http *http.Client
 	disc Discovery
 
-	mu     sync.Mutex
-	keys   []jwk
-	keysAt time.Time
+	mu         sync.Mutex
+	keys       []jwk
+	keysAt     time.Time
+	keysTTL    time.Duration // JWKS 缓存 TTL（受 Cache-Control max-age 约束，60s..1h）
+	fetchAfter time.Time     // 失败/未知 kid 刷新后的冷却截止时间
+	fetching   chan struct{} // 进行中的 JWKS 拉取（singleflight）
 }
 
 // New 构造 Provider：校验配置并拉取 discovery 文档（缓存）。
@@ -67,11 +72,28 @@ func New(ctx context.Context, cfg Config) (*Provider, error) {
 	if strings.TrimSpace(cfg.IssuerURL) == "" || strings.TrimSpace(cfg.ClientID) == "" || strings.TrimSpace(cfg.RedirectURL) == "" {
 		return nil, errs.NewError("invalid_argument", "oidc: IssuerURL/ClientID/RedirectURL 必填")
 	}
+	if err := validateEndpointURL(cfg.IssuerURL, cfg.AllowInsecureHTTP); err != nil {
+		return nil, errs.NewError("invalid_argument", "oidc: 非法 IssuerURL: "+err.Error())
+	}
 	if len(cfg.Scopes) == 0 {
 		cfg.Scopes = []string{"openid", "profile", "email"}
 	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 10 * time.Second}
+	} else {
+		cp := *cfg.HTTPClient
+		cfg.HTTPClient = &cp
+	}
+	safePolicy := safeRedirectPolicy(cfg.AllowInsecureHTTP)
+	origRedirect := cfg.HTTPClient.CheckRedirect
+	cfg.HTTPClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := safePolicy(req, via); err != nil {
+			return err
+		}
+		if origRedirect != nil {
+			return origRedirect(req, via)
+		}
+		return nil
 	}
 	if cfg.ClockSkew <= 0 {
 		cfg.ClockSkew = 60 * time.Second
@@ -86,6 +108,37 @@ func New(ctx context.Context, cfg Config) (*Provider, error) {
 	}
 	p.disc = disc
 	return p, nil
+}
+
+// validateEndpointURL 校验 OIDC 端点 scheme/host；默认仅允许 HTTPS。
+func validateEndpointURL(raw string, allowInsecure bool) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return err
+	}
+	if u.Host == "" || u.User != nil {
+		return fmt.Errorf("端点缺少 host 或含 userinfo: %q", raw)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+	case "http":
+		if !allowInsecure {
+			return fmt.Errorf("仅允许 HTTPS（本地开发需显式 AllowInsecureHTTP=true）: %q", raw)
+		}
+	default:
+		return fmt.Errorf("不支持的 scheme %q", u.Scheme)
+	}
+	return nil
+}
+
+// safeRedirectPolicy 限制重定向次数并禁止每次跳转降级到不允许的 scheme。
+func safeRedirectPolicy(allowInsecure bool) func(req *http.Request, via []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return fmt.Errorf("重定向次数过多")
+		}
+		return validateEndpointURL(req.URL.String(), allowInsecure)
+	}
 }
 
 // Discovery 返回缓存的 discovery 文档（只读副本）。
@@ -115,6 +168,20 @@ func (p *Provider) fetchDiscovery(ctx context.Context) (Discovery, error) {
 	}
 	if d.AuthorizationEndpoint == "" || d.TokenEndpoint == "" || d.JWKSURI == "" {
 		return Discovery{}, errs.NewError("internal_error", "oidc: discovery 缺少必需端点")
+	}
+	for name, endpoint := range map[string]string{
+		"authorization_endpoint": d.AuthorizationEndpoint,
+		"token_endpoint":         d.TokenEndpoint,
+		"jwks_uri":               d.JWKSURI,
+	} {
+		if err := validateEndpointURL(endpoint, p.cfg.AllowInsecureHTTP); err != nil {
+			return Discovery{}, errs.NewError("internal_error", "oidc: discovery "+name+" 非法: "+err.Error())
+		}
+	}
+	if d.UserinfoEndpoint != "" {
+		if err := validateEndpointURL(d.UserinfoEndpoint, p.cfg.AllowInsecureHTTP); err != nil {
+			return Discovery{}, errs.NewError("internal_error", "oidc: discovery userinfo_endpoint 非法: "+err.Error())
+		}
 	}
 	return d, nil
 }
@@ -265,6 +332,9 @@ type jwtHeader struct {
 
 // VerifyIDToken 校验 ID Token 签名与标准声明；nonce 非空时要求严格匹配。
 func (p *Provider) VerifyIDToken(ctx context.Context, rawToken, nonce string) (*Claims, error) {
+	if len(rawToken) == 0 || len(rawToken) > maxIDTokenLen {
+		return nil, errs.NewError("unauthorized", "oidc: ID Token 长度非法")
+	}
 	parts := strings.Split(rawToken, ".")
 	if len(parts) != 3 {
 		return nil, errs.NewError("unauthorized", "oidc: ID Token 格式非法")
@@ -300,7 +370,13 @@ func (p *Provider) VerifyIDToken(ctx context.Context, rawToken, nonce string) (*
 }
 
 // Callback 交换授权码并校验 ID Token（常用回调入口）。
+// state/nonce 生成后必须由业务绑定浏览器会话并按单次消费语义校验（可用
+// StateStore/NewLoginState + AuthCodeURLWithState）；本方法要求非空 codeVerifier
+// 与 nonce，防止 PKCE/nonce 被省略。
 func (p *Provider) Callback(ctx context.Context, code, codeVerifier, nonce string) (*Token, *Claims, error) {
+	if code == "" || codeVerifier == "" || nonce == "" {
+		return nil, nil, errs.NewError("invalid_argument", "oidc: Callback 需要非空 code/code_verifier/nonce")
+	}
 	tok, err := p.Exchange(ctx, code, codeVerifier)
 	if err != nil {
 		return nil, nil, err
@@ -340,6 +416,13 @@ func (p *Provider) parseClaims(payload []byte, nonce string) (*Claims, error) {
 	}
 	if !foundAud {
 		return nil, errs.NewError("unauthorized", "oidc: ID Token aud 不匹配 client_id")
+	}
+	azp, _ := raw["azp"].(string)
+	if len(aud) > 1 && azp == "" {
+		return nil, errs.NewError("unauthorized", "oidc: ID Token 多 audience 缺少 azp")
+	}
+	if azp != "" && azp != p.cfg.ClientID {
+		return nil, errs.NewError("unauthorized", "oidc: ID Token azp 不匹配 client_id")
 	}
 	exp, ok := numericDate(raw["exp"])
 	if !ok {
@@ -449,46 +532,117 @@ type jwk struct {
 	Y   string `json:"y"`
 }
 
+const (
+	jwksCacheTTL      = 5 * time.Minute
+	jwksMinTTL        = 60 * time.Second
+	jwksMaxTTL        = time.Hour
+	jwksFetchCooldown = 5 * time.Second
+	maxIDTokenLen     = 16 << 10
+)
+
 func (p *Provider) signingKey(ctx context.Context, kid, alg string) (crypto.PublicKey, error) {
-	p.mu.Lock()
-	keys, keysAt := append([]jwk(nil), p.keys...), p.keysAt
-	p.mu.Unlock()
-	if key, ok := matchKey(keys, kid, alg); ok && p.cfg.Now().Sub(keysAt) < 5*time.Minute {
+	for {
+		now := p.cfg.Now()
+		p.mu.Lock()
+		ttl := p.keysTTL
+		if ttl <= 0 {
+			ttl = jwksCacheTTL
+		}
+		if key, ok := matchKey(p.keys, kid, alg); ok && now.Sub(p.keysAt) < ttl {
+			p.mu.Unlock()
+			return key, nil
+		}
+		if ch := p.fetching; ch != nil {
+			p.mu.Unlock()
+			select {
+			case <-ch:
+				continue // 其他请求已完成刷新，重新检查缓存/冷却
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if !p.fetchAfter.IsZero() && now.Before(p.fetchAfter) {
+			p.mu.Unlock()
+			return nil, errs.NewError("unauthorized", "oidc: JWKS 刷新冷却中，请稍后重试")
+		}
+		ch := make(chan struct{})
+		p.fetching = ch
+		p.mu.Unlock()
+
+		fresh, ttl, err := p.fetchJWKS(ctx)
+		now = p.cfg.Now()
+		p.mu.Lock()
+		if err != nil {
+			p.fetchAfter = now.Add(jwksFetchCooldown)
+			p.fetching = nil
+			close(ch)
+			p.mu.Unlock()
+			return nil, err
+		}
+		p.keys, p.keysAt, p.keysTTL = fresh, now, ttl
+		key, ok := matchKey(fresh, kid, alg)
+		if !ok {
+			// 成功拉取但无匹配 kid：进入冷却，防止未知 kid 放大外呼。
+			p.fetchAfter = now.Add(jwksFetchCooldown)
+		}
+		p.fetching = nil
+		close(ch)
+		p.mu.Unlock()
+		if !ok {
+			return nil, errs.NewError("unauthorized", "oidc: JWKS 中未找到匹配的签名密钥")
+		}
 		return key, nil
 	}
-	// 缓存缺失/过期/kid 轮换：拉取 JWKS 并更新缓存。
-	fresh, err := p.fetchJWKS(ctx)
-	if err != nil {
-		return nil, err
-	}
-	p.mu.Lock()
-	p.keys, p.keysAt = fresh, p.cfg.Now()
-	p.mu.Unlock()
-	key, ok := matchKey(fresh, kid, alg)
-	if !ok {
-		return nil, errs.NewError("unauthorized", "oidc: JWKS 中未找到匹配的签名密钥")
-	}
-	return key, nil
 }
 
-func (p *Provider) fetchJWKS(ctx context.Context) ([]jwk, error) {
+func (p *Provider) fetchJWKS(ctx context.Context) ([]jwk, time.Duration, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.disc.JWKSURI, nil)
 	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "oidc: 构造 JWKS 请求失败")
+		return nil, 0, errs.Wrap(err, "internal_error", "oidc: 构造 JWKS 请求失败")
 	}
 	resp, err := p.http.Do(req)
 	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "oidc: 获取 JWKS 失败")
+		return nil, 0, errs.Wrap(err, "internal_error", "oidc: 获取 JWKS 失败")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, errs.NewError("internal_error", fmt.Sprintf("oidc: JWKS 状态码 %d", resp.StatusCode))
+		return nil, 0, errs.NewError("internal_error", fmt.Sprintf("oidc: JWKS 状态码 %d", resp.StatusCode))
 	}
 	var set jwkSet
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&set); err != nil {
-		return nil, errs.Wrap(err, "internal_error", "oidc: JWKS 解析失败")
+		return nil, 0, errs.Wrap(err, "internal_error", "oidc: JWKS 解析失败")
 	}
-	return set.Keys, nil
+	return set.Keys, jwksTTLFromHeader(resp.Header.Get("Cache-Control")), nil
+}
+
+// jwksTTLFromHeader 解析 Cache-Control max-age 并夹在 60s..1h；缺省/非法回退 5m。
+func jwksTTLFromHeader(header string) time.Duration {
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if strings.EqualFold(part, "no-store") || strings.EqualFold(part, "no-cache") {
+			return jwksMinTTL
+		}
+		key, val, ok := strings.Cut(part, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(key), "max-age") {
+			continue
+		}
+		n, err := strconv.Atoi(strings.Trim(strings.TrimSpace(val), `"`))
+		if err != nil || n < 0 {
+			return jwksCacheTTL
+		}
+		d := time.Duration(n) * time.Second
+		if d < jwksMinTTL {
+			return jwksMinTTL
+		}
+		if d > jwksMaxTTL {
+			return jwksMaxTTL
+		}
+		return d
+	}
+	return jwksCacheTTL
 }
 
 func matchKey(keys []jwk, kid, alg string) (crypto.PublicKey, bool) {

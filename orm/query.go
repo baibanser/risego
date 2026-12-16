@@ -16,6 +16,9 @@ type Builder[T any] struct {
 	qb   *database.QueryBuilder
 }
 
+// maxPageSize 单页最大条数（Paginate/CursorPaginate 共用，防止大值拖慢数据库/耗尽内存）。
+const maxPageSize = 100
+
 // Query 开启类型化查询（自动追加 deleted_at IS NULL，文档 04 §2.5）。
 func (r *Repository[T]) Query(ctx context.Context) *Builder[T] {
 	database.CheckGuard(ctx, r.exec)
@@ -194,9 +197,13 @@ func (b *Builder[T]) Count(ctx context.Context) (int64, error) {
 }
 
 // Paginate 分页：count + data 两条 SQL，不保证同一快照强一致（文档 04 §6）。
+// perPage 允许 1..100；超过上限返回 invalid_argument。
 func (b *Builder[T]) Paginate(ctx context.Context, page, perPage int) (*paginate.Result[T], error) {
 	if page < 1 || perPage < 1 {
 		return nil, errs.ErrInvalid.WithMeta("reason", "Paginate 参数必须 >= 1")
+	}
+	if perPage > maxPageSize {
+		return nil, errs.ErrInvalid.WithMeta("reason", "Paginate perPage 不能超过 100")
 	}
 	total, err := b.Count(ctx)
 	if err != nil {

@@ -54,9 +54,22 @@ func TestNewProjectAPITemplate(t *testing.T) {
 	if !strings.Contains(bootstrap, "默认内存 Session 仅适合单实例/开发") {
 		t.Fatal("starter 应提示默认内存 Session 仅单实例/开发")
 	}
-	web := readFile(t, filepath.Join(root, "routes/web.go"))
+	web := readFile(t, filepath.Join(root, "routes", "web.go"))
 	if strings.Contains(web, "r.Static(") {
 		t.Fatal("api 模板不应注册静态资源")
+	}
+	auth := readFile(t, filepath.Join(root, "routes", "auth.go"))
+	if !strings.Contains(auth, "func requireAuth") {
+		t.Fatal("starter 应生成共享 routes/auth.go requireAuth")
+	}
+	env := readFile(t, filepath.Join(root, ".env.example"))
+	if !strings.Contains(env, "RISEGO_APP_ADDR=:8080") {
+		t.Fatal(".env.example 应使用 canonical RISEGO_APP_ADDR")
+	}
+	for _, line := range strings.Split(env, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "APP_ADDR=") {
+			t.Fatalf(".env.example 不应再以旧 APP_ADDR 为主配置: %q", line)
+		}
 	}
 }
 
@@ -95,6 +108,13 @@ func TestNewProjectAdminTemplate(t *testing.T) {
 	if !strings.Contains(web, `r.Group("/admin"`) || !strings.Contains(web, `c.View("admin/index"`) {
 		t.Fatal("admin 路由缺少 /admin 页面")
 	}
+	if !strings.Contains(web, "requireAuth(func(c *risego.Context) error") {
+		t.Fatal("admin 路由应默认经 requireAuth 保护")
+	}
+	adminHTML := readFile(t, filepath.Join(root, "resources", "view", "admin", "index.html"))
+	if !strings.Contains(adminHTML, "401") {
+		t.Fatal("admin 页面提示应说明默认未认证返回 401")
+	}
 }
 
 // TestNewProjectInvalidTemplate 未知模板 → invalid_argument。
@@ -115,5 +135,93 @@ func TestNewProjectNonEmptyDir(t *testing.T) {
 	err := scaffold.NewProject(root, "example.com/app", "v1.4.0", scaffold.TemplateWeb)
 	if !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("非空目录应 ErrInvalid: %v", err)
+	}
+}
+
+// v1.7.9：生成的 CRUD 路由默认要求认证、Controller 对分页做上下界 clamp。
+func TestMakeCRUDSecureDefaults(t *testing.T) {
+	root := gen(t, "")
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "User"); err != nil {
+		t.Fatalf("MakeCRUD: %v", err)
+	}
+	routes := readFile(t, filepath.Join(root, "routes", "user.go"))
+	for _, want := range []string{"requireAuth(ctrl.Index)", "requireAuth(ctrl.Show)", "requireAuth(ctrl.Create)", "requireAuth(ctrl.Destroy)"} {
+		if !strings.Contains(routes, want) {
+			t.Fatalf("生成路由缺少默认鉴权 %q:\n%s", want, routes)
+		}
+	}
+	if strings.Contains(routes, "func requireAuth") {
+		t.Fatal("生成 CRUD 路由不应重复定义 requireAuth（使用 routes/auth.go 共享 helper）")
+	}
+	if !strings.Contains(readFile(t, filepath.Join(root, "routes", "auth.go")), "func requireAuth") {
+		t.Fatal("starter routes/auth.go 应定义共享 requireAuth")
+	}
+	ctrl := readFile(t, filepath.Join(root, "app", "api", "controller", "user.go"))
+	for _, want := range []string{"if page < 1", `ctx.QueryInt("per_page", 15)`, "if perPage > 100"} {
+		if !strings.Contains(ctrl, want) {
+			t.Fatalf("生成 Controller 缺少分页边界 %q:\n%s", want, ctrl)
+		}
+	}
+	// 多 CRUD 生成时共享 helper 不得冲突。
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "Post"); err != nil {
+		t.Fatalf("生成第二个 CRUD: %v", err)
+	}
+	postRoutes := readFile(t, filepath.Join(root, "routes", "post.go"))
+	if strings.Contains(postRoutes, "func requireAuth") || !strings.Contains(postRoutes, "requireAuth(ctrl.Index)") {
+		t.Fatal("第二个 CRUD 路由应复用共享 requireAuth 而非重复定义")
+	}
+	// 重复生成应冲突，不覆盖已有文件。
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "User"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("已存在文件应 conflict: %v", err)
+	}
+}
+
+// v1.7.9：MakeMigration/MakeSimple/NextMigrationNumber 边界与生成物。
+func TestMakeMigrationAndSimple(t *testing.T) {
+	root := gen(t, "")
+	num, err := scaffold.NextMigrationNumber(filepath.Join(root, "database", "migrations"))
+	if err != nil || num != "0001" {
+		t.Fatalf("空目录 NextMigrationNumber=%q,%v", num, err)
+	}
+	target, err := scaffold.MakeMigration(root, "add_email")
+	if err != nil || !strings.HasSuffix(target, "0001_add_email.go") {
+		t.Fatalf("MakeMigration: %q %v", target, err)
+	}
+	num, err = scaffold.NextMigrationNumber(filepath.Join(root, "database", "migrations"))
+	if err != nil || num != "0002" {
+		t.Fatalf("已有迁移后 NextMigrationNumber=%q,%v", num, err)
+	}
+	if _, err := scaffold.MakeMigration(root, "bad name"); err == nil {
+		t.Fatal("非法迁移名应报错")
+	}
+	if _, err := scaffold.MakeMigration(root, ""); err == nil {
+		t.Fatal("空迁移名应报错")
+	}
+
+	// MakeSimple 生成 model 并拒绝重复/非法名称/未知模板。
+	if err := scaffold.MakeSimple(root, "example.com/app", "api", "User", "crud/model.go.tmpl"); err != nil {
+		t.Fatalf("MakeSimple: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "api", "model", "user.go")); err != nil {
+		t.Fatalf("model 未生成: %v", err)
+	}
+	if err := scaffold.MakeSimple(root, "example.com/app", "api", "User", "crud/model.go.tmpl"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("重复 MakeSimple 应 conflict: %v", err)
+	}
+	if err := scaffold.MakeSimple(root, "example.com/app", "api", "bad", "crud/model.go.tmpl"); err == nil {
+		t.Fatal("非法结构体名应报错")
+	}
+	if err := scaffold.MakeSimple(root, "example.com/app", "api", "Post", "needs-template.x"); err == nil {
+		t.Fatal("未知模板应报错")
+	}
+	// 无 moduleDir 默认 api + 空模板路径不应 panic/写入。
+	if err := scaffold.MakeSimple(root, "example.com/app", "", "Post", "crud/service.go.tmpl"); err != nil {
+		t.Fatalf("默认 moduleDir 失败: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "api", "service", "post.go")); err != nil {
+		t.Fatalf("service 未生成: %v", err)
+	}
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "bad"); err == nil {
+		t.Fatal("MakeCRUD 非法名称应报错")
 	}
 }

@@ -71,9 +71,12 @@ func (s SlogSink) Write(ctx context.Context, e Event) error {
 }
 
 type config struct {
-	action   func(*risego.Context) string
-	resource func(*risego.Context) string
-	skip     func(*risego.Context) bool
+	action      func(*risego.Context) string
+	resource    func(*risego.Context) string
+	path        func(*risego.Context) string
+	skip        func(*risego.Context) bool
+	asyncBuffer int
+	observer    func(result string)
 }
 
 // Option 审计中间件配置项。
@@ -89,9 +92,53 @@ func WithResource(fn func(c *risego.Context) string) Option {
 	return func(o *config) { o.resource = fn }
 }
 
+// WithPath 自定义审计路径提取（默认原始 URL.Path）；用于剥离路径参数/敏感段以脱敏。
+func WithPath(fn func(c *risego.Context) string) Option {
+	return func(o *config) { o.path = fn }
+}
+
 // WithSkip 跳过指定请求（如静态资源/健康检查）。
 func WithSkip(fn func(c *risego.Context) bool) Option {
 	return func(o *config) { o.skip = fn }
+}
+
+// WithAsyncBuffer 启用有界异步审计队列（容量 n>0）：worker 串行写 sink，队列满丢弃
+// 并记日志，不阻塞业务；默认 0 保持同步写。异步 goroutine 生命周期与中间件一致（应用级）。
+func WithAsyncBuffer(n int) Option {
+	return func(o *config) {
+		if n > 0 {
+			o.asyncBuffer = n
+		}
+	}
+}
+
+// WithObserver 注册写入结果回调（ok / error / dropped），供业务接入指标。
+func WithObserver(fn func(result string)) Option {
+	return func(o *config) { o.observer = fn }
+}
+
+func writeAudit(sink Sink, ctx context.Context, logger *slog.Logger, ev Event, observer func(string), dropped bool) {
+	if dropped {
+		if logger != nil {
+			logger.Error("audit queue full, event dropped")
+		}
+		if observer != nil {
+			observer("dropped")
+		}
+		return
+	}
+	if err := sink.Write(ctx, ev); err != nil {
+		if logger != nil {
+			logger.Error("audit write failed", "msg", err.Error())
+		}
+		if observer != nil {
+			observer("error")
+		}
+		return
+	}
+	if observer != nil {
+		observer("ok")
+	}
 }
 
 // Middleware 构造审计中间件；sink 为 nil 时使用 SlogSink。
@@ -103,6 +150,15 @@ func Middleware(sink Sink, opts ...Option) risego.Middleware {
 	if sink == nil {
 		sink = SlogSink{}
 	}
+	var queue chan Event
+	if cfg.asyncBuffer > 0 {
+		queue = make(chan Event, cfg.asyncBuffer)
+		go func() {
+			for ev := range queue {
+				writeAudit(sink, context.Background(), slog.Default(), ev, cfg.observer, false)
+			}
+		}()
+	}
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
 			start := time.Now()
@@ -111,13 +167,17 @@ func Middleware(sink Sink, opts ...Option) risego.Middleware {
 				return err
 			}
 			req := c.Request()
+			path := req.URL.Path
+			if cfg.path != nil {
+				path = cfg.path(c)
+			}
 			ev := Event{
 				Time:       time.Now().UTC(),
 				RequestID:  c.RequestID(),
 				TraceID:    c.TraceID(),
 				UserID:     userID(c.User()),
 				Method:     req.Method,
-				Path:       req.URL.Path,
+				Path:       path,
 				Route:      c.RoutePattern(),
 				Status:     c.Response().Status(),
 				DurationMS: time.Since(start).Milliseconds(),
@@ -139,9 +199,15 @@ func Middleware(sink Sink, opts ...Option) risego.Middleware {
 					ev.ErrorCode = "internal_error"
 				}
 			}
-			if werr := sink.Write(c.Context, ev); werr != nil {
-				c.Logger().Error("audit write failed", "msg", werr.Error())
+			if queue != nil {
+				select {
+				case queue <- ev:
+				default:
+					writeAudit(sink, c.Context, c.Logger(), ev, cfg.observer, true)
+				}
+				return err
 			}
+			writeAudit(sink, c.Context, c.Logger(), ev, cfg.observer, false)
 			return err
 		}
 	}

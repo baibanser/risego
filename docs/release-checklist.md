@@ -27,7 +27,7 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
 - S01–S20（[安全清单](security-checklist.md)）全部有用例。
 - 基准门禁：`scripts/bench-check.sh`（[性能基线](performance.md)）。
 - `go run ./internal/doctest -strict ./docs ./examples`。
-- api-surface 再生成无 diff，且 `-diff` 兼容门禁通过（ADR-015，移除/改名导出符号即失败）。
+- api-surface 再生成无 diff，且 `-diff` 兼容门禁通过（ADR-015/034：移除/改名导出符号及参数/返回/类型/字段/接口/泛型/常量签名变更均失败）。
 - `mkdocs build --strict`（文档链接与导航完整）。
 
 ### 1.3 文档同步
@@ -50,10 +50,12 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
   曾指向同一提交（版本常量仍为 v1.7.5）属历史异常；后续按新版本递增发布，
   不再复用/移动旧标签。
 - 发布前运行 `go test ./cmd/rise -run TestVersion` 与 `bash scripts/version-check.sh`：
-  校验 `Version`、README/docs、README `go install @version`、CHANGELOG 顶部与 git 标签不领先常量。
-- `bash scripts/release-check.sh [--full]` 为发布前预检（工作区干净、标签未占用、版本一致、
-  gofmt/vet/单测/race/doctest/apisurface；`--full` 追加覆盖率与基准门禁）；脚本不自动打 tag/push。
-- GB 供应链：tag 触发 `.github/workflows/release.yml` 运行 goreleaser，使用 syft 生成 SBOM 并以
+  校验 `Version`、README/docs、README `go install @version`、CHANGELOG 顶部与 git 标签不领先常量；
+  发布 job 使用 `bash scripts/version-check.sh --release`，额外要求 `CHANGELOG.md` 第一条二级标题即当前 `Version` 段落。
+- `bash scripts/release-check.sh [--full]` 为发布前本地预检（工作区干净、标签未占用、版本一致、
+  gofmt/vet/单测/race/doctest/apisurface；`--full` 追加覆盖率与基准门禁）；脚本不自动打 tag/push；
+  tag 已创建后的发布 job 不重复调用该脚本，由完整 CI 依赖与 `--release` 版本校验承担等价门禁。
+- GB 供应链（v1.7.9 起）：tag 触发 `.github/workflows/release.yml`，先由 `verify` job 完整复用 `ci.yml`（quality/integration/docs/cross-platform），并由 `security` job 复用 `security.yml`（CodeQL/gitleaks/DAST），两个 job 均通过后 `release` job（`needs: [verify, security]`）执行 `scripts/version-check.sh --release` 才运行 goreleaser；发布 job 绑定 `environment: release`（需在 GitHub 仓库设置保护规则/审批）；使用 syft 生成 SBOM 并以
   cosign keyless（bundle 格式）签名 `checksums.txt` 为 `checksums.txt.sigstore.json`；本地/维护者按 release 页面产物校验：
   `cosign verify-blob --certificate-identity 'https://github.com/baibanser/risego/.github/workflows/release.yml@refs/tags/<tag>' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' --bundle checksums.txt.sigstore.json checksums.txt`、
   `sha256sum -c checksums.txt`；SBOM 可使用 `syft`/SCA 工具读取。
@@ -71,6 +73,8 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 
 - `gorelease` 自 2026-12 起停止使用（x/exp 归档态、依赖模块代理语义），
   判定统一以 `internal/apisurface -diff` 为准，基线取 PR merge-base 或上个 tag。
+  v1.7.9 起由 `scripts/api-baseline.sh` 解析基线：tag 触发时使用当前 tag 父提交可达的上一 tag
+  （避免与当前 tag 自身比较），无历史基线时显式跳过并提示。
 - 移除/改名导出符号即 CI 失败；有意 BREAKING 须 ADR + CHANGELOG 迁移说明，
   并显式设置 `API_SURFACE_ALLOW_REMOVALS=1` 放行（需评审）。
 - v1.0.0 首版曾执行 `gorelease -version=v1.0.0 -base=none`（输出
@@ -114,6 +118,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.7 | 2026-12-16 | 企业级加固：阻断缺陷清零与发布治理（ADR-031：逐层错误映射、CSRF 私有标记、嵌套事务 panic 回滚、事务错误分类、非 pgx Ping/Close、Redis 锁 TTL、内存缓存并发、PG 空队列 Lag、脚手架配置严格化、`Context.ServeHTTP`、CRUD 204、版本/文档门禁） | 无移除；新增 `(*Context).ServeHTTP` 已登记 surface；行为变化见 CHANGELOG 升级说明 |
 | v1.7.7（未完成发布） | 2026-12-16 | 企业级加固与阶段 2 能力（ADR-031/032/033）；Release 因 Cosign 签名参数失败 | 标签保留不移动；替代版本 v1.7.8 |
 | v1.7.8 | 2026-12-16 | CI 修复：Cosign bundle 签名、GolangCI 告警清零 | 无 API/行为变化；使用 v1.7.8 产物替代 v1.7.7 |
+| v1.7.9 | 2026-12-17 | 评审整改与安全加固（ADR-034：正确性/稳定性、数据层默认与显式超时/重试、迁移 checksum/预构建/锁超时与 MySQL 恢复测试、OIDC JWKS、API 语义签名门禁、Release verify+security、ORM 分页上限 100、脚手架默认鉴权与文档一致性） | 无符号移除；新增导出符号已登记 surface；行为变化见 CHANGELOG 升级说明 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

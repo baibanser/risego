@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 jobs:
   quality:
@@ -52,12 +53,12 @@ jobs:
             -skills .agents/skills \
             -surface api-surface.json \
             -version "$(git describe --tags --abbrev=0 2>/dev/null || echo '')"
-      - name: API 兼容性门禁（移除/改名导出符号即失败，Q10）
+      - name: API 兼容性门禁（移除/改名或签名语义变更即失败，Q10/ADR-034）
         run: |
-          if [ -n "$PR_BASE" ]; then
-            BASE=$(git merge-base "$PR_BASE" HEAD)
-          else
-            BASE=$(git describe --abbrev=0 --tags 2>/dev/null || git rev-parse HEAD~1)
+          BASE=$(bash scripts/api-baseline.sh)
+          if [ -z "$BASE" ]; then
+            echo "api-surface diff: 无历史基线，跳过（首个发布或非 git 历史）"
+            exit 0
           fi
           echo "api-surface diff 基线: $BASE"
           git show "$BASE:api-surface.json" > /tmp/base.json

@@ -37,14 +37,19 @@ var (
 	// validator 实例自身并发安全（go-playground/validator）；无全局自定义注册，
 	// v1.7.4 P-01 移除包级互斥锁，避免所有请求校验被串行化。
 	v = validator.New()
-	// TP 规则 → 消息模板（中文，M1 冻结；i18n 接口 M5 接入）
-	msgs = map[string]string{
-		"required": "%s 不能为空",
-		"min":      "%s 长度不能小于 %s",
-		"max":      "%s 长度不能超过 %s",
-		"email":    "%s 邮箱格式不正确",
-		"oneof":    "%s 取值不在允许范围内",
-		"url":      "%s URL 格式不正确",
+	// TP 规则 → 消息生成（避免不同规则占位符数量不一致导致 fmt 产生 %!(EXTRA ...)）
+	msgs = map[string]func(field, param string) string{
+		"required": func(field, _ string) string { return field + " 不能为空" },
+		"min":      func(field, param string) string { return fmt.Sprintf("%s 长度不能小于 %s", field, param) },
+		"max":      func(field, param string) string { return fmt.Sprintf("%s 长度不能超过 %s", field, param) },
+		"email":    func(field, _ string) string { return field + " 邮箱格式不正确" },
+		"oneof": func(field, param string) string {
+			if param == "" {
+				return field + " 取值不在允许范围内"
+			}
+			return fmt.Sprintf("%s 取值必须为 [%s] 之一", field, strings.ReplaceAll(param, " ", ", "))
+		},
+		"url": func(field, _ string) string { return field + " URL 格式不正确" },
 	}
 	// TP 规则名 → validator 标签名（D08 映射表，M1 冻结子集）
 	tpMap = map[string]func(arg string) string{
@@ -60,18 +65,19 @@ var (
 
 func toFieldError(field string, ve validator.FieldError) FieldError {
 	rule := ve.Tag()
-	tpl, ok := msgs[rule]
+	param := ve.Param()
+	format, ok := msgs[rule]
 	if !ok {
-		tpl = "%s 校验失败(%s)"
-	}
-	param := ""
-	if len(ve.Param()) > 0 {
-		param = ve.Param()
+		return FieldError{
+			Field:   field,
+			Rule:    rule,
+			Message: fmt.Sprintf("%s 校验失败(%s)", field, param),
+		}
 	}
 	return FieldError{
 		Field:   field,
 		Rule:    rule,
-		Message: fmt.Sprintf(tpl, field, param),
+		Message: format(field, param),
 	}
 }
 

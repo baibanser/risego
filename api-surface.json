@@ -10,12 +10,29 @@
     "funcs": [
       "Middleware",
       "WithAction",
+      "WithAsyncBuffer",
+      "WithObserver",
+      "WithPath",
       "WithResource",
       "WithSkip"
     ],
     "methods": [
       "SlogSink.Write"
-    ]
+    ],
+    "signatures": {
+      "func:Middleware": "Middleware(Sink, ...Option) (risego.Middleware)",
+      "func:WithAction": "WithAction(func(c *risego.Context) string) (Option)",
+      "func:WithAsyncBuffer": "WithAsyncBuffer(int) (Option)",
+      "func:WithObserver": "WithObserver(func(result string)) (Option)",
+      "func:WithPath": "WithPath(func(c *risego.Context) string) (Option)",
+      "func:WithResource": "WithResource(func(c *risego.Context) string) (Option)",
+      "func:WithSkip": "WithSkip(func(c *risego.Context) bool) (Option)",
+      "method:SlogSink.Write": "(SlogSink) Write(context.Context, Event) (error)",
+      "type:Event": "Event struct {\n\tTime\t\ttime.Time\t`json:\"time\"`\n\tRequestID\tstring\t\t`json:\"request_id,omitempty\"`\n\tTraceID\t\tstring\t\t`json:\"trace_id,omitempty\"`\n\tUserID\t\tstring\t\t`json:\"user_id,omitempty\"`\n\tAction\t\tstring\t\t`json:\"action,omitempty\"`\n\tResource\tstring\t\t`json:\"resource,omitempty\"`\n\tMethod\t\tstring\t\t`json:\"method,omitempty\"`\n\tPath\t\tstring\t\t`json:\"path,omitempty\"`\n\tRoute\t\tstring\t\t`json:\"route,omitempty\"`\n\tStatus\t\tint\t\t`json:\"status\"`\n\tDurationMS\tint64\t\t`json:\"duration_ms\"`\n\tIP\t\tstring\t\t`json:\"ip,omitempty\"`\n\tErrorCode\tstring\t\t`json:\"error_code,omitempty\"`\n\tMetadata\tmap[string]any\t`json:\"metadata,omitempty\"`\n}",
+      "type:Option": "Option func(*config)",
+      "type:Sink": "Sink interface {\n\tWrite(ctx context.Context, e Event) error\n}",
+      "type:SlogSink": "SlogSink struct {\n\tLogger *slog.Logger\n}"
+    }
   },
   {
     "package": "auth",
@@ -58,7 +75,41 @@
       "Claims.MarshalJSON",
       "PolicyFunc.Can",
       "permissionPolicy.Can"
-    ]
+    ],
+    "signatures": {
+      "const:HS256": "HS256 JWTAlg = \"HS256\"",
+      "const:MinRSAKeyBits": "MinRSAKeyBits = 2048",
+      "const:MinSecretLen": "MinSecretLen = 32",
+      "const:RS256": "RS256 JWTAlg = \"RS256\"",
+      "func:Can": "Can(context.Context, string) (bool)",
+      "func:CurrentUser": "CurrentUser(context.Context) (*Principal)",
+      "func:DefaultPolicy": "DefaultPolicy() (Policy)",
+      "func:NewHS256": "NewHS256([]byte, string) (*TokenIssuer, error)",
+      "func:NewHS256WithOptions": "NewHS256WithOptions([]byte, string, ...TokenOption) (*TokenIssuer, error)",
+      "func:NewRS256": "NewRS256(*rsa.PrivateKey, string) (*TokenIssuer, error)",
+      "func:NewRS256WithOptions": "NewRS256WithOptions(*rsa.PrivateKey, string, ...TokenOption) (*TokenIssuer, error)",
+      "func:SetCanFunc": "SetCanFunc(func(ctx context.Context, action string) bool)",
+      "func:WithKeyID": "WithKeyID(string) (TokenOption)",
+      "func:WithMaxTokenLength": "WithMaxTokenLength(int) (TokenOption)",
+      "func:WithRevocationCheck": "WithRevocationCheck(func(jti string) bool) (TokenOption)",
+      "func:WithTokenLeeway": "WithTokenLeeway(time.Duration) (TokenOption)",
+      "func:WithUser": "WithUser(context.Context, *Principal) (context.Context)",
+      "func:WithVerificationKey": "WithVerificationKey(string, *rsa.PublicKey) (TokenOption)",
+      "method:*Claims.UnmarshalJSON": "(*Claims) UnmarshalJSON([]byte) (error)",
+      "method:*TokenIssuer.Issue": "(*TokenIssuer) Issue(string, time.Duration) (string, error)",
+      "method:*TokenIssuer.IssueWithClaims": "(*TokenIssuer) IssueWithClaims(Claims, time.Duration) (string, error)",
+      "method:*TokenIssuer.Parse": "(*TokenIssuer) Parse(string) (*Claims, error)",
+      "method:Claims.MarshalJSON": "(Claims) MarshalJSON() ([]byte, error)",
+      "method:PolicyFunc.Can": "(PolicyFunc) Can(context.Context, string) (bool)",
+      "method:permissionPolicy.Can": "(permissionPolicy) Can(context.Context, string) (bool)",
+      "type:Claims": "Claims struct {\n\tSubject\t\tstring\t\t`json:\"sub\"`\n\tExpiresAt\ttime.Time\t`json:\"exp\"`\n\tIssuedAt\ttime.Time\t`json:\"iat\"`\n\tNotBefore\ttime.Time\t`json:\"nbf,omitempty\"`\n\tID\t\tstring\t\t`json:\"jti,omitempty\"`\n\tAudience\tstring\t\t`json:\"aud,omitempty\"`\n\tExtra\t\tmap[string]any\t`json:\"-\"`\n\n\taudiences\t[]string\n}",
+      "type:JWTAlg": "JWTAlg string",
+      "type:Policy": "Policy interface {\n\tCan(ctx context.Context, action string) bool\n}",
+      "type:PolicyFunc": "PolicyFunc func(ctx context.Context, action string) bool",
+      "type:Principal": "Principal struct {\n\tID\t\tint64\t\t`json:\"id\"`\n\tUsername\tstring\t\t`json:\"username\"`\n\tPermissions\t[]string\t`json:\"permissions\"`\n\tExtra\t\tmap[string]any\n}",
+      "type:TokenIssuer": "TokenIssuer struct {\n\talg\t\tJWTAlg\n\tsecret\t\t[]byte\n\trsaKey\t\t*rsa.PrivateKey\n\trsaPub\t\t*rsa.PublicKey\n\taudience\tstring\n\tleeway\t\ttime.Duration\n\tmaxTokenLen\tint\n\tkeyID\t\tstring\n\tverifyKeys\tmap[string]*rsa.PublicKey\n\trevoked\t\tfunc(jti string) bool\n}",
+      "type:TokenOption": "TokenOption func(*TokenIssuer)"
+    }
   },
   {
     "package": "auth/mfa",
@@ -77,7 +128,19 @@
     ],
     "methods": [
       "*MemoryReplayGuard.Allow"
-    ]
+    ],
+    "signatures": {
+      "func:GenerateSecret": "GenerateSecret() (string, error)",
+      "func:HOTP": "HOTP(string, uint64, int) (string, error)",
+      "func:NewMemoryReplayGuard": "NewMemoryReplayGuard() (*MemoryReplayGuard)",
+      "func:ProvisioningURI": "ProvisioningURI(string, string, string, Config) (string)",
+      "func:TOTP": "TOTP(string, time.Time, Config) (string, error)",
+      "func:Validate": "Validate(string, string, time.Time, Config, ...ReplayGuard) (bool)",
+      "method:*MemoryReplayGuard.Allow": "(*MemoryReplayGuard) Allow(string, time.Duration) (bool)",
+      "type:Config": "Config struct {\n\tPeriod\ttime.Duration\n\tDigits\tint\n\tSkew\tint\n\n\tStrict\tbool\n}",
+      "type:MemoryReplayGuard": "MemoryReplayGuard struct {\n\tmu\tsync.Mutex\n\tentries\tmap[string]time.Time\n}",
+      "type:ReplayGuard": "ReplayGuard interface {\n\tAllow(key string, ttl time.Duration) bool\n}"
+    }
   },
   {
     "package": "auth/oidc",
@@ -85,22 +148,56 @@
       "Claims",
       "Config",
       "Discovery",
+      "LoginState",
+      "MemoryStateStore",
       "Provider",
+      "StateStore",
       "Token"
     ],
     "funcs": [
       "New",
+      "NewLoginState",
+      "NewMemoryStateStore",
       "NewPKCE",
       "RandomState"
     ],
     "methods": [
       "*Claims.Principal",
+      "*MemoryStateStore.Consume",
+      "*MemoryStateStore.Save",
       "*Provider.AuthCodeURL",
+      "*Provider.AuthCodeURLWithState",
       "*Provider.Callback",
       "*Provider.Discovery",
       "*Provider.Exchange",
-      "*Provider.VerifyIDToken"
-    ]
+      "*Provider.VerifyIDToken",
+      "LoginState.Valid"
+    ],
+    "signatures": {
+      "func:New": "New(context.Context, Config) (*Provider, error)",
+      "func:NewLoginState": "NewLoginState(string, time.Duration) (LoginState, error)",
+      "func:NewMemoryStateStore": "NewMemoryStateStore() (*MemoryStateStore)",
+      "func:NewPKCE": "NewPKCE() (string, string, error)",
+      "func:RandomState": "RandomState() (string, error)",
+      "method:*Claims.Principal": "(*Claims) Principal() (*auth.Principal)",
+      "method:*MemoryStateStore.Consume": "(*MemoryStateStore) Consume(context.Context, string, string) (LoginState, bool, error)",
+      "method:*MemoryStateStore.Save": "(*MemoryStateStore) Save(context.Context, string, LoginState) (error)",
+      "method:*Provider.AuthCodeURL": "(*Provider) AuthCodeURL(string, string, string) (string, error)",
+      "method:*Provider.AuthCodeURLWithState": "(*Provider) AuthCodeURLWithState(LoginState) (string, error)",
+      "method:*Provider.Callback": "(*Provider) Callback(context.Context, string, string, string) (*Token, *Claims, error)",
+      "method:*Provider.Discovery": "(*Provider) Discovery() (Discovery)",
+      "method:*Provider.Exchange": "(*Provider) Exchange(context.Context, string, string) (*Token, error)",
+      "method:*Provider.VerifyIDToken": "(*Provider) VerifyIDToken(context.Context, string, string) (*Claims, error)",
+      "method:LoginState.Valid": "(LoginState) Valid(time.Time) (bool)",
+      "type:Claims": "Claims struct {\n\tSubject\t\t\tstring\n\tIssuer\t\t\tstring\n\tAudience\t\t[]string\n\tExpiry\t\t\ttime.Time\n\tIssuedAt\t\ttime.Time\n\tNotBefore\t\ttime.Time\n\tNonce\t\t\tstring\n\tEmail\t\t\tstring\n\tName\t\t\tstring\n\tPreferredUsername\tstring\n\tRaw\t\t\tmap[string]any\n}",
+      "type:Config": "Config struct {\n\tIssuerURL\tstring\n\tClientID\tstring\n\tClientSecret\tstring\n\tRedirectURL\tstring\n\tScopes\t\t[]string\n\tHTTPClient\t*http.Client\n\tClockSkew\ttime.Duration\n\tNow\t\tfunc() time.Time\n\n\tAllowInsecureHTTP\tbool\n}",
+      "type:Discovery": "Discovery struct {\n\tIssuer\t\t\tstring\t`json:\"issuer\"`\n\tAuthorizationEndpoint\tstring\t`json:\"authorization_endpoint\"`\n\tTokenEndpoint\t\tstring\t`json:\"token_endpoint\"`\n\tUserinfoEndpoint\tstring\t`json:\"userinfo_endpoint\"`\n\tJWKSURI\t\t\tstring\t`json:\"jwks_uri\"`\n}",
+      "type:LoginState": "LoginState struct {\n\tState\t\tstring\t\t`json:\"state\"`\n\tNonce\t\tstring\t\t`json:\"nonce\"`\n\tCodeVerifier\tstring\t\t`json:\"code_verifier\"`\n\tCodeChallenge\tstring\t\t`json:\"code_challenge\"`\n\tRedirectTo\tstring\t\t`json:\"redirect_to,omitempty\"`\n\tExpiresAt\ttime.Time\t`json:\"expires_at\"`\n}",
+      "type:MemoryStateStore": "MemoryStateStore struct {\n\tmu\tsync.Mutex\n\tentries\tmap[string]LoginState\n\tnow\tfunc() time.Time\n}",
+      "type:Provider": "Provider struct {\n\tcfg\tConfig\n\thttp\t*http.Client\n\tdisc\tDiscovery\n\n\tmu\t\tsync.Mutex\n\tkeys\t\t[]jwk\n\tkeysAt\t\ttime.Time\n\tkeysTTL\t\ttime.Duration\n\tfetchAfter\ttime.Time\n\tfetching\tchan struct{}\n}",
+      "type:StateStore": "StateStore interface {\n\tSave(ctx context.Context, key string, state LoginState) error\n\n\tConsume(ctx context.Context, key, state string) (LoginState, bool, error)\n}",
+      "type:Token": "Token struct {\n\tAccessToken\tstring\t`json:\"access_token\"`\n\tTokenType\tstring\t`json:\"token_type\"`\n\tExpiresIn\tint64\t`json:\"expires_in\"`\n\tRefreshToken\tstring\t`json:\"refresh_token\"`\n\tIDToken\t\tstring\t`json:\"id_token\"`\n\tScope\t\tstring\t`json:\"scope\"`\n}"
+    }
   },
   {
     "package": "auth/rbac",
@@ -127,7 +224,27 @@
       "*Store.Roles",
       "Permission.TableName",
       "Role.TableName"
-    ]
+    ],
+    "signatures": {
+      "func:EnsureTables": "EnsureTables(context.Context, *database.DB) (error)",
+      "func:Middleware": "Middleware(*auth.TokenIssuer, *Store) (risego.Middleware)",
+      "func:NewStore": "NewStore(*database.DB) (*Store)",
+      "func:NewStoreWithCache": "NewStoreWithCache(*database.DB, time.Duration) (*Store)",
+      "func:SeedDefaults": "SeedDefaults(context.Context, *database.DB, map[string][]string) (error)",
+      "method:*Store.AssignRole": "(*Store) AssignRole(context.Context, int64, string) (error)",
+      "method:*Store.GrantPermission": "(*Store) GrantPermission(context.Context, string, ...string) (error)",
+      "method:*Store.Permissions": "(*Store) Permissions() (*orm.Repository[Permission])",
+      "method:*Store.PermissionsForUser": "(*Store) PermissionsForUser(context.Context, int64) ([]string, error)",
+      "method:*Store.RevokePermission": "(*Store) RevokePermission(context.Context, string, string) (error)",
+      "method:*Store.RevokeRole": "(*Store) RevokeRole(context.Context, int64, string) (error)",
+      "method:*Store.RoleNamesForUser": "(*Store) RoleNamesForUser(context.Context, int64) ([]string, error)",
+      "method:*Store.Roles": "(*Store) Roles() (*orm.Repository[Role])",
+      "method:Permission.TableName": "(Permission) TableName() (string)",
+      "method:Role.TableName": "(Role) TableName() (string)",
+      "type:Permission": "Permission struct {\n\torm.Model\n\tName\t\tstring\t`db:\"name\"`\n\tDescription\tstring\t`db:\"description\"`\n}",
+      "type:Role": "Role struct {\n\torm.Model\n\tName\t\tstring\t`db:\"name\"`\n\tDescription\tstring\t`db:\"description\"`\n}",
+      "type:Store": "Store struct {\n\tdb\t*database.DB\n\td\tdatabase.Dialect\n\trole\t*orm.Repository[Role]\n\tperm\t*orm.Repository[Permission]\n\tcache\t*permCache\n}"
+    }
   },
   {
     "package": "cache",
@@ -154,7 +271,25 @@
     "methods": [
       "JSONCodec.Decode",
       "JSONCodec.Encode"
-    ]
+    ],
+    "signatures": {
+      "const:Forever": "Forever time.Duration = -1",
+      "func:Get": "Get(any)(context.Context, Store, string, ...CodecOption) (T, error)",
+      "func:Key": "Key(...string) (string, error)",
+      "func:Lock": "Lock(context.Context, LockStore, string, time.Duration) (func(), error)",
+      "func:MustKey": "MustKey(...string) (string)",
+      "func:Remember": "Remember(any)(context.Context, Store, string, time.Duration, func(ctx context.Context) (T, error), ...CodecOption) (T, error)",
+      "func:Set": "Set(any)(context.Context, Store, string, T, time.Duration, ...CodecOption) (error)",
+      "func:WithCodec": "WithCodec(Codec) (CodecOption)",
+      "method:JSONCodec.Decode": "(JSONCodec) Decode([]byte, any) (error)",
+      "method:JSONCodec.Encode": "(JSONCodec) Encode(any) ([]byte, error)",
+      "type:Codec": "Codec interface {\n\tEncode(v any) ([]byte, error)\n\tDecode(data []byte, dst any) error\n}",
+      "type:CodecOption": "CodecOption func(*codecOpt)",
+      "type:JSONCodec": "JSONCodec struct{}",
+      "type:LockExtender": "LockExtender interface {\n\tExtendLock(ctx context.Context, key, token string, ttl time.Duration) (bool, error)\n}",
+      "type:LockStore": "LockStore interface {\n\tAcquireLock(ctx context.Context, key string, ttl time.Duration) (token string, ok bool, err error)\n\tReleaseLock(ctx context.Context, key, token string) error\n}",
+      "type:Store": "Store interface {\n\tGet(ctx context.Context, key string) ([]byte, error)\n\tSet(ctx context.Context, key string, val []byte, ttl time.Duration) error\n\tDelete(ctx context.Context, key string) error\n\tExists(ctx context.Context, key string) (bool, error)\n\n\tIncr(ctx context.Context, key string, delta int64) (int64, error)\n\tExpire(ctx context.Context, key string, ttl time.Duration) (bool, error)\n}"
+    }
   },
   {
     "package": "cache/database",
@@ -175,7 +310,21 @@
       "*Store.Incr",
       "*Store.ReleaseLock",
       "*Store.Set"
-    ]
+    ],
+    "signatures": {
+      "func:New": "New(*database.DB) (*Store)",
+      "method:*Store.AcquireLock": "(*Store) AcquireLock(context.Context, string, time.Duration) (string, bool, error)",
+      "method:*Store.Delete": "(*Store) Delete(context.Context, string) (error)",
+      "method:*Store.Ensure": "(*Store) Ensure(context.Context) (error)",
+      "method:*Store.Exists": "(*Store) Exists(context.Context, string) (bool, error)",
+      "method:*Store.Expire": "(*Store) Expire(context.Context, string, time.Duration) (bool, error)",
+      "method:*Store.ExtendLock": "(*Store) ExtendLock(context.Context, string, string, time.Duration) (bool, error)",
+      "method:*Store.Get": "(*Store) Get(context.Context, string) ([]byte, error)",
+      "method:*Store.Incr": "(*Store) Incr(context.Context, string, int64) (int64, error)",
+      "method:*Store.ReleaseLock": "(*Store) ReleaseLock(context.Context, string, string) (error)",
+      "method:*Store.Set": "(*Store) Set(context.Context, string, []byte, time.Duration) (error)",
+      "type:Store": "Store struct {\n\tdb *database.DB\n}"
+    }
   },
   {
     "package": "cache/memory",
@@ -195,7 +344,20 @@
       "*Store.Incr",
       "*Store.ReleaseLock",
       "*Store.Set"
-    ]
+    ],
+    "signatures": {
+      "func:New": "New() (*Store)",
+      "method:*Store.AcquireLock": "(*Store) AcquireLock(context.Context, string, time.Duration) (string, bool, error)",
+      "method:*Store.Delete": "(*Store) Delete(context.Context, string) (error)",
+      "method:*Store.Exists": "(*Store) Exists(context.Context, string) (bool, error)",
+      "method:*Store.Expire": "(*Store) Expire(context.Context, string, time.Duration) (bool, error)",
+      "method:*Store.ExtendLock": "(*Store) ExtendLock(context.Context, string, string, time.Duration) (bool, error)",
+      "method:*Store.Get": "(*Store) Get(context.Context, string) ([]byte, error)",
+      "method:*Store.Incr": "(*Store) Incr(context.Context, string, int64) (int64, error)",
+      "method:*Store.ReleaseLock": "(*Store) ReleaseLock(context.Context, string, string) (error)",
+      "method:*Store.Set": "(*Store) Set(context.Context, string, []byte, time.Duration) (error)",
+      "type:Store": "Store struct {\n\tmu\tsync.RWMutex\n\titems\tmap[string]*memItem\n\tlocks\tmap[string]*memLock\n\tops\tint\n}"
+    }
   },
   {
     "package": "cache/redis",
@@ -215,7 +377,20 @@
       "*Store.Incr",
       "*Store.ReleaseLock",
       "*Store.Set"
-    ]
+    ],
+    "signatures": {
+      "func:New": "New(*goredis.Client) (*Store)",
+      "method:*Store.AcquireLock": "(*Store) AcquireLock(context.Context, string, time.Duration) (string, bool, error)",
+      "method:*Store.Delete": "(*Store) Delete(context.Context, string) (error)",
+      "method:*Store.Exists": "(*Store) Exists(context.Context, string) (bool, error)",
+      "method:*Store.Expire": "(*Store) Expire(context.Context, string, time.Duration) (bool, error)",
+      "method:*Store.ExtendLock": "(*Store) ExtendLock(context.Context, string, string, time.Duration) (bool, error)",
+      "method:*Store.Get": "(*Store) Get(context.Context, string) ([]byte, error)",
+      "method:*Store.Incr": "(*Store) Incr(context.Context, string, int64) (int64, error)",
+      "method:*Store.ReleaseLock": "(*Store) ReleaseLock(context.Context, string, string) (error)",
+      "method:*Store.Set": "(*Store) Set(context.Context, string, []byte, time.Duration) (error)",
+      "type:Store": "Store struct {\n\tclient *goredis.Client\n}"
+    }
   },
   {
     "package": "cli",
@@ -226,7 +401,13 @@
       "CheckEnv",
       "Execute",
       "NewRootCommand"
-    ]
+    ],
+    "signatures": {
+      "func:CheckEnv": "CheckEnv([]string, map[string]int) ([]string)",
+      "func:Execute": "Execute(Options) (error)",
+      "func:NewRootCommand": "NewRootCommand(Options) (*cobra.Command)",
+      "type:Options": "Options struct {\n\tApp\t\t*risego.App\n\tDB\t\t*database.DB\n\tMigrations\t[]migrate.Migration\n\tWorker\t\t*queue.Worker\n\tScheduler\t*schedule.Runner\n\tRequiredEnv\t[]string\n\tSecretEnv\tmap[string]int\n\tConfigDir\tstring\n\tConfigSchemas\t[]config.Schema\n\tSeeder\t\tfunc(ctx context.Context) error\n\tLogger\t\t*slog.Logger\n}"
+    }
   },
   {
     "package": "config",
@@ -242,7 +423,18 @@
       "MustLoad",
       "WithDir",
       "WithEnvPrefix"
-    ]
+    ],
+    "signatures": {
+      "func:Check": "Check(string, ...string) ([]string)",
+      "func:CheckWithSchemas": "CheckWithSchemas(string, []string, ...Schema) ([]string)",
+      "func:Load": "Load(any)(string, ...Option) (T, error)",
+      "func:MustLoad": "MustLoad(any)(string, ...Option) (T)",
+      "func:WithDir": "WithDir(string) (Option)",
+      "func:WithEnvPrefix": "WithEnvPrefix(string) (Option)",
+      "type:Option": "Option func(*Options)",
+      "type:Options": "Options struct {\n\tDir\t\tstring\n\tEnvPrefix\tstring\n}",
+      "type:Schema": "Schema struct {\n\tName\t\tstring\n\tValidate\tfunc(dir string) []string\n}"
+    }
   },
   {
     "package": "crypt",
@@ -259,7 +451,17 @@
       "*Hasher.Hash",
       "*Hasher.Verify",
       "*Hasher.VerifyOrDummy"
-    ]
+    ],
+    "signatures": {
+      "func:DefaultParams": "DefaultParams() (Params)",
+      "func:NewHasher": "NewHasher(Params) (*Hasher)",
+      "func:TestParams": "TestParams() (Params)",
+      "method:*Hasher.Hash": "(*Hasher) Hash(string) (string, error)",
+      "method:*Hasher.Verify": "(*Hasher) Verify(string, string) (bool, error)",
+      "method:*Hasher.VerifyOrDummy": "(*Hasher) VerifyOrDummy(string, string) (bool)",
+      "type:Hasher": "Hasher struct {\n\tp\tParams\n\tdummy\tstring\n\terr\terror\n}",
+      "type:Params": "Params struct {\n\tMemory\tuint32\n\tTime\tuint32\n\tThreads\tuint8\n\tKeyLen\tuint32\n\tSaltLen\tuint32\n}"
+    }
   },
   {
     "package": "database",
@@ -313,6 +515,7 @@
       "WithLogger",
       "WithMetrics",
       "WithOnCommitConfig",
+      "WithQueryTimeout",
       "WithSlowQueryThreshold",
       "WrapError"
     ],
@@ -410,6 +613,7 @@
       "*Tx.Raw",
       "*Tx.Table",
       "*Tx.Transaction",
+      "*timeoutRows.Close",
       "aggOp.String",
       "commandTagResult.RowsAffected",
       "pgRowsAdapter.Close",
@@ -421,13 +625,171 @@
       "pgxSessionAdapter.Exec",
       "pgxSessionAdapter.Query",
       "sqlResult.RowsAffected"
-    ]
+    ],
+    "signatures": {
+      "const:Asc": "Asc Direction = \"ASC\"",
+      "const:Desc": "Desc Direction = \"DESC\"",
+      "const:DialectMySQL": "DialectMySQL",
+      "const:DialectPostgres": "DialectPostgres Dialect = iota",
+      "const:DialectSQLite": "DialectSQLite",
+      "const:ReadCommitted": "ReadCommitted IsolationLevel = \"READ COMMITTED\"",
+      "const:RepeatableRead": "RepeatableRead IsolationLevel = \"REPEATABLE READ\"",
+      "const:Serializable": "Serializable IsolationLevel = \"SERIALIZABLE\"",
+      "func:AdaptResult": "AdaptResult(any) (Result)",
+      "func:AdaptRows": "AdaptRows(any) (Rows)",
+      "func:Avg": "Avg(any)(context.Context, *QueryBuilder, string) (T, error)",
+      "func:CheckGuard": "CheckGuard(context.Context, Executor)",
+      "func:CommandTagFromSQL": "CommandTagFromSQL(string, sql.Result) (Result, error)",
+      "func:InTransaction": "InTransaction(context.Context) (bool)",
+      "func:Isolation": "Isolation(IsolationLevel) (TxOption)",
+      "func:Max": "Max(any)(context.Context, *QueryBuilder, string) (T, error)",
+      "func:Min": "Min(any)(context.Context, *QueryBuilder, string) (T, error)",
+      "func:New": "New(*pgxpool.Pool, ...DBOption) (*DB)",
+      "func:NewFromQueryExecer": "NewFromQueryExecer(QueryExecer, ...DBOption) (*DB)",
+      "func:NewQueryBuilder": "NewQueryBuilder(string) (*QueryBuilder)",
+      "func:NormalizeDriverValue": "NormalizeDriverValue(any, *sql.ColumnType) (any)",
+      "func:On": "On(string, string, string) (JoinOn)",
+      "func:Open": "Open(context.Context, Options) (*pgxpool.Pool, error)",
+      "func:Quote": "Quote(string) (string, error)",
+      "func:QuoteIdent": "QuoteIdent(string, Dialect) (string, error)",
+      "func:ResultFromSQL": "ResultFromSQL(string, sql.Result) (Result, error)",
+      "func:Sum": "Sum(any)(context.Context, *QueryBuilder, string) (T, error)",
+      "func:WithDebugTxGuard": "WithDebugTxGuard() (DBOption)",
+      "func:WithLogger": "WithLogger(*slog.Logger) (DBOption)",
+      "func:WithMetrics": "WithMetrics(MetricsHook) (DBOption)",
+      "func:WithOnCommitConfig": "WithOnCommitConfig(OnCommitConfig) (DBOption)",
+      "func:WithQueryTimeout": "WithQueryTimeout(time.Duration) (DBOption)",
+      "func:WithSlowQueryThreshold": "WithSlowQueryThreshold(time.Duration) (DBOption)",
+      "func:WrapError": "WrapError(error) (error)",
+      "method:*Conn.Exec": "(*Conn) Exec(context.Context, string, ...any) (int64, error)",
+      "method:*Conn.Release": "(*Conn) Release()",
+      "method:*DB.Acquire": "(*DB) Acquire(context.Context) (*Conn, error)",
+      "method:*DB.Close": "(*DB) Close()",
+      "method:*DB.Dialect": "(*DB) Dialect() (Dialect)",
+      "method:*DB.Exec": "(*DB) Exec(context.Context, string, ...any) (Result, error)",
+      "method:*DB.ExecObserved": "(*DB) ExecObserved(context.Context, string, string, ...any) (Result, error)",
+      "method:*DB.ExecReturningID": "(*DB) ExecReturningID(context.Context, string, ...any) (string, error)",
+      "method:*DB.ExecReturningIDObserved": "(*DB) ExecReturningIDObserved(context.Context, string, string, ...any) (string, error)",
+      "method:*DB.Lock": "(*DB) Lock(context.Context, string, func() error) (error)",
+      "method:*DB.Logger": "(*DB) Logger() (*slog.Logger)",
+      "method:*DB.Ping": "(*DB) Ping(context.Context) (error)",
+      "method:*DB.Pool": "(*DB) Pool() (*pgxpool.Pool)",
+      "method:*DB.PoolStats": "(*DB) PoolStats() (int, int, int)",
+      "method:*DB.Query": "(*DB) Query(context.Context, string, ...any) (Rows, error)",
+      "method:*DB.QueryObserved": "(*DB) QueryObserved(context.Context, string, string, ...any) (Rows, error)",
+      "method:*DB.QueryRaw": "(*DB) QueryRaw(context.Context, string, ...any) ([]map[string]any, error)",
+      "method:*DB.Raw": "(*DB) Raw(context.Context, string, ...any) (int64, error)",
+      "method:*DB.Table": "(*DB) Table(string) (*QueryBuilder)",
+      "method:*DB.Transaction": "(*DB) Transaction(context.Context, func(ctx context.Context, tx *Tx) error, ...TxOption) (error)",
+      "method:*DB.WaitOnCommit": "(*DB) WaitOnCommit(context.Context) (error)",
+      "method:*DB.WithRetry": "(*DB) WithRetry(context.Context, int, func(ctx context.Context) error) (error)",
+      "method:*QueryBuilder.Alias": "(*QueryBuilder) Alias(string) (*QueryBuilder)",
+      "method:*QueryBuilder.AllowFullTable": "(*QueryBuilder) AllowFullTable() (*QueryBuilder)",
+      "method:*QueryBuilder.Build": "(*QueryBuilder) Build() (string, []any, error)",
+      "method:*QueryBuilder.Clone": "(*QueryBuilder) Clone() (*QueryBuilder)",
+      "method:*QueryBuilder.Count": "(*QueryBuilder) Count(context.Context) (int64, error)",
+      "method:*QueryBuilder.Decrement": "(*QueryBuilder) Decrement(context.Context, string, int64) (int64, error)",
+      "method:*QueryBuilder.Delete": "(*QueryBuilder) Delete(context.Context) (int64, error)",
+      "method:*QueryBuilder.DropNullCond": "(*QueryBuilder) DropNullCond(string)",
+      "method:*QueryBuilder.Field": "(*QueryBuilder) Field(...string) (*QueryBuilder)",
+      "method:*QueryBuilder.First": "(*QueryBuilder) First(context.Context) (map[string]any, error)",
+      "method:*QueryBuilder.Get": "(*QueryBuilder) Get(context.Context) ([]map[string]any, error)",
+      "method:*QueryBuilder.HasExplicitLimit": "(*QueryBuilder) HasExplicitLimit() (bool)",
+      "method:*QueryBuilder.Increment": "(*QueryBuilder) Increment(context.Context, string, int64) (int64, error)",
+      "method:*QueryBuilder.Insert": "(*QueryBuilder) Insert(context.Context, map[string]any) (int64, error)",
+      "method:*QueryBuilder.InsertAll": "(*QueryBuilder) InsertAll(context.Context, []map[string]any) (int64, error)",
+      "method:*QueryBuilder.InsertGetID": "(*QueryBuilder) InsertGetID(context.Context, map[string]any) (int64, error)",
+      "method:*QueryBuilder.Join": "(*QueryBuilder) Join(string, ...JoinOn) (*QueryBuilder)",
+      "method:*QueryBuilder.LeftJoin": "(*QueryBuilder) LeftJoin(string, ...JoinOn) (*QueryBuilder)",
+      "method:*QueryBuilder.Limit": "(*QueryBuilder) Limit(int) (*QueryBuilder)",
+      "method:*QueryBuilder.NoLimit": "(*QueryBuilder) NoLimit() (*QueryBuilder)",
+      "method:*QueryBuilder.OrJSONContains": "(*QueryBuilder) OrJSONContains(string, any) (*QueryBuilder)",
+      "method:*QueryBuilder.OrJSONPath": "(*QueryBuilder) OrJSONPath(string, string, string, any) (*QueryBuilder)",
+      "method:*QueryBuilder.OrderBy": "(*QueryBuilder) OrderBy(string, Direction) (*QueryBuilder)",
+      "method:*QueryBuilder.Page": "(*QueryBuilder) Page(int, int) (*QueryBuilder)",
+      "method:*QueryBuilder.ResetOrderBy": "(*QueryBuilder) ResetOrderBy() (*QueryBuilder)",
+      "method:*QueryBuilder.RightJoin": "(*QueryBuilder) RightJoin(string, ...JoinOn) (*QueryBuilder)",
+      "method:*QueryBuilder.SQL": "(*QueryBuilder) SQL() (string, []any, error)",
+      "method:*QueryBuilder.SetQuerierForTest": "(*QueryBuilder) SetQuerierForTest(querier)",
+      "method:*QueryBuilder.Update": "(*QueryBuilder) Update(context.Context, map[string]any) (int64, error)",
+      "method:*QueryBuilder.Upsert": "(*QueryBuilder) Upsert(context.Context, map[string]any, []string, []string) (int64, error)",
+      "method:*QueryBuilder.Value": "(*QueryBuilder) Value(context.Context, string) (any, error)",
+      "method:*QueryBuilder.Where": "(*QueryBuilder) Where(string, any) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereBetween": "(*QueryBuilder) WhereBetween(string, any, any) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereIn": "(*QueryBuilder) WhereIn(string, ...any) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereJSONContains": "(*QueryBuilder) WhereJSONContains(string, any) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereJSONKeyExists": "(*QueryBuilder) WhereJSONKeyExists(string, string) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereJSONPath": "(*QueryBuilder) WhereJSONPath(string, string, string, any) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereLike": "(*QueryBuilder) WhereLike(string, string) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereNotIn": "(*QueryBuilder) WhereNotIn(string, ...any) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereNotNull": "(*QueryBuilder) WhereNotNull(string) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereNull": "(*QueryBuilder) WhereNull(string) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereOr": "(*QueryBuilder) WhereOr(string, any) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereOrBetween": "(*QueryBuilder) WhereOrBetween(string, any, any) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereOrIn": "(*QueryBuilder) WhereOrIn(string, ...any) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereOrLike": "(*QueryBuilder) WhereOrLike(string, string) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereOrNotIn": "(*QueryBuilder) WhereOrNotIn(string, ...any) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereOrNotNull": "(*QueryBuilder) WhereOrNotNull(string) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereOrNull": "(*QueryBuilder) WhereOrNull(string) (*QueryBuilder)",
+      "method:*QueryBuilder.WhereRaw": "(*QueryBuilder) WhereRaw(string, ...any) (*QueryBuilder)",
+      "method:*QueryBuilder.WithDialect": "(*QueryBuilder) WithDialect(Dialect) (*QueryBuilder)",
+      "method:*Tx.Dialect": "(*Tx) Dialect() (Dialect)",
+      "method:*Tx.Exec": "(*Tx) Exec(context.Context, string, ...any) (Result, error)",
+      "method:*Tx.ExecObserved": "(*Tx) ExecObserved(context.Context, string, string, ...any) (Result, error)",
+      "method:*Tx.ExecReturningID": "(*Tx) ExecReturningID(context.Context, string, ...any) (string, error)",
+      "method:*Tx.ExecReturningIDObserved": "(*Tx) ExecReturningIDObserved(context.Context, string, string, ...any) (string, error)",
+      "method:*Tx.OnCommit": "(*Tx) OnCommit(func())",
+      "method:*Tx.Query": "(*Tx) Query(context.Context, string, ...any) (Rows, error)",
+      "method:*Tx.QueryObserved": "(*Tx) QueryObserved(context.Context, string, string, ...any) (Rows, error)",
+      "method:*Tx.Raw": "(*Tx) Raw(context.Context, string, ...any) (int64, error)",
+      "method:*Tx.Table": "(*Tx) Table(string) (*QueryBuilder)",
+      "method:*Tx.Transaction": "(*Tx) Transaction(context.Context, func(ctx context.Context, tx *Tx) error) (error)",
+      "method:*timeoutRows.Close": "(*timeoutRows) Close()",
+      "method:aggOp.String": "(aggOp) String() (string)",
+      "method:commandTagResult.RowsAffected": "(commandTagResult) RowsAffected() (int64)",
+      "method:pgRowsAdapter.Close": "(pgRowsAdapter) Close()",
+      "method:pgRowsAdapter.Columns": "(pgRowsAdapter) Columns() ([]string)",
+      "method:pgRowsAdapter.Err": "(pgRowsAdapter) Err() (error)",
+      "method:pgRowsAdapter.Next": "(pgRowsAdapter) Next() (bool)",
+      "method:pgRowsAdapter.Scan": "(pgRowsAdapter) Scan(...any) (error)",
+      "method:pgRowsAdapter.Values": "(pgRowsAdapter) Values() ([]any, error)",
+      "method:pgxSessionAdapter.Exec": "(pgxSessionAdapter) Exec(context.Context, string, ...any) (Result, error)",
+      "method:pgxSessionAdapter.Query": "(pgxSessionAdapter) Query(context.Context, string, ...any) (Rows, error)",
+      "method:sqlResult.RowsAffected": "(sqlResult) RowsAffected() (int64)",
+      "type:Conn": "Conn struct{ c *pgxpool.Conn }",
+      "type:DB": "DB struct {\n\tpool\t\t\t*pgxpool.Pool\n\tq\t\t\tquerier\n\tdialect\t\t\tDialect\n\tlogger\t\t\t*slog.Logger\n\tguard\t\t\tbool\n\tmetrics\t\t\tMetricsHook\n\tslowQueryThreshold\ttime.Duration\n\tqueryTimeout\t\ttime.Duration\n\n\tonCommitExec\t*onCommitExecutor\n}",
+      "type:DBOption": "DBOption func(*DB)",
+      "type:Dialect": "Dialect int",
+      "type:Dialecter": "Dialecter interface {\n\tDialect() Dialect\n}",
+      "type:Direction": "Direction string",
+      "type:Executor": "Executor interface {\n\tTable(name string) *QueryBuilder\n\tQuery(ctx context.Context, sql string, args ...any) (Rows, error)\n\tExec(ctx context.Context, sql string, args ...any) (Result, error)\n}",
+      "type:IDInsertExecer": "IDInsertExecer interface {\n\tExecReturningID(ctx context.Context, sql string, args ...any) (string, error)\n}",
+      "type:IsolationLevel": "IsolationLevel string",
+      "type:JoinOn": "JoinOn struct {\n\tLeft\tstring\n\tOp\tstring\n\tRight\tstring\n}",
+      "type:MetricsHook": "MetricsHook interface {\n\tObserveDBQuery(table, op string, d time.Duration)\n}",
+      "type:ObservedExecutor": "ObservedExecutor interface {\n\tQueryObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error)\n\tExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error)\n}",
+      "type:ObservedIDInsertExecer": "ObservedIDInsertExecer interface {\n\tExecReturningIDObserved(ctx context.Context, table, sqlStr string, args ...any) (string, error)\n}",
+      "type:OnCommitConfig": "OnCommitConfig struct {\n\tWorkers\tint\n\tQueue\tint\n}",
+      "type:Options": "Options struct {\n\tDSN\t\t\tstring\n\tMaxConns\t\tint32\n\tMinConns\t\tint32\n\tConnMaxLifetime\t\ttime.Duration\n\tConnectRetries\t\tint\n\tConnectRetryBackoff\ttime.Duration\n\n\tAfterConnect\tfunc(ctx context.Context, conn *pgx.Conn) error\n}",
+      "type:QueryBuilder": "QueryBuilder struct {\n\tq\t\tquerier\n\tdb\t\t*DB\n\tmetrics\t\tMetricsHook\n\tlogger\t\t*slog.Logger\n\tslowThreshold\ttime.Duration\n\tqueryTimeout\ttime.Duration\n\tdialect\t\tDialect\n\ttable\t\tstring\n\talias\t\tstring\n\tjoins\t\t[]string\n\tcols\t\t[]string\n\tconds\t\t[]cond\n\torders\t\t[]string\n\tlimit\t\tint\n\tnoLimit\t\tbool\n\tpage\t\tint\n\tperPage\t\tint\n\thasLimit\tbool\n\tfullOK\t\tbool\n\terr\t\terror\n}",
+      "type:QueryExecer": "QueryExecer interface {\n\tQuery(ctx context.Context, sql string, args ...any) (Rows, error)\n\tExec(ctx context.Context, sql string, args ...any) (Result, error)\n}",
+      "type:Result": "Result interface {\n\tRowsAffected() int64\n}",
+      "type:Rows": "Rows interface {\n\tNext() bool\n\tScan(dest ...any) error\n\tErr() error\n\tClose()\n\tColumns() []string\n\tValues() ([]any, error)\n}",
+      "type:SQLTx": "SQLTx interface {\n\tQuery(ctx context.Context, sql string, args ...any) (Rows, error)\n\tExec(ctx context.Context, sql string, args ...any) (Result, error)\n\tCommit() error\n\tRollback() error\n}",
+      "type:SingleConnLocker": "SingleConnLocker interface {\n\tWithLock(ctx context.Context, name string, fn func() error) error\n}",
+      "type:Tx": "Tx struct {\n\tq\t\tquerier\n\tstx\t\tSQLTx\n\tdialect\t\tDialect\n\tpt\t\tpgx.Tx\n\tdepth\t\tint\n\tlogger\t\t*slog.Logger\n\tmetrics\t\tMetricsHook\n\tslowThreshold\ttime.Duration\n\tqueryTimeout\ttime.Duration\n\tonCommit\t[]func()\n\n\tonCommitExec\t*onCommitExecutor\n}",
+      "type:TxOption": "TxOption func(*pgx.TxOptions)",
+      "type:TxStarter": "TxStarter interface {\n\tBeginSQL(ctx context.Context, isoLevel string) (SQLTx, error)\n}"
+    }
   },
   {
     "package": "database/decimal",
     "funcs": [
       "Register"
-    ]
+    ],
+    "signatures": {
+      "func:Register": "Register(context.Context, *pgx.Conn) (error)"
+    }
   },
   {
     "package": "database/mysql",
@@ -467,7 +829,40 @@
       "*sqlRows.Scan",
       "*sqlRows.TypeMap",
       "*sqlRows.Values"
-    ]
+    ],
+    "signatures": {
+      "func:DefaultConfig": "DefaultConfig() (Config)",
+      "func:Open": "Open(string, ...database.DBOption) (*database.DB, error)",
+      "func:OpenWithConfig": "OpenWithConfig(string, Config, ...database.DBOption) (*database.DB, error)",
+      "method:*adapter.BeginSQL": "(*adapter) BeginSQL(context.Context, string) (database.SQLTx, error)",
+      "method:*adapter.Close": "(*adapter) Close() (error)",
+      "method:*adapter.Dialect": "(*adapter) Dialect() (database.Dialect)",
+      "method:*adapter.Exec": "(*adapter) Exec(context.Context, string, ...any) (database.Result, error)",
+      "method:*adapter.ExecReturningID": "(*adapter) ExecReturningID(context.Context, string, ...any) (string, error)",
+      "method:*adapter.Ping": "(*adapter) Ping(context.Context) (error)",
+      "method:*adapter.PoolStats": "(*adapter) PoolStats() (int, int, int)",
+      "method:*adapter.Query": "(*adapter) Query(context.Context, string, ...any) (database.Rows, error)",
+      "method:*adapter.WithLock": "(*adapter) WithLock(context.Context, string, func() error) (error)",
+      "method:*mysqlTxer.Commit": "(*mysqlTxer) Commit() (error)",
+      "method:*mysqlTxer.Dialect": "(*mysqlTxer) Dialect() (database.Dialect)",
+      "method:*mysqlTxer.Exec": "(*mysqlTxer) Exec(context.Context, string, ...any) (database.Result, error)",
+      "method:*mysqlTxer.ExecReturningID": "(*mysqlTxer) ExecReturningID(context.Context, string, ...any) (string, error)",
+      "method:*mysqlTxer.Query": "(*mysqlTxer) Query(context.Context, string, ...any) (database.Rows, error)",
+      "method:*mysqlTxer.Rollback": "(*mysqlTxer) Rollback() (error)",
+      "method:*sqlRows.Close": "(*sqlRows) Close()",
+      "method:*sqlRows.Columns": "(*sqlRows) Columns() ([]string)",
+      "method:*sqlRows.CommandTag": "(*sqlRows) CommandTag() (string)",
+      "method:*sqlRows.Conn": "(*sqlRows) Conn() (any)",
+      "method:*sqlRows.Connection": "(*sqlRows) Connection() (any)",
+      "method:*sqlRows.Err": "(*sqlRows) Err() (error)",
+      "method:*sqlRows.FieldDescriptions": "(*sqlRows) FieldDescriptions() ([]string)",
+      "method:*sqlRows.Next": "(*sqlRows) Next() (bool)",
+      "method:*sqlRows.RawValues": "(*sqlRows) RawValues() ([][]byte)",
+      "method:*sqlRows.Scan": "(*sqlRows) Scan(...any) (error)",
+      "method:*sqlRows.TypeMap": "(*sqlRows) TypeMap() (any)",
+      "method:*sqlRows.Values": "(*sqlRows) Values() ([]any, error)",
+      "type:Config": "Config struct {\n\tMaxOpenConns\tint\n\tMaxIdleConns\tint\n\tConnMaxLifetime\ttime.Duration\n\tConnMaxIdleTime\ttime.Duration\n}"
+    }
   },
   {
     "package": "database/sqlite",
@@ -507,7 +902,40 @@
       "*sqliteRows.Scan",
       "*sqliteRows.TypeMap",
       "*sqliteRows.Values"
-    ]
+    ],
+    "signatures": {
+      "func:DefaultConfig": "DefaultConfig() (Config)",
+      "func:Open": "Open(string, ...database.DBOption) (*database.DB, error)",
+      "func:OpenWithConfig": "OpenWithConfig(string, Config, ...database.DBOption) (*database.DB, error)",
+      "method:*rowsAdapter.BeginSQL": "(*rowsAdapter) BeginSQL(context.Context, string) (database.SQLTx, error)",
+      "method:*rowsAdapter.Close": "(*rowsAdapter) Close() (error)",
+      "method:*rowsAdapter.Dialect": "(*rowsAdapter) Dialect() (database.Dialect)",
+      "method:*rowsAdapter.Exec": "(*rowsAdapter) Exec(context.Context, string, ...any) (database.Result, error)",
+      "method:*rowsAdapter.ExecReturningID": "(*rowsAdapter) ExecReturningID(context.Context, string, ...any) (string, error)",
+      "method:*rowsAdapter.Ping": "(*rowsAdapter) Ping(context.Context) (error)",
+      "method:*rowsAdapter.PoolStats": "(*rowsAdapter) PoolStats() (int, int, int)",
+      "method:*rowsAdapter.Query": "(*rowsAdapter) Query(context.Context, string, ...any) (database.Rows, error)",
+      "method:*rowsAdapter.WithLock": "(*rowsAdapter) WithLock(context.Context, string, func() error) (error)",
+      "method:*sqlTxer.Commit": "(*sqlTxer) Commit() (error)",
+      "method:*sqlTxer.Dialect": "(*sqlTxer) Dialect() (database.Dialect)",
+      "method:*sqlTxer.Exec": "(*sqlTxer) Exec(context.Context, string, ...any) (database.Result, error)",
+      "method:*sqlTxer.ExecReturningID": "(*sqlTxer) ExecReturningID(context.Context, string, ...any) (string, error)",
+      "method:*sqlTxer.Query": "(*sqlTxer) Query(context.Context, string, ...any) (database.Rows, error)",
+      "method:*sqlTxer.Rollback": "(*sqlTxer) Rollback() (error)",
+      "method:*sqliteRows.Close": "(*sqliteRows) Close()",
+      "method:*sqliteRows.Columns": "(*sqliteRows) Columns() ([]string)",
+      "method:*sqliteRows.CommandTag": "(*sqliteRows) CommandTag() (string)",
+      "method:*sqliteRows.Conn": "(*sqliteRows) Conn() (any)",
+      "method:*sqliteRows.Connection": "(*sqliteRows) Connection() (any)",
+      "method:*sqliteRows.Err": "(*sqliteRows) Err() (error)",
+      "method:*sqliteRows.FieldDescriptions": "(*sqliteRows) FieldDescriptions() ([]string)",
+      "method:*sqliteRows.Next": "(*sqliteRows) Next() (bool)",
+      "method:*sqliteRows.RawValues": "(*sqliteRows) RawValues() ([][]byte)",
+      "method:*sqliteRows.Scan": "(*sqliteRows) Scan(...any) (error)",
+      "method:*sqliteRows.TypeMap": "(*sqliteRows) TypeMap() (any)",
+      "method:*sqliteRows.Values": "(*sqliteRows) Values() ([]any, error)",
+      "type:Config": "Config struct {\n\tMaxOpenConns\t\tint\n\tBusyTimeout\t\ttime.Duration\n\tDisableForeignKeys\tbool\n}"
+    }
   },
   {
     "package": "errs",
@@ -542,7 +970,33 @@
       "*Error.WithCause",
       "*Error.WithMessage",
       "*Error.WithMeta"
-    ]
+    ],
+    "signatures": {
+      "func:NewError": "NewError(string, string, ...Option) (*Error)",
+      "func:WithCause": "WithCause(error) (Option)",
+      "func:WithStatus": "WithStatus(int) (Option)",
+      "func:Wrap": "Wrap(error, string, string) (*Error)",
+      "method:*Error.Error": "(*Error) Error() (string)",
+      "method:*Error.Is": "(*Error) Is(error) (bool)",
+      "method:*Error.Unwrap": "(*Error) Unwrap() (error)",
+      "method:*Error.WithCause": "(*Error) WithCause(error) (*Error)",
+      "method:*Error.WithMessage": "(*Error) WithMessage(string) (*Error)",
+      "method:*Error.WithMeta": "(*Error) WithMeta(string, any) (*Error)",
+      "type:Error": "Error struct {\n\tCode\tstring\n\tStatus\tint\n\tMessage\tstring\n\tMeta\tmap[string]any\n\tcause\terror\n}",
+      "type:Option": "Option func(*Error)",
+      "var:ErrConflict": "ErrConflict = NewError(\"conflict\", \"状态冲突\", WithStatus(409))",
+      "var:ErrDeadlock": "ErrDeadlock = NewError(\"db.deadlock\", \"数据库冲突\", WithStatus(409))",
+      "var:ErrForbidden": "ErrForbidden = NewError(\"forbidden\", \"无权限\", WithStatus(403))",
+      "var:ErrInternal": "ErrInternal = NewError(\"internal_error\", \"服务内部错误\", WithStatus(500))",
+      "var:ErrInvalid": "ErrInvalid = NewError(\"invalid_argument\", \"参数错误\", WithStatus(422))",
+      "var:ErrMiss": "ErrMiss = NewError(\"cache.miss\", \"缓存未命中\", WithStatus(404))",
+      "var:ErrNotFound": "ErrNotFound = NewError(\"not_found\", \"资源不存在\", WithStatus(404))",
+      "var:ErrPayloadTooLarge": "ErrPayloadTooLarge = NewError(\"payload_too_large\", \"请求体过大\", WithStatus(413))",
+      "var:ErrRateLimited": "ErrRateLimited = NewError(\"rate_limited\", \"请求过于频繁\", WithStatus(429))",
+      "var:ErrTimeout": "ErrTimeout = NewError(\"timeout\", \"请求超时\", WithStatus(504))",
+      "var:ErrUnauthorized": "ErrUnauthorized = NewError(\"unauthorized\", \"未认证\", WithStatus(401))",
+      "var:ErrUniqueViolation": "ErrUniqueViolation = NewError(\"db.unique_violation\", \"唯一约束冲突\", WithStatus(409))"
+    }
   },
   {
     "package": "event",
@@ -559,7 +1013,17 @@
     ],
     "methods": [
       "*Bus.Dispatch"
-    ]
+    ],
+    "signatures": {
+      "func:ContinueOnError": "ContinueOnError() (Option)",
+      "func:DispatchAfterCommit": "DispatchAfterCommit(any)(context.Context, *database.Tx, *Bus, T) (error)",
+      "func:NewBus": "NewBus(...Option) (*Bus)",
+      "func:Subscribe": "Subscribe(any)(*Bus, func(ctx context.Context, e T) error)",
+      "func:WithLogger": "WithLogger(*slog.Logger) (Option)",
+      "method:*Bus.Dispatch": "(*Bus) Dispatch(context.Context, any) (error)",
+      "type:Bus": "Bus struct {\n\tmu\t\tsync.RWMutex\n\thandlers\tmap[reflect.Type][]handlerEntry\n\tcontinueOnError\tbool\n\tlogger\t\t*slog.Logger\n}",
+      "type:Option": "Option func(*Bus)"
+    }
   },
   {
     "package": "lang",
@@ -576,7 +1040,17 @@
     "methods": [
       "MapTranslator.T",
       "NullTranslator.T"
-    ]
+    ],
+    "signatures": {
+      "func:LocaleFromContext": "LocaleFromContext(context.Context) (string)",
+      "func:ParseAcceptLanguage": "ParseAcceptLanguage(string) (string)",
+      "func:WithLocale": "WithLocale(context.Context, string) (context.Context)",
+      "method:MapTranslator.T": "(MapTranslator) T(context.Context, string, string) (string)",
+      "method:NullTranslator.T": "(NullTranslator) T(context.Context, string, string) (string)",
+      "type:MapTranslator": "MapTranslator struct {\n\tMessages\tmap[string]map[string]string\n\tDefault\t\tstring\n}",
+      "type:NullTranslator": "NullTranslator struct{}",
+      "type:Translator": "Translator interface {\n\tT(ctx context.Context, code, fallback string) string\n}"
+    }
   },
   {
     "package": "mail",
@@ -593,7 +1067,19 @@
       "SMTPConfig.RequireTLSEnabled",
       "SMTPConfig.SendTimeout",
       "SMTPConfig.ValidateConfig"
-    ]
+    ],
+    "signatures": {
+      "method:Message.Validate": "(Message) Validate(int64) (error)",
+      "method:SMTPConfig.Addr": "(SMTPConfig) Addr() (string)",
+      "method:SMTPConfig.AttachLimit": "(SMTPConfig) AttachLimit() (int64)",
+      "method:SMTPConfig.RequireTLSEnabled": "(SMTPConfig) RequireTLSEnabled() (bool)",
+      "method:SMTPConfig.SendTimeout": "(SMTPConfig) SendTimeout() (time.Duration)",
+      "method:SMTPConfig.ValidateConfig": "(SMTPConfig) ValidateConfig() (error)",
+      "type:Attachment": "Attachment struct {\n\tFilename\tstring\n\tContent\t\t[]byte\n}",
+      "type:Mailer": "Mailer interface {\n\tSend(ctx context.Context, m Message) error\n}",
+      "type:Message": "Message struct {\n\tTo\t\t[]string\n\tCc\t\t[]string\n\tSubject\t\tstring\n\tText\t\tstring\n\tHTML\t\tstring\n\tAttachments\t[]Attachment\n}",
+      "type:SMTPConfig": "SMTPConfig struct {\n\tHost\t\tstring\n\tPort\t\tint\n\tUsername\tstring\n\tPassword\tstring\n\tFrom\t\tstring\n\tUseTLS\t\tbool\n\n\tRequireTLS\t*bool\n\tTimeout\t\ttime.Duration\n\tMaxAttachMB\tint64\n}"
+    }
   },
   {
     "package": "mail/smtp",
@@ -605,7 +1091,12 @@
     ],
     "methods": [
       "*Mailer.Send"
-    ]
+    ],
+    "signatures": {
+      "func:New": "New(mail.SMTPConfig) (*Mailer, error)",
+      "method:*Mailer.Send": "(*Mailer) Send(context.Context, mail.Message) (error)",
+      "type:Mailer": "Mailer struct {\n\tcfg mail.SMTPConfig\n}"
+    }
   },
   {
     "package": "metrics",
@@ -650,7 +1141,43 @@
       "*Metrics.SetDBPoolConns",
       "*Metrics.SetQueueLag",
       "*scheduleRecorder.Record"
-    ]
+    ],
+    "signatures": {
+      "const:MetricCacheOps": "MetricCacheOps = \"risego_cache_ops_total\"",
+      "const:MetricDBPoolConns": "MetricDBPoolConns = \"risego_db_pool_conns\"",
+      "const:MetricDBQueryDuration": "MetricDBQueryDuration = \"risego_db_query_duration_seconds\"",
+      "const:MetricDBSlow": "MetricDBSlow = \"risego_db_slow_queries_total\"",
+      "const:MetricHTTPDuration": "MetricHTTPDuration = \"risego_http_request_duration_seconds\"",
+      "const:MetricHTTPInflight": "MetricHTTPInflight = \"risego_http_inflight_requests\"",
+      "const:MetricHTTPRequests": "MetricHTTPRequests = \"risego_http_requests_total\"",
+      "const:MetricQueueJobDuration": "MetricQueueJobDuration = \"risego_queue_job_duration_seconds\"",
+      "const:MetricQueueJobs": "MetricQueueJobs = \"risego_queue_jobs_total\"",
+      "const:MetricQueueLag": "MetricQueueLag = \"risego_queue_lag_seconds\"",
+      "const:MetricScheduleRuns": "MetricScheduleRuns = \"risego_schedule_runs_total\"",
+      "const:SlowSQLThreshold": "SlowSQLThreshold = 200 * time.Millisecond",
+      "func:New": "New() (*Metrics)",
+      "func:NewCollector": "NewCollector(*Metrics, CollectorConfig) (*Collector)",
+      "func:ScheduleRecorder": "ScheduleRecorder(*Metrics, schedule.Recorder) (schedule.Recorder)",
+      "method:*Collector.CollectOnce": "(*Collector) CollectOnce(context.Context)",
+      "method:*Collector.Run": "(*Collector) Run(context.Context)",
+      "method:*Metrics.DecInflight": "(*Metrics) DecInflight()",
+      "method:*Metrics.Handler": "(*Metrics) Handler() (http.Handler)",
+      "method:*Metrics.IncCacheOp": "(*Metrics) IncCacheOp(string, string, string)",
+      "method:*Metrics.IncInflight": "(*Metrics) IncInflight()",
+      "method:*Metrics.IncQueueJob": "(*Metrics) IncQueueJob(string, string)",
+      "method:*Metrics.IncScheduleRun": "(*Metrics) IncScheduleRun(string, string)",
+      "method:*Metrics.ObserveDBQuery": "(*Metrics) ObserveDBQuery(string, string, time.Duration)",
+      "method:*Metrics.ObserveDBQueryWithSlowThreshold": "(*Metrics) ObserveDBQueryWithSlowThreshold(string, string, time.Duration, time.Duration)",
+      "method:*Metrics.ObserveHTTP": "(*Metrics) ObserveHTTP(string, string, int, time.Duration)",
+      "method:*Metrics.ObserveQueueJobDuration": "(*Metrics) ObserveQueueJobDuration(string, string, time.Duration)",
+      "method:*Metrics.Registry": "(*Metrics) Registry() (*prometheus.Registry)",
+      "method:*Metrics.SetDBPoolConns": "(*Metrics) SetDBPoolConns(uint32, uint32, uint32)",
+      "method:*Metrics.SetQueueLag": "(*Metrics) SetQueueLag(string, float64)",
+      "method:*scheduleRecorder.Record": "(*scheduleRecorder) Record(context.Context, schedule.RunRecord)",
+      "type:Collector": "Collector struct {\n\tm\t*Metrics\n\tcfg\tCollectorConfig\n}",
+      "type:CollectorConfig": "CollectorConfig struct {\n\tInterval\ttime.Duration\n\n\tDBStats\tfunc() (used, idle, max int)\n\n\tQueueLag\tmap[string]func(ctx context.Context) (float64, error)\n\n\tLogger\t*slog.Logger\n}",
+      "type:Metrics": "Metrics struct {\n\tregistry\t*prometheus.Registry\n\n\thttpRequests\t*prometheus.CounterVec\n\thttpDuration\t*prometheus.HistogramVec\n\thttpInflight\tprometheus.Gauge\n\tdbQueryDuration\t*prometheus.HistogramVec\n\tdbSlow\t\t*prometheus.CounterVec\n\tdbPoolConns\t*prometheus.GaugeVec\n\tcacheOps\t*prometheus.CounterVec\n\tqueueJobs\t*prometheus.CounterVec\n\tqueueLag\t*prometheus.GaugeVec\n\tqueueJobDur\t*prometheus.HistogramVec\n\tscheduleRuns\t*prometheus.CounterVec\n}"
+    }
   },
   {
     "package": "middleware",
@@ -684,7 +1211,36 @@
       "TokenAuthWithEnrich",
       "Trace",
       "WrapHTTP"
-    ]
+    ],
+    "signatures": {
+      "func:AccessLog": "AccessLog(*slog.Logger) (risego.Middleware)",
+      "func:BodyLimit": "BodyLimit(int64) (risego.Middleware)",
+      "func:CORS": "CORS(CORSOptions) (risego.Middleware)",
+      "func:CSRF": "CSRF() (risego.Middleware)",
+      "func:Compress": "Compress() (risego.Middleware)",
+      "func:Locale": "Locale() (risego.Middleware)",
+      "func:LoginRateLimit": "LoginRateLimit(int, time.Duration, func(c *risego.Context) string) (risego.Middleware)",
+      "func:LoginRateLimitDual": "LoginRateLimitDual(int, int, time.Duration, func(c *risego.Context) string) (risego.Middleware)",
+      "func:MaxBytesErr": "MaxBytesErr(error) (bool)",
+      "func:Metrics": "Metrics(*metrics.Metrics) (risego.Middleware)",
+      "func:RateLimit": "RateLimit(int, time.Duration) (risego.Middleware)",
+      "func:RateLimitKey": "RateLimitKey(int, time.Duration, func(c *risego.Context) string) (risego.Middleware)",
+      "func:Recover": "Recover() (risego.Middleware)",
+      "func:RedisRateLimit": "RedisRateLimit(*goredis.Client, int, time.Duration) (risego.Middleware)",
+      "func:RedisRateLimitKey": "RedisRateLimitKey(*goredis.Client, int, time.Duration, func(c *risego.Context) string) (risego.Middleware)",
+      "func:RequestID": "RequestID() (risego.Middleware)",
+      "func:RequestTimeout": "RequestTimeout(time.Duration) (risego.Middleware)",
+      "func:RequirePermission": "RequirePermission(string) (risego.Middleware)",
+      "func:RequirePermissionWithPolicy": "RequirePermissionWithPolicy(auth.Policy, string) (risego.Middleware)",
+      "func:SecurityHeaders": "SecurityHeaders(...SecurityHeadersOptions) (risego.Middleware)",
+      "func:Session": "Session(session.Store, session.Config) (risego.Middleware)",
+      "func:TokenAuth": "TokenAuth(*auth.TokenIssuer) (risego.Middleware)",
+      "func:TokenAuthWithEnrich": "TokenAuthWithEnrich(*auth.TokenIssuer, func(c *risego.Context, p *auth.Principal) error) (risego.Middleware)",
+      "func:Trace": "Trace() (risego.Middleware)",
+      "func:WrapHTTP": "WrapHTTP(http.Handler) (risego.Middleware)",
+      "type:CORSOptions": "CORSOptions struct {\n\tAllowOrigins\t\t[]string\n\tAllowMethods\t\t[]string\n\tAllowHeaders\t\t[]string\n\tExposeHeaders\t\t[]string\n\tAllowCredentials\tbool\n\tMaxAge\t\t\tint\n}",
+      "type:SecurityHeadersOptions": "SecurityHeadersOptions struct {\n\tCSP\t\t\tstring\n\tHSTS\t\t\tstring\n\tPermissionsPolicy\tstring\n\tFrameOptions\t\tstring\n}"
+    }
   },
   {
     "package": "migrate",
@@ -703,8 +1259,23 @@
       "*Runner.Fresh",
       "*Runner.Migrate",
       "*Runner.Rollback",
-      "*Runner.Status"
-    ]
+      "*Runner.Status",
+      "*Runner.WithLockTimeout"
+    ],
+    "signatures": {
+      "func:AllowDestructive": "AllowDestructive() (Option)",
+      "func:NewRunner": "NewRunner(*database.DB, *slog.Logger) (*Runner)",
+      "method:*Runner.Fresh": "(*Runner) Fresh(context.Context, []Migration) (error)",
+      "method:*Runner.Migrate": "(*Runner) Migrate(context.Context, []Migration, ...Option) (error)",
+      "method:*Runner.Rollback": "(*Runner) Rollback(context.Context, []Migration, int) (error)",
+      "method:*Runner.Status": "(*Runner) Status(context.Context, []Migration) ([]StatusRow, error)",
+      "method:*Runner.WithLockTimeout": "(*Runner) WithLockTimeout(time.Duration) (*Runner)",
+      "type:Irreversible": "Irreversible interface {\n\tIrreversible() bool\n}",
+      "type:Migration": "Migration interface {\n\tName() string\n\tUp(b *schema.Builder) error\n\tDown(b *schema.Builder) error\n}",
+      "type:Option": "Option func(*runnerOpts)",
+      "type:Runner": "Runner struct {\n\tdb\t\t*database.DB\n\tlogger\t\t*slog.Logger\n\tlockTimeout\ttime.Duration\n}",
+      "type:StatusRow": "StatusRow struct {\n\tName\t\tstring\n\tApplied\t\tbool\n\tBatch\t\tint64\n\tAppliedAt\tstring\n}"
+    }
   },
   {
     "package": "openapi",
@@ -725,7 +1296,21 @@
       "*Registry.Handler",
       "*Registry.JSON",
       "*Registry.Spec"
-    ]
+    ],
+    "signatures": {
+      "func:New": "New(Info) (*Registry)",
+      "func:SchemaOf": "SchemaOf(any) (*Schema)",
+      "method:*Registry.Add": "(*Registry) Add(string, string, Operation) (error)",
+      "method:*Registry.Handler": "(*Registry) Handler() (http.Handler)",
+      "method:*Registry.JSON": "(*Registry) JSON() ([]byte, error)",
+      "method:*Registry.Spec": "(*Registry) Spec() (map[string]any)",
+      "type:Info": "Info struct {\n\tTitle\t\tstring\t`json:\"title\"`\n\tVersion\t\tstring\t`json:\"version\"`\n\tDescription\tstring\t`json:\"description,omitempty\"`\n}",
+      "type:Operation": "Operation struct {\n\tOperationID\tstring\n\tSummary\t\tstring\n\tDescription\tstring\n\tTags\t\t[]string\n\tParameters\t[]Parameter\n\tRequestBody\t*Schema\n\tRespSchema\t*Schema\n}",
+      "type:Parameter": "Parameter struct {\n\tName\t\tstring\t`json:\"name\"`\n\tIn\t\tstring\t`json:\"in\"`\n\tDescription\tstring\t`json:\"description,omitempty\"`\n\tRequired\tbool\t`json:\"required,omitempty\"`\n\tSchema\t\t*Schema\t`json:\"schema,omitempty\"`\n}",
+      "type:Registry": "Registry struct {\n\tinfo\tInfo\n\tpaths\tmap[string]map[string]Operation\n}",
+      "type:Response": "Response struct {\n\tDescription\tstring\t`json:\"description\"`\n\tSchema\t\t*Schema\t`json:\"-\"`\n}",
+      "type:Schema": "Schema struct {\n\tType\t\t\tstring\t\t\t`json:\"type,omitempty\"`\n\tFormat\t\t\tstring\t\t\t`json:\"format,omitempty\"`\n\tDescription\t\tstring\t\t\t`json:\"description,omitempty\"`\n\tProperties\t\tmap[string]*Schema\t`json:\"properties,omitempty\"`\n\tRequired\t\t[]string\t\t`json:\"required,omitempty\"`\n\tItems\t\t\t*Schema\t\t\t`json:\"items,omitempty\"`\n\tAdditionalProperties\t*Schema\t\t\t`json:\"additionalProperties,omitempty\"`\n\tEnum\t\t\t[]any\t\t\t`json:\"enum,omitempty\"`\n}"
+    }
   },
   {
     "package": "orm",
@@ -812,7 +1397,85 @@
       "*Repository.Table",
       "*Repository.UpdateByID",
       "*Repository.UpdateByIDs"
-    ]
+    ],
+    "signatures": {
+      "func:LoadBelongsTo": "LoadBelongsTo(any, any)(context.Context, *Repository[C], []P, string, string) (map[int64]*C, error)",
+      "func:LoadBelongsToStr": "LoadBelongsToStr(any, any)(context.Context, *Repository[C], []P, string, string) (map[string]*C, error)",
+      "func:LoadHasMany": "LoadHasMany(any, any)(context.Context, *Repository[C], []P, string, string) (map[int64][]C, error)",
+      "func:LoadHasManyStr": "LoadHasManyStr(any, any)(context.Context, *Repository[C], []P, string, string) (map[string][]C, error)",
+      "func:LoadHasOne": "LoadHasOne(any, any)(context.Context, *Repository[C], []P, string, string) (map[int64]*C, error)",
+      "func:LoadHasOneStr": "LoadHasOneStr(any, any)(context.Context, *Repository[C], []P, string, string) (map[string]*C, error)",
+      "func:New": "New(any)(database.Executor, ...RepositoryOption[T]) (*Repository[T])",
+      "func:WithDeletedAtColumn": "WithDeletedAtColumn(any)(string) (RepositoryOption[T])",
+      "func:WithHooks": "WithHooks(any)(*Hooks[T]) (RepositoryOption[T])",
+      "func:WithTimestampColumns": "WithTimestampColumns(any)(string, string) (RepositoryOption[T])",
+      "func:WithUUIDPK": "WithUUIDPK(any)() (RepositoryOption[T])",
+      "method:*Builder.Count": "(*Builder[T]) Count(context.Context) (int64, error)",
+      "method:*Builder.CursorPaginate": "(*Builder[T]) CursorPaginate(context.Context, string, int) (*paginate.CursorResult[T], error)",
+      "method:*Builder.Decrement": "(*Builder[T]) Decrement(context.Context, string, int64) (int64, error)",
+      "method:*Builder.Field": "(*Builder[T]) Field(...string) (*Builder[T])",
+      "method:*Builder.First": "(*Builder[T]) First(context.Context) (*T, error)",
+      "method:*Builder.Get": "(*Builder[T]) Get(context.Context) ([]T, error)",
+      "method:*Builder.Increment": "(*Builder[T]) Increment(context.Context, string, int64) (int64, error)",
+      "method:*Builder.Join": "(*Builder[T]) Join(string, ...database.JoinOn) (*Builder[T])",
+      "method:*Builder.LeftJoin": "(*Builder[T]) LeftJoin(string, ...database.JoinOn) (*Builder[T])",
+      "method:*Builder.Limit": "(*Builder[T]) Limit(int) (*Builder[T])",
+      "method:*Builder.NoLimit": "(*Builder[T]) NoLimit() (*Builder[T])",
+      "method:*Builder.OrJSONContains": "(*Builder[T]) OrJSONContains(string, any) (*Builder[T])",
+      "method:*Builder.OrJSONPath": "(*Builder[T]) OrJSONPath(string, string, string, any) (*Builder[T])",
+      "method:*Builder.OrderBy": "(*Builder[T]) OrderBy(string, database.Direction) (*Builder[T])",
+      "method:*Builder.Page": "(*Builder[T]) Page(int, int) (*Builder[T])",
+      "method:*Builder.Paginate": "(*Builder[T]) Paginate(context.Context, int, int) (*paginate.Result[T], error)",
+      "method:*Builder.RightJoin": "(*Builder[T]) RightJoin(string, ...database.JoinOn) (*Builder[T])",
+      "method:*Builder.Unscoped": "(*Builder[T]) Unscoped() (*Builder[T])",
+      "method:*Builder.Upsert": "(*Builder[T]) Upsert(context.Context, map[string]any, []string, []string) (int64, error)",
+      "method:*Builder.Where": "(*Builder[T]) Where(string, any) (*Builder[T])",
+      "method:*Builder.WhereBetween": "(*Builder[T]) WhereBetween(string, any, any) (*Builder[T])",
+      "method:*Builder.WhereIn": "(*Builder[T]) WhereIn(string, ...any) (*Builder[T])",
+      "method:*Builder.WhereJSONContains": "(*Builder[T]) WhereJSONContains(string, any) (*Builder[T])",
+      "method:*Builder.WhereJSONKeyExists": "(*Builder[T]) WhereJSONKeyExists(string, string) (*Builder[T])",
+      "method:*Builder.WhereJSONPath": "(*Builder[T]) WhereJSONPath(string, string, string, any) (*Builder[T])",
+      "method:*Builder.WhereLike": "(*Builder[T]) WhereLike(string, string) (*Builder[T])",
+      "method:*Builder.WhereNotIn": "(*Builder[T]) WhereNotIn(string, ...any) (*Builder[T])",
+      "method:*Builder.WhereNotNull": "(*Builder[T]) WhereNotNull(string) (*Builder[T])",
+      "method:*Builder.WhereNull": "(*Builder[T]) WhereNull(string) (*Builder[T])",
+      "method:*Builder.WhereOr": "(*Builder[T]) WhereOr(string, any) (*Builder[T])",
+      "method:*Builder.WhereOrBetween": "(*Builder[T]) WhereOrBetween(string, any, any) (*Builder[T])",
+      "method:*Builder.WhereOrIn": "(*Builder[T]) WhereOrIn(string, ...any) (*Builder[T])",
+      "method:*Builder.WhereOrLike": "(*Builder[T]) WhereOrLike(string, string) (*Builder[T])",
+      "method:*Builder.WhereOrNotIn": "(*Builder[T]) WhereOrNotIn(string, ...any) (*Builder[T])",
+      "method:*Builder.WhereOrNotNull": "(*Builder[T]) WhereOrNotNull(string) (*Builder[T])",
+      "method:*Builder.WhereOrNull": "(*Builder[T]) WhereOrNull(string) (*Builder[T])",
+      "method:*Builder.WhereRaw": "(*Builder[T]) WhereRaw(string, ...any) (*Builder[T])",
+      "method:*Hooks.AfterCreate": "(*Hooks[T]) AfterCreate(func(context.Context, *T) error)",
+      "method:*Hooks.AfterDelete": "(*Hooks[T]) AfterDelete(func(context.Context, *T) error)",
+      "method:*Hooks.AfterRestore": "(*Hooks[T]) AfterRestore(func(context.Context, *T) error)",
+      "method:*Hooks.AfterUpdate": "(*Hooks[T]) AfterUpdate(func(context.Context, *T) error)",
+      "method:*Hooks.BeforeCreate": "(*Hooks[T]) BeforeCreate(func(context.Context, *T) error)",
+      "method:*Hooks.BeforeDelete": "(*Hooks[T]) BeforeDelete(func(context.Context, *T) error)",
+      "method:*Hooks.BeforeRestore": "(*Hooks[T]) BeforeRestore(func(context.Context, *T) error)",
+      "method:*Hooks.BeforeUpdate": "(*Hooks[T]) BeforeUpdate(func(context.Context, *T) error)",
+      "method:*Repository.Create": "(*Repository[T]) Create(context.Context, *T) (error)",
+      "method:*Repository.CreateAll": "(*Repository[T]) CreateAll(context.Context, []*T) (int64, error)",
+      "method:*Repository.Delete": "(*Repository[T]) Delete(context.Context, any) (error)",
+      "method:*Repository.DeleteByIDs": "(*Repository[T]) DeleteByIDs(context.Context, []any) (int64, error)",
+      "method:*Repository.Find": "(*Repository[T]) Find(context.Context, any) (*T, error)",
+      "method:*Repository.Hooks": "(*Repository[T]) Hooks() (*Hooks[T])",
+      "method:*Repository.Query": "(*Repository[T]) Query(context.Context) (*Builder[T])",
+      "method:*Repository.Restore": "(*Repository[T]) Restore(context.Context, any) (error)",
+      "method:*Repository.Save": "(*Repository[T]) Save(context.Context, *T) (error)",
+      "method:*Repository.Table": "(*Repository[T]) Table() (string)",
+      "method:*Repository.UpdateByID": "(*Repository[T]) UpdateByID(context.Context, any, map[string]any) (error)",
+      "method:*Repository.UpdateByIDs": "(*Repository[T]) UpdateByIDs(context.Context, []any, map[string]any) (int64, error)",
+      "type:Builder": "Builder[T any] struct {\n\trepo\t*Repository[T]\n\tqb\t*database.QueryBuilder\n}",
+      "type:Hooks": "Hooks[T any] struct {\n\tmu\t\tsync.RWMutex\n\tbeforeCreate\t[]func(context.Context, *T) error\n\tafterCreate\t[]func(context.Context, *T) error\n\tbeforeUpdate\t[]func(context.Context, *T) error\n\tafterUpdate\t[]func(context.Context, *T) error\n\tbeforeDelete\t[]func(context.Context, *T) error\n\tafterDelete\t[]func(context.Context, *T) error\n\tbeforeRestore\t[]func(context.Context, *T) error\n\tafterRestore\t[]func(context.Context, *T) error\n}",
+      "type:Model": "Model struct {\n\tID\t\tint64\t\t`db:\"id\"`\n\tCreatedAt\ttime.Time\t`db:\"created_at\"`\n\tUpdatedAt\ttime.Time\t`db:\"updated_at\"`\n\tDeletedAt\t*time.Time\t`db:\"deleted_at\"`\n}",
+      "type:Repository": "Repository[T any] struct {\n\texec\tdatabase.Executor\n\tmeta\t*metaData\n\thooks\t*Hooks[T]\n\tdialect\tdatabase.Dialect\n}",
+      "type:RepositoryOption": "RepositoryOption[T any] func(*modelOpts[T])",
+      "type:UUIDModel": "UUIDModel struct {\n\tID\t\tstring\t\t`db:\"id\"`\n\tCreatedAt\ttime.Time\t`db:\"created_at\"`\n\tUpdatedAt\ttime.Time\t`db:\"updated_at\"`\n\tDeletedAt\t*time.Time\t`db:\"deleted_at\"`\n}",
+      "var:Asc": "Asc = database.Asc",
+      "var:Desc": "Desc = database.Desc"
+    }
   },
   {
     "package": "paginate",
@@ -822,7 +1485,12 @@
     ],
     "methods": [
       "*Result.LastPage"
-    ]
+    ],
+    "signatures": {
+      "method:*Result.LastPage": "(*Result[T]) LastPage() (int)",
+      "type:CursorResult": "CursorResult[T any] struct {\n\tItems\t\t[]T\n\tNextCursor\tstring\n\tHasMore\t\tbool\n}",
+      "type:Result": "Result[T any] struct {\n\tItems\t[]T\n\tTotal\tint64\n\tPage\tint\n\tPerPage\tint\n}"
+    }
   },
   {
     "package": "plugin",
@@ -839,7 +1507,17 @@
       "funcPlugin.Name",
       "funcPlugin.Register",
       "funcPlugin.Version"
-    ]
+    ],
+    "signatures": {
+      "func:Func": "Func(string, string, func(app *risego.App, deps Deps) error) (Plugin)",
+      "func:Register": "Register(*risego.App, Deps, ...Plugin) (error)",
+      "method:funcPlugin.Name": "(funcPlugin) Name() (string)",
+      "method:funcPlugin.Register": "(funcPlugin) Register(*risego.App, Deps) (error)",
+      "method:funcPlugin.Version": "(funcPlugin) Version() (string)",
+      "type:Database": "Database interface {\n\tdatabase.Executor\n\tdatabase.Dialecter\n\tRaw(ctx context.Context, sql string, args ...any) (int64, error)\n\tQueryRaw(ctx context.Context, sql string, args ...any) ([]map[string]any, error)\n\tTransaction(ctx context.Context, fn func(context.Context, *database.Tx) error, opts ...database.TxOption) error\n\tPing(ctx context.Context) error\n\tClose()\n\tLock(ctx context.Context, name string, fn func() error) error\n\tExecReturningID(ctx context.Context, sql string, args ...any) (string, error)\n}",
+      "type:Deps": "Deps struct {\n\tDB\tDatabase\n\tCache\tcache.Store\n\tQueue\tqueue.Backend\n\tLogger\t*slog.Logger\n}",
+      "type:Plugin": "Plugin interface {\n\tName() string\n\n\tVersion() string\n\n\tRegister(app *risego.App, deps Deps) error\n}"
+    }
   },
   {
     "package": "queue",
@@ -897,7 +1575,58 @@
       "*Worker.Failed",
       "*Worker.RetryFailed",
       "*Worker.Run"
-    ]
+    ],
+    "signatures": {
+      "func:Delay": "Delay(time.Duration) (DispatchOption)",
+      "func:Dispatch": "Dispatch(context.Context, Backend, Job, ...DispatchOption) (error)",
+      "func:DispatchDB": "DispatchDB(context.Context, *database.DB, Job, ...DispatchOption) (error)",
+      "func:DispatchTx": "DispatchTx(context.Context, *database.Tx, Job, ...DispatchOption) (error)",
+      "func:EnsureTables": "EnsureTables(context.Context, *database.DB) (error)",
+      "func:MaxAttempts": "MaxAttempts(int) (DispatchOption)",
+      "func:NewPostgresBackend": "NewPostgresBackend(*database.DB) (*PostgresBackend)",
+      "func:NewWorker": "NewWorker(Backend, HandlerRegistry, ...WorkerOption) (*Worker)",
+      "func:Priority": "Priority(int) (DispatchOption)",
+      "func:TraceIDFrom": "TraceIDFrom(context.Context) (string, bool)",
+      "func:Unique": "Unique(string) (DispatchOption)",
+      "func:WithConcurrency": "WithConcurrency(int) (WorkerOption)",
+      "func:WithDispatchMetrics": "WithDispatchMetrics(*metrics.Metrics) (DispatchOption)",
+      "func:WithLagMetrics": "WithLagMetrics(string, time.Duration) (WorkerOption)",
+      "func:WithLease": "WithLease(time.Duration) (WorkerOption)",
+      "func:WithLeaseRenewal": "WithLeaseRenewal(bool) (WorkerOption)",
+      "func:WithLogger": "WithLogger(*slog.Logger) (WorkerOption)",
+      "func:WithMetrics": "WithMetrics(*metrics.Metrics) (WorkerOption)",
+      "func:WithPollInterval": "WithPollInterval(time.Duration) (WorkerOption)",
+      "func:WithTraceID": "WithTraceID(string) (DispatchOption)",
+      "func:WithTraceIDValue": "WithTraceIDValue(context.Context, string) (context.Context)",
+      "method:*PostgresBackend.Claim": "(*PostgresBackend) Claim(context.Context, time.Duration) (*Claimed, error)",
+      "method:*PostgresBackend.Complete": "(*PostgresBackend) Complete(context.Context, string) (error)",
+      "method:*PostgresBackend.CompleteClaimed": "(*PostgresBackend) CompleteClaimed(context.Context, Claimed) (error)",
+      "method:*PostgresBackend.Enqueue": "(*PostgresBackend) Enqueue(context.Context, EnqueueSpec) (error)",
+      "method:*PostgresBackend.EnqueueTx": "(*PostgresBackend) EnqueueTx(context.Context, *database.Tx, EnqueueSpec) (error)",
+      "method:*PostgresBackend.Ensure": "(*PostgresBackend) Ensure(context.Context) (error)",
+      "method:*PostgresBackend.Fail": "(*PostgresBackend) Fail(context.Context, Claimed, int, time.Time, string) (error)",
+      "method:*PostgresBackend.FailClaimed": "(*PostgresBackend) FailClaimed(context.Context, Claimed, int, time.Time, string) (error)",
+      "method:*PostgresBackend.Failed": "(*PostgresBackend) Failed(context.Context, int) ([]FailedJob, error)",
+      "method:*PostgresBackend.Lag": "(*PostgresBackend) Lag(context.Context) (float64, error)",
+      "method:*PostgresBackend.RenewLease": "(*PostgresBackend) RenewLease(context.Context, Claimed, time.Duration) (error)",
+      "method:*PostgresBackend.RequeueExpired": "(*PostgresBackend) RequeueExpired(context.Context) (int64, error)",
+      "method:*PostgresBackend.RetryFailed": "(*PostgresBackend) RetryFailed(context.Context, []string) (int64, error)",
+      "method:*Worker.Failed": "(*Worker) Failed(context.Context, int) ([]FailedJob, error)",
+      "method:*Worker.RetryFailed": "(*Worker) RetryFailed(context.Context, []string) (int64, error)",
+      "method:*Worker.Run": "(*Worker) Run(context.Context) (error)",
+      "type:Backend": "Backend interface {\n\tEnsure(ctx context.Context) error\n\n\tEnqueue(ctx context.Context, spec EnqueueSpec) error\n\n\tClaim(ctx context.Context, lease time.Duration) (*Claimed, error)\n\n\tComplete(ctx context.Context, id string) error\n\n\tFail(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error\n\n\tRequeueExpired(ctx context.Context) (int64, error)\n\n\tFailed(ctx context.Context, limit int) ([]FailedJob, error)\n\n\tRetryFailed(ctx context.Context, ids []string) (int64, error)\n\n\tLag(ctx context.Context) (float64, error)\n}",
+      "type:Claimed": "Claimed struct {\n\tID\t\tstring\n\tName\t\tstring\n\tPayload\t\t[]byte\n\tClaimToken\tstring\n\tAttempts\tint\n\tMaxAttempts\tint\n\tTraceID\t\tstring\n}",
+      "type:DispatchOption": "DispatchOption func(*dispatchOpts)",
+      "type:EnqueueSpec": "EnqueueSpec struct {\n\tName\t\tstring\n\tPayload\t\t[]byte\n\tRunAt\t\ttime.Time\n\tMaxAttempts\tint\n\tPriority\tint\n\tUniqueKey\tstring\n\tTraceID\t\tstring\n}",
+      "type:FailedJob": "FailedJob struct {\n\tID\t\tstring\n\tName\t\tstring\n\tPayload\t\t[]byte\n\tError\t\tstring\n\tFailedAt\ttime.Time\n\tMaxAttempts\tint\n\tPriority\tint\n\tTraceID\t\tstring\n}",
+      "type:FencedBackend": "FencedBackend interface {\n\tCompleteClaimed(ctx context.Context, c Claimed) error\n\n\tFailClaimed(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error\n}",
+      "type:HandlerRegistry": "HandlerRegistry map[string]func(payload []byte) (Job, error)",
+      "type:Job": "Job interface {\n\tName() string\n\tHandle(ctx context.Context) error\n}",
+      "type:PostgresBackend": "PostgresBackend struct {\n\tdb *database.DB\n}",
+      "type:RenewingBackend": "RenewingBackend interface {\n\tRenewLease(ctx context.Context, c Claimed, lease time.Duration) error\n}",
+      "type:Worker": "Worker struct {\n\tbackend\t\tBackend\n\thandlers\tHandlerRegistry\n\tconcurrency\tint\n\tlease\t\ttime.Duration\n\tpollEvery\ttime.Duration\n\tlogger\t\t*slog.Logger\n\tmetrics\t\t*metrics.Metrics\n\tleaseRenewal\tbool\n\tlagEvery\ttime.Duration\n\tqueueName\tstring\n\n\trunMu\tsync.Mutex\n\trunning\tbool\n}",
+      "type:WorkerOption": "WorkerOption func(*Worker)"
+    }
   },
   {
     "package": "risego",
@@ -1075,7 +1804,174 @@
       "DevErrorHandler.Handle",
       "ShutdownStage.String",
       "headWriter.Write"
-    ]
+    ],
+    "signatures": {
+      "const:StageAfterRequests": "StageAfterRequests ShutdownStage = iota",
+      "const:StageClose": "StageClose",
+      "const:StageFlush": "StageFlush",
+      "const:StageQueue": "StageQueue",
+      "const:StageScheduler": "StageScheduler",
+      "func:Name": "Name(string) (GroupOption)",
+      "func:New": "New(...Option) (*App)",
+      "func:NewError": "NewError(string, string, ...errs.Option) (*errs.Error)",
+      "func:Prefix": "Prefix(string) (GroupOption)",
+      "func:WithAddr": "WithAddr(string) (Option)",
+      "func:WithDB": "WithDB(DatabasePinger) (Option)",
+      "func:WithEncoder": "WithEncoder(Encoder) (Option)",
+      "func:WithErrorHandler": "WithErrorHandler(ErrorHandler) (Option)",
+      "func:WithExtensions": "WithExtensions(...string) (SaveOption)",
+      "func:WithHealthChecks": "WithHealthChecks(map[string]HealthCheck) (Option)",
+      "func:WithListener": "WithListener(net.Listener) (Option)",
+      "func:WithLogger": "WithLogger(*slog.Logger) (Option)",
+      "func:WithMaxSize": "WithMaxSize(int64) (SaveOption)",
+      "func:WithMaxUpload": "WithMaxUpload(int64) (Option)",
+      "func:WithServerConfig": "WithServerConfig(ServerConfig) (Option)",
+      "func:WithShutdownConfig": "WithShutdownConfig(ShutdownConfig) (Option)",
+      "func:WithTemplates": "WithTemplates(*template.Template) (Option)",
+      "func:WithTrailingSlashRedirect": "WithTrailingSlashRedirect() (Option)",
+      "func:WithTranslator": "WithTranslator(lang.Translator) (Option)",
+      "func:WithTrustedProxies": "WithTrustedProxies([]string) (Option)",
+      "func:WithViewConfig": "WithViewConfig(view.Config) (Option)",
+      "func:WithViewFuncs": "WithViewFuncs(template.FuncMap) (Option)",
+      "func:Wrap": "Wrap(error, string, string) (*errs.Error)",
+      "method:*App.Handler": "(*App) Handler() (http.Handler)",
+      "method:*App.OnShutdown": "(*App) OnShutdown(ShutdownStage, string, func(ctx context.Context) error)",
+      "method:*App.RouteList": "(*App) RouteList() ([]RouteInfo)",
+      "method:*App.RouteURL": "(*App) RouteURL(string, map[string]string) (string, error)",
+      "method:*App.Routes": "(*App) Routes(func(r *Router))",
+      "method:*App.Run": "(*App) Run() (error)",
+      "method:*App.RunContext": "(*App) RunContext(context.Context) (error)",
+      "method:*App.Shutdown": "(*App) Shutdown(context.Context) (error)",
+      "method:*App.Use": "(*App) Use(...Middleware)",
+      "method:*App.ViewManager": "(*App) ViewManager() (*view.Manager)",
+      "method:*Context.All": "(*Context) All() (map[string]any)",
+      "method:*Context.App": "(*Context) App() (*App)",
+      "method:*Context.Bind": "(*Context) Bind(any) (error)",
+      "method:*Context.BodyError": "(*Context) BodyError() (error)",
+      "method:*Context.ClientIP": "(*Context) ClientIP() (string)",
+      "method:*Context.Cookie": "(*Context) Cookie(string) (string)",
+      "method:*Context.Created": "(*Context) Created(string, any) (error)",
+      "method:*Context.Download": "(*Context) Download(string, string) (error)",
+      "method:*Context.Error": "(*Context) Error(error) (error)",
+      "method:*Context.Except": "(*Context) Except(...string) (map[string]any)",
+      "method:*Context.File": "(*Context) File(string) (*UploadedFile, error)",
+      "method:*Context.Header": "(*Context) Header(string) (string)",
+      "method:*Context.Input": "(*Context) Input(string, ...any) (any)",
+      "method:*Context.JSON": "(*Context) JSON(any) (error)",
+      "method:*Context.Locale": "(*Context) Locale() (string)",
+      "method:*Context.Logger": "(*Context) Logger() (*slog.Logger)",
+      "method:*Context.NoContent": "(*Context) NoContent() (error)",
+      "method:*Context.Only": "(*Context) Only(...string) (map[string]any)",
+      "method:*Context.Param": "(*Context) Param(string) (string)",
+      "method:*Context.ParamInt64": "(*Context) ParamInt64(string) (int64)",
+      "method:*Context.ParamUUID": "(*Context) ParamUUID(string) (string, error)",
+      "method:*Context.Post": "(*Context) Post(string) (string)",
+      "method:*Context.PostInt64": "(*Context) PostInt64(string) (int64)",
+      "method:*Context.Query": "(*Context) Query(string) (string)",
+      "method:*Context.QueryInt": "(*Context) QueryInt(string, int) (int)",
+      "method:*Context.QueryInt64": "(*Context) QueryInt64(string, int64) (int64)",
+      "method:*Context.Redirect": "(*Context) Redirect(string, ...int) (error)",
+      "method:*Context.RemoteIP": "(*Context) RemoteIP() (string)",
+      "method:*Context.Request": "(*Context) Request() (*http.Request)",
+      "method:*Context.RequestID": "(*Context) RequestID() (string)",
+      "method:*Context.Response": "(*Context) Response() (*Response)",
+      "method:*Context.ResponseCommitted": "(*Context) ResponseCommitted() (bool)",
+      "method:*Context.RoutePattern": "(*Context) RoutePattern() (string)",
+      "method:*Context.SSE": "(*Context) SSE(func(ev *SSEWriter) error) (error)",
+      "method:*Context.ServeHTTP": "(*Context) ServeHTTP(http.Handler)",
+      "method:*Context.Session": "(*Context) Session() (*session.Session)",
+      "method:*Context.SetLocale": "(*Context) SetLocale(string)",
+      "method:*Context.SetRoutePattern": "(*Context) SetRoutePattern(string)",
+      "method:*Context.SetSession": "(*Context) SetSession(*session.Session)",
+      "method:*Context.SetTraceID": "(*Context) SetTraceID(string)",
+      "method:*Context.SetUser": "(*Context) SetUser(any)",
+      "method:*Context.Stream": "(*Context) Stream(string, func(w io.Writer) error) (error)",
+      "method:*Context.Success": "(*Context) Success(string, any) (error)",
+      "method:*Context.TraceID": "(*Context) TraceID() (string)",
+      "method:*Context.User": "(*Context) User() (any)",
+      "method:*Context.View": "(*Context) View(string, any) (error)",
+      "method:*Context.Writer": "(*Context) Writer() (http.ResponseWriter)",
+      "method:*Group.Delete": "(*Group) Delete(string, Handler)",
+      "method:*Group.Get": "(*Group) Get(string, Handler)",
+      "method:*Group.Patch": "(*Group) Patch(string, Handler)",
+      "method:*Group.Post": "(*Group) Post(string, Handler)",
+      "method:*Group.Put": "(*Group) Put(string, Handler)",
+      "method:*Group.Use": "(*Group) Use(...Middleware)",
+      "method:*NamedRouteBuilder.Delete": "(*NamedRouteBuilder) Delete(string, Handler)",
+      "method:*NamedRouteBuilder.Get": "(*NamedRouteBuilder) Get(string, Handler)",
+      "method:*NamedRouteBuilder.Patch": "(*NamedRouteBuilder) Patch(string, Handler)",
+      "method:*NamedRouteBuilder.Post": "(*NamedRouteBuilder) Post(string, Handler)",
+      "method:*NamedRouteBuilder.Put": "(*NamedRouteBuilder) Put(string, Handler)",
+      "method:*Response.Abandon": "(*Response) Abandon()",
+      "method:*Response.Body": "(*Response) Body() ([]byte)",
+      "method:*Response.Committed": "(*Response) Committed() (bool)",
+      "method:*Response.Header": "(*Response) Header() (http.Header)",
+      "method:*Response.SetBody": "(*Response) SetBody([]byte)",
+      "method:*Response.Status": "(*Response) Status() (int)",
+      "method:*Router.Delete": "(*Router) Delete(string, Handler)",
+      "method:*Router.Get": "(*Router) Get(string, Handler)",
+      "method:*Router.Group": "(*Router) Group(string, func(g *Group), ...GroupOption) (*Group)",
+      "method:*Router.Head": "(*Router) Head(string, Handler)",
+      "method:*Router.Named": "(*Router) Named(string) (*NamedRouteBuilder)",
+      "method:*Router.Options": "(*Router) Options(string, Handler)",
+      "method:*Router.Patch": "(*Router) Patch(string, Handler)",
+      "method:*Router.Post": "(*Router) Post(string, Handler)",
+      "method:*Router.Put": "(*Router) Put(string, Handler)",
+      "method:*Router.Resource": "(*Router) Resource(string, any)",
+      "method:*Router.RouteList": "(*Router) RouteList() ([]RouteInfo)",
+      "method:*Router.Static": "(*Router) Static(string, string)",
+      "method:*Router.URL": "(*Router) URL(string, map[string]string) (string, error)",
+      "method:*SSEWriter.Event": "(*SSEWriter) Event(string, string) (error)",
+      "method:*SSEWriter.Retry": "(*SSEWriter) Retry(int) (error)",
+      "method:*UploadedFile.ContentType": "(*UploadedFile) ContentType() (string)",
+      "method:*UploadedFile.Extension": "(*UploadedFile) Extension() (string)",
+      "method:*UploadedFile.OriginalName": "(*UploadedFile) OriginalName() (string)",
+      "method:*UploadedFile.Save": "(*UploadedFile) Save(string, ...SaveOption) (string, error)",
+      "method:*UploadedFile.Size": "(*UploadedFile) Size() (int64)",
+      "method:*directResponseWriter.Header": "(*directResponseWriter) Header() (http.Header)",
+      "method:*directResponseWriter.Unwrap": "(*directResponseWriter) Unwrap() (http.ResponseWriter)",
+      "method:*directResponseWriter.Write": "(*directResponseWriter) Write([]byte) (int, error)",
+      "method:*directResponseWriter.WriteHeader": "(*directResponseWriter) WriteHeader(int)",
+      "method:DefaultEncoder.EncodeError": "(DefaultEncoder) EncodeError(*errs.Error) ([]byte, error)",
+      "method:DefaultEncoder.EncodeSuccess": "(DefaultEncoder) EncodeSuccess(string, string, any) ([]byte, error)",
+      "method:DefaultErrorHandler.Handle": "(DefaultErrorHandler) Handle(*Context, error)",
+      "method:DevErrorHandler.Handle": "(DevErrorHandler) Handle(*Context, error)",
+      "method:ShutdownStage.String": "(ShutdownStage) String() (string)",
+      "method:headWriter.Write": "(headWriter) Write([]byte) (int, error)",
+      "type:App": "App struct {\n\tlogger\t\t\t*slog.Logger\n\taddr\t\t\tstring\n\tdb\t\t\tDatabasePinger\n\tglobal\t\t\t[]Middleware\n\trouter\t\t\t*Router\n\tencoder\t\t\tEncoder\n\terrorHandler\t\tErrorHandler\n\ttemplates\t\t*template.Template\n\tviewCfg\t\t\t*view.Config\n\tviewFuncs\t\ttemplate.FuncMap\n\tviews\t\t\t*view.Manager\n\tmaxUpload\t\tint64\n\ttranslator\t\tlang.Translator\n\thealthChecks\t\tmap[string]HealthCheck\n\ttrusted\t\t\t[]netip.Prefix\n\ttrailingSlashRedirect\tbool\n\tserverCfg\t\tServerConfig\n\tlistener\t\tnet.Listener\n\tsrv\t\t\t*http.Server\n\thooks\t\t\tmap[ShutdownStage][]shutdownHook\n\tshutdownCfg\t\tShutdownConfig\n\tbuilt\t\t\tbool\n\trouting\t\t\tbool\n\n\tmu\t\tsync.Mutex\n\tstate\t\tappState\n\tshutdownDone\tchan struct{}\n\tshutdownErr\terror\n\tnotifySignals\tfunc(chan\u003c- os.Signal, ...os.Signal)\n\tstopSignals\tfunc(chan\u003c- os.Signal)\n}",
+      "type:Context": "Context struct {\n\tcontext.Context\n\n\tapp\t\t*App\n\treq\t\t*http.Request\n\tw\t\thttp.ResponseWriter\n\tresp\t\t*Response\n\trequestID\tstring\n\tpattern\t\tstring\n\ttraceID\t\tstring\n\tlocale\t\tstring\n\tlogger\t\t*slog.Logger\n\tformParsed\tbool\n\tformErr\t\terror\n\tjsonBody\tmap[string]any\n\tjsonErr\t\terror\n\tbodyRead\tbool\n\tbodyBytes\t[]byte\n\tbodyErr\t\terror\n\tqueryVals\turl.Values\n\tqueryLoad\tbool\n\terrHandled\tbool\n\tsess\t\t*session.Session\n\tuser\t\tany\n}",
+      "type:DatabasePinger": "DatabasePinger interface {\n\tPing(ctx context.Context) error\n}",
+      "type:DefaultEncoder": "DefaultEncoder struct{}",
+      "type:DefaultErrorHandler": "DefaultErrorHandler struct{}",
+      "type:DevErrorHandler": "DevErrorHandler struct{}",
+      "type:Encoder": "Encoder interface {\n\tEncodeSuccess(code, message string, data any) ([]byte, error)\n\tEncodeError(e *errs.Error) ([]byte, error)\n}",
+      "type:ErrorHandler": "ErrorHandler interface {\n\tHandle(c *Context, err error)\n}",
+      "type:Group": "Group struct {\n\tprefix\tstring\n\tname\tstring\n\tmws\t[]Middleware\n\trouter\t*Router\n}",
+      "type:GroupOption": "GroupOption func(*groupOpts)",
+      "type:Handler": "Handler func(ctx *Context) error",
+      "type:HealthCheck": "HealthCheck func(ctx context.Context) error",
+      "type:Middleware": "Middleware func(next Handler) Handler",
+      "type:NamedRouteBuilder": "NamedRouteBuilder struct {\n\trouter\t*Router\n\tname\tstring\n}",
+      "type:Option": "Option func(*App)",
+      "type:ResourceHandler": "ResourceHandler interface {\n\tIndex(ctx *Context) error\n\tStore(ctx *Context) error\n\tShow(ctx *Context) error\n\tUpdate(ctx *Context) error\n\tDestroy(ctx *Context) error\n}",
+      "type:Response": "Response struct {\n\tstatus\t\tint\n\theader\t\thttp.Header\n\tbody\t\t[]byte\n\tcommitted\tbool\n}",
+      "type:RouteInfo": "RouteInfo struct {\n\tMethod\tstring\n\tPattern\tstring\n\tName\tstring\n}",
+      "type:Router": "Router struct {\n\tapp\t\t*App\n\tmux\t\t*http.ServeMux\n\tnamed\t\tmap[string]map[string]*routeEntry\n\tnamedRoutes\tmap[string]namedRoute\n\tmethodIndex\tmap[int]map[string][]string\n}",
+      "type:SSEWriter": "SSEWriter struct {\n\tw\tio.Writer\n\tflusher\thttp.Flusher\n}",
+      "type:SaveOption": "SaveOption func(*saveOpts)",
+      "type:ServerConfig": "ServerConfig struct {\n\tReadHeaderTimeout\ttime.Duration\n\tReadTimeout\t\ttime.Duration\n\tWriteTimeout\t\ttime.Duration\n\tIdleTimeout\t\ttime.Duration\n\tMaxHeaderBytes\t\tint\n}",
+      "type:ShutdownConfig": "ShutdownConfig struct {\n\tTotalTimeout\ttime.Duration\n\tStageTimeout\tmap[ShutdownStage]time.Duration\n\tHookTimeout\ttime.Duration\n}",
+      "type:ShutdownStage": "ShutdownStage int",
+      "type:UploadedFile": "UploadedFile struct {\n\tfh\t*multipart.FileHeader\n\tfile\tmultipart.File\n\tcType\tstring\n}",
+      "var:ErrConflict": "ErrConflict = errs.ErrConflict",
+      "var:ErrForbidden": "ErrForbidden = errs.ErrForbidden",
+      "var:ErrInternal": "ErrInternal = errs.ErrInternal",
+      "var:ErrInvalid": "ErrInvalid = errs.ErrInvalid",
+      "var:ErrNotFound": "ErrNotFound = errs.ErrNotFound",
+      "var:ErrRateLimited": "ErrRateLimited = errs.ErrRateLimited",
+      "var:ErrTimeout": "ErrTimeout = errs.ErrTimeout",
+      "var:ErrUnauthorized": "ErrUnauthorized = errs.ErrUnauthorized"
+    }
   },
   {
     "package": "schedule",
@@ -1099,7 +1995,24 @@
       "*Runner.WithRecorder",
       "*Runner.WithTickInterval",
       "slogRecorder.Record"
-    ]
+    ],
+    "signatures": {
+      "func:New": "New() (*Runner)",
+      "func:WithTimezone": "WithTimezone(*time.Location) (func(*Task))",
+      "method:*Runner.Add": "(*Runner) Add(Task) (error)",
+      "method:*Runner.DailyAt": "(*Runner) DailyAt(string, string, func(ctx context.Context) error, ...func(*Task)) (error)",
+      "method:*Runner.EveryMinute": "(*Runner) EveryMinute(string, func(ctx context.Context) error) (error)",
+      "method:*Runner.Run": "(*Runner) Run(context.Context) (error)",
+      "method:*Runner.WithLockTTL": "(*Runner) WithLockTTL(time.Duration) (*Runner)",
+      "method:*Runner.WithLocker": "(*Runner) WithLocker(cache.LockStore) (*Runner)",
+      "method:*Runner.WithRecorder": "(*Runner) WithRecorder(Recorder) (*Runner)",
+      "method:*Runner.WithTickInterval": "(*Runner) WithTickInterval(time.Duration) (*Runner)",
+      "method:slogRecorder.Record": "(slogRecorder) Record(context.Context, RunRecord)",
+      "type:Recorder": "Recorder interface {\n\tRecord(ctx context.Context, r RunRecord)\n}",
+      "type:RunRecord": "RunRecord struct {\n\tTask\t\tstring\n\tStartedAt\ttime.Time\n\tDuration\ttime.Duration\n\tErr\t\terror\n\tSkipped\t\tbool\n}",
+      "type:Runner": "Runner struct {\n\tmu\t\tsync.Mutex\n\ttasks\t\t[]Task\n\tlocker\t\tcache.LockStore\n\tlockTTL\t\ttime.Duration\n\trecorder\tRecorder\n\ttick\t\ttime.Duration\n\n\trunMu\tsync.Mutex\n\trunning\tbool\n\n\ttaskMu\t\tsync.Mutex\n\trunningTasks\tmap[string]bool\n}",
+      "type:Task": "Task struct {\n\tName\t\tstring\n\tFn\t\tfunc(ctx context.Context) error\n\tInterval\ttime.Duration\n\tAt\t\tstring\n\tLoc\t\t*time.Location\n}"
+    }
   },
   {
     "package": "schema",
@@ -1138,7 +2051,39 @@
       "*Table.TimestampTZNow",
       "*Table.TimestampsTZ",
       "*Table.UUID"
-    ]
+    ],
+    "signatures": {
+      "func:NewBuilder": "NewBuilder() (*Builder)",
+      "func:NewBuilderForTest": "NewBuilderForTest() (*Builder)",
+      "method:*Builder.AddColumn": "(*Builder) AddColumn(string, string)",
+      "method:*Builder.Create": "(*Builder) Create(string, func(t *Table))",
+      "method:*Builder.DropTable": "(*Builder) DropTable(string)",
+      "method:*Builder.Raw": "(*Builder) Raw(string)",
+      "method:*Builder.Statements": "(*Builder) Statements() ([]string)",
+      "method:*Builder.WithDialect": "(*Builder) WithDialect(database.Dialect) (*Builder)",
+      "method:*Column.Default": "(*Column) Default(any) (*Column)",
+      "method:*Column.Index": "(*Column) Index() (*Column)",
+      "method:*Column.Nullable": "(*Column) Nullable() (*Column)",
+      "method:*Column.Unique": "(*Column) Unique() (*Column)",
+      "method:*Table.BigIncrements": "(*Table) BigIncrements(string) (*Column)",
+      "method:*Table.BigInteger": "(*Table) BigInteger(string) (*Column)",
+      "method:*Table.Boolean": "(*Table) Boolean(string) (*Column)",
+      "method:*Table.Decimal": "(*Table) Decimal(string, int, int) (*Column)",
+      "method:*Table.Increments": "(*Table) Increments(string) (*Column)",
+      "method:*Table.Integer": "(*Table) Integer(string) (*Column)",
+      "method:*Table.JSONB": "(*Table) JSONB(string) (*Column)",
+      "method:*Table.PrimaryKey": "(*Table) PrimaryKey(...string)",
+      "method:*Table.SoftDeletesTZ": "(*Table) SoftDeletesTZ()",
+      "method:*Table.String": "(*Table) String(string, int) (*Column)",
+      "method:*Table.Text": "(*Table) Text(string) (*Column)",
+      "method:*Table.TimestampTZ": "(*Table) TimestampTZ(string) (*Column)",
+      "method:*Table.TimestampTZNow": "(*Table) TimestampTZNow(string)",
+      "method:*Table.TimestampsTZ": "(*Table) TimestampsTZ()",
+      "method:*Table.UUID": "(*Table) UUID(string) (*Column)",
+      "type:Builder": "Builder struct {\n\tstmts\t[]string\n\tdialect\tdatabase.Dialect\n}",
+      "type:Column": "Column struct {\n\tt\t*Table\n\tname\tstring\n}",
+      "type:Table": "Table struct {\n\tname\tstring\n\tdialect\tdatabase.Dialect\n\tbq\t*Builder\n\tcols\t[]string\n\tindexes\t[]string\n}"
+    }
   },
   {
     "package": "session",
@@ -1167,7 +2112,29 @@
       "Config.SetCookieHeader",
       "Config.Validate",
       "Config.WithDefaults"
-    ]
+    ],
+    "signatures": {
+      "func:Load": "Load(context.Context, Store, Config, string, time.Time) (*Session, error)",
+      "method:*Session.CSRFToken": "(*Session) CSRFToken() (string)",
+      "method:*Session.DataChanged": "(*Session) DataChanged() (bool)",
+      "method:*Session.Destroy": "(*Session) Destroy()",
+      "method:*Session.Get": "(*Session) Get(string) (any, bool)",
+      "method:*Session.GetInt64": "(*Session) GetInt64(string) (int64)",
+      "method:*Session.GetString": "(*Session) GetString(string) (string)",
+      "method:*Session.ID": "(*Session) ID() (string)",
+      "method:*Session.Regenerate": "(*Session) Regenerate()",
+      "method:*Session.Save": "(*Session) Save(context.Context, http.ResponseWriter) (error)",
+      "method:*Session.Set": "(*Session) Set(string, any)",
+      "method:Config.DeleteCookieHeader": "(Config) DeleteCookieHeader() (string)",
+      "method:Config.SetCookieHeader": "(Config) SetCookieHeader(string, time.Duration) (string)",
+      "method:Config.Validate": "(Config) Validate() (error)",
+      "method:Config.WithDefaults": "(Config) WithDefaults() (Config)",
+      "type:Config": "Config struct {\n\tCookieName\tstring\n\tSecure\t\tbool\n\tHttpOnly\tbool\n\tSameSite\tstring\n\tPath\t\tstring\n\tDomain\t\tstring\n\tIdleTimeout\ttime.Duration\n\tAbsoluteTimeout\ttime.Duration\n\tAllowInsecure\tbool\n\n\tIgnoreSaveConflict\tbool\n}",
+      "type:Data": "Data struct {\n\tValues\t\tmap[string]any\t`json:\"values\"`\n\tCreatedAt\ttime.Time\t`json:\"created_at\"`\n\tLastSeen\ttime.Time\t`json:\"last_seen\"`\n}",
+      "type:Session": "Session struct {\n\tstore\t\tStore\n\tcfg\t\tConfig\n\tid\t\tstring\n\toldID\t\tstring\n\tdata\t\t*Data\n\tloaded\t\tbool\n\tdestroyed\tbool\n\tdirty\t\tbool\n\tdataChanged\tbool\n\tcookieChanged\tbool\n\tversion\t\tint64\n}",
+      "type:Store": "Store interface {\n\tLoad(ctx context.Context, id string) (*Data, bool, error)\n\n\tSave(ctx context.Context, id string, d *Data) error\n\n\tDestroy(ctx context.Context, id string) error\n}",
+      "type:VersionedStore": "VersionedStore interface {\n\tLoadVersion(ctx context.Context, id string) (*Data, int64, bool, error)\n\n\tSaveVersion(ctx context.Context, id string, d *Data, expectedVersion int64) (int64, error)\n}"
+    }
   },
   {
     "package": "session/database",
@@ -1187,7 +2154,20 @@
       "*Store.RegisterPurge",
       "*Store.Save",
       "*Store.SaveVersion"
-    ]
+    ],
+    "signatures": {
+      "func:New": "New(*database.DB, time.Duration) (*Store)",
+      "method:*Store.Destroy": "(*Store) Destroy(context.Context, string) (error)",
+      "method:*Store.Ensure": "(*Store) Ensure(context.Context) (error)",
+      "method:*Store.Load": "(*Store) Load(context.Context, string) (*session.Data, bool, error)",
+      "method:*Store.LoadVersion": "(*Store) LoadVersion(context.Context, string) (*session.Data, int64, bool, error)",
+      "method:*Store.Purge": "(*Store) Purge(context.Context, time.Duration, time.Duration) (int64, error)",
+      "method:*Store.RegisterPurge": "(*Store) RegisterPurge(PurgeScheduler, time.Duration, time.Duration) (error)",
+      "method:*Store.Save": "(*Store) Save(context.Context, string, *session.Data) (error)",
+      "method:*Store.SaveVersion": "(*Store) SaveVersion(context.Context, string, *session.Data, int64) (int64, error)",
+      "type:PurgeScheduler": "PurgeScheduler interface {\n\tEveryMinute(name string, fn func(ctx context.Context) error) error\n}",
+      "type:Store": "Store struct {\n\tdb\t*database.DB\n\tttl\ttime.Duration\n}"
+    }
   },
   {
     "package": "session/memory",
@@ -1204,7 +2184,17 @@
       "*Store.Save",
       "*Store.SaveVersion",
       "*Store.SetTTL"
-    ]
+    ],
+    "signatures": {
+      "func:New": "New() (*Store)",
+      "method:*Store.Destroy": "(*Store) Destroy(context.Context, string) (error)",
+      "method:*Store.Load": "(*Store) Load(context.Context, string) (*session.Data, bool, error)",
+      "method:*Store.LoadVersion": "(*Store) LoadVersion(context.Context, string) (*session.Data, int64, bool, error)",
+      "method:*Store.Save": "(*Store) Save(context.Context, string, *session.Data) (error)",
+      "method:*Store.SaveVersion": "(*Store) SaveVersion(context.Context, string, *session.Data, int64) (int64, error)",
+      "method:*Store.SetTTL": "(*Store) SetTTL(string, time.Duration)",
+      "type:Store": "Store struct {\n\tmu\t\tsync.RWMutex\n\tstore\t\tmap[string]*session.Data\n\tversions\tmap[string]int64\n\texpires\t\tmap[string]time.Time\n}"
+    }
   },
   {
     "package": "session/redis",
@@ -1220,7 +2210,16 @@
       "*Store.LoadVersion",
       "*Store.Save",
       "*Store.SaveVersion"
-    ]
+    ],
+    "signatures": {
+      "func:New": "New(*goredis.Client, time.Duration) (*Store)",
+      "method:*Store.Destroy": "(*Store) Destroy(context.Context, string) (error)",
+      "method:*Store.Load": "(*Store) Load(context.Context, string) (*session.Data, bool, error)",
+      "method:*Store.LoadVersion": "(*Store) LoadVersion(context.Context, string) (*session.Data, int64, bool, error)",
+      "method:*Store.Save": "(*Store) Save(context.Context, string, *session.Data) (error)",
+      "method:*Store.SaveVersion": "(*Store) SaveVersion(context.Context, string, *session.Data, int64) (int64, error)",
+      "type:Store": "Store struct {\n\tclient\t*goredis.Client\n\tprefix\tstring\n\tttl\ttime.Duration\n}"
+    }
   },
   {
     "package": "storage",
@@ -1235,7 +2234,17 @@
       "ValidateKey",
       "WithBaseURL",
       "WithContentType"
-    ]
+    ],
+    "signatures": {
+      "func:ContentType": "ContentType([]PutOption) (string)",
+      "func:ValidateKey": "ValidateKey(string) (error)",
+      "func:WithBaseURL": "WithBaseURL(string) (URLOption)",
+      "func:WithContentType": "WithContentType(string) (PutOption)",
+      "type:PutOption": "PutOption func(*putOpts)",
+      "type:Store": "Store interface {\n\tPut(ctx context.Context, key string, r io.Reader, opts ...PutOption) error\n\tGet(ctx context.Context, key string) (io.ReadCloser, error)\n\tDelete(ctx context.Context, key string) error\n\tURL(ctx context.Context, key string, opts ...URLOption) (string, error)\n\tExists(ctx context.Context, key string) (bool, error)\n}",
+      "type:URLOption": "URLOption func(*URLOpts)",
+      "type:URLOpts": "URLOpts struct {\n\tBaseURL string\n}"
+    }
   },
   {
     "package": "storage/local",
@@ -1251,7 +2260,16 @@
       "*Store.Get",
       "*Store.Put",
       "*Store.URL"
-    ]
+    ],
+    "signatures": {
+      "func:New": "New(string) (*Store, error)",
+      "method:*Store.Delete": "(*Store) Delete(context.Context, string) (error)",
+      "method:*Store.Exists": "(*Store) Exists(context.Context, string) (bool, error)",
+      "method:*Store.Get": "(*Store) Get(context.Context, string) (io.ReadCloser, error)",
+      "method:*Store.Put": "(*Store) Put(context.Context, string, io.Reader, ...storage.PutOption) (error)",
+      "method:*Store.URL": "(*Store) URL(context.Context, string, ...storage.URLOption) (string, error)",
+      "type:Store": "Store struct {\n\troot\tstring\n\trootFS\t*os.Root\n}"
+    }
   },
   {
     "package": "validate",
@@ -1268,7 +2286,17 @@
       "*Errors.Error",
       "*Errors.Len",
       "*RuleSet.ValidateMap"
-    ]
+    ],
+    "signatures": {
+      "func:FromRules": "FromRules(map[string]string) (*RuleSet)",
+      "func:Struct": "Struct(any) (error)",
+      "method:*Errors.Error": "(*Errors) Error() (string)",
+      "method:*Errors.Len": "(*Errors) Len() (int)",
+      "method:*RuleSet.ValidateMap": "(*RuleSet) ValidateMap(map[string]any) (error)",
+      "type:Errors": "Errors struct {\n\tFields []FieldError\n}",
+      "type:FieldError": "FieldError struct {\n\tField\tstring\n\tRule\tstring\n\tMessage\tstring\n}",
+      "type:RuleSet": "RuleSet struct {\n\tfields []ruleField\n}"
+    }
   },
   {
     "package": "view",
@@ -1308,6 +2336,37 @@
       "*Manager.Compiled",
       "*Manager.Render",
       "*Manager.Templates"
-    ]
+    ],
+    "signatures": {
+      "const:CodeAmbiguousName": "CodeAmbiguousName = tmplerr.CodeAmbiguousName",
+      "const:CodeConfigInvalid": "CodeConfigInvalid = tmplerr.CodeConfigInvalid",
+      "const:CodeCycle": "CodeCycle = tmplerr.CodeCycle",
+      "const:CodeDepthExceeded": "CodeDepthExceeded = tmplerr.CodeDepthExceeded",
+      "const:CodeDuplicateBlock": "CodeDuplicateBlock = tmplerr.CodeDuplicateBlock",
+      "const:CodeExprType": "CodeExprType = tmplerr.CodeExprType",
+      "const:CodeFilterType": "CodeFilterType = tmplerr.CodeFilterType",
+      "const:CodeFuncInvalid": "CodeFuncInvalid = tmplerr.CodeFuncInvalid",
+      "const:CodeMissingKey": "CodeMissingKey = tmplerr.CodeMissingKey",
+      "const:CodeNotFound": "CodeNotFound = tmplerr.CodeNotFound",
+      "const:CodeParseFailed": "CodeParseFailed = tmplerr.CodeParseFailed",
+      "const:CodeRenderFailed": "CodeRenderFailed = tmplerr.CodeRenderFailed",
+      "const:CodeTooLarge": "CodeTooLarge = tmplerr.CodeTooLarge",
+      "const:CodeUnknownBlock": "CodeUnknownBlock = tmplerr.CodeUnknownBlock",
+      "const:MissingKeyEmpty": "MissingKeyEmpty MissingKeyPolicy = iota",
+      "const:MissingKeyError": "MissingKeyError",
+      "func:Default": "Default() (Config)",
+      "func:Location": "Location(error) (ErrorLocation, bool)",
+      "func:New": "New(Config) (*Manager, error)",
+      "method:*Manager.Check": "(*Manager) Check() (error)",
+      "method:*Manager.Compiled": "(*Manager) Compiled(string) (string, bool)",
+      "method:*Manager.Render": "(*Manager) Render(io.Writer, string, any) (error)",
+      "method:*Manager.Templates": "(*Manager) Templates() ([]TemplateInfo)",
+      "type:Config": "Config struct {\n\tDirectory\tstring\n\n\tFS\tfs.FS\n\n\tSuffix\tstring\n\n\tMissingKey\tMissingKeyPolicy\n\n\tDevReload\tbool\n\n\tMaxTemplateSize\tint64\n\n\tMaxIncludeDepth\tint\n\n\tMaxExtendDepth\tint\n\n\tGlobals\tmap[string]any\n\n\tFuncs\ttemplate.FuncMap\n}",
+      "type:ErrorLocation": "ErrorLocation struct {\n\tFile\t\tstring\n\tLine\t\tint\n\tCol\t\tint\n\tSnippet\t\tstring\n\tIncludedFrom\t[]string\n}",
+      "type:Manager": "Manager struct {\n\tcfg\tConfig\n\tfsys\tfs.FS\n\n\tcurrent\tatomic.Pointer[tree]\n\tmu\tsync.Mutex\n}",
+      "type:MissingKeyPolicy": "MissingKeyPolicy int",
+      "type:Renderer": "Renderer interface {\n\tRender(w io.Writer, name string, data any) error\n}",
+      "type:TemplateInfo": "TemplateInfo struct {\n\tName\tstring\n\n\tAlias\tstring\n\n\tFile\tstring\n\n\tDependencies\t[]string\n}"
+    }
   }
 ]

@@ -28,6 +28,8 @@ type mockIdP struct {
 	rsaKey    *rsa.PrivateKey
 	ecKey     *ecdsa.PrivateKey
 	mu        sync.Mutex
+	jwksHits  int
+	jwksFail  bool
 	kid       string
 	challenge string
 	lastNonce string
@@ -58,6 +60,11 @@ func newMockIdP(t *testing.T) *mockIdP {
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		m.jwksHits++
+		if m.jwksFail {
+			http.Error(w, "jwks down", http.StatusInternalServerError)
+			return
+		}
 		n := base64.RawURLEncoding.EncodeToString(m.rsaKey.N.Bytes())
 		e := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(m.rsaKey.E)).Bytes())
 		pubBytes, err := m.ecKey.PublicKey.Bytes()
@@ -142,6 +149,7 @@ func newProvider(t *testing.T, m *mockIdP) *oidc.Provider {
 	t.Helper()
 	p, err := oidc.New(context.Background(), oidc.Config{
 		IssuerURL: m.srv.URL, ClientID: "client-1", RedirectURL: "http://localhost/cb",
+		AllowInsecureHTTP: true,
 	})
 	if err != nil {
 		t.Fatalf("oidc.New: %v", err)
@@ -260,7 +268,7 @@ func TestOIDCDiscoveryAndInvalidTokens(t *testing.T) {
 	m.claims = map[string]any{"aud": []string{"other", "client-1"}, "nbf": time.Now().Add(-time.Minute).Unix(),
 		"preferred_username": "bob"}
 	tok := signRSA(t, m.rsaKey, "rsa-1", map[string]any{
-		"iss": m.srv.URL, "aud": []string{"other", "client-1"}, "sub": "100", "exp": time.Now().Add(time.Minute).Unix(),
+		"iss": m.srv.URL, "aud": []string{"other", "client-1"}, "azp": "client-1", "sub": "100", "exp": time.Now().Add(time.Minute).Unix(),
 		"iat": time.Now().Unix(), "nbf": time.Now().Add(-time.Minute).Unix(), "name": "Bob",
 	})
 	c, err := p.VerifyIDToken(context.Background(), tok, "")
@@ -284,5 +292,98 @@ func TestOIDCDiscoveryAndInvalidTokens(t *testing.T) {
 	})
 	if _, err := p.VerifyIDToken(context.Background(), tokBadKid, ""); err == nil {
 		t.Fatal("未知 kid 应拒绝")
+	}
+}
+
+// v1.7.9：默认拒绝 HTTP issuer，本地测试需显式 AllowInsecureHTTP；多 aud 校验 azp；token 长度限制。
+func TestOIDCHardening(t *testing.T) {
+	m := newMockIdP(t)
+	if _, err := oidc.New(context.Background(), oidc.Config{
+		IssuerURL: m.srv.URL, ClientID: "client-1", RedirectURL: "http://localhost/cb",
+	}); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("HTTP issuer 默认应拒绝: %v", err)
+	}
+	p := newProvider(t, m)
+	base := func(extra map[string]any) map[string]any {
+		c := map[string]any{
+			"iss": m.srv.URL, "aud": "client-1", "sub": "7",
+			"exp": time.Now().Add(time.Minute).Unix(), "iat": time.Now().Unix(),
+		}
+		for k, v := range extra {
+			c[k] = v
+		}
+		return c
+	}
+	// 多 audience 缺 azp / azp 错误必须拒绝；正确 azp 通过。
+	badNoAZP := signRSA(t, m.rsaKey, "rsa-1", base(map[string]any{"aud": []string{"other", "client-1"}}))
+	if _, err := p.VerifyIDToken(context.Background(), badNoAZP, ""); err == nil {
+		t.Fatal("多 aud 缺 azp 应拒绝")
+	}
+	badAZP := signRSA(t, m.rsaKey, "rsa-1", base(map[string]any{"aud": []string{"other", "client-1"}, "azp": "other"}))
+	if _, err := p.VerifyIDToken(context.Background(), badAZP, ""); err == nil {
+		t.Fatal("azp 不匹配应拒绝")
+	}
+	good := signRSA(t, m.rsaKey, "rsa-1", base(map[string]any{"aud": []string{"other", "client-1"}, "azp": "client-1"}))
+	if _, err := p.VerifyIDToken(context.Background(), good, ""); err != nil {
+		t.Fatalf("正确 azp 应通过: %v", err)
+	}
+	// 超长 token 拒绝。
+	if _, err := p.VerifyIDToken(context.Background(), strings.Repeat("a", 40<<10), ""); err == nil ||
+		!strings.Contains(err.Error(), "长度") {
+		t.Fatalf("超长 ID Token 应拒绝: %v", err)
+	}
+}
+
+// v1.7.9：未知 kid 突发请求只允许触发一次 JWKS 外呼，冷却期内不得继续放大。
+func TestOIDCJWKSFetchThrottledForUnknownKid(t *testing.T) {
+	m := newMockIdP(t)
+	p := newProvider(t, m)
+	m.mu.Lock()
+	before := m.jwksHits
+	m.mu.Unlock()
+	tokBadKid := signRSA(t, m.rsaKey, "flood-kid", map[string]any{
+		"iss": m.srv.URL, "aud": "client-1", "sub": "1",
+		"exp": time.Now().Add(time.Minute).Unix(), "iat": time.Now().Unix(),
+	})
+	for i := 0; i < 20; i++ {
+		if _, err := p.VerifyIDToken(context.Background(), tokBadKid, ""); err == nil {
+			t.Fatal("未知 kid 应拒绝")
+		}
+	}
+	m.mu.Lock()
+	hits := m.jwksHits - before
+	m.mu.Unlock()
+	if hits != 1 {
+		t.Fatalf("未知 kid 20 次请求应只触发 1 次 JWKS 外呼，实际 %d", hits)
+	}
+	// 冷却期内正常 key 的缓存仍然可用（缓存未过期时优先命中）。
+	good := signRSA(t, m.rsaKey, "rsa-1", map[string]any{
+		"iss": m.srv.URL, "aud": "client-1", "sub": "1",
+		"exp": time.Now().Add(time.Minute).Unix(), "iat": time.Now().Unix(),
+	})
+	if _, err := p.VerifyIDToken(context.Background(), good, ""); err != nil {
+		t.Fatalf("已缓存正常 key 应可用: %v", err)
+	}
+}
+
+// v1.7.9：JWKS 拉取失败进入冷却，连续异常请求不得重复放大外呼。
+func TestOIDCJWKSFetchFailureCooldown(t *testing.T) {
+	m := newMockIdP(t)
+	m.jwksFail = true
+	p := newProvider(t, m)
+	tok := signRSA(t, m.rsaKey, "rsa-1", map[string]any{
+		"iss": m.srv.URL, "aud": "client-1", "sub": "1",
+		"exp": time.Now().Add(time.Minute).Unix(), "iat": time.Now().Unix(),
+	})
+	for i := 0; i < 4; i++ {
+		if _, err := p.VerifyIDToken(context.Background(), tok, ""); err == nil {
+			t.Fatal("JWKS 故障时应拒绝")
+		}
+	}
+	m.mu.Lock()
+	hits := m.jwksHits
+	m.mu.Unlock()
+	if hits != 1 {
+		t.Fatalf("JWKS 失败冷却期间应只尝试 1 次，实际 %d", hits)
 	}
 }

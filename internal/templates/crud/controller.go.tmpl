@@ -31,16 +31,27 @@ func New{{.Name}}Controller(svc *service.{{.Name}}Service) *{{.Name}}Controller 
 
 // Index GET /{{.Table}}
 func (c *{{.Name}}Controller) Index(ctx *risego.Context) error {
-	page, err := c.svc.Paginate(ctx, ctx.QueryInt("page", 1), ctx.QueryInt("per_page", 15))
+	page := ctx.QueryInt("page", 1)
+	if page < 1 {
+		page = 1
+	}
+	perPage := ctx.QueryInt("per_page", 15)
+	if perPage < 1 {
+		perPage = 1
+	}
+	if perPage > 100 {
+		perPage = 100
+	}
+	result, err := c.svc.Paginate(ctx, page, perPage)
 	if err != nil {
 		return err
 	}
-	items := make([]{{.Name}}Response, 0, len(page.Items))
-	for _, m := range page.Items {
+	items := make([]{{.Name}}Response, 0, len(result.Items))
+	for _, m := range result.Items {
 		items = append(items, to{{.Name}}Response(m.ID, m.Username, m.Email))
 	}
 	return ctx.Success("操作成功", map[string]any{
-		"items": items, "total": page.Total, "page": page.Page, "per_page": page.PerPage,
+		"items": items, "total": result.Total, "page": result.Page, "per_page": result.PerPage,
 	})
 }
 

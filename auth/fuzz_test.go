@@ -29,3 +29,20 @@ func FuzzTokenParse(f *testing.F) {
 		_, _ = iss.Parse(raw)
 	})
 }
+
+// FuzzClaimsJSON 确保任意 Claims JSON 解析/序列化不 panic。
+func FuzzClaimsJSON(f *testing.F) {
+	f.Add([]byte(`{"sub":"1","exp":1893456000,"iat":1700000000,"aud":["a","b"],"extra":{"x":1}}`))
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`invalid`))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) > 8192 {
+			t.Skip()
+		}
+		var c auth.Claims
+		if err := c.UnmarshalJSON(raw); err != nil {
+			return
+		}
+		_, _ = c.MarshalJSON()
+	})
+}

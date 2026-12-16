@@ -64,6 +64,14 @@ func TestValidateWindowAndReplay(t *testing.T) {
 	if mfa.Validate(rfcSecret, code, at, cfg, guard) {
 		t.Fatal("同一时间步重放应拒绝")
 	}
+	// v1.7.9：Strict 允许显式 Skew=0，严格只接受当前时间步。
+	strict := mfa.Config{Period: 30 * time.Second, Digits: 6, Skew: 0, Strict: true}
+	if !mfa.Validate(rfcSecret, code, at, strict) {
+		t.Fatal("Strict 当前时间步应通过")
+	}
+	if mfa.Validate(rfcSecret, code, at.Add(30*time.Second), strict) {
+		t.Fatal("Strict 相邻时间步应拒绝")
+	}
 }
 
 func TestGenerateSecretAndProvisioningURI(t *testing.T) {

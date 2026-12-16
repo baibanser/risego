@@ -2,6 +2,7 @@ package validate_test
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -38,6 +39,68 @@ func TestStructInvalid(t *testing.T) {
 	// 首字段摘要可直接当 message
 	if ve.Error() == "" {
 		t.Fatal("Error() 不得为空")
+	}
+}
+
+// v1.7.9：字段错误消息必须完整可读，不得出现 fmt 多余参数占位（%!(EXTRA ...)）。
+func TestStructMessagesExact(t *testing.T) {
+	ve := asVErr(t, validate.Struct(createUserReq{Username: "a", Email: "bad"}))
+	got := map[string]string{}
+	for _, f := range ve.Fields {
+		got[f.Rule] = f.Message
+	}
+	want := map[string]string{
+		"min":      "Username 长度不能小于 3",
+		"required": "Password 不能为空",
+		"email":    "Email 邮箱格式不正确",
+	}
+	for rule, msg := range want {
+		if got[rule] != msg {
+			t.Fatalf("%s 消息=%q，期望 %q（全部字段: %+v）", rule, got[rule], msg, ve.Fields)
+		}
+	}
+	for _, f := range ve.Fields {
+		if strings.Contains(f.Message, "%!") || strings.Contains(f.Message, "EXTRA") {
+			t.Fatalf("字段消息格式损坏: %+v", f)
+		}
+	}
+}
+
+// v1.7.9：FromRules 路径的 required/min/max/email/url/oneof 与未知规则消息格式。
+func TestRuleMessagesOneofURLMax(t *testing.T) {
+	type in struct {
+		Role string `validate:"oneof=admin staff"`
+		URL  string `validate:"url"`
+		Name string `validate:"max=2"`
+	}
+	ve := asVErr(t, validate.Struct(in{Role: "guest", URL: "not-a-url", Name: "abc"}))
+	got := map[string]string{}
+	for _, f := range ve.Fields {
+		got[f.Rule] = f.Message
+	}
+	if got["oneof"] != "Role 取值必须为 [admin, staff] 之一" {
+		t.Fatalf("oneof 消息不符: %q", got["oneof"])
+	}
+	if got["url"] != "URL URL 格式不正确" {
+		t.Fatalf("url 消息不符: %q", got["url"])
+	}
+	if got["max"] != "Name 长度不能超过 2" {
+		t.Fatalf("max 消息不符: %q", got["max"])
+	}
+
+	rs := validate.FromRules(map[string]string{"name": "require"})
+	rulesVe := asVErr(t, rs.ValidateMap(map[string]any{}))
+	if len(rulesVe.Fields) != 1 || rulesVe.Fields[0].Message != "name 不能为空" {
+		t.Fatalf("TP required 消息不符: %+v", rulesVe.Fields)
+	}
+
+	// 未映射的 validator 规则走 fallback（仍不得出现 %!）。
+	type custom struct {
+		Val string `validate:"contains=abc"`
+	}
+	fb := asVErr(t, validate.Struct(custom{Val: "xyz"}))
+	if len(fb.Fields) != 1 || strings.Contains(fb.Fields[0].Message, "%!") {
+		t.Fatalf("fallback 消息损坏: %+v", fb.Fields)
 	}
 }
 

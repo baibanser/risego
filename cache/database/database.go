@@ -72,9 +72,11 @@ func (s *Store) Set(ctx context.Context, key string, val []byte, ttl time.Durati
 		return errs.NewError("invalid_argument", "cache/database: TTL 必须显式为正数或 cache.Forever")
 	}
 	if ttl == cache.Forever {
-		_, err := s.db.Raw(ctx, `INSERT INTO "rise_cache" (key, value) VALUES ($1, $2)
-ON CONFLICT (key) DO UPDATE SET value = $2, expires_at = NULL`, key, val)
-		return errs.Wrap(err, "internal_error", "cache/database: 写入失败")
+		if _, err := s.db.Raw(ctx, `INSERT INTO "rise_cache" (key, value) VALUES ($1, $2)
+ON CONFLICT (key) DO UPDATE SET value = $2, expires_at = NULL`, key, val); err != nil {
+			return errs.Wrap(err, "internal_error", "cache/database: 写入失败")
+		}
+		return nil
 	}
 	exp := time.Now().UTC().Add(ttl)
 	_, err := s.db.Raw(ctx, `INSERT INTO "rise_cache" (key, value, expires_at) VALUES ($1, $2, $3)

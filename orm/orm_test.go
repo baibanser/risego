@@ -330,6 +330,31 @@ func TestPaginateSQLAndResult(t *testing.T) {
 	}
 }
 
+// v1.7.9：单页条数上限 100，超限返回 invalid_argument（Paginate/CursorPaginate 共用）。
+func TestPaginationUpperBound(t *testing.T) {
+	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
+		if contains(sql, "count(*)") {
+			return rowsOf([]string{"count"}, [][]any{{int64(0)}}), nil
+		}
+		return rowsOf([]string{"id", "username"}, nil), nil
+	}}
+	ctx := context.Background()
+	repo := orm.New[User](fe)
+	if _, err := repo.Query(ctx).Paginate(ctx, 1, 100); err != nil {
+		t.Fatalf("perPage=100 应允许: %v", err)
+	}
+	if _, err := repo.Query(ctx).Paginate(ctx, 1, 101); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("perPage=101 应 ErrInvalid: %v", err)
+	}
+	if _, err := repo.Query(ctx).CursorPaginate(ctx, "", 101); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("CursorPaginate limit=101 应 ErrInvalid: %v", err)
+	}
+	uuidRepo := orm.New[UUIDDoc](fe, orm.WithUUIDPK[UUIDDoc]())
+	if _, err := uuidRepo.Query(ctx).CursorPaginate(ctx, "", 101); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("UUID CursorPaginate limit=101 应 ErrInvalid: %v", err)
+	}
+}
+
 func TestTimestampColumnOverrideADR004(t *testing.T) {
 	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
 		return rowsOf([]string{"id"}, [][]any{{int64(1)}}), nil

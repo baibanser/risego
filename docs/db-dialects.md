@@ -52,10 +52,20 @@
 
 | 功能 | PostgreSQL | MySQL | SQLite | 状态 |
 | --- | --- | --- | --- | --- |
-| migrate 互斥 | `pg_try_advisory_lock`（可取消） | `GET_LOCK` | no-op（单写者） | 差异（ADR-012 §6） |
-| migrate 版本表 | schema.Builder 渲染（v1.4.0 C1b） | 同 | 同 | 一致 |
+| migrate 互斥 | `pg_try_advisory_lock`（可取消；v1.7.9 支持锁等待超时） | `GET_LOCK`（超时来自 ctx deadline，缺省 30s） | no-op（单写者） | 差异（ADR-012 §6/034） |
+| migrate 版本表 | schema.Builder 渲染（v1.4.0 C1b；v1.7.9 增 checksum 列/校验） | 同 | 同 | 一致（老表自动补列） |
+| migrate DDL 原子性 | DDL 可事务回滚 | DDL 隐式提交（不能保证整迁移回滚） | 事务可覆盖 DDL | 差异：MySQL 使用幂等/单语句 DDL 并准备补偿/恢复 |
 | RBAC 四表 | schema.Builder 渲染（v1.4.0 C1c） | 同（修复零测试盲区） | 同 | 一致 |
 | 队列 | 全功能（SKIP LOCKED、DispatchTx） | 不支持 | 不支持 | PG-only（ADR-008/018） |
 | cache（database 驱动） | `ON CONFLICT` + `::bigint` | 显式报错（v1.3.4 Q3） | `RETURNING` | 差异（MySQL 不支持，包文档声明） |
 | session（database 驱动） | `ON CONFLICT` | 未支持 | UPSERT | 差异（包文档声明仅 PG/SQLite） |
 | 文本列返回值 | string（pgx 原生） | string（NormalizeDriverValue 归一，CORE-003） | string（同左） | 一致（v1.3.3 CORE-003） |
+
+### MySQL 迁移失败恢复约定（v1.7.9）
+
+MySQL DDL 隐式提交，部分失败可能留下“表/索引已创建但版本表无记录”的状态：
+
+1. 停写后对照 `rise_migrations` 与 `information_schema` 核对失败迁移的每个对象是否已生效；`migrate:status` 仅反映版本表，不能代替 schema 核对。
+2. 若对象已完整生效但版本缺失，将重试迁移写成幂等 DDL（`CREATE TABLE IF NOT EXISTS` 等）后按原迁移名重跑，由 Runner 记录版本与 checksum；若对象不完整，先按依赖逆序人工补偿/回滚并备份。
+3. 已应用迁移 checksum 不一致必须返回 `conflict`：恢复原迁移文件或新增修复迁移，禁止修改已应用迁移内容或手动篡改 checksum 绕过。
+4. 恢复完成后重新运行 `migrate:status` 与业务冒烟，并保留变更 SQL/记录；MySQL 集成测试覆盖部分失败后幂等重试恢复、checksum 冲突、并发与锁超时（`migrate/mysql_integration_test.go`，需 CI 注入 MySQL 服务）。

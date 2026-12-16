@@ -292,6 +292,26 @@ func TestLifecycleShutdownFinishJoinErrors(t *testing.T) {
 	}
 }
 
+// v1.7.9：停机 hook panic 必须被隔离为错误，不得崩溃进程，后续 hook 仍执行。
+func TestLifecycleShutdownHookPanicIsolated(t *testing.T) {
+	app := internalLifecycleApp(t)
+	var after int32
+	app.OnShutdown(StageAfterRequests, "boom", func(ctx context.Context) error {
+		panic("shutdown-hook-boom")
+	})
+	app.OnShutdown(StageClose, "after", func(ctx context.Context) error {
+		atomic.AddInt32(&after, 1)
+		return nil
+	})
+	err := app.Shutdown(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "shutdown hook panic") {
+		t.Fatalf("panic hook 应汇总为错误: %v", err)
+	}
+	if atomic.LoadInt32(&after) != 1 {
+		t.Fatalf("后续 hook 应继续执行: %d", atomic.LoadInt32(&after))
+	}
+}
+
 // v1.7.0（ADR-025）：ShutdownConfig 总/阶段/hook 预算：忽略 ctx 的 hook 不阻塞停机。
 func TestLifecycleShutdownConfigBudget(t *testing.T) {
 	app := New(WithShutdownConfig(ShutdownConfig{

@@ -60,3 +60,44 @@ func TestMySQLPingAfterClose(t *testing.T) {
 		t.Fatal("关闭后 Ping 应返回错误")
 	}
 }
+
+// v1.7.9：DSN 参数归一化与配置默认/收敛边界（不建立真实连接）。
+func TestEnsureDSNParams(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"u:p@tcp(host:3306)/db", "u:p@tcp(host:3306)/db?parseTime=true&loc=UTC"},
+		{"u:p@tcp(host:3306)/db?timeout=1s", "u:p@tcp(host:3306)/db?timeout=1s&parseTime=true&loc=UTC"},
+		{"u:p@tcp(host:3306)/db?parseTime=true&loc=Local", "u:p@tcp(host:3306)/db?parseTime=true&loc=Local"},
+		{"u:p@tcp(host:3306)/db?parseTime=false", "u:p@tcp(host:3306)/db?parseTime=false"},
+	}
+	for _, tc := range cases {
+		if got := ensureDSNParams(tc.in); got != tc.want {
+			t.Fatalf("ensureDSNParams(%q)=%q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestMySQLOpenValidationAndDefaults(t *testing.T) {
+	if _, err := Open(""); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("空 DSN 应 invalid_argument: %v", err)
+	}
+	db, err := OpenWithConfig("u:p@tcp(127.0.0.1:1)/db", Config{
+		MaxOpenConns: 0, MaxIdleConns: 50, ConnMaxLifetime: -1, ConnMaxIdleTime: -1,
+	})
+	if err != nil {
+		t.Fatalf("默认配置 OpenWithConfig: %v", err)
+	}
+	defer db.Close()
+	if _, _, max := db.PoolStats(); max != 25 {
+		t.Fatalf("默认 MaxOpenConns 应归一为 25，实际 %d", max)
+	}
+	db2, err := OpenWithConfig("u:p@tcp(127.0.0.1:1)/db", Config{MaxOpenConns: 3, MaxIdleConns: 10})
+	if err != nil {
+		t.Fatalf("收敛配置 OpenWithConfig: %v", err)
+	}
+	defer db2.Close()
+	if _, _, max := db2.PoolStats(); max != 3 {
+		t.Fatalf("显式 MaxOpenConns 应保留 3，实际 %d", max)
+	}
+}

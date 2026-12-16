@@ -22,6 +22,9 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 	if limit <= 0 {
 		return nil, errs.ErrInvalid.WithMeta("reason", "CursorPaginate limit 必须 > 0")
 	}
+	if limit > maxPageSize {
+		return nil, errs.ErrInvalid.WithMeta("reason", "CursorPaginate limit 不能超过 100")
+	}
 	if b.repo.meta.uuidPK {
 		return b.cursorPaginateUUID(ctx, cursor, limit)
 	}

@@ -157,6 +157,15 @@ func sortStringsDoctor(s []string) {
 	}
 }
 
+// databaseDSNFromEnv 统一读取数据库 DSN：应用 config.Load 使用 canonical
+// RISEGO_DATABASE_DSN；手册示例/历史部署可能使用 RISEGO_DSN，作为兼容回退。
+func databaseDSNFromEnv() string {
+	if v := os.Getenv("RISEGO_DATABASE_DSN"); v != "" {
+		return v
+	}
+	return os.Getenv("RISEGO_DSN")
+}
+
 // checkMigrations 迁移版本表健康检查（v1.4.0 E5，doctor --migrate）：
 // rise_migrations 表存在 + 已应用行数/最近 batch 输出。
 // 完整 per-migration 状态由应用侧 migrate:status 提供（doctor 拿不到
@@ -164,9 +173,9 @@ func sortStringsDoctor(s []string) {
 func checkMigrations(w interface{ Write([]byte) (int, error) }) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	dsn := os.Getenv("RISEGO_DSN")
+	dsn := databaseDSNFromEnv()
 	if dsn == "" {
-		return errors.New("RISEGO_DSN 未设置")
+		return errors.New("RISEGO_DATABASE_DSN/RISEGO_DSN 未设置")
 	}
 	pool, err := database.Open(ctx, database.Options{DSN: dsn})
 	if err != nil {

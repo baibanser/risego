@@ -10,6 +10,13 @@ go mod tidy
 go run . serve
 curl http://localhost:8080/api/v1/healthz
 ```
+
+## 鉴权接线（默认拒绝未认证）
+
+生成的 CRUD 路由与 `/admin` 默认经 `routes/auth.go` 的 `requireAuth` 检查 `c.User()`；
+未认证请求返回 401。请在 `bootstrap/app.go` 的 `app.Use(...)` 装配认证中间件
+（如 `middleware.TokenAuth` 或 `middleware.Session` + `auth/rbac` 策略），
+并确保认证成功后写入 `c.SetUser(principal)`。本模板不生成登录页、密码存储与密钥。
 {{- if .IsWeb}}
 
 ## 页面与静态资源

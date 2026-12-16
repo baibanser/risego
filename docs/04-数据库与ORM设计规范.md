@@ -179,6 +179,7 @@ page, err := repo.Query(ctx).Where("status", 1).Paginate(ctx, page, 15)
 ```
 
 - `Paginate` 执行 count + data 两条 SQL，不保证同一快照强一致，文档声明。
+- `Paginate` 的 `perPage` 与 `CursorPaginate` 的 `limit` 限定 1..100（v1.7.9），超限返回 `invalid_argument`；脚手架生成 Controller 将 HTTP `per_page` clamp 到 1..100。
 - `Total > 10000` 文档推荐 keyset；`Cursor` P1。
 
 ---
@@ -224,12 +225,22 @@ func Up(s *schema.Builder) {
 
 命令：`app migrate / migrate:status / migrate:rollback / migrate:fresh（生产拒绝，--force）`、`rise make:migration`。
 
-1. 版本表 `rise_migrations(version, name, batch, applied_at)`。
+1. 版本表 `rise_migrations(version, name, batch, applied_at, checksum)`（v1.7.9 增加 checksum，老表自动补列）。
 2. 执行前互斥（方言差异，ADR-012）：PG `pg_advisory_lock`（多实例测试覆盖）、MySQL `GET_LOCK`、SQLite 单写者 no-op。
-3. 每个迁移必须有 Up + Down；迁移整体包事务（PG DDL 可事务化）。
-4. 破坏性操作文件名标 `_destructive`，执行需 `--allow-destructive`。
-5. 不可逆迁移文件头 `// irreversible: true`，rollback 拒绝并提示。
-6. 迁移文件仅 DDL 与必要回填；业务数据迁移走 `db:seed` 或独立脚本。
+3. 每个迁移必须有 Up + Down；迁移整体包事务（PG DDL 可事务化；MySQL DDL 隐式提交，不能保证整迁移事务回滚，需使用幂等/单语句 DDL 并准备失败恢复方案；SQLite 事务可覆盖 DDL）。v1.7.9 起执行前先构建并校验全部迁移（含 checksum/破坏性门禁），任一构建失败不会执行前序 DDL。
+4. 每次 Up 构建后计算语句序列 SHA-256 写入 checksum；已应用迁移再次构建 checksum 不一致返回 `conflict` 拒绝执行（老版本 NULL checksum 首次校验时回填）。
+5. 迁移锁等待超时可用 `(*Runner).WithLockTimeout(d)` 配置（不截断迁移执行阶段）：PG advisory lock 与 MySQL `GET_LOCK`（按 ctx deadline 取秒数，缺省 30s）超时返回 `timeout`。
+6. 破坏性操作文件名标 `_destructive`，执行需 `--allow-destructive`。
+7. 不可逆迁移文件头 `// irreversible: true`，rollback 拒绝并提示。
+8. 迁移文件仅 DDL 与必要回填；业务数据迁移走 `db:seed` 或独立脚本。
+
+MySQL 迁移失败恢复与核对步骤（v1.7.9）：
+
+1. 失败后先停写并核对 `rise_migrations` 与实际 schema：查询失败迁移 `name` 是否已写入版本表，逐条检查该迁移的 DDL 对象是否已因隐式提交残留。
+2. 版本表无记录但 DDL 已生效时，不要直接重复执行非幂等 DDL：将后续重试迁移改为 `IF NOT EXISTS`/幂等写法（或在确认对象完整后人工补偿），再以同一迁移名重跑；Runner 成功后写入版本记录与 checksum。
+3. 需要回退残留对象时先备份并按依赖逆序人工 `DROP`/反向 DDL，确认清理完成后删除同名版本记录（若存在），禁止移动已发布标签或修改已应用迁移内容。
+4. 已应用迁移 checksum 不一致返回 `conflict`：恢复原始迁移内容或在评审后按新迁移追加修复，不得直接改库中 checksum 绕过校验。
+5. 生产执行前备份；恢复过程记录变更 SQL 与最终 `migrate:status` 输出。
 
 ---
 
@@ -237,13 +248,13 @@ func Up(s *schema.Builder) {
 
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
-| MaxConns | 20 | 配置样例给出 CPU×副本公式 |
-| MinConns | 2 | 防冷启动抖动 |
+| MaxConns | 20 | 配置样例给出 CPU×副本公式（v1.7.9 起 `database.Open` 显式落地，显式参数优先） |
+| MinConns | 2 | 防冷启动抖动（显式 `MaxConns` 更小时默认下限收敛到 `MaxConns`） |
 | ConnMaxLifetime | 30m | 兼容 PGBouncer |
-| 查询超时 | 5s | ctx 可覆盖 |
+| 查询超时 | 默认不强制 | 调用方 ctx 或显式 `database.WithQueryTimeout(d)`（默认 0 关闭；Rows 在 Close 时释放派生 ctx） |
 | 慢 SQL 阈值 | 200ms | Warn 结构化日志（table/op/duration_ms/占位 SQL）+ 指标；`database.WithSlowQueryThreshold` 可调；ORM 读写经 `ObservedExecutor` 统一观测（v1.7.5） |
 | SQL 日志 | 仅 Debug | 参数脱敏（S18） |
-| 启动重试 | 5 次退避 | 运行期不静默重试 |
+| 启动重试 | 默认 0（不重试） | 显式 `Options.ConnectRetries` + `Options.ConnectRetryBackoff` 开启；运行期不静默重试 |
 
 所有 SQL MUST 携带 ctx；MUST NOT 用 `context.Background()` 执行查询。
 
@@ -261,6 +272,8 @@ func Up(s *schema.Builder) {
 - `QueryBuilder.InsertGetID` 纳入 TxGuard 与慢查询/指标观测。
 - 队列 `RetryFailed` 在单事务内恢复 `max_attempts/priority/trace_id`（`FailedJob.TraceID` 可读取）。
 - 慢查询日志与指标使用 `WithSlowQueryThreshold` 配置阈值（`metrics.ObserveDBQueryWithSlowThreshold`）。
+- RBAC 权限缓存（v1.7.9）：`NewStoreWithCache` 仅限单实例且共用同一 Store 实例，写操作只清空本实例缓存；多实例/多进程必须使用实时查库的 `NewStore` 或应用自建共享失效机制。
+- OnCommit 执行器（v1.7.9）：`database.New`/`NewFromQueryExecer` 默认启用有界执行器（Workers=2、Queue=256，可用 `WithOnCommitConfig` 覆盖）；队列满丢弃并记日志，`DB.Close` 默认 5s 宽限排空；仍为进程内尽力交付，关键持久事件使用 `queue.DispatchTx`。
 
 ## 10. 附录：TP → RiseGo 迁移对照表（M1 产出初版，本文档预登记行）
 

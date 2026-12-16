@@ -181,3 +181,47 @@ func TestReadyzParallelAndSanitized(t *testing.T) {
 		}
 	}
 }
+
+// v1.7.9：健康检查忽略 ctx 时，readyz 仍按整体 1s 预算返回 503，不得永久挂起。
+func TestReadyzHangingCheckHonorsOverallTimeout(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	app := risego.New(risego.WithHealthChecks(map[string]risego.HealthCheck{
+		"hang": func(ctx context.Context) error {
+			<-block // 故意忽略 ctx
+			return nil
+		},
+	}))
+	app.Routes(func(r *risego.Router) {})
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	app.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	elapsed := time.Since(start)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("超时应返回 503: %d %s", rec.Code, rec.Body.String())
+	}
+	if elapsed > 1500*time.Millisecond {
+		t.Fatalf("readyz 未受整体超时约束，耗时 %v", elapsed)
+	}
+	if !strings.Contains(rec.Body.String(), `"hang"`) || !strings.Contains(rec.Body.String(), `"unavailable"`) {
+		t.Fatalf("超时应列出失败项名称: %s", rec.Body.String())
+	}
+}
+
+// v1.7.9：健康检查 panic 不应导致进程崩溃，映射为该项失败。
+func TestReadyzCheckPanicIsolated(t *testing.T) {
+	app := risego.New(risego.WithHealthChecks(map[string]risego.HealthCheck{
+		"panic": func(ctx context.Context) error { panic("boom-health") },
+		"ok":    func(ctx context.Context) error { return nil },
+	}))
+	app.Routes(func(r *risego.Router) {})
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("panic 检查应使 readyz 返回 503: %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"panic"`) || strings.Contains(body, "boom-health") {
+		t.Fatalf("应返回失败项名且不泄露 panic 文本: %s", body)
+	}
+}

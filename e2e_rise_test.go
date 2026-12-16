@@ -324,17 +324,18 @@ func TestScaffoldWebAdminTemplates(t *testing.T) {
 	defer func() { _ = asrv.Process.Kill() }()
 
 	deadline = time.Now().Add(10 * time.Second)
-	adminOK := false
+	adminProtected := false
 	for time.Now().Before(deadline) {
-		out, err := exec.Command("curl", "-s", "http://"+adminAddr+"/admin").Output()
-		if err == nil && contains(string(out), "后台页面骨架") {
-			adminOK = true
+		out, err := exec.Command("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+			"http://"+adminAddr+"/admin").Output()
+		if err == nil && contains(string(out), "401") {
+			adminProtected = true
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if !adminOK {
-		t.Fatal("admin 页面未在期限内渲染")
+	if !adminProtected {
+		t.Fatal("admin 页面默认应先经 requireAuth 返回 401")
 	}
 }
 

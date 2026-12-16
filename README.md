@@ -7,7 +7,8 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.8（CI 修复：Cosign bundle 签名与 GolangCI 告警清零）**：修复 Release 签名配置与 lint 告警，行为/API 同 v1.7.7；
+- 当前版本：**v1.7.9（评审整改与安全加固，ADR-034）**：修复校验消息、`readyz`/停机 hook 稳定性、内存锁、Argon2 边界、Redis 队列 trace 与 `cache/database Set(Forever)`；数据层默认连接池 20/2/30m、显式查询超时/启动重试；迁移 checksum/预构建/锁超时与 MySQL 恢复测试；OIDC HTTPS/JWKS 冷缺/state 辅助；API 语义签名门禁；Release 依赖 `verify`+`security`；ORM 分页上限 100；脚手架共享 `requireAuth` 与文档一致性；
+  v1.7.8（CI 修复：Cosign bundle 签名与 GolangCI 告警清零）：修复 Release 签名配置与 lint 告警，行为/API 同 v1.7.7；
   v1.7.7（企业级加固：阻断缺陷清零、数据层/体验修复与阶段 2 能力）：中间件链逐层错误映射与观测最终状态码、CSRF 私有验证标记、嵌套事务 panic 回滚、SQLite/MySQL 事务错误分类、非 pgx Ping/Close、Redis 锁 TTL、内存缓存并发、PG 空队列 Lag、脚手架配置严格化与 CRUD 204、`(*Context).ServeHTTP` 直写（ADR-031）；剩余 P2/P3 修复（ORM 更新/元数据/关联、InsertAll/错误模型/绑定、慢查询阈值、队列元数据原子重投、Session 冲突明确错误等，ADR-032）；阶段 2 能力：`audit` 审计、`auth/oidc`、`auth/mfa`、`openapi`、traceparent 传播、队列失败运维 CLI/Lag 采集、`METRICS_TOKEN`、供应链 SBOM/签名与治理文件（ADR-033）；
   v1.7.5（生命周期、ORM/DB 边界与工程化）：`RunContext`/`WithListener` 与停机总预算统一、ORM 观测边界与跨方言错误映射、SQLite/MySQL 适配器配置、可选 metrics 周期采集器、config 严格解析与嵌套 env/时长、starter 安全默认接线与 `bootstrap.New` 返回 error、`migrate:status` 输出可捕获（ADR-030）；
   v1.7.4（性能、可观测性与错误映射统一）：校验去全局锁、中间件链与路由索引预编译、404/405 固定标签、限流器分片与 Redis O(1)、SQL 列排序/动态分块/慢查询日志、队列与调度优化、Session LastSeen 节流与 Cookie 去重、错误映射前移（ADR-029）；
@@ -27,7 +28,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.8
+go install github.com/baibanser/risego/cmd/rise@v1.7.9
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -177,7 +178,7 @@ return errs.NewError("wallet.insufficient_balance", "余额不足", errs.WithSta
 ### 连接与 QueryBuilder
 
 ```go
-pool, err := database.Open(ctx, database.Options{DSN: os.Getenv("RISEGO_DSN")})
+pool, err := database.Open(ctx, database.Options{DSN: os.Getenv("RISEGO_DATABASE_DSN")})
 db := database.New(pool, database.WithMetrics(m), database.WithDebugTxGuard())
 defer db.Close()
 
@@ -384,7 +385,7 @@ go run . config:check    # 必需环境变量 + 密钥强度（最小长度）+ 
 cli.Execute(cli.Options{
 	App:         app,
 	DB:          db,
-	RequiredEnv: []string{"RISEGO_DSN"},
+	RequiredEnv: []string{"RISEGO_DATABASE_DSN"},
 	SecretEnv:   map[string]int{"JWT_SECRET": 32},
 })
 ```
@@ -452,17 +453,18 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…026 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…034 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 
 ## 里程碑
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.8 已交付（**当前 v1.7.8**）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.9**，见 ADR-034/CHANGELOG）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.7.8）
+## 已知限制（v1.7.9）
 
+- **v1.7.9（ADR-034）**：OIDC 默认仅允许 HTTPS 端点（本地 HTTP 开发需显式 `AllowInsecureHTTP: true`），新增 `LoginState`/`StateStore` 辅助与 JWKS `Cache-Control` 边界；`database.Open` 默认连接池为 `MaxConns=20/MinConns=2/ConnMaxLifetime=30m`（显式参数优先）；查询超时与启动重试默认不启用，分别通过 `database.WithQueryTimeout` 与 `Options.ConnectRetries/ConnectRetryBackoff` 显式开启；`OnCommit` 默认有界执行器（2 worker/256 队列，队列满丢弃记录）；`audit` 支持 `WithAsyncBuffer/WithPath/WithObserver`；迁移预构建全部迁移并支持 `WithLockTimeout`，MySQL 失败恢复约定见文档 04/db-dialects；RBAC `NewStoreWithCache` 仅限单实例且共用同一 Store 实例（多实例必须使用 `NewStore` 实时查库）；ORM `Paginate`/`CursorPaginate` 单页上限 100；脚手架 CRUD 与 `/admin` 默认 `requireAuth` 与分页 1..100；Release 依赖 `verify`+`security` 并执行 `version-check.sh --release`。
 - `WhereJSONPath`/`OrJSONPath` 仅支持 PostgreSQL JSONB 语法；MySQL/SQLite 下
   path 会被严格校验（无注入风险），但完整 JSON 方言分支留待后续版本。
   `WhereJSONContains`/`WhereJSONKeyExists` 为 PG-only（其余方言守卫报错）。
@@ -479,7 +481,7 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - `session/database` 过期记录经 `Store.RegisterPurge` 一行挂到
   `schedule.Runner`（每分钟执行，多实例互斥由 Runner 的 LockStore 保证）。
 - `queue.DispatchTx` 事务内投递仅 PostgreSQL（SQLite/Redis 场景按
-  ADR-010/008 边界排除）；Redis 队列后端携带 trace_id（与 PG 一致）。
+  ADR-010/008 边界排除）；Redis 队列后端携带 trace_id，且失败归档与 `RetryFailed` 重投保留 trace（与 PG 一致，历史数据空串）。
 - 队列租约所有权（`Claimed.ClaimToken` + 可选 `queue.FencedBackend`）由内置
   PG/Redis 驱动实现并经 Worker 使用；外部自定义 `Backend` 未实现
   `FencedBackend` 时仍走旧语义、不具备旧 Worker 隔离保护（ADR-024，v2.0 统一）。
@@ -488,9 +490,10 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - Session 的 `VersionedStore` CAS 由内置 memory/redis/database 驱动实现；自定义外部
   Store 未实现该接口时保持整对象覆盖语义（并发写可能丢失更新，ADR-025）。
 - `ShutdownConfig` 默认总预算 60s（`WithShutdownConfig` 可覆盖）；超时后忽略 ctx 的
-  hook 不再阻塞停机（后台 goroutine 仍可能运行，hook 应尊重 ctx）。`OnCommit` 有界
-  worker pool 为可选配置（`database.WithOnCommitConfig`），队列满时丢弃并记日志，
-  建议 `StageClose` 调用 `DB.WaitOnCommit(ctx)`；关键持久事件仍应使用 `DispatchTx`。
+  hook 不再阻塞停机（后台 goroutine 仍可能运行，hook 应尊重 ctx）。`OnCommit` 自
+  v1.7.9 起默认启用有界 worker pool（2 worker/256 队列，可用 `database.WithOnCommitConfig`
+  调整），队列满时丢弃并记日志，建议 `StageClose` 调用 `DB.WaitOnCommit(ctx)`；
+  关键持久事件仍应使用 `DispatchTx`。
 - `auth.SetCanFunc` 与 `middleware.RequirePermission` 保留兼容但已 Deprecated，新代码
   使用 `middleware.RequirePermissionWithPolicy(policy, action)`（ADR-025）；计划 **v2.0 移除**，
   全局 plugin 注册表同步收敛。
@@ -512,6 +515,10 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
   `raw`/`SafeHTML`/`template.HTML` 直通（S02）；编译产物/依赖图持久化不在
   v1.6.x，调用方需控制模板复杂度与数据规模。`Globals` 的 map/slice/array
   在 `New` 时递归冻结，其他指针/自定义结构按“启动后只读”契约使用。
+- JWT `jti` 吊销仅经 `auth.WithRevocationCheck` 回调判断，不内置共享吊销存储；多实例需业务接入共享吊销源（如 Redis/数据库）。
+- MFA 不生成恢复码/备用码；`auth/mfa.MemoryReplayGuard` 仅单实例内存实现，多实例须提供共享 `ReplayGuard`。
+- ORM `Paginate` 的 `perPage` 与 `CursorPaginate` 的 `limit` 上限 100（超限返回 `invalid_argument`）；生成 Controller 对 HTTP `per_page` clamp 到 1..100。
+- 脚手架生成的 CRUD 与 `/admin` 默认经共享 `routes/auth.go requireAuth` 拒绝未认证访问（401），需自行装配 TokenAuth 或 Session+RBAC；`/admin` 不生成登录页/密钥。
 
 ## 安全与支持
 

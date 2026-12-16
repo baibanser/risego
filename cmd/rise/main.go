@@ -18,7 +18,7 @@ import (
 
 // Version CLI 版本（唯一版本来源；模板版本与之绑定，发布可用
 // `-ldflags "-X main.Version=vX.Y.Z"` 注入，见 .goreleaser.yaml）。
-var Version = "v1.7.8"
+var Version = "v1.7.9"
 
 func main() {
 	root := &cobra.Command{
@@ -217,16 +217,16 @@ func doctorCmd() *cobra.Command {
 			ver, _ := os.ReadFile(".risego-version")
 			check("模板版本 .risego-version", cmpVersion(strings.TrimSpace(string(ver)), Version))
 			// DB：--database 强制执行（缺失即失败）；未传 flag 时 env 有则查
-			dsn := os.Getenv("RISEGO_DSN")
+			dsn := databaseDSNFromEnv()
 			switch {
 			case wantDB && dsn == "":
-				check("PostgreSQL (--database)", errors.New("RISEGO_DSN 未设置"))
+				check("PostgreSQL (--database)", errors.New("RISEGO_DATABASE_DSN/RISEGO_DSN 未设置"))
 			case wantDB:
 				check("PostgreSQL (--database)", pingDB(dsn))
 			case dsn != "":
 				check("PostgreSQL", pingDB(dsn))
 			default:
-				skip("PostgreSQL", "未配置 RISEGO_DSN")
+				skip("PostgreSQL", "未配置 RISEGO_DATABASE_DSN/RISEGO_DSN")
 			}
 			// Redis：同上（REDIS_ADDR）
 			addr := os.Getenv("REDIS_ADDR")
@@ -249,7 +249,11 @@ func doctorCmd() *cobra.Command {
 						problems = append(problems, "未找到 .env（可从 .env.example 复制）")
 					}
 				}
-				check("config (--config)", firstProblem(problems))
+				cfgErr := firstProblem(problems)
+				check("config (--config)", cfgErr)
+				if cfgErr == nil {
+					_, _ = fmt.Fprintln(out, "提示: doctor --config 仅校验 YAML 语法/存在性，不执行 typed required/类型校验；类型化校验请使用 config:check + ConfigSchemas")
+				}
 			}
 			// --security：.env 权限 + 常见密钥长度（值不打印）
 			if wantSecurity {
@@ -270,11 +274,11 @@ func doctorCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&wantDB, "database", false, "强制检查 PostgreSQL 连通性（RISEGO_DSN，缺失即失败）")
+	cmd.Flags().BoolVar(&wantDB, "database", false, "强制检查 PostgreSQL 连通性（RISEGO_DATABASE_DSN 优先，兼容 RISEGO_DSN，缺失即失败）")
 	cmd.Flags().BoolVar(&wantRedis, "redis", false, "强制检查 Redis 连通性（REDIS_ADDR，缺失即失败）")
 	cmd.Flags().BoolVar(&wantConfig, "config", false, "检查 config/*.yaml 七件套与 .env 提示")
 	cmd.Flags().BoolVar(&wantSecurity, "security", false, "检查 .env 权限与常见密钥长度（值不打印）")
-	cmd.Flags().BoolVar(&wantMigrate, "migrate", false, "检查迁移版本表健康（需 RISEGO_DSN）")
+	cmd.Flags().BoolVar(&wantMigrate, "migrate", false, "检查迁移版本表健康（需 RISEGO_DATABASE_DSN 或 RISEGO_DSN）")
 	cmd.Flags().BoolVar(&wantEnv, "environment", false, "输出 Go/OS/arch 与 .env 键清单（信息项）")
 	return cmd
 }

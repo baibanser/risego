@@ -2,6 +2,54 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.9] — 评审整改与安全加固（ADR-034）
+
+### Fixed
+
+- **校验错误消息**：修复 `validate` 模板参数数量不匹配导致的 `%!(EXTRA string=)` 损坏消息（覆盖 required/min/max/email/url/oneof 等）。
+- **生命周期稳定性**：`/readyz` 整体超时/取消后立即返回，健康检查 panic 被隔离为失败项；停机 hook panic 被隔离并汇总为错误，不再崩溃进程。
+- **内存缓存锁**：锁续期增加 generation 校验，旧到期回调不会误删已续期锁。
+- **Argon2 参数边界**：`crypt.NewHasher` 零值归一化、非法参数不 panic 且 `Hash`/`Verify` 返回 `invalid_argument`，避免大内存分配。
+- **Redis 队列 trace**：失败任务归档与 `RetryFailed` 重投保留/恢复 `TraceID`，与 PostgreSQL 一致。
+- **cache/database `Set(Forever)`**：修复永久缓存分支在写入成功时仍返回 `internal_error` 的问题（遗漏 error 判空）。
+- **数据层默认值**：`database.Open` 默认连接池参数落地为 `MaxConns=20 / MinConns=2 / ConnMaxLifetime=30m`（显式参数优先）。
+- **迁移校验**：迁移版本表增加 `checksum` 并校验已应用迁移内容；补齐 MySQL DDL 隐式提交限制与恢复说明。
+- **OIDC 安全**：默认拒绝非 HTTPS issuer/端点（显式 `AllowInsecureHTTP: true` 可本地开发）；JWKS 拉取串行化与冷却/负缓存，降低未知 `kid` 外呼放大；增加 token 长度上限与多 `aud` 的 `azp` 校验。
+- **API 兼容门禁**：`internal/apisurface` 增加语义签名比对（参数/返回类型/字段/接口/泛型/常量）；签名变化按不兼容拦截，旧无签名基线平滑提示。
+- **释放与发布门禁**：Release workflow 先通过复用 CI 的 `verify` job（quality/integration/docs/cross-platform）与复用 `security.yml` 的 `security` job（CodeQL/gitleaks/DAST），`release` needs `[verify, security]` 并执行 `scripts/version-check.sh --release`（要求 CHANGELOG 顶部第一段即当前版本）后才运行 goreleaser；修正 README/observability/performance/security-checklist/coverage/05/db-dialects 漂移；统一环境变量 `RISEGO_DATABASE_DSN`（兼容 `RISEGO_DSN`）。
+- **ORM 分页上限**：`Paginate perPage` 与 `CursorPaginate limit` 超过 100 返回 `invalid_argument`；文档 04 与生成 Controller 的 1..100 边界一致。
+- **脚手架认证与环境变量**：新增共享 `routes/auth.go requireAuth`，CRUD 路由与 `/admin` 默认未认证返回 401（并避免多 CRUD 重复定义 helper）；starter `.env.example` 改用 canonical `RISEGO_APP_ADDR`（保留旧 `APP_ADDR` 回退）。
+- **MySQL 迁移恢复**：补充部分 DDL 失败后幂等重试恢复、checksum 冲突、GET_LOCK 超时与并发迁移集成测试，以及 `docs/04`/`docs/db-dialects.md` 具体恢复核对步骤。
+- **能力边界文档**：README/安全清单/英文安全文档明确 JWT 吊销仅回调（多实例需共享吊销源）、MFA 不生成恢复码且 `MemoryReplayGuard` 仅单实例。
+
+### Added
+
+- `database.WithQueryTimeout(d)` 显式查询超时选项（默认关闭）；`database.Options.ConnectRetries` / `ConnectRetryBackoff` 显式启动重试选项（默认关闭）。
+- `database.New`/`NewFromQueryExecer` 默认启用有界 OnCommit 执行器（Workers=2、Queue=256，可用 `WithOnCommitConfig` 覆盖）。
+- `audit.WithAsyncBuffer(n)` 有界异步队列、`audit.WithPath` 路径脱敏钩子、`audit.WithObserver`（ok/error/dropped）结果回调。
+- `oidc.Config.AllowInsecureHTTP` 本地 HTTP OIDC 显式开关（默认 false）。
+- `oidc.LoginState`/`NewLoginState`/`StateStore`/`MemoryStateStore`/`AuthCodeURLWithState` 可选 state/nonce 集成辅助；`Callback` 要求非空 codeVerifier/nonce。
+- `(*migrate.Runner).WithLockTimeout(d)`；迁移预构建全部迁移后执行；MySQL `GET_LOCK` 等待秒数由 ctx deadline 推导（缺省 30s）。
+- `mfa.Config.Strict` 允许 `Skew=0` 仅当前时间步（默认保持 ±1）。
+- `scripts/api-baseline.sh` 修正 tag 触发的 API diff 基线（取上一 tag）。
+- `auth/oidc` 新增 `FuzzParseClaims`、`internal/upload` 新增 `FuzzValidate` 并纳入 perf workflow Fuzz smoke；MySQL 适配器补充 DSN 归一化与默认池单测。
+- `ADR-034` 记录本次整改与兼容性说明。
+
+### 升级说明（v1.7.9）
+
+- **OIDC**：生产必须使用 HTTPS；测试/本地 HTTP mock 需显式设置 `AllowInsecureHTTP: true`。多 `aud` 的 ID Token 必须带匹配的 `azp`；state/nonce 需由业务用 `StateStore` 绑定浏览器会话并单次消费。
+- **PostgreSQL 连接池**：默认值从 pgx 隐式默认改为 `20/2/30m`；需要自定义请显式传入 `database.Options`。
+- **查询超时/启动重试**：默认不强制超时、不重试；需要时显式配置 `database.WithQueryTimeout` 或 `Options.ConnectRetries`/`ConnectRetryBackoff`。
+- **OnCommit**：默认启用有界执行器（2 worker/256 队列），队列满丢弃并记日志；关键持久事件仍应使用 `queue.DispatchTx`。
+- **RBAC**：`NewStoreWithCache` 仅限单实例且共用同一 Store；多实例必须使用实时查库的 `NewStore`。
+- **Redis 队列**：失败归档与重投保留 `TraceID`；历史数据无 trace 时为空串。
+- **迁移**：已应用迁移内容与记录的 checksum 不一致时返回 `conflict`；锁等待超时返回 `timeout`。
+- **脚手架/安全**：生成 CRUD 路由默认要求认证（未认证 401）、分页 `per_page` clamp 1..100；starter 监听地址优先 `RISEGO_APP_ADDR`（兼容 `APP_ADDR`）；`doctor --config` 输出明确仅语法/存在性校验。
+- **MFA**：`Config.Strict=true` 时 `Skew=0` 严格仅当前时间步；默认行为不变。
+- **ORM 分页**：直接调用 `Paginate(page, perPage)` 或 `CursorPaginate(ctx, cursor, limit)` 时 `perPage`/`limit` 超过 100 将返回 `invalid_argument`；生成 Controller 已 clamp HTTP `per_page` 到 1..100。
+- **脚手架**：`/admin` 与生成 CRUD 共用 `routes/auth.go requireAuth`，默认未认证 401；接入认证中间件并写入 `c.User()` 后可访问；`.env.example` 使用 `RISEGO_APP_ADDR`。
+- **发布**：tag 触发的 Release 在 `verify`（CI）与 `security`（CodeQL/gitleaks/DAST）均通过后执行 `version-check.sh --release`；未完成 GitHub 环境审批/tag 保护配置前不得视为已发布验证。
+
 ## [v1.7.8] — CI 修复：Cosign bundle 签名与 GolangCI 告警清零
 
 ### Fixed
