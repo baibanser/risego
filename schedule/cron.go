@@ -72,6 +72,7 @@ func cronErr(expr, field string, err error) error {
 }
 
 // parseCronField 解析单字段，返回下标 0..max 的命中表（下标即值）。
+// 支持 *、a、a-b、*/step、a-b/step、a/step（a/step 表示 a..max 按 step 递增）。
 func parseCronField(field string, min, max int, _ []int) ([]bool, error) {
 	set := make([]bool, max+1)
 	items := strings.Split(field, ",")
@@ -84,20 +85,24 @@ func parseCronField(field string, min, max int, _ []int) ([]bool, error) {
 			return nil, errs.NewError("invalid_argument", "包含空列表项")
 		}
 		step := 1
+		hasSlash := false
 		rng := item
 		if idx := strings.Index(item, "/"); idx >= 0 {
+			hasSlash = true
 			rng = item[:idx]
 			stepStr := item[idx+1:]
 			n, err := strconv.Atoi(stepStr)
-			if err != nil || n <= 0 {
-				return nil, errs.NewError("invalid_argument", "步长须为正整数: "+stepStr)
+			if err != nil || n <= 0 || n > max-min+1 {
+				return nil, errs.NewError("invalid_argument", "步长须为正整数且不超过字段范围: "+stepStr)
 			}
 			step = n
 		}
 		var lo, hi int
-		if rng == "*" {
+		switch {
+		case rng == "*":
 			lo, hi = min, max
-		} else if idx := strings.Index(rng, "-"); idx >= 0 {
+		case strings.Contains(rng, "-"):
+			idx := strings.Index(rng, "-")
 			a, err1 := strconv.Atoi(rng[:idx])
 			b, err2 := strconv.Atoi(rng[idx+1:])
 			if err1 != nil || err2 != nil {
@@ -108,16 +113,22 @@ func parseCronField(field string, min, max int, _ []int) ([]bool, error) {
 					fmt.Sprintf("范围越界或逆序: %s（允许 %d-%d）", rng, min, max))
 			}
 			lo, hi = a, b
-		} else {
+		default:
 			v, err := strconv.Atoi(rng)
 			if err != nil || v < min || v > max {
 				return nil, errs.NewError("invalid_argument",
 					fmt.Sprintf("取值非法: %s（允许 %d-%d）", rng, min, max))
 			}
-			lo, hi = v, v
+			lo = v
+			if hasSlash {
+				hi = max // N/step：从 N 到字段最大值按 step 递增
+			} else {
+				hi = v
+			}
 		}
-		for v := lo; v <= hi; v += step {
-			set[v] = true
+		count := (hi-lo)/step + 1
+		for i := 0; i < count; i++ {
+			set[lo+i*step] = true
 		}
 	}
 	return set, nil
@@ -149,7 +160,7 @@ func (c *cronSpec) mostRecentSlot(now time.Time, loc *time.Location) time.Time {
 	}
 	local := now.In(loc)
 	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	const lookbackDays = 366*4 + 1 // 覆盖闰年 2 月 29 日等多年一次组合
+	const lookbackDays = 366*8 + 1 // 覆盖闰年 2 月 29 日及 2100 非闰年间隔（2096→2104）
 	for i := 0; i < lookbackDays; i++ {
 		if c.matchesDay(day) {
 			maxMinute := 23*60 + 59

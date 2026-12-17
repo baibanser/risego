@@ -1,6 +1,6 @@
 # 可观测与运维
 
-适用版本：v1.7.14+（risego）
+适用版本：v1.7.15+（risego）
 
 ## 模块用途
 Starter 日志按 config/log.yaml 以 slog JSON/Text 装配；metrics.Metrics 导出冻结 Prometheus 指标；

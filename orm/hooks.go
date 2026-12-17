@@ -16,8 +16,10 @@ import (
 //     已执行的写入。非事务调用下数据已持久化，MUST NOT 当作“未写入”直接重试；
 //     需要原子回滚时 MUST 在 database.DB.Transaction 内调用并透传错误。
 //   - 同一类钩子中首个返回 error 的钩子中止后续同类钩子；钩子 panic 不隔离，向上传播。
-//   - 仅 Create / Save / Delete / Restore 触发钩子；CreateAll / UpdateByID /
-//     UpdateByIDs / DeleteByIDs / Builder.Upsert 不触发。
+//   - 触发矩阵（ADR-039）：Create / Save / Delete / Restore 触发；CreateAll 逐项触发
+//     Before/AfterCreate；UpdateByID / UpdateByIDs 仅对存在行逐行触发 Before/AfterUpdate；
+//     DeleteByIDs 仅对存在行逐行触发 Before/AfterDelete；Builder.Upsert 与 Builder
+//     批量 Update/Delete 不触发。
 type Hooks[T any] struct {
 	mu            sync.RWMutex
 	beforeCreate  []func(context.Context, *T) error

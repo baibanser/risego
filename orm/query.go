@@ -2,7 +2,6 @@ package orm
 
 import (
 	"context"
-	"reflect"
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
@@ -149,60 +148,9 @@ func (b *Builder[T]) WhereOrBetween(col string, a, b2 any) *Builder[T] {
 
 // Upsert 写终结（database 层：PostgreSQL ON CONFLICT）。
 // 列校验（updateCols ⊆ data）由 database 层负责；主键/软删列由调用方自律。
-// v1.7.15：若 Repository 注册 Create/Update 钩子，从 data 构造模型并执行
-// BeforeCreate+BeforeUpdate；SQL 经 RETURNING (xmax = 0) 判定插入/更新后
-// 执行对应 AfterCreate/AfterUpdate（DO NOTHING 冲突未写入不触发 After）。
+// Builder.Upsert 不触发模型事件钩子（与 ADR-037 锁定的 1.x 覆盖矩阵一致）。
 func (b *Builder[T]) Upsert(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (int64, error) {
-	h := b.repo.hooks
-	if !h.has(hookBeforeCreate) && !h.has(hookAfterCreate) &&
-		!h.has(hookBeforeUpdate) && !h.has(hookAfterUpdate) {
-		return b.qb.Upsert(ctx, data, conflictCols, updateCols)
-	}
-	m := new(T)
-	rv := deref(reflect.ValueOf(m))
-	for col, v := range data {
-		idx, ok := b.repo.meta.colIndex[col]
-		if !ok {
-			continue
-		}
-		fv := fieldByIndex(rv, idx)
-		if v == nil {
-			if fv.CanSet() {
-				fv.Set(reflect.Zero(fv.Type()))
-			}
-			continue
-		}
-		if err := setValue(fv, v); err != nil {
-			return 0, err
-		}
-	}
-	if h.has(hookBeforeCreate) {
-		if err := h.run(ctx, m, hookBeforeCreate); err != nil {
-			return 0, err
-		}
-	}
-	if h.has(hookBeforeUpdate) {
-		if err := h.run(ctx, m, hookBeforeUpdate); err != nil {
-			return 0, err
-		}
-	}
-	inserted, n, err := b.qb.UpsertReturning(ctx, data, conflictCols, updateCols)
-	if err != nil {
-		return 0, err
-	}
-	if n == 0 {
-		return 0, nil
-	}
-	if inserted {
-		if h.has(hookAfterCreate) {
-			return n, h.run(ctx, m, hookAfterCreate)
-		}
-		return n, nil
-	}
-	if h.has(hookAfterUpdate) {
-		return n, h.run(ctx, m, hookAfterUpdate)
-	}
-	return n, nil
+	return b.qb.Upsert(ctx, data, conflictCols, updateCols)
 }
 
 // Increment/Decrement 原子增减（amount>0；空条件 panic——database 层守卫）。

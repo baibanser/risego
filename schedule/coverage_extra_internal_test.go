@@ -65,10 +65,10 @@ func TestRunnerStateAndRunOnceCanceled(t *testing.T) {
 	if err := r2.RunOnce(ctx); err != nil {
 		t.Fatalf("取消的 RunOnce 应返回 nil: %v", err)
 	}
-	// slotID 默认分支与 lastRunTTL 长周期
+	// slotSeq 默认分支与 lastRunTTL 长周期
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
-	if got := r.slotID(Task{Name: "unknown", Loc: time.UTC}, now); got[:1] != "x" {
-		t.Fatalf("未知 cron 任务应返回 x 前缀: %q", got)
+	if _, ok := r.slotSeq(Task{Name: "unknown", Loc: time.UTC}, now); ok {
+		t.Fatal("未知 cron 任务应 ok=false")
 	}
 	if ttl := lastRunTTL(Task{Interval: 100 * time.Hour}); ttl != 200*time.Hour {
 		t.Fatalf("长周期 TTL 应取 2 倍周期: %v", ttl)
@@ -116,18 +116,63 @@ func TestRunTaskLastRunStoreBranches(t *testing.T) {
 	if len(rec.records) != 1 || rec.records[0].Err == nil {
 		t.Fatalf("Get 错误应记录: %+v", rec.records)
 	}
-	// Set 错误 → 记录错误且不执行
+	// Set 错误（任务成功后写游标失败）：任务仍执行并记录成功
 	rec2 := &captureRecorder{}
 	r2 := New().WithRecorder(rec2).WithLastRunStore(&fakeLastRunStore{setErr: errors.New("write down")})
 	r2.runTask(context.Background(), task, now)
-	if len(rec2.records) != 1 || rec2.records[0].Err == nil {
-		t.Fatalf("Set 错误应记录: %+v", rec2.records)
+	if len(rec2.records) != 1 || rec2.records[0].Err != nil {
+		t.Fatalf("Set 错误应不影响已执行任务记录: %+v", rec2.records)
 	}
-	// 已有槽位 → Skipped
+	// 已有更大槽位游标 → Skipped（JSON 编码 int64）
 	rec3 := &captureRecorder{}
-	r3 := New().WithRecorder(rec3).WithLastRunStore(&fakeLastRunStore{getVal: []byte("true")})
+	r3 := New().WithRecorder(rec3).WithLastRunStore(&fakeLastRunStore{getVal: []byte("999999999999999999")})
 	r3.runTask(context.Background(), task, now)
 	if len(rec3.records) != 1 || !rec3.records[0].Skipped {
 		t.Fatalf("已有槽位应 Skipped: %+v", rec3.records)
+	}
+}
+
+// v1.7.15 复审：N/step 语义、超大 step 不 panic、非法任务名安全编码、8 年回看。
+func TestCronStepAndTaskKeySafety(t *testing.T) {
+	spec, err := parseCron("5/15 * * * *")
+	if err != nil {
+		t.Fatalf("N/step 解析: %v", err)
+	}
+	for _, m := range []int{5, 20, 35, 50} {
+		if !spec.minute[m] {
+			t.Fatalf("5/15 应命中分钟 %d", m)
+		}
+	}
+	if spec.minute[6] {
+		t.Fatal("5/15 不应命中分钟 6")
+	}
+	if _, err := parseCron("5/9223372036854775807 * * * *"); err == nil {
+		t.Fatal("超大 step 应 invalid_argument 而不是 panic")
+	}
+	if _, err := parseCron("*/100 * * * *"); err == nil {
+		t.Fatal("超过字段范围的 step 应 invalid_argument")
+	}
+	// 任务名含冒号/空格/中文仍必须可生成缓存键（不得 panic）
+	badNames := []string{"sync:orders", "has space", "每天同步", "a/b"}
+	for _, n := range badNames {
+		part := taskKeyPart(n)
+		if _, err := cache.Key("schedule", part); err != nil {
+			t.Fatalf("任务名 %q 编码后仍非法: %q (%v)", n, part, err)
+		}
+		if part != taskKeyPart(n) {
+			t.Fatalf("taskKeyPart(%q) 应确定性", n)
+		}
+	}
+	if taskKeyPart("safe-name_1") != "safe-name_1" {
+		t.Fatal("合法任务名应保持原样（滚动升级兼容）")
+	}
+	// 8 年回看覆盖 2100 非闰年造成的 2 月 29 日空档
+	spec29, err := parseCron("0 0 29 2 *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2104, 2, 28, 12, 0, 0, 0, time.UTC)
+	if got := spec29.mostRecentSlot(now, time.UTC); !got.Equal(time.Date(2096, 2, 29, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("应回看到 2096-02-29，实际 %v", got)
 	}
 }

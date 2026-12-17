@@ -91,21 +91,28 @@ func builderWithNames[T any](b *Builder[T]) []string {
 // runPreloads 按 Builder.With 声明顺序执行预加载器（重复名称只执行一次）。
 func (b *Builder[T]) runPreloads(ctx context.Context, list []T) error {
 	names := builderWithNames(b)
-	if len(names) == 0 || len(list) == 0 {
+	if len(names) == 0 {
 		return nil
 	}
 	reg := preloaderOf(b.repo)
 	seen := make(map[string]bool, len(names))
+	ordered := make([]string, 0, len(names))
+	// 先校验全部名称再执行，避免部分预加载器产生副作用后才报错（空结果也校验）。
 	for _, name := range names {
 		if seen[name] {
 			continue
 		}
 		seen[name] = true
-		fn := reg[name]
-		if fn == nil {
+		if reg[name] == nil {
 			return errs.NewError("invalid_argument", "orm: 未注册的预加载器 "+name)
 		}
-		if err := fn(ctx, b.repo, list); err != nil {
+		ordered = append(ordered, name)
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	for _, name := range ordered {
+		if err := reg[name](ctx, b.repo, list); err != nil {
 			return err
 		}
 	}

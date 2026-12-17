@@ -1,6 +1,6 @@
 # 定时任务与调度
 
-适用版本：v1.7.14+（risego）
+适用版本：v1.7.15+（risego）
 
 ## 模块用途
 schedule.Runner 支持 Interval、每日 At(HH:MM) 与 5 字段 Cron；多实例经 cache.LockStore 互斥并续期；
@@ -17,7 +17,7 @@ if err := r.Cron("nightly", "0 2 * * *", func(ctx context.Context) error { retur
 
 ## 关键约定
 - Interval/At/Cron 三选一，注册期校验；Cron 仅支持 `* , - /`，日与周同时受限取 OR。
-- 重启/多实例去重：同时注入 WithLocker(store) 与 WithLastRunStore(store)，槽位键随周期滚动。
+- 重启/多实例去重：同时注入 WithLocker(store) 与 WithLastRunStore(store)，每任务单一游标键记录最近成功槽位（失败可重试）。Cron 支持 * , - / 与 N/step 语义。
 - 执行记录默认 slog；持久化使用 schedule/pgrecorder 的 Recorder 经 WithRecorder 注入。
 - schedule:run --once 执行一轮 tick 后退出，适合脚本巡检；常驻模式响应 SIGINT/SIGTERM 并等待在途任务。
 

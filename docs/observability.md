@@ -118,7 +118,7 @@ OTel pgx 集成（总纲 §11.3 承诺）v1.4.0 未落地——DB 观测当前�
   Flush（日志/trace exporter）→ Close。
 
 
-## 4. Trace 上游传播与队列运维（v1.7.7）
+## 6. Trace 上游传播与队列运维（v1.7.7）
 
 - `middleware.Trace` 提取 W3C `traceparent` 并接入 server span；`X-Trace-Id`、`ctx.TraceID()`、
   logger `trace_id` 与队列 `trace_id` 同源贯穿。跨服务调用请确保上游发送 `traceparent`。
@@ -130,7 +130,7 @@ OTel pgx 集成（总纲 §11.3 承诺）v1.4.0 未落地——DB 观测当前�
 - starter `/metrics`（v1.7.11）：仅配置 `METRICS_TOKEN` 时注册并要求 `Authorization: Bearer <token>`（常量时间校验，失败 401）；
   未配置时不暴露端点（404），生产请同时置于内网/网关鉴权之后。
 
-## 5. 审计日志（audit 包）
+## 7. 审计日志（audit 包）
 
 `audit.Middleware(sink, opts...)` 在 handler 返回后记录结构化 `audit.Event`（request_id/trace_id/user_id/
 action/resource/method/path/route/status/duration_ms/ip/error_code），**不记录请求体**；默认经 `SlogSink`
@@ -143,7 +143,7 @@ sink 写入失败只记录错误日志，不覆盖业务响应。
 - v1.7.11：异步队列在首次非跳过请求时绑定当前 `App` 的 `Shutdown` `StageFlush` 自动排空；sink 与 observer 的 panic 被隔离为 `error`（worker 继续处理后续事件），关闭后事件安全丢弃并记日志；observer 可能被请求 goroutine 与 worker 并发调用，须并发安全。
 - `Tx.OnCommit` v1.7.9 起默认有界执行器（2 worker/256 队列），队列满丢弃并记日志；进程崩溃仍可能丢失未执行回调，关键事件用 `queue.DispatchTx`。
 
-## 4. v1.7.15 增补（ADR-038）
+## 8. v1.7.15 增补（ADR-038/ADR-039）
 
 ### 日志接线（Starter）
 - 新生成项目在 `bootstrap.New` 经 `config.Load[LogConfig]("log")` 读取 `config/log.yaml`：
@@ -155,7 +155,7 @@ sink 写入失败只记录错误日志，不覆盖业务响应。
 - 当前 span 覆盖：HTTP 入口（`middleware.Trace`，含 W3C `traceparent` 提取）。**未插桩**：database 查询与 queue 生产/消费；跨 HTTP→Queue 通过 `trace_id` 字符串透传（`queue.TraceIDFrom`），不产生 span link，属后续评估项。
 
 ### 队列指标 result 语义（测试锁定）
-- `risego_queue_jobs_total` 与 `risego_queue_job_duration_seconds`：`done`（成功）、`retry`（未达上限失败并重排）、`failed`（达到 `MaxAttempts` 归档或未知处理器/payload 错误）；投递侧 `enqueued`/`enqueue_failed`。
+- `risego_queue_jobs_total` 与 `risego_queue_job_duration_seconds`：`done`（成功）、`retry`（未达上限失败并重排）、`failed`（达到 `MaxAttempts` 归档或未知处理器/payload 还原失败等不可重试终态错误，两条分支均记录 duration）；投递侧 `enqueued`/`enqueue_failed`。
 - 终态失败不再记 `retry`；监控面板/告警请按该语义聚合。
 
 ### 运维 CLI 与快照

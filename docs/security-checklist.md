@@ -61,3 +61,11 @@
 - **队列停机**：`WithShutdownTimeout` 默认 30s drain，超时取消在途任务并显式重排，避免依赖租约过期（`queue/worker_unit_test.go`、`queue/integration_test.go`）。
 - **边界校验**：Upsert 空参数、Dispatch nil、迁移重复/空名称/未知已应用/回滚 checksum 不一致均显式报错（`database/query2_test.go`、`queue/dispatch_validation_test.go`、`migrate/checksum_test.go`）。
 - **静态与依赖安全**：`.golangci.yml` 启用 `gosec`（测试夹具排除）；govulncheck、CodeQL、gitleaks、DAST 流程保持。
+
+## v1.7.15 增补（ADR-038/ADR-039）
+
+- Session Flash 保留键 `_risego_flash_new/_old` 不向业务复用；memory 驱动深拷贝嵌套 map 并处理 CAS 老化冲突。
+- 存储对象上传：`storage.WithMaxBytes` 上限（含 `MaxInt64` 边界）与 local 文件 0600/目录 0700、ctx 取消清理；S3 真实端点联调经环境变量显式启用。
+- 邮件：握手失败关闭连接；DATA 命令后仅明确 4xx 重试，网络不确定状态不重发；正文接受后 QUIT 失败不报失败。
+- 配置/运维：`doctor --config` 与 Starter 模板字段一致并由跨组件测试锁定；`queue:work --once`/`schedule:run --once` 响应信号并返回后端错误。
+- 示例：blog-api Web 写路由启用 Session+CSRF（`_csrf` hidden 字段），API 分组保持 Bearer/RBAC。

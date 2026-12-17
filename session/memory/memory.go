@@ -2,8 +2,10 @@ package memory
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/session"
@@ -26,8 +28,54 @@ func New() *Store {
 	}
 }
 
-// cleanupExpiredLocked 清扫过期条目，避免未被访问的过期会话长期占用内存（开发内存驱动）。
-func (s *Store) cleanupExpiredLocked(now time.Time) {
+// 清扫节流状态保存在包内 weak map（不改变导出 Store 结构布局，符合 1.x API 冻结）。
+type memState struct {
+	mu        sync.Mutex
+	lastSweep time.Time
+	ops       uint64
+}
+
+var (
+	memStateMu sync.Mutex
+	memStates  = map[weak.Pointer[Store]]*memState{}
+)
+
+// sweepEveryOps 测试可调（同一包测试覆盖为 1）；默认每 64 次写操作或每分钟清扫一次。
+var sweepEveryOps uint64 = 64
+
+func memStateOf(s *Store) *memState {
+	wp := weak.Make(s)
+	memStateMu.Lock()
+	defer memStateMu.Unlock()
+	st := memStates[wp]
+	if st == nil {
+		st = &memState{}
+		memStates[wp] = st
+		runtime.AddCleanup(s, func(p weak.Pointer[Store]) {
+			memStateMu.Lock()
+			delete(memStates, p)
+			memStateMu.Unlock()
+		}, wp)
+	}
+	return st
+}
+
+// sweepExpiredLocked 清扫过期条目（按操作次数/时间节流），避免未被访问的过期会话长期占用内存。
+func (s *Store) sweepExpiredLocked(now time.Time) {
+	if len(s.expires) == 0 {
+		return
+	}
+	st := memStateOf(s)
+	st.mu.Lock()
+	st.ops++
+	due := st.ops%sweepEveryOps == 0 || st.lastSweep.IsZero() || now.Sub(st.lastSweep) >= time.Minute
+	if due {
+		st.lastSweep = now
+	}
+	st.mu.Unlock()
+	if !due {
+		return
+	}
 	for id, exp := range s.expires {
 		if now.After(exp) {
 			delete(s.expires, id)
@@ -41,6 +89,17 @@ func copyData(d *session.Data) *session.Data {
 	cp := *d
 	cp.Values = make(map[string]any, len(d.Values))
 	for k, v := range d.Values {
+		// 保留 Flash 嵌套 map 深拷贝，避免并发会话共享同一 map 产生数据竞争/污染。
+		if k == "_risego_flash_new" || k == "_risego_flash_old" {
+			if m, ok := v.(map[string]any); ok {
+				cloned := make(map[string]any, len(m))
+				for fk, fv := range m {
+					cloned[fk] = fv
+				}
+				cp.Values[k] = cloned
+				continue
+			}
+		}
 		cp.Values[k] = v
 	}
 	return &cp
@@ -52,20 +111,13 @@ func (s *Store) loadLocked(id string, now time.Time) (*session.Data, int64, bool
 		return nil, 0, false
 	}
 	if exp, hasExp := s.expires[id]; hasExp && now.After(exp) {
-		delete(s.store, id)
-		delete(s.versions, id)
-		delete(s.expires, id)
 		return nil, 0, false
 	}
 	return copyData(d), s.versions[id], true
 }
 
 func (s *Store) Load(ctx context.Context, id string) (*session.Data, bool, error) {
-	s.mu.Lock()
-	now := time.Now()
-	s.cleanupExpiredLocked(now)
-	d, _, ok := s.loadLocked(id, now)
-	s.mu.Unlock()
+	d, _, ok := s.loadAndCleanup(id)
 	if !ok {
 		return nil, false, nil
 	}
@@ -74,15 +126,33 @@ func (s *Store) Load(ctx context.Context, id string) (*session.Data, bool, error
 
 // LoadVersion 实现 session.VersionedStore。
 func (s *Store) LoadVersion(ctx context.Context, id string) (*session.Data, int64, bool, error) {
-	s.mu.Lock()
-	now := time.Now()
-	s.cleanupExpiredLocked(now)
-	d, ver, ok := s.loadLocked(id, now)
-	s.mu.Unlock()
+	d, ver, ok := s.loadAndCleanup(id)
 	if !ok {
 		return nil, 0, false, nil
 	}
 	return d, ver, true, nil
+}
+
+// loadAndCleanup 读路径用 RLock 快路径；仅命中过期键时升级写锁删除该键。
+func (s *Store) loadAndCleanup(id string) (*session.Data, int64, bool) {
+	now := time.Now()
+	s.mu.RLock()
+	d, ver, ok := s.loadLocked(id, now)
+	_, hasExp := s.expires[id]
+	s.mu.RUnlock()
+	if ok {
+		return d, ver, true
+	}
+	if hasExp {
+		s.mu.Lock()
+		if exp, exists := s.expires[id]; exists && now.After(exp) {
+			delete(s.expires, id)
+			delete(s.store, id)
+			delete(s.versions, id)
+		}
+		s.mu.Unlock()
+	}
+	return nil, 0, false
 }
 
 func (s *Store) Save(ctx context.Context, id string, d *session.Data) error {
@@ -95,7 +165,7 @@ func (s *Store) SaveVersion(ctx context.Context, id string, d *session.Data, exp
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	s.cleanupExpiredLocked(now)
+	s.sweepExpiredLocked(now)
 	_, ok := s.store[id]
 	curVer := s.versions[id]
 	if expectedVersion >= 0 {
@@ -118,7 +188,7 @@ func (s *Store) SaveVersion(ctx context.Context, id string, d *session.Data, exp
 func (s *Store) Destroy(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cleanupExpiredLocked(time.Now())
+	s.sweepExpiredLocked(time.Now())
 	delete(s.store, id)
 	delete(s.versions, id)
 	delete(s.expires, id)

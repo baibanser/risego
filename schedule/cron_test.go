@@ -55,7 +55,7 @@ func TestCronDueWithClockAndRunOnce(t *testing.T) {
 	fixed := time.Date(2026, 12, 18, 10, 23, 30, 0, time.UTC)
 	var runs atomic.Int32
 	r := New().WithTickInterval(2 * time.Millisecond)
-	stateOf(r).now = func() time.Time { return fixed }
+	stateOf(r).setNow(func() time.Time { return fixed })
 	rec := &captureRecorder{}
 	r.WithRecorder(rec)
 	if err := r.Cron("cron-task", "*/5 * * * *", func(ctx context.Context) error {
@@ -87,7 +87,7 @@ func TestLastRunStoreDeduplicatesAcrossRunners(t *testing.T) {
 	var runs atomic.Int32
 	newRunner := func() *Runner {
 		r := New().WithTickInterval(2 * time.Millisecond).WithLastRunStore(store)
-		stateOf(r).now = func() time.Time { return fixed }
+		stateOf(r).setNow(func() time.Time { return fixed })
 		if err := r.Add(Task{Name: "dedupe", Interval: time.Hour, Fn: func(ctx context.Context) error {
 			runs.Add(1)
 			return nil
@@ -135,25 +135,40 @@ func TestCronValidation(t *testing.T) {
 }
 
 // 槽位键稳定性：DailyAt/Cron/Interval 的 slot 在同一周期内不变。
-func TestSlotIDStable(t *testing.T) {
+func TestSlotSeqStable(t *testing.T) {
 	now := time.Date(2026, 12, 18, 10, 0, 5, 0, time.UTC)
 	r := New()
 	if err := r.Cron("c", "0 * * * *", func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	daily := Task{Name: "d", At: "10:00", Loc: time.UTC}
-	if r.slotID(daily, now) != r.slotID(daily, now.Add(time.Hour)) {
-		t.Fatal("同一天 DailyAt slot 应稳定")
+	if _, ok := r.slotSeq(Task{Name: "unknown", Loc: time.UTC}, now); ok {
+		t.Fatal("未知 cron 任务应 ok=false")
 	}
-	cronTask := Task{Name: "c", Loc: time.UTC}
-	if r.slotID(cronTask, now) != r.slotID(cronTask, now.Add(30*time.Second)) {
+	q1, _ := r.slotSeq(Task{Name: "d", At: "10:00", Loc: time.UTC}, now)
+	q2, _ := r.slotSeq(Task{Name: "d", At: "10:00", Loc: time.UTC}, now.Add(time.Hour))
+	if q1 != q2 {
+		t.Fatal("同一天 DailyAt 槽位应稳定")
+	}
+	q1, _ = r.slotSeq(Task{Name: "d", At: "10:00", Loc: time.UTC}, now.Add(24*time.Hour))
+	if q2 == q1 {
+		t.Fatal("次日 DailyAt 槽位应变化")
+	}
+	c1, ok1 := r.slotSeq(Task{Name: "c", Loc: time.UTC}, now)
+	c2, ok2 := r.slotSeq(Task{Name: "c", Loc: time.UTC}, now.Add(30*time.Second))
+	if !ok1 || !ok2 || c1 != c2 {
 		t.Fatal("同一 cron 槽位内应稳定")
 	}
-	if r.slotID(cronTask, now) == r.slotID(cronTask, now.Add(time.Hour)) {
+	if c1 == 0 {
+		t.Fatal("cron 槽位应为正 Unix 秒")
+	}
+	c3, _ := r.slotSeq(Task{Name: "c", Loc: time.UTC}, now.Add(time.Hour))
+	if c3 == c1 {
 		t.Fatal("下一 cron 槽位应变化")
 	}
-	interval := Task{Name: "i", Interval: time.Hour}
-	if r.slotID(interval, now) != r.slotID(interval, now.Add(10*time.Second)) {
-		t.Fatal("同一周期槽位应稳定")
+	i1, _ := r.slotSeq(Task{Name: "i", Interval: time.Hour}, now)
+	i2, _ := r.slotSeq(Task{Name: "i", Interval: time.Hour}, now.Add(10*time.Second))
+	i3, _ := r.slotSeq(Task{Name: "i", Interval: time.Hour}, now.Add(time.Hour))
+	if i1 != i2 || i1 == i3 {
+		t.Fatal("Interval 时间桶槽位应稳定且逐桶递增")
 	}
 }

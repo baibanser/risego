@@ -5,7 +5,7 @@ import (
 )
 
 // OpenAPI 登记 blog-api 的 /api/v1 路由文档（显式声明，不反射推导 handler 入参出参）。
-// 与 Router 的一致性可由 Registry.ValidateRouter 在测试/启动期校验。
+// 与 Router 的一致性可由 Document.ValidateRouter 在测试/启动期校验。
 func OpenAPI() *openapi.Document {
 	reg := openapi.NewDocument(openapi.Info{
 		Title:       "blog-api",

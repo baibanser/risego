@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -450,11 +451,13 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 		s.data = newData(now)
 	}
 	// Flash 老化清理：本次请求可见的 old 在请求结束保存时失效。
+	var agedFlash any
 	if s.data.Values != nil {
+		agedFlash = s.data.Values[flashOldKey]
 		delete(s.data.Values, flashOldKey)
 	}
 	if vs, ok := s.store.(VersionedStore); ok {
-		if err := s.saveVersioned(ctx, vs, now); err != nil {
+		if err := s.saveVersioned(ctx, vs, now, agedFlash); err != nil {
 			return err
 		}
 	} else {
@@ -482,7 +485,7 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 //   - 仅 LastSeen 续期（无业务数据变更）的冲突可安全忽略；
 //   - 业务数据变更：重读最新 Values，将本会话 Values 覆盖合并后重试 CAS，
 //     保留其他并发请求写入的不同键（同键后写者生效）。
-func (s *Session) saveVersioned(ctx context.Context, vs VersionedStore, now time.Time) error {
+func (s *Session) saveVersioned(ctx context.Context, vs VersionedStore, now time.Time, agedFlash any) error {
 	const maxAttempts = 3
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		s.data.LastSeen = now
@@ -494,8 +497,8 @@ func (s *Session) saveVersioned(ctx context.Context, vs VersionedStore, now time
 		if !errors.Is(err, errs.ErrConflict) {
 			return errs.Wrap(err, "internal_error", "session: 保存失败")
 		}
-		if !s.dataChanged {
-			// 仅续期 LastSeen 的写：并发版本变化不影响业务数据，忽略冲突。
+		if !s.dataChanged && agedFlash == nil {
+			// 仅续期 LastSeen 且无 Flash 清理的写：并发版本变化不影响业务数据，忽略冲突。
 			return nil
 		}
 		if attempt == maxAttempts-1 {
@@ -512,8 +515,20 @@ func (s *Session) saveVersioned(ctx context.Context, vs VersionedStore, now time
 		if merged.Values == nil {
 			merged.Values = map[string]any{}
 		}
+		// 合并业务键（Flash 保留键单独按生命周期处理）
 		for k, v := range s.data.Values {
+			if k == flashNewKey || k == flashOldKey {
+				continue
+			}
 			merged.Values[k] = v
+		}
+		// 本次请求消费的 old Flash 失效
+		delete(merged.Values, flashOldKey)
+		if nv, hasNew := s.data.Values[flashNewKey]; hasNew {
+			merged.Values[flashNewKey] = nv
+		} else if agedFlash != nil && reflect.DeepEqual(merged.Values[flashNewKey], agedFlash) {
+			// 仅当最新值仍是本次消费的同一 Flash 时删除，避免误删并发请求新写入的 Flash。
+			delete(merged.Values, flashNewKey)
 		}
 		merged.LastSeen = now
 		s.data = merged

@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"strings"
 	"time"
 
@@ -115,7 +116,14 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, opts ...storag
 		in.ContentType = aws.String(ct)
 	}
 	if maxBytes := storage.MaxBytes(opts); maxBytes > 0 {
-		data, rerr := io.ReadAll(io.LimitReader(r, maxBytes+1))
+		limit := maxBytes
+		if limit < math.MaxInt64 {
+			limit++
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return errs.Wrap(cerr, "internal_error", "storage/s3: 读取上传内容被取消")
+		}
+		data, rerr := io.ReadAll(io.LimitReader(r, limit))
 		if rerr != nil {
 			return errs.Wrap(rerr, "internal_error", "storage/s3: 读取上传内容失败")
 		}

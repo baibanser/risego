@@ -1,15 +1,15 @@
 # 部署与生产化
 
-适用版本：v1.7.1+（ risego）
+适用版本：v1.7.15+（risego）
 
 ## 模块用途
-/metrics 由 metrics.Handler() 挂接；config:check 校验密钥强度。
+/metrics 由 mt.Handler() 挂接（mt := metrics.New()）；config:check 校验密钥强度。
 
 ## 正确 API（可编译）
 ```go
 app.OnShutdown(risego.StageQueue, "queue", func(ctx context.Context) error { return worker.Stop(ctx) })
-metrics := metrics.New()
-app.Use(middleware.Metrics(metrics))
+mt := metrics.New()
+app.Use(middleware.Metrics(mt))
 ```
 
 ## 常见反例

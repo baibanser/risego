@@ -129,7 +129,7 @@ func (r *Repository[T]) updateByIDHooks(ctx context.Context, id any, data map[st
 	if err != nil {
 		return err
 	}
-	eff, err := r.validateAndApplyData(m, data)
+	eff, baseline, err := r.validateAndApplyData(m, data)
 	if err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func (r *Repository[T]) updateByIDHooks(ctx context.Context, id any, data map[st
 			return err
 		}
 	}
-	eff = r.collectHookData(m, eff)
+	eff = r.collectHookData(m, eff, baseline)
 	n, err := r.updateByIDRows(ctx, id, eff)
 	if err != nil {
 		return err
@@ -154,7 +154,7 @@ func (r *Repository[T]) updateByIDHooks(ctx context.Context, id any, data map[st
 
 // validateAndApplyData 校验 data 列（与 updateSetClause 同规则）并写入模型供钩子观察。
 // 返回待回写的列集合副本（钩子修改模型后由 collectHookData 提取）。
-func (r *Repository[T]) validateAndApplyData(m *T, data map[string]any) (map[string]any, error) {
+func (r *Repository[T]) validateAndApplyData(m *T, data map[string]any) (map[string]any, map[string]any, error) {
 	keys := make([]string, 0, len(data))
 	for col := range data {
 		keys = append(keys, col)
@@ -164,13 +164,13 @@ func (r *Repository[T]) validateAndApplyData(m *T, data map[string]any) (map[str
 	for _, col := range keys {
 		idx, ok := r.meta.colIndex[col]
 		if !ok {
-			return nil, errs.NewError("invalid_argument", "orm: 未知列 "+col)
+			return nil, nil, errs.NewError("invalid_argument", "orm: 未知列 "+col)
 		}
 		if col == r.meta.pkCol || col == r.meta.deleted {
-			return nil, errs.NewError("invalid_argument", "orm: 禁止更新主键/软删除列")
+			return nil, nil, errs.NewError("invalid_argument", "orm: 禁止更新主键/软删除列")
 		}
 		if col == r.meta.created || col == r.meta.updated {
-			return nil, errs.NewError("invalid_argument", "orm: 禁止更新自动维护时间戳列 "+col)
+			return nil, nil, errs.NewError("invalid_argument", "orm: 禁止更新自动维护时间戳列 "+col)
 		}
 		fv := fieldByIndex(rv, idx)
 		if data[col] == nil {
@@ -180,30 +180,43 @@ func (r *Repository[T]) validateAndApplyData(m *T, data map[string]any) (map[str
 			continue
 		}
 		if err := setValue(fv, data[col]); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	eff := make(map[string]any, len(data))
+	baseline := make(map[string]any, len(data))
 	for _, col := range keys {
 		eff[col] = data[col]
+		idx := r.meta.colIndex[col]
+		f := fieldByIndex(rv, idx)
+		if f.IsValid() && f.CanInterface() {
+			baseline[col] = f.Interface()
+		}
 	}
-	return eff, nil
+	return eff, baseline, nil
 }
 
-// collectHookData 将钩子对 data 涉及列的修改从模型回写到更新参数。
-func (r *Repository[T]) collectHookData(m *T, eff map[string]any) map[string]any {
+// collectHookData 将钩子对 data 涉及列的修改从模型回写到更新参数；
+// 钩子未修改的列（含原始 nil）保留调用方传入值，避免 SQL NULL 被零值覆盖。
+func (r *Repository[T]) collectHookData(m *T, eff, baseline map[string]any) map[string]any {
 	rv := deref(reflect.ValueOf(m))
 	out := make(map[string]any, len(eff))
-	for col := range eff {
+	for col, orig := range eff {
 		idx, ok := r.meta.colIndex[col]
 		if !ok {
+			out[col] = orig
 			continue
 		}
 		f := fieldByIndex(rv, idx)
-		if f.IsValid() && f.CanInterface() {
-			out[col] = f.Interface()
+		if !f.IsValid() || !f.CanInterface() {
+			out[col] = orig
+			continue
+		}
+		cur := f.Interface()
+		if base, ok := baseline[col]; ok && reflect.DeepEqual(cur, base) {
+			out[col] = orig
 		} else {
-			out[col] = eff[col]
+			out[col] = cur
 		}
 	}
 	return out
@@ -263,7 +276,7 @@ func (r *Repository[T]) updateByIDsWithHooks(ctx context.Context, ids []any, dat
 		if err != nil {
 			return affected, err
 		}
-		eff, err := r.validateAndApplyData(m, data)
+		eff, baseline, err := r.validateAndApplyData(m, data)
 		if err != nil {
 			return affected, err
 		}
@@ -272,7 +285,7 @@ func (r *Repository[T]) updateByIDsWithHooks(ctx context.Context, ids []any, dat
 				return affected, err
 			}
 		}
-		eff = r.collectHookData(m, eff)
+		eff = r.collectHookData(m, eff, baseline)
 		n, err := r.updateByIDRows(ctx, id, eff)
 		if err != nil {
 			return affected, err

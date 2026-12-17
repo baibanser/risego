@@ -1,6 +1,6 @@
 # 缓存与会话
 
-适用版本：v1.7.14+（risego）
+适用版本：v1.7.15+（risego）
 
 ## 模块用途
 cache 三驱动（memory/redis/database）统一 Codec 与 ErrMiss；WithJitter 抖动 TTL；WithObserver 观测操作；
@@ -21,7 +21,7 @@ s.Flash("notice", "saved")
 - TTL 必须显式（cache.Forever 表示永久）；WithJitter 仅抖动正 TTL，返回 Store 不包含锁能力，锁请用原始 Store。
 - cache.Remember 单飞仅进程内生效，多实例防击穿需配合分布式锁。
 - Flash 在下一请求可见一次，Save 后失效；保留键由 session 包管理，业务不得复用。
-- session/memory 过期键惰性清扫（读取命中过期键即删 + 周期清扫）；生产用 redis/database 驱动。
+- session/memory 过期键惰性清扫（读取命中过期键即删；写入路径按操作次数/时间节流清扫）；生产用 redis/database 驱动。
 
 ## 常见反例
 用 nil 值表示缓存未命中；对 Forever TTL 期待抖动；用 WithJitter/WithObserver 包装后当作 LockStore 使用。

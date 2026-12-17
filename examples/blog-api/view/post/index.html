@@ -18,6 +18,7 @@
     <a href="/post/{$vo.id}">{$vo.title}</a>
     <span class="meta">{$vo.created_at|date="Y-m-d"} · {$vo.status_text}</span>
     <form method="post" action="/post/{$vo.id}/delete">
+      <input type="hidden" name="_csrf" value="{$csrf}">
       <button class="danger" type="submit">删除</button>
     </form>
   </li>

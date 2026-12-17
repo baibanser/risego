@@ -6,6 +6,8 @@ package schedule
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -32,9 +34,41 @@ type Task struct {
 // runnerState 附加状态（cron 注册表、槽位去重存储、测试时钟），
 // 存于包内 weak map 以保持 Runner 既有导出结构布局不变（1.x API 冻结）。
 type runnerState struct {
+	mu      sync.Mutex
 	cron    map[string]*cronSpec
 	lastRun cache.Store
 	now     func() time.Time
+}
+
+func (st *runnerState) getCron(name string) *cronSpec {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.cron[name]
+}
+func (st *runnerState) setCron(name string, spec *cronSpec) {
+	st.mu.Lock()
+	st.cron[name] = spec
+	st.mu.Unlock()
+}
+func (st *runnerState) getLastRun() cache.Store {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.lastRun
+}
+func (st *runnerState) setLastRun(store cache.Store) {
+	st.mu.Lock()
+	st.lastRun = store
+	st.mu.Unlock()
+}
+func (st *runnerState) getNow() func() time.Time {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.now
+}
+func (st *runnerState) setNow(fn func() time.Time) {
+	st.mu.Lock()
+	st.now = fn
+	st.mu.Unlock()
 }
 
 var (
@@ -126,7 +160,7 @@ func (r *Runner) WithRecorder(rec Recorder) *Runner { r.recorder = rec; return r
 // WithLastRunStore 按计划槽位持久化去重（v1.7.15）：取得互斥锁后记录/检查
 // 「任务+计划槽位」键，使重启或其它实例在互斥锁释放后不会重复执行同一槽位。
 // 复用 cache.Store（memory / Redis / cache/database 驱动均可）。
-func (r *Runner) WithLastRunStore(store cache.Store) *Runner { stateOf(r).lastRun = store; return r }
+func (r *Runner) WithLastRunStore(store cache.Store) *Runner { stateOf(r).setLastRun(store); return r }
 
 // Add 注册任务（Name/Fn/Interval 或 At）。
 func (r *Runner) Add(t Task) error {
@@ -203,7 +237,7 @@ func (r *Runner) Cron(name, expr string, fn func(ctx context.Context) error, opt
 		}
 	}
 	r.tasks = append(r.tasks, t)
-	stateOf(r).cron[t.Name] = spec
+	stateOf(r).setCron(t.Name, spec)
 	return nil
 }
 
@@ -277,7 +311,7 @@ func (r *Runner) dispatch(ctx context.Context, wg *sync.WaitGroup, last map[stri
 
 // currentTime 优先使用注入时钟（测试确定性），否则使用 ticker 时间。
 func (r *Runner) currentTime(tick time.Time) time.Time {
-	if fn := stateOf(r).now; fn != nil {
+	if fn := stateOf(r).getNow(); fn != nil {
 		return fn()
 	}
 	return tick
@@ -299,7 +333,7 @@ func (r *Runner) due(t Task, last map[string]time.Time, now time.Time) bool {
 		return now.Sub(prev) >= t.Interval
 	}
 	if t.Interval <= 0 && t.At == "" {
-		spec := stateOf(r).cron[t.Name]
+		spec := stateOf(r).getCron(t.Name)
 		if spec == nil {
 			return false
 		}
@@ -360,7 +394,7 @@ func (r *Runner) runTask(ctx context.Context, t Task, now time.Time) {
 	taskCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if r.locker != nil {
-		key := cache.MustKey("schedule", t.Name)
+		key := cache.MustKey("schedule", taskKeyPart(t.Name))
 		token, ok, err := r.locker.AcquireLock(ctx, key, r.lockTTL)
 		if err != nil {
 			r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Err: err})
@@ -376,7 +410,11 @@ func (r *Runner) runTask(ctx context.Context, t Task, now time.Time) {
 		if ext, canExtend := r.locker.(cache.LockExtender); canExtend {
 			stop := make(chan struct{})
 			go func() {
-				ticker := time.NewTicker(r.lockTTL / 3)
+				interval := r.lockTTL / 3
+				if interval <= 0 {
+					interval = time.Millisecond
+				}
+				ticker := time.NewTicker(interval)
 				defer ticker.Stop()
 				for {
 					select {
@@ -395,52 +433,77 @@ func (r *Runner) runTask(ctx context.Context, t Task, now time.Time) {
 			defer close(stop)
 		}
 	}
-	if lastRun := stateOf(r).lastRun; lastRun != nil {
-		// 槽位去重（取得任务互斥锁之后）：已执行过该槽位则跳过，避免重启/多实例重复触发。
-		key := cache.MustKey("schedule", "slot", t.Name, r.slotID(t, now))
-		if _, gerr := cache.Get[bool](ctx, lastRun, key); gerr == nil {
-			r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Skipped: true})
-			return
-		} else if !errors.Is(gerr, errs.ErrMiss) {
-			r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Err: gerr})
-			return
-		}
-		if serr := cache.Set(ctx, lastRun, key, true, lastRunTTL(t)); serr != nil {
-			r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Err: serr})
-			return
+	lastRun := stateOf(r).getLastRun()
+	var seq int64
+	var hasSlot bool
+	var cursorKey string
+	if lastRun != nil {
+		seq, hasSlot = r.slotSeq(t, now)
+		if hasSlot {
+			cursorKey = cache.MustKey("schedule", "last", taskKeyPart(t.Name))
+			if v, gerr := cache.Get[int64](ctx, lastRun, cursorKey); gerr == nil {
+				if v >= seq {
+					r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Skipped: true})
+					return
+				}
+			} else if !errors.Is(gerr, errs.ErrMiss) {
+				r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Err: gerr})
+				return
+			}
 		}
 	}
 	err := callTask(taskCtx, t.Fn)
+	if err == nil && lastRun != nil && hasSlot {
+		if serr := cache.Set(ctx, lastRun, cursorKey, seq, lastRunTTL(t)); serr != nil {
+			slog.Warn("schedule: 写入槽位游标失败", "task", t.Name, "error", serr)
+		}
+	}
 	r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Duration: time.Since(started), Err: err})
 }
 
-// slotID 生成计划槽位标识（仅缓存键合法字符）。
-func (r *Runner) slotID(t Task, now time.Time) string {
+// taskKeyPart 将任务名转换为缓存键合法段：合法名保持原样（滚动升级兼容），
+// 含非法字符（冒号/空格/中文等）的名字按 SHA-256 截断 hex 编码，避免 MustKey panic。
+func taskKeyPart(name string) string {
+	if _, err := cache.Key("schedule", name); err == nil {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	return "x" + hex.EncodeToString(sum[:16])
+}
+
+// slotSeq 生成本次计划槽位序号（单调递增）：Interval 时间桶序号、Daily 本地日期序号、
+// Cron 最近槽位 Unix 秒。返回 ok=false 表示当前无到期槽位（Cron 无匹配/未注册）。
+func (r *Runner) slotSeq(t Task, now time.Time) (int64, bool) {
 	switch {
 	case t.Interval > 0:
-		return "i" + strconv.FormatInt(now.UTC().UnixNano()/int64(t.Interval), 10)
+		return now.UTC().UnixNano() / int64(t.Interval), true
 	case t.At != "":
 		loc := t.Loc
 		if loc == nil {
 			loc = time.UTC
 		}
-		return "d" + now.In(loc).Format("20060102")
+		ly, lm, ld := now.In(loc).Date()
+		return int64(ly)*10000 + int64(lm)*100 + int64(ld), true
 	default:
-		if spec := stateOf(r).cron[t.Name]; spec != nil {
+		if spec := stateOf(r).getCron(t.Name); spec != nil {
 			slot := spec.mostRecentSlot(now, t.Loc)
 			if !slot.IsZero() {
-				return "c" + strconv.FormatInt(slot.Unix(), 10)
+				return slot.Unix(), true
 			}
 		}
-		return "x" + strconv.FormatInt(now.UTC().Unix(), 10)
+		return 0, false
 	}
 }
 
-// lastRunTTL 槽位去重键保留时长：至少 48h；周期任务不短于 2 个周期。
+// lastRunTTL 游标键保留时长：Interval 至少 48h 或不短于 2 个周期；Daily 48h；
+// Cron 400 天（每次任务仅一个游标键，覆盖多年周期/闰年回看）。
 func lastRunTTL(t Task) time.Duration {
 	ttl := 48 * time.Hour
 	if t.Interval > 0 && t.Interval*2 > ttl {
 		ttl = t.Interval * 2
+	}
+	if t.Interval <= 0 && t.At == "" {
+		ttl = 400 * 24 * time.Hour
 	}
 	return ttl
 }

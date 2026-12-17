@@ -5,6 +5,9 @@ package routes
 import (
 	"github.com/baibanser/risego"
 	webcontroller "github.com/baibanser/risego/examples/blog-api/app/web/controller"
+	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/session"
+	"github.com/baibanser/risego/session/memory"
 )
 
 // RegisterWeb 注册静态资源与文章列表/详情/新建/发布/删除页面路由。
@@ -12,13 +15,18 @@ import (
 // default-src 'self' 会拦截内联 <style>，故不将样式写在模板里）。
 // assetsDir 对应 URL 前缀 /assets 的根目录（即 public/assets）。
 func RegisterWeb(r *risego.Router, assetsDir string, posts *webcontroller.PostController) {
+	// Web 写请求启用 Session + CSRF（仅作用于本分组，不影响 /api/v1 的 Bearer/RBAC 分组）。
+	// 示例使用内存 Session（单实例/演示）；生产请替换为 session/redis 或 session/database。
 	r.Static("/assets", assetsDir)
+	r.Group("", func(g *risego.Group) {
+		g.Use(middleware.Session(memory.New(), session.Config{}), middleware.CSRF())
 
-	// 静态段 /post/new 先于 /post/{id} 注册，避免被动态段匹配。
-	r.Get("/post/new", posts.New)
-	r.Post("/post", posts.Create)
+		// 静态段 /post/new 先于 /post/{id} 注册，避免被动态段匹配。
+		g.Get("/post/new", posts.New)
+		g.Post("/post", posts.Create)
 
-	r.Get("/", posts.Index)
-	r.Get("/post/{id}", posts.Show)
-	r.Post("/post/{id}/delete", posts.Delete)
+		g.Get("/", posts.Index)
+		g.Get("/post/{id}", posts.Show)
+		g.Post("/post/{id}/delete", posts.Delete)
+	})
 }

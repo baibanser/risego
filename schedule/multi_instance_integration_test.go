@@ -31,7 +31,7 @@ func runSharedStoreDedupe(t *testing.T, store scheduleSharedStore, prefix string
 	newRunner := func(taskName string, runs *atomic.Int32) *Runner {
 		r := New().WithTickInterval(2 * time.Millisecond).
 			WithLocker(store).WithLockTTL(2 * time.Second).WithLastRunStore(store)
-		stateOf(r).now = func() time.Time { return fixed }
+		stateOf(r).setNow(func() time.Time { return fixed })
 		if err := r.Add(Task{Name: taskName, Interval: time.Hour, Fn: func(ctx context.Context) error {
 			runs.Add(1)
 			return nil

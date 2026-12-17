@@ -48,6 +48,20 @@ linters:
               desc: "分层规则"
             - pkg: "github.com/baibanser/risego/middleware"
               desc: "分层规则"
+        # 数据层分层（docs/02 §2.2.2 扩展）：orm/cache/queue 禁止依赖根包
+        data-layers-no-root:
+          files:
+            - "**/risego/orm/**"
+            - "**/risego/cache/**"
+            - "**/risego/queue/**"
+            - "!$test"
+          deny:
+            - pkg: "github.com/baibanser/risego$"
+              desc: "orm/cache/queue MUST NOT 依赖根包 risego（ADR-039）"
+            - pkg: "github.com/baibanser/risego/router"
+              desc: "分层规则"
+            - pkg: "github.com/baibanser/risego/middleware"
+              desc: "分层规则"
         # view 模板包同样禁止依赖根包（ADR-022；只允许标准库、errs 与 view 自身子包）
         view-no-root:
           list-mode: strict

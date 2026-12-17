@@ -1,6 +1,6 @@
 # QueryBuilder 与事务
 
-适用版本：v1.7.1+（ risego）
+适用版本：v1.7.15+（risego）
 
 ## 模块用途
 标识符白名单 + 参数化；WhereIn 空切片恒假 1=0。
@@ -8,7 +8,7 @@
 ## 正确 API（可编译）
 ```go
 err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
-	_, err := tx.Table("orders").Insert(ctx, m)
+	_, err := tx.Table("orders").Insert(ctx, map[string]any{"amount": 1})
 	return err
 })
 ```

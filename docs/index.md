@@ -25,6 +25,6 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.7.14（登录路径计时测试稳定性修复，内容同 v1.7.13：框架侧 P0 治理与覆盖率门禁修复，ADR-037：PostgreSQL 16/18 支持矩阵与 Doctor 最低版本校验、嵌套事务清理失败/序列化冲突标记不可提交、ORM After Hook 失败语义与覆盖矩阵锁定、Transactional Outbox 标准与 blog-api DispatchTx 示例、幂等处理规范与示例、schedule 确定性覆盖率用例；无导出 API 变更）。
+当前：v1.7.15（能力缺口整改与第二轮复审修复，ADR-038/ADR-039：Starter 日志/Otel、队列指标与 once、Cron/游标去重、ORM 钩子/预加载/decimal、Session Flash、Cache 抖动/观测、OpenAPI Document、插件依赖排序、存储/邮件可靠性、Skills 16 个；修复 Flash 并发/CAS、ORM NULL、Cron 边界、队列认领、SMTP 阶段重试与文档漂移；api-surface 0 移除/0 签名变更、新增 62）。
 文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`
 （仅 major 版本冻结，策略见[发布清单](release-checklist.md)）。

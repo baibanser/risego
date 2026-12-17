@@ -12,6 +12,9 @@ import (
 func TestExpiredEntriesSwept(t *testing.T) {
 	ctx := context.Background()
 	s := New()
+	oldSweepOps := sweepEveryOps
+	sweepEveryOps = 1
+	defer func() { sweepEveryOps = oldSweepOps }()
 	now := time.Now().UTC()
 	if _, err := s.SaveVersion(ctx, "a", &session.Data{Values: map[string]any{}, CreatedAt: now, LastSeen: now}, -1); err != nil {
 		t.Fatal(err)

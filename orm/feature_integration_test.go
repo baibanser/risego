@@ -121,27 +121,7 @@ func TestORMBatchHooksAndUpsert(t *testing.T) {
 	}
 	events = nil
 
-	// Upsert：插入 → BeforeCreate + BeforeUpdate + AfterCreate；
-	// 冲突更新 → BeforeCreate + BeforeUpdate + AfterUpdate。
-	ins, err := repo.Query(ctx).Upsert(ctx, map[string]any{"name": "up1", "status": 1}, []string{"name"}, []string{"status"})
-	if err != nil || ins != 1 {
-		t.Fatalf("Upsert insert: n=%d err=%v", ins, err)
-	}
-	if got := strings.Join(events, ","); got != "bc:up1,bu:up1,ac:up1" {
-		t.Fatalf("Upsert 插入钩子事件=%s", got)
-	}
-	events = nil
-	upd, err := repo.Query(ctx).Upsert(ctx, map[string]any{"name": "up1", "status": 2}, []string{"name"}, []string{"status"})
-	if err != nil || upd != 1 {
-		t.Fatalf("Upsert update: n=%d err=%v", upd, err)
-	}
-	if got := strings.Join(events, ","); got != "bc:up1,bu:up1,au:up1" {
-		t.Fatalf("Upsert 更新钩子事件=%s", got)
-	}
-	upRow, err := repo.Query(ctx).Where("name", "up1").First(ctx)
-	if err != nil || upRow.Status != 2 {
-		t.Fatalf("Upsert 更新结果不符: %+v err=%v", upRow, err)
-	}
+	// Upsert 不触发钩子（ADR-037/ADR-039），详见 feature_unit_test.go 单测。
 }
 
 type decItem struct {

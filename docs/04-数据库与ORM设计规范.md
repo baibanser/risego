@@ -177,14 +177,14 @@ err = repo.Delete(ctx, 100)
 | `After*` | SQL 执行后 | 原样返回错误，**不会自动回滚**已执行的写入 | 非事务调用下写入已持久化；MUST NOT 当作“未写入”直接重试；需回滚 MUST 在 `DB.Transaction` 内调用并透传错误 |
 
 - 同一类钩子中首个返回 error 的钩子即中止后续同类钩子；钩子 panic 不做 recover，向上传播。
-- 触发矩阵（v1.7.15 / ADR-038 起）：`Create`、`Save`（主键零值走 Create；否则走 BeforeUpdate/AfterUpdate）、`Delete`、`Restore` 触发；`CreateAll` 逐项触发 BeforeCreate/AfterCreate；`UpdateByID`/`UpdateByIDs` 仅对存在行逐行触发 BeforeUpdate/AfterUpdate（`UpdateByID` 不存在仍返回 `ErrNotFound`；BeforeUpdate 对 data 涉及列的修改回写 UPDATE）；`DeleteByIDs` 仅对存在行逐行触发 BeforeDelete/AfterDelete；`Builder.Upsert` 先执行 BeforeCreate+BeforeUpdate，SQL 后按 `RETURNING (xmax = 0)` 执行 AfterCreate 或 AfterUpdate（DO NOTHING 冲突未写入不触发 After）；Builder 批量 Update/Delete **不触发**。
+- 触发矩阵（v1.7.15 / ADR-039）：`Create`、`Save`（主键零值走 Create；否则走 BeforeUpdate/AfterUpdate）、`Delete`、`Restore` 触发；`CreateAll` 逐项触发 BeforeCreate/AfterCreate；`UpdateByID`/`UpdateByIDs` 仅对存在行逐行触发 BeforeUpdate/AfterUpdate（`UpdateByID` 不存在仍返回 `ErrNotFound`；BeforeUpdate 对 data 涉及列的修改回写 UPDATE，未修改的列含 nil 保留原值）；`DeleteByIDs` 仅对存在行逐行触发 BeforeDelete/AfterDelete；`Builder.Upsert` **不触发**（保持 ADR-037 契约）；Builder 批量 Update/Delete **不触发**。
 - 未注册任何钩子时，`CreateAll`/`UpdateByID`/`UpdateByIDs`/`DeleteByIDs` 保持原单条批量 SQL 路径（不改变性能与部分命中语义）。
 - 自动回滚语义仍 MUST 由调用方显式事务 + 错误传播实现，框架不在非事务路径自动补偿。
 
 ### 5.7 关联加载、多对多与预加载（v1.7.15）
 
 - `orm.LoadManyToMany[P,C](ctx, childRepo, parents, joinTable, joinParentCol, joinChildCol, parentField)`：中间表 IN 批量查询（500 分块）+ 子表主键 IN 批量查询，按父键分组去重；`LoadManyToManyStr` 为 string/UUID 键变体；子查询遵循 `childRepo` 软删除过滤。
-- 命名预加载：`WithPreloader[T](name, fn Preloader[T])` 注册到 `Repository`；查询时 `repo.Query(ctx).With("name").Get/First/Paginate(ctx)` 在映射完成后按 `With` 声明顺序（重复名称只执行一次）调用 `fn(ctx, repo, parents)`；未注册名称返回 `invalid_argument`，错误直接传播。
+- 命名预加载：`WithPreloader[T](name, fn Preloader[T])` 注册到 `Repository`；查询时 `repo.Query(ctx).With("name").Get(ctx)` / `.First(ctx)` / `.Paginate(ctx, page, perPage)` 在映射完成后按 `With` 声明顺序（重复名称只执行一次）调用 `fn(ctx, repo, parents)`；未注册名称在空结果同样返回 `invalid_argument`，全部名称先校验再执行，错误直接传播。
 - `decimal.Decimal` 字段：读路径先经 `driver.Valuer`（如 pgtype.Numeric → 文本）再走 `sql.Scanner`，写路径由 decimal 的 Valuer 支持；无需额外 codec 即可读写 `NUMERIC`。
 
 ---

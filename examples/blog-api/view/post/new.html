@@ -11,6 +11,7 @@
 {/notempty}
 
 <form class="stack" method="post" action="/post">
+  <input type="hidden" name="_csrf" value="{$csrf}">
   <label>
     标题
     <input name="title" value="{$form.title}" maxlength="100" placeholder="给文章起一个清晰的标题" required autofocus>

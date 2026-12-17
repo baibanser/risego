@@ -26,6 +26,14 @@ func NewPostController(posts *service.PostService) *PostController {
 	return &PostController{posts: posts}
 }
 
+// csrfToken 读取当前会话 CSRF 令牌（Session 中间件缺失时返回空串）。
+func csrfToken(ctx *risego.Context) string {
+	if s := ctx.Session(); s != nil {
+		return s.CSRFToken()
+	}
+	return ""
+}
+
 // Index 列表页：搜索 + 分页 + 站点文章总数（缓存 60 秒）。
 func (c *PostController) Index(ctx *risego.Context) error {
 	kw := strings.TrimSpace(ctx.Query("kw"))
@@ -77,6 +85,7 @@ func (c *PostController) Index(ctx *risego.Context) error {
 		page["next_url"] = pageURL(path, kw, curPage+1)
 	}
 	return ctx.View("post/index", map[string]any{
+		"csrf":      csrfToken(ctx),
 		"title":     "文章列表",
 		"list":      list,
 		"kw":        kw,
@@ -109,6 +118,7 @@ func (c *PostController) Show(ctx *risego.Context) error {
 		})
 	}
 	return ctx.View("post/show", map[string]any{
+		"csrf":        csrfToken(ctx),
 		"title":       p.Title,
 		"body":        p.Body,
 		"excerpt":     p.Excerpt(),
@@ -122,6 +132,7 @@ func (c *PostController) Show(ctx *risego.Context) error {
 // New 新建文章表单页。
 func (c *PostController) New(ctx *risego.Context) error {
 	return ctx.View("post/new", map[string]any{
+		"csrf":  csrfToken(ctx),
 		"title": "写文章",
 		"form":  map[string]any{"title": "", "body": ""},
 		"error": "",
@@ -134,6 +145,7 @@ func (c *PostController) Create(ctx *risego.Context) error {
 	var req validate.CreatePostForm
 	if err := ctx.Bind(&req); err != nil {
 		return ctx.View("post/new", map[string]any{
+			"csrf":  csrfToken(ctx),
 			"title": "写文章",
 			"form":  map[string]any{"title": req.Title, "body": req.Body},
 			"error": err.Error(),

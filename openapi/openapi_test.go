@@ -181,3 +181,55 @@ func TestOpenAPIExtended(t *testing.T) {
 		}
 	}
 }
+
+type tagReq struct {
+	Cond string   `json:"cond" validate:"required_if=Status x"`
+	N    int      `json:"n" validate:"oneof=1 2 3"`
+	Tags []string `json:"tags" validate:"required,dive,oneof=a b"`
+	Flag bool     `json:"flag" validate:"oneof=true false"`
+}
+
+func TestSchemaValidateParsingAndDocumentRefs(t *testing.T) {
+	s := openapi.SchemaOf(tagReq{})
+	if s.Properties["cond"].Enum != nil {
+		t.Fatal("条件必填不应生成 enum")
+	}
+	if len(s.Required) != 1 || s.Required[0] != "tags" {
+		t.Fatalf("仅 required 精确匹配应必填: %v", s.Required)
+	}
+	nEnum := s.Properties["n"].Enum
+	if len(nEnum) != 3 || nEnum[0] != int64(1) {
+		t.Fatalf("整型 oneof 应生成数字枚举: %#v", nEnum)
+	}
+	tags := s.Properties["tags"]
+	if tags.Items == nil || len(tags.Items.Enum) != 2 || tags.Items.Enum[0] != "a" {
+		t.Fatalf("dive 后 oneof 应作用于 Items: %+v", tags)
+	}
+	if len(s.Properties["flag"].Enum) != 2 || s.Properties["flag"].Enum[0] != true {
+		t.Fatalf("bool oneof 转换不符: %#v", s.Properties["flag"].Enum)
+	}
+
+	doc := openapi.NewDocument(openapi.Info{})
+	// 同时设置 Schema 与 Ref 应拒绝
+	sc := openapi.SchemaOf(tagReq{})
+	if err := doc.Add("POST", "/a", openapi.OperationSpec{RequestBody: sc, RequestBodyRef: "X"}); err == nil {
+		t.Fatal("RequestBody 与 Ref 同设应报错")
+	}
+	if err := doc.Add("POST", "/a", openapi.OperationSpec{Responses: map[int]openapi.ResponseSpec{200: {Schema: sc, Ref: "X"}}}); err == nil {
+		t.Fatal("Response Schema 与 Ref 同设应报错")
+	}
+	// 悬空引用在 JSON 阶段报错
+	if err := doc.Add("GET", "/b", openapi.OperationSpec{RequestBodyRef: "Missing"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doc.JSON(); err == nil {
+		t.Fatal("悬空请求体引用应报错")
+	}
+	doc2 := openapi.NewDocument(openapi.Info{})
+	if err := doc2.Add("GET", "/c", openapi.OperationSpec{Responses: map[int]openapi.ResponseSpec{200: {Ref: "Missing"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doc2.JSON(); err == nil {
+		t.Fatal("悬空响应引用应报错")
+	}
+}

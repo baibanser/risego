@@ -2,9 +2,9 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased]
+## [v1.7.15] — 能力缺口整改与第二轮复审修复（ADR-038/ADR-039）
 
-> 基于 v1.7.14 的未发布增量（ADR-038）；不改变版本常量/tag，仅新增导出符号（api-surface diff：0 移除、0 签名变更）。
+> 发布版本 v1.7.15：相对 v1.7.14 仅新增导出符号（api-surface diff：0 移除、0 签名变更，新增 62）；含 ADR-038 能力整改与 ADR-039 复审修复。
 
 ### Added
 
@@ -35,6 +35,12 @@
 - 1.x API 兼容：仅新增导出符号与方法，无移除/改名/签名变更（`api-surface.json` 重新生成，diff 结果 0 移除/0 签名变更）。
 - ORM 钩子行为变化与队列指标标签变化详见上；如依赖旧行为请调整业务或监控。
 - `storage/s3` 真实联调需设置 `RISEGO_TEST_S3_ENDPOINT`/`RISEGO_TEST_S3_BUCKET` 并运行 `-tags integration`；未配置自动跳过。
+
+### 第二轮复审整改（ADR-039）
+
+- **Fixed**：Session Flash memory 嵌套 map 深拷贝与 CAS 冲突感知老化合并；ORM 带钩子更新保留 SQL NULL、`driver.Valuer` 同型直赋值/错误传播、预加载空结果名称校验；调度 Cron `N/step`/步长溢出、任务名缓存键安全编码、锁续期下界、槽位游标成功写入；队列 idle token 认领、取消按原 attempt 重排、`RunOnce` 排空与错误返回、`failed` 指标补 duration；SMTP 握手关闭连接与 DATA 阶段重试边界；Starter auth 配置模板/doctor/Skills/skillcheck；OpenAPI 引用校验与 validate 精确解析；cache/storage 数值溢出与 ctx 取消；session/memory 清扫节流与读路径 RLock。
+- **Changed**：`Builder.Upsert` 回退为不触发钩子（恢复 ADR-037 契约；移除未发布 `UpsertReturning`）；`WithLastRunStore` 改单游标键且任务成功后写入；blog-api Web 路由启用 Session+CSRF（`_csrf` 表单字段）；新增 `pgrecorder.PruneBefore` 与索引；depguard 扩展 orm/cache/queue 禁依赖根包；CI 增加真实 MinIO S3 集成步骤。
+- **Docs**：新增 ADR-039；修正 coverage 基线包数/旧结论、observability 标题编号、docs/04 钩子矩阵与签名、docs/03 ValidateRouter 单向语义、docs/02 可选集成包依赖说明、security-checklist 与 audit-2026-12-18 第二轮记录。
 
 ## [v1.7.14] — 修复登录路径计时测试偶发失败
 

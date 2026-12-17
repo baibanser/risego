@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/storage"
 	s3drv "github.com/baibanser/risego/storage/s3"
@@ -32,6 +35,14 @@ func TestS3RealEndpoint(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// CI/本地真实 MinIO 可能尚未创建 bucket：先幂等尝试创建（已存在/已拥有错误忽略）。
+	if awscfg, cerr := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region)); cerr == nil {
+		client := awss3.NewFromConfig(awscfg, func(o *awss3.Options) {
+			o.BaseEndpoint = aws.String(endpoint)
+			o.UsePathStyle = true
+		})
+		_, _ = client.CreateBucket(ctx, &awss3.CreateBucketInput{Bucket: aws.String(bucket)})
+	}
 	store, err := s3drv.New(ctx, s3drv.Config{
 		Bucket: bucket, Region: region, Endpoint: endpoint, PathStyle: true,
 	})

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,10 +88,14 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, opts ...storag
 		}
 		return errs.Wrap(err, "internal_error", "storage: 写入失败")
 	}
-	src := r
+	src := io.Reader(ctxReader{ctx: ctx, r: r})
 	maxBytes := storage.MaxBytes(opts)
 	if maxBytes > 0 {
-		src = io.LimitReader(r, maxBytes+1)
+		limit := maxBytes
+		if limit < math.MaxInt64 {
+			limit++
+		}
+		src = io.LimitReader(src, limit)
 	}
 	written, err := io.Copy(f, src)
 	if err != nil {
@@ -179,4 +184,17 @@ func (s *Store) Exists(ctx context.Context, key string) (bool, error) {
 		return false, errs.NewError("invalid_argument", "storage: 符号链接逃逸被拒绝")
 	}
 	return false, errs.Wrap(err, "internal_error", "storage: 状态检查失败")
+}
+
+// ctxReader 在每次读取前检查 ctx 取消，使本地大文件写入可被取消。
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }

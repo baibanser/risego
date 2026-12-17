@@ -90,6 +90,21 @@ jobs:
           cd storage/s3
           go build ./...
           go test ./... -count=1
+      - name: 真实 S3/MinIO 集成（storage/s3）
+        run: |
+          curl -fsSL https://dl.min.io/server/minio/release/linux-amd64/minio -o /tmp/minio
+          chmod +x /tmp/minio
+          MINIO_ROOT_USER=minioadmin MINIO_ROOT_PASSWORD=minioadmin /tmp/minio server /tmp/minio-data --address 127.0.0.1:9000 > /tmp/minio.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          cd storage/s3
+          RISEGO_TEST_S3_ENDPOINT=http://127.0.0.1:9000 \
+          RISEGO_TEST_S3_BUCKET=risego-test \
+          RISEGO_TEST_S3_REGION=us-east-1 \
+          AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin \
+          go test -tags integration -run TestS3RealEndpoint ./... -count=1
 
   integration:
     runs-on: ubuntu-latest

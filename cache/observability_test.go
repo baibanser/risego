@@ -2,6 +2,7 @@ package cache_test
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -119,5 +120,33 @@ func TestWithObserver(t *testing.T) {
 	}
 	if cache.WithObserver(nil, obs) != nil || cache.WithObserver(base, nil) != base {
 		t.Fatal("nil 参数应原样返回")
+	}
+}
+
+// 数值边界：NaN/Inf 拒绝、随机源 nil、超大 TTL 饱和、因子非法保护。
+func TestJitterNumericBounds(t *testing.T) {
+	base := &fakeTTLStore{}
+	for _, r := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, err := cache.WithJitter(base, r); err == nil {
+			t.Fatalf("ratio %v 应拒绝", r)
+		}
+	}
+	j, err := cache.WithJitter(base, 0.5, cache.WithJitterRand(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = j.Set(context.Background(), "k", nil, time.Duration(math.MaxInt64))
+	if base.ttls[len(base.ttls)-1] <= 0 {
+		t.Fatalf("超大 TTL 不应溢出为负: %v", base.ttls[len(base.ttls)-1])
+	}
+	j2, _ := cache.WithJitter(base, 0.5, cache.WithJitterRand(func() float64 { return 1 }))
+	_ = j2.Set(context.Background(), "k", nil, time.Duration(math.MaxInt64))
+	if base.ttls[len(base.ttls)-1] != time.Duration(math.MaxInt64) {
+		t.Fatalf("溢出应饱和为正数: %v", base.ttls[len(base.ttls)-1])
+	}
+	j3, _ := cache.WithJitter(base, 0.5, cache.WithJitterRand(func() float64 { return -1 }))
+	_ = j3.Set(context.Background(), "k", nil, time.Second)
+	if base.ttls[len(base.ttls)-1] <= 0 {
+		t.Fatal("非法因子应兜底正 TTL")
 	}
 }

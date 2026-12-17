@@ -158,6 +158,10 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 	defer cancelRun()
 
 	jobs := make(chan Claimed)
+	idle := make(chan struct{}, w.concurrency)
+	for i := 0; i < w.concurrency; i++ {
+		idle <- struct{}{}
+	}
 	var workerErr error
 	var errOnce sync.Once
 
@@ -167,7 +171,9 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 		go func() {
 			defer workersWG.Done()
 			for c := range jobs {
-				if err := w.process(jobsCtx, c); err != nil {
+				err := w.process(jobsCtx, c)
+				idle <- struct{}{}
+				if err != nil {
 					errOnce.Do(func() { workerErr = err })
 				}
 			}
@@ -205,6 +211,7 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 		}()
 	}
 
+	var loopErr error
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
@@ -219,42 +226,68 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 			case <-runCtx.Done():
 				return
 			case <-timer.C:
-				busy := false
-				if n, err := w.backend.RequeueExpired(runCtx); err != nil {
-					w.logError(err)
-				} else if n > 0 {
-					busy = true
-					w.logger.Warn("租约过期任务重投", "count", n)
-				}
-				for i := 0; i < w.concurrency; i++ {
-					c, err := w.backend.Claim(runCtx, w.lease)
-					if err != nil {
-						w.logError(err)
-						break
-					}
-					if c == nil {
-						break
-					}
-					busy = true
-					select {
-					case jobs <- *c:
-					case <-runCtx.Done():
-						return
-					}
-				}
-				if busy {
-					backoff = w.pollEvery
-				} else {
-					backoff *= 2
-					if backoff > maxBackoff {
-						backoff = maxBackoff
-					}
-				}
-				timer.Reset(backoff)
+			}
+			busy := false
+			if n, err := w.backend.RequeueExpired(runCtx); err != nil {
+				w.logError(err)
 				if once {
+					loopErr = err
 					cancelRun()
 					return
 				}
+			} else if n > 0 {
+				busy = true
+				w.logger.Warn("租约过期任务重投", "count", n)
+			}
+		claimLoop:
+			for i := 0; i < w.concurrency; i++ {
+				// 仅在存在空闲 worker 时认领，避免已认领任务在 channel 中排队耗尽租约。
+				select {
+				case <-idle:
+				case <-runCtx.Done():
+					return
+				default:
+					break claimLoop
+				}
+				c, err := w.backend.Claim(runCtx, w.lease)
+				if err != nil {
+					idle <- struct{}{}
+					w.logError(err)
+					if once {
+						loopErr = err
+						cancelRun()
+						return
+					}
+					break claimLoop
+				}
+				if c == nil {
+					idle <- struct{}{}
+					break claimLoop
+				}
+				busy = true
+				select {
+				case jobs <- *c:
+					// token 所有权移交给 worker，process 完成后归还
+				case <-runCtx.Done():
+					idle <- struct{}{}
+					// 已认领但未派发的任务按原 attempt 立即重排，不消耗尝试次数。
+					w.requeueUnstarted(*c, "shutdown/once cancel before dispatch")
+					return
+				}
+			}
+			if busy {
+				backoff = w.pollEvery
+			} else {
+				backoff *= 2
+				if backoff > maxBackoff {
+					backoff = maxBackoff
+				}
+			}
+			timer.Reset(backoff)
+			if once && !busy && len(idle) == w.concurrency {
+				// 本轮无到期任务且全部 worker 空闲：once 排空完成。
+				cancelRun()
+				return
 			}
 		}
 	}()
@@ -285,7 +318,10 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 	if shutdownErr != nil {
 		return shutdownErr
 	}
-	return workerErr
+	if workerErr != nil {
+		return workerErr
+	}
+	return loopErr
 }
 
 // validate 启动前校验配置，避免运行期 panic/空消费者。
@@ -315,11 +351,13 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 	build, ok := w.handlers[c.Name]
 	if !ok {
 		w.incQueueJob(c.Name, "failed")
+		w.observeQueueJobDuration(c.Name, "failed", 0)
 		return w.fail(context.WithoutCancel(ctx), c, c.MaxAttempts, time.Now(), "未注册的任务处理器: "+c.Name)
 	}
 	job, err := build(c.Payload)
 	if err != nil {
 		w.incQueueJob(c.Name, "failed")
+		w.observeQueueJobDuration(c.Name, "failed", 0)
 		return w.fail(context.WithoutCancel(ctx), c, c.MaxAttempts, time.Now(), "payload 还原失败: "+err.Error())
 	}
 	baseCtx := WithTraceIDValue(ctx, c.TraceID)
@@ -402,6 +440,15 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 	w.observeQueueJobDuration(c.Name, "done", duration)
 	w.incQueueJob(c.Name, "done")
 	return w.complete(context.WithoutCancel(ctx), c)
+}
+
+// requeueUnstarted 对已认领但尚未进入 process 的任务按原 attempt 立即重排（不消耗尝试次数）。
+func (w *Worker) requeueUnstarted(c Claimed, reason string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), 5*time.Second)
+	defer cancel()
+	if err := w.fail(ctx, c, c.Attempts, time.Now().UTC(), reason); err != nil {
+		w.logError(err)
+	}
 }
 
 // complete/fail 在 FencedBackend 上执行带租约 token 的操作，旧 Backend 回退旧方法。

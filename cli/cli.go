@@ -316,11 +316,11 @@ func NewRootCommand(o Options) *cobra.Command {
 			if o.Worker == nil {
 				return errs.NewError("internal_error", "queue:work 需要 cli.Options.Worker")
 			}
-			if queueWorkOnce {
-				return o.Worker.RunOnce(cmd.Context())
-			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			if queueWorkOnce {
+				return o.Worker.RunOnce(ctx)
+			}
 			return o.Worker.Run(ctx)
 		},
 	}
@@ -376,11 +376,11 @@ func NewRootCommand(o Options) *cobra.Command {
 			if o.Scheduler == nil {
 				return errs.NewError("internal_error", "schedule:run 需要 cli.Options.Scheduler")
 			}
-			if scheduleOnce {
-				return o.Scheduler.RunOnce(cmd.Context())
-			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			if scheduleOnce {
+				return o.Scheduler.RunOnce(ctx)
+			}
 			return o.Scheduler.Run(ctx)
 		},
 	}

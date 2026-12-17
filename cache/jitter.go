@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"math"
 	"math/rand/v2"
 	"time"
 
@@ -33,7 +34,7 @@ func WithJitter(store Store, ratio float64, opts ...JitterOption) (Store, error)
 	if store == nil {
 		return nil, errs.NewError("invalid_argument", "cache: WithJitter 需要非 nil Store")
 	}
-	if ratio <= 0 || ratio > 0.5 {
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 || ratio > 0.5 {
 		return nil, errs.NewError("invalid_argument", "cache: jitter ratio 须在 (0, 0.5] 范围内")
 	}
 	j := &jitterStore{base: store, ratio: ratio, rnd: rand.Float64}
@@ -49,7 +50,14 @@ func (j *jitterStore) jitterTTL(ttl time.Duration) time.Duration {
 	}
 	// 均匀分布于 [1-ratio, 1+ratio]
 	factor := 1 - j.ratio + 2*j.ratio*j.rnd()
-	out := time.Duration(float64(ttl) * factor)
+	if math.IsNaN(factor) || math.IsInf(factor, 0) || factor <= 0 {
+		return 1
+	}
+	v := float64(ttl) * factor
+	if math.IsInf(v, 0) || v >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	out := time.Duration(v)
 	if out <= 0 {
 		return 1
 	}

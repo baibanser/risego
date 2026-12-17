@@ -43,6 +43,8 @@ type surface struct {
 	byPkg map[string]map[string]bool
 	// segToPkgs 包名末段（如 database）→ 完整包名列表。
 	segToPkgs map[string][]string
+	// methodSyms 包末段 → 仅方法名集合（识别 pkg.Method() 误用）。
+	methodSyms map[string]map[string]bool
 }
 
 func loadSurface(path string) (*surface, error) {
@@ -54,15 +56,11 @@ func loadSurface(path string) (*surface, error) {
 	if err := json.Unmarshal(raw, &pkgs); err != nil {
 		return nil, fmt.Errorf("解析 %s: %w", path, err)
 	}
-	s := &surface{byPkg: make(map[string]map[string]bool), segToPkgs: make(map[string][]string)}
+	s := &surface{byPkg: make(map[string]map[string]bool), segToPkgs: make(map[string][]string), methodSyms: make(map[string]map[string]bool)}
 	for _, p := range pkgs {
 		syms := make(map[string]bool)
-		for _, list := range [][]string{p.Types, p.Funcs, p.Consts, p.Vars, p.Methods} {
+		for _, list := range [][]string{p.Types, p.Funcs, p.Consts, p.Vars} {
 			for _, sym := range list {
-				// 方法形如 "*Store.Get"：取最后一段
-				if i := strings.LastIndex(sym, "."); i >= 0 {
-					sym = sym[i+1:]
-				}
 				syms[sym] = true
 			}
 		}
@@ -72,15 +70,38 @@ func loadSurface(path string) (*surface, error) {
 			seg = seg[i+1:]
 		}
 		s.segToPkgs[seg] = append(s.segToPkgs[seg], p.Package)
+		if s.methodSyms[seg] == nil {
+			s.methodSyms[seg] = make(map[string]bool)
+		}
+		for _, sym := range p.Methods {
+			if i := strings.LastIndex(sym, "."); i >= 0 {
+				sym = sym[i+1:]
+			}
+			s.methodSyms[seg][sym] = true
+		}
 	}
 	return s, nil
 }
 
 // has 判断 pkg.Symbol 是否存在（同末段多包时任一命中即可）。
+func (s *surface) hasValueSym(pkg, sym string) bool {
+	anyKnown := false
+	for _, p := range s.segToPkgs[pkg] {
+		anyKnown = true
+		if s.byPkg[p][sym] {
+			return true
+		}
+	}
+	return !anyKnown
+}
+
 func (s *surface) has(pkg, sym string) bool {
 	pkgs, known := s.segToPkgs[pkg]
 	if !known {
 		return true // 非框架包前缀（ctx/repo/db 等变量或标准库）不校验
+	}
+	if _, isPkg := s.segToPkgs[pkg]; isPkg && !s.hasValueSym(pkg, sym) && s.methodSyms[pkg][sym] {
+		return false // pkg.Symbol()：Symbol 仅存在为类型方法，需实例调用
 	}
 	for _, p := range pkgs {
 		if s.byPkg[p][sym] {

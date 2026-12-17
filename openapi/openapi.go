@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -152,9 +153,9 @@ func schemaOfType(t reflect.Type, seen map[reflect.Type]bool) *Schema {
 					name = f.Name
 				}
 				prop := schemaOfType(f.Type, seen)
-				applyValidateTag(prop, f.Tag.Get("validate"))
+				applyValidateTag(prop, f.Type, f.Tag.Get("validate"))
 				s.Properties[name] = prop
-				if strings.Contains(f.Tag.Get("validate"), "required") {
+				if hasValidateRule(f.Tag.Get("validate"), "required") {
 					s.Required = append(s.Required, name)
 				}
 			}
@@ -167,32 +168,77 @@ func schemaOfType(t reflect.Type, seen map[reflect.Type]bool) *Schema {
 	}
 }
 
-// applyValidateTag 将 validate 标签的常用约束映射到 JSON Schema（v1.7.15）：
-// oneof=a b → enum；email/url/uuid → format（required 由结构体字段处理）。
-func applyValidateTag(s *Schema, tag string) {
+func hasValidateRule(tag, want string) bool {
+	for _, rule := range strings.Split(tag, ",") {
+		if strings.TrimSpace(rule) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// applyValidateTag 按 validate 规则精确映射常用约束：required 由调用方处理（精确匹配）；
+// oneof=a b → enum（按字段标量类型转换）；email/url/uuid → format；dive 之后的约束作用于数组 Items。
+func applyValidateTag(s *Schema, ft reflect.Type, tag string) {
 	if s == nil || tag == "" {
 		return
 	}
+	target := s
+	fieldType := ft
 	for _, rule := range strings.Split(tag, ",") {
 		rule = strings.TrimSpace(rule)
+		if rule == "dive" {
+			if target.Items != nil {
+				target = target.Items
+				for fieldType.Kind() == reflect.Pointer || fieldType.Kind() == reflect.Slice || fieldType.Kind() == reflect.Array {
+					fieldType = fieldType.Elem()
+				}
+			}
+			continue
+		}
 		switch {
 		case strings.HasPrefix(rule, "oneof="):
 			vals := strings.Fields(strings.TrimPrefix(rule, "oneof="))
 			if len(vals) > 0 {
-				enum := make([]any, len(vals))
-				for i, v := range vals {
-					enum[i] = v
+				enum := make([]any, 0, len(vals))
+				for _, v := range vals {
+					enum = append(enum, convertEnumValue(v, fieldType))
 				}
-				s.Enum = enum
+				target.Enum = enum
 			}
 		case rule == "email":
-			s.Format = "email"
+			target.Format = "email"
 		case rule == "url":
-			s.Format = "uri"
+			target.Format = "uri"
 		case rule == "uuid":
-			s.Format = "uuid"
+			target.Format = "uuid"
 		}
 	}
+}
+
+func convertEnumValue(v string, ft reflect.Type) any {
+	for ft.Kind() == reflect.Pointer {
+		ft = ft.Elem()
+	}
+	switch ft.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			return n
+		}
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if n, err := strconv.ParseUint(v, 10, 64); err == nil {
+			return n
+		}
+	case reflect.Float32, reflect.Float64:
+		if n, err := strconv.ParseFloat(v, 64); err == nil {
+			return n
+		}
+	case reflect.Bool:
+		if v == "true" || v == "false" {
+			return v == "true"
+		}
+	}
+	return v
 }
 
 // Add 登记操作；路径必须 / 开头，method 非空且不得重复登记。

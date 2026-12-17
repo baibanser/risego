@@ -5,6 +5,7 @@ package pgrecorder
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
@@ -39,7 +40,24 @@ func EnsureTable(ctx context.Context, exec Execer) error {
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "schedule/pgrecorder: 建表失败")
 	}
+	_, err = exec.Exec(ctx, `CREATE INDEX IF NOT EXISTS "rise_schedule_runs_task_started_idx"
+ON "rise_schedule_runs" (task, started_at DESC)`)
+	if err != nil {
+		return errs.Wrap(err, "internal_error", "schedule/pgrecorder: 建索引失败")
+	}
 	return nil
+}
+
+// PruneBefore 删除 started_at 早于 before 的记录（按保留期清理，返回删除行数）。
+func PruneBefore(ctx context.Context, exec Execer, before time.Time) (int64, error) {
+	if exec == nil {
+		return 0, errs.NewError("invalid_argument", "schedule/pgrecorder: exec 不能为 nil")
+	}
+	tag, err := exec.Exec(ctx, `DELETE FROM "rise_schedule_runs" WHERE started_at < $1`, before)
+	if err != nil {
+		return 0, errs.Wrap(err, "internal_error", "schedule/pgrecorder: 清理记录失败")
+	}
+	return tag.RowsAffected(), nil
 }
 
 // Record 实现 schedule.Recorder（尽力写入；写入失败仅记录错误日志，不影响调度主流程）。
@@ -52,7 +70,10 @@ func (r *Recorder) Record(ctx context.Context, rec schedule.RunRecord) {
 	if rec.Err != nil {
 		errText = rec.Err.Error()
 	}
-	if _, err := r.exec.Exec(ctx,
+	// 停机时 ctx 可能已取消：使用 WithoutCancel + 短超时确保执行记录尽量落库。
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if _, err := r.exec.Exec(wctx,
 		`INSERT INTO "rise_schedule_runs" (task, started_at, duration_ms, error, skipped)
 VALUES ($1, $2, $3, $4, $5)`,
 		rec.Task, rec.StartedAt, rec.Duration.Milliseconds(), errText, rec.Skipped,

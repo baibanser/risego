@@ -48,29 +48,34 @@ func scannerOf(fv reflect.Value) (sql.Scanner, bool) {
 }
 
 func setValue(fv reflect.Value, v any) error {
-	// v1.7.15：驱动值实现 driver.Valuer（如 pgtype.Numeric → 文本）先归一化，
-	// 再交给指针解包/目标字段的 sql.Scanner（如 shopspring/decimal），无需注册 codec。
-	if v != nil {
-		if valuer, ok := v.(driver.Valuer); ok {
-			converted, verr := valuer.Value()
-			if verr == nil {
-				if converted == nil {
-					switch fv.Kind() {
-					case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
-						fv.Set(reflect.Zero(fv.Type()))
-					}
-					return nil
-				}
-				v = converted
-			}
-		}
-	}
 	if v == nil {
 		switch fv.Kind() {
 		case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 			fv.Set(reflect.Zero(fv.Type()))
 		}
 		return nil
+	}
+	sv := reflect.ValueOf(v)
+	// 同型值直接赋值（保持在 Valuer 归一化与指针解包之前，避免同型 Valuer+非 Scanner 类型回归）。
+	if sv.Type() == fv.Type() {
+		fv.Set(sv)
+		return nil
+	}
+	// v1.7.15：驱动值实现 driver.Valuer（如 pgtype.Numeric → 文本）先归一化，
+	// 再交给指针解包/目标字段的 sql.Scanner（如 shopspring/decimal），无需注册 codec。
+	if valuer, ok := v.(driver.Valuer); ok {
+		converted, verr := valuer.Value()
+		if verr != nil {
+			return fmt.Errorf("orm: driver.Valuer 取值失败: %w", verr)
+		}
+		if converted == nil {
+			switch fv.Kind() {
+			case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
+				fv.Set(reflect.Zero(fv.Type()))
+			}
+			return nil
+		}
+		return setValue(fv, converted)
 	}
 	if fv.Kind() == reflect.Pointer {
 		elem := reflect.New(fv.Type().Elem())
@@ -80,7 +85,7 @@ func setValue(fv reflect.Value, v any) error {
 		fv.Set(elem)
 		return nil
 	}
-	sv := reflect.ValueOf(v)
+	sv = reflect.ValueOf(v)
 	if sv.Type() == fv.Type() {
 		fv.Set(sv)
 		return nil

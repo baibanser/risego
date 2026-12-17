@@ -2,8 +2,10 @@ package queue_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,5 +41,30 @@ func TestWorkerRunOnce(t *testing.T) {
 	complete, failed := b.snapshot()
 	if len(complete) != 1 || complete[0] != "r1" || len(failed) != 0 || ran != 1 {
 		t.Fatalf("RunOnce 结果异常: complete=%v failed=%v ran=%d", complete, failed, ran)
+	}
+}
+
+type claimErrBackend struct{ *fakeBackend }
+
+func (c *claimErrBackend) Claim(context.Context, time.Duration) (*queue.Claimed, error) {
+	return nil, errors.New("claim down")
+}
+
+type requeueErrBackend struct{ *fakeBackend }
+
+func (r *requeueErrBackend) RequeueExpired(context.Context) (int64, error) {
+	return 0, errors.New("requeue down")
+}
+
+func TestRunOnceReturnsBackendErrors(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	w := queue.NewWorker(&claimErrBackend{fakeBackend: &fakeBackend{}}, queue.HandlerRegistry{}, queue.WithPollInterval(time.Millisecond))
+	if err := w.RunOnce(ctx); err == nil || !strings.Contains(err.Error(), "claim down") {
+		t.Fatalf("once 应返回 Claim 错误: %v", err)
+	}
+	w2 := queue.NewWorker(&requeueErrBackend{fakeBackend: &fakeBackend{}}, queue.HandlerRegistry{}, queue.WithPollInterval(time.Millisecond))
+	if err := w2.RunOnce(ctx); err == nil || !strings.Contains(err.Error(), "requeue down") {
+		t.Fatalf("once 应返回 RequeueExpired 错误: %v", err)
 	}
 }

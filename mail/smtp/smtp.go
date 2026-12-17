@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net"
 	"net/smtp"
@@ -67,12 +68,12 @@ func (m *RetryMailer) Send(ctx context.Context, msg mail.Message) error {
 				return errs.Wrap(err, "mail.unavailable", "SMTP 重试等待被取消")
 			}
 		}
-		err := m.base.sendOnce(ctx, host, msg, body)
+		retryable, err := m.base.sendOnce(ctx, host, msg, body)
 		if err == nil {
 			return nil
 		}
 		lastErr = err
-		if !retryableMailErr(err, ctx) {
+		if !retryable || !retryableMailErr(err, ctx) {
 			return err
 		}
 	}
@@ -85,7 +86,8 @@ func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 		return err
 	}
 	body, _ := buildMIME(msg, m.cfg.From)
-	return m.sendOnce(ctx, m.cfg.Host, msg, body)
+	_, err := m.sendOnce(ctx, m.cfg.Host, msg, body)
+	return err
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
@@ -114,17 +116,29 @@ func retryableMailErr(err error, ctx context.Context) bool {
 	if errors.As(err, &te) {
 		return te.Code >= 400 && te.Code < 500
 	}
-	var ne net.Error
-	if errors.As(err, &ne) {
-		return true
-	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
 		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && !dnsErr.Timeout() && !dnsErr.Temporary() {
+		return false
+	}
+	var addrErr *net.AddrError
+	if errors.As(err, &addrErr) {
+		return false
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	var temp interface{ Temporary() bool }
+	if errors.As(err, &temp) {
+		return temp.Temporary()
 	}
 	return false
 }
 
-func (m *Mailer) sendOnce(ctx context.Context, host string, msg mail.Message, body []byte) error {
+func (m *Mailer) sendOnce(ctx context.Context, host string, msg mail.Message, body []byte) (bool, error) {
 	dialer := &net.Dialer{Timeout: m.cfg.SendTimeout()}
 	addr := m.cfg.Addr()
 	var conn net.Conn
@@ -136,7 +150,8 @@ func (m *Mailer) sendOnce(ctx context.Context, host string, msg mail.Message, bo
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
-		return errs.Wrap(err, "mail.unavailable", "SMTP 连接失败")
+		werr := errs.Wrap(err, "mail.unavailable", "SMTP 连接失败")
+		return retryableMailErr(werr, ctx), werr
 	}
 	// ctx 取消即断开
 	done := make(chan struct{})
@@ -151,50 +166,65 @@ func (m *Mailer) sendOnce(ctx context.Context, host string, msg mail.Message, bo
 
 	cl, err := smtp.NewClient(conn, host)
 	if err != nil {
-		return errs.Wrap(err, "mail.unavailable", "SMTP 握手失败")
+		_ = conn.Close() // 握手失败立即关闭，防止重试反复泄漏 socket/fd
+		werr := errs.Wrap(err, "mail.unavailable", "SMTP 握手失败")
+		return retryableMailErr(werr, ctx), werr
 	}
 	defer func() { _ = cl.Close() }()
 
+	// DATA 命令前的失败：4xx/临时网络错误可重试
 	if err := cl.Hello(host); err != nil {
-		return errs.Wrap(err, "mail.unavailable", "SMTP Hello 失败")
+		werr := errs.Wrap(err, "mail.unavailable", "SMTP Hello 失败")
+		return retryableMailErr(werr, ctx), werr
 	}
 	// STARTTLS（非隐式 TLS 时强制；S-04：默认不再明文降级）
 	if !m.cfg.UseTLS {
 		if ok, _ := cl.Extension("STARTTLS"); ok {
 			if err := cl.StartTLS(&tls.Config{ServerName: host}); err != nil {
-				return errs.Wrap(err, "mail.unavailable", "STARTTLS 失败")
+				werr := errs.Wrap(err, "mail.unavailable", "STARTTLS 失败")
+				return retryableMailErr(werr, ctx), werr
 			}
 		} else if m.cfg.RequireTLSEnabled() {
-			return errs.NewError("mail.unavailable", "SMTP 服务器未提供 STARTTLS，已拒绝明文发送")
+			err := errs.NewError("mail.unavailable", "SMTP 服务器未提供 STARTTLS，已拒绝明文发送")
+			return false, err
 		}
 	}
 	if m.cfg.Username != "" {
 		if err := cl.Auth(smtp.PlainAuth("", m.cfg.Username, m.cfg.Password, host)); err != nil {
-			return errs.Wrap(err, "mail.unavailable", "SMTP 认证失败")
+			werr := errs.Wrap(err, "mail.unavailable", "SMTP 认证失败")
+			return retryableMailErr(werr, ctx), werr
 		}
 	}
 	if err := cl.Mail(m.cfg.From); err != nil {
-		return errs.Wrap(err, "mail.unavailable", "MAIL FROM 失败")
+		werr := errs.Wrap(err, "mail.unavailable", "MAIL FROM 失败")
+		return retryableMailErr(werr, ctx), werr
 	}
 	for _, to := range append(append([]string{}, msg.To...), msg.Cc...) {
 		if err := cl.Rcpt(to); err != nil {
-			return errs.Wrap(err, "mail.unavailable", "RCPT TO 失败")
+			werr := errs.Wrap(err, "mail.unavailable", "RCPT TO 失败")
+			return retryableMailErr(werr, ctx), werr
 		}
 	}
 	w, err := cl.Data()
 	if err != nil {
-		return errs.Wrap(err, "mail.unavailable", "DATA 失败")
+		werr := errs.Wrap(err, "mail.unavailable", "DATA 失败")
+		return retryableMailErr(werr, ctx), werr
 	}
+	// DATA 命令之后：消息可能已被服务端接受，仅服务端明确 4xx 拒绝才可重试；
+	// 网络/EOF 等不确定状态不重试，避免重复投递。
 	if _, err := w.Write(body); err != nil {
-		return errs.Wrap(err, "mail.unavailable", "写入正文失败")
+		return false, errs.Wrap(err, "mail.unavailable", "写入正文失败")
 	}
 	if err := w.Close(); err != nil {
-		return errs.Wrap(err, "mail.unavailable", "结束 DATA 失败")
+		werr := errs.Wrap(err, "mail.unavailable", "结束 DATA 失败")
+		var te *textproto.Error
+		return errors.As(err, &te) && te.Code >= 400 && te.Code < 500, werr
 	}
 	if err := cl.Quit(); err != nil {
-		return errs.Wrap(err, "internal_error", "mail: SMTP 退出失败")
+		// 正文已得到 250 接受：Quit 失败不构成发送失败，更不能重发整封邮件。
+		slog.Default().Warn("mail: SMTP 已接受正文但 QUIT 失败", "error", err)
 	}
-	return nil
+	return false, nil
 }
 
 // buildMIME 构造 multipart MIME（Text/HTML + 附件）。

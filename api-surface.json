@@ -601,7 +601,6 @@
       "*QueryBuilder.SetQuerierForTest",
       "*QueryBuilder.Update",
       "*QueryBuilder.Upsert",
-      "*QueryBuilder.UpsertReturning",
       "*QueryBuilder.Value",
       "*QueryBuilder.Where",
       "*QueryBuilder.WhereBetween",
@@ -717,7 +716,6 @@
       "method:*QueryBuilder.SetQuerierForTest": "(*QueryBuilder) SetQuerierForTest(querier)",
       "method:*QueryBuilder.Update": "(*QueryBuilder) Update(context.Context, map[string]any) (int64, error)",
       "method:*QueryBuilder.Upsert": "(*QueryBuilder) Upsert(context.Context, map[string]any, []string, []string) (int64, error)",
-      "method:*QueryBuilder.UpsertReturning": "(*QueryBuilder) UpsertReturning(context.Context, map[string]any, []string, []string) (bool, int64, error)",
       "method:*QueryBuilder.Value": "(*QueryBuilder) Value(context.Context, string) (any, error)",
       "method:*QueryBuilder.Where": "(*QueryBuilder) Where(string, any) (*QueryBuilder)",
       "method:*QueryBuilder.WhereBetween": "(*QueryBuilder) WhereBetween(string, any, any) (*QueryBuilder)",
@@ -1932,7 +1930,8 @@
     ],
     "funcs": [
       "EnsureTable",
-      "New"
+      "New",
+      "PruneBefore"
     ],
     "methods": [
       "*Recorder.Record"
@@ -1940,6 +1939,7 @@
     "signatures": {
       "func:EnsureTable": "EnsureTable(context.Context, Execer) (error)",
       "func:New": "New(Execer) (*Recorder)",
+      "func:PruneBefore": "PruneBefore(context.Context, Execer, time.Time) (int64, error)",
       "method:*Recorder.Record": "(*Recorder) Record(context.Context, schedule.RunRecord)",
       "type:Execer": "Execer interface {\n\tExec(ctx context.Context, sql string, args ...any) (database.Result, error)\n}",
       "type:Recorder": "Recorder struct {\n\texec Execer\n}"
@@ -2198,7 +2198,8 @@
       "*Store.Exists",
       "*Store.Get",
       "*Store.Put",
-      "*Store.URL"
+      "*Store.URL",
+      "ctxReader.Read"
     ],
     "signatures": {
       "func:New": "New(string) (*Store, error)",
@@ -2207,6 +2208,7 @@
       "method:*Store.Get": "(*Store) Get(context.Context, string) (io.ReadCloser, error)",
       "method:*Store.Put": "(*Store) Put(context.Context, string, io.Reader, ...storage.PutOption) (error)",
       "method:*Store.URL": "(*Store) URL(context.Context, string, ...storage.URLOption) (string, error)",
+      "method:ctxReader.Read": "(ctxReader) Read([]byte) (int, error)",
       "type:Store": "Store struct {\n\troot\tstring\n\trootFS\t*os.Root\n}"
     }
   },

@@ -308,36 +308,6 @@ func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflict
 	return tag.RowsAffected(), nil
 }
 
-// UpsertReturning 同 Upsert，但经 RETURNING (xmax = 0) 报告本次是插入（true）还是更新（false），
-// 返回受影响行数（DO NOTHING 冲突未写入时为 0）。供 ORM 按结果选择 After 钩子（v1.7.15）。
-func (b *QueryBuilder) UpsertReturning(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (inserted bool, affected int64, err error) {
-	sql, args, err := b.buildUpsert(data, conflictCols, updateCols)
-	if err != nil {
-		return false, 0, err
-	}
-	rows, err := b.rows(ctx, sql+" RETURNING (xmax = 0)", args)
-	if err != nil {
-		return false, 0, wrapDB(err)
-	}
-	defer rows.Close()
-	if rows.Next() {
-		vals, verr := rows.Values()
-		if verr != nil {
-			return false, 0, wrapDB(verr)
-		}
-		if len(vals) > 0 {
-			if ins, ok := vals[0].(bool); ok {
-				inserted = ins
-			}
-		}
-		return inserted, 1, nil
-	}
-	if rerr := rows.Err(); rerr != nil {
-		return false, 0, wrapDB(rerr)
-	}
-	return false, 0, nil
-}
-
 // Increment 原子自增（UPDATE ... SET col = col + ?）；amount 必须 > 0。
 // 金额自增 MUST 用 decimal 运算后走 Update（D18）。
 func (b *QueryBuilder) Increment(ctx context.Context, col string, amount int64) (int64, error) {

@@ -1,7 +1,7 @@
 # 覆盖率基线（文档 05 §1 门禁 #1，Q6 分项棘轮）
 
 - 口径：`go test -coverpkg=./... -coverprofile=coverage.txt ./...`（跨包覆盖）
-- 日期：2026-12-18（v1.7.14 + ADR-038 未发布增量实测）
+- 日期：2026-12-18（v1.7.15 发布准备实测（ADR-038/ADR-039））
 
 ## 双轨门禁
 
@@ -16,7 +16,7 @@
 
 ## 逐包现状（v1.7.15 未发布增量实测，2026-12-18）
 
-口径：`go test -coverpkg=./... -coverprofile=coverage.txt ./...`（跨包覆盖；本地 PostgreSQL `root/root` 与 Redis 参与）后 `bash scripts/coverage-check.sh`，total **82.7%**（阈值 61%），27 个基线包全部通过（脚本按模块路径首段聚合：`mail` 含 `mail/smtp`，`schedule` 含 `schedule/pgrecorder`）。
+口径：`go test -coverpkg=./... -coverprofile=coverage.txt ./...`（跨包覆盖；本地 PostgreSQL `root/root` 与 Redis 参与）后 `bash scripts/coverage-check.sh`，total **82.7%**（阈值 61%），26 个基线包全部通过（脚本按模块路径首段聚合：`mail` 含 `mail/smtp`，`schedule` 含 `schedule/pgrecorder`）。
 
 | 包 | 实测覆盖率 | 基线 | 目标 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -57,7 +57,7 @@ PostgreSQL 运行时路径（连接池、advisory lock、`queue/postgres.go` 等
 
 **已挂棘轮（v1.4.0 E 后续）**：integration job 的数据层覆盖率步骤升级为
 分项棘轮门槛（`docs/coverage-baseline-int.txt`，初值 70.1% 来自首个 CI
-运行，留 0.5pp 余量）。基线文件登记 database/orm/migrate 三包；
+运行，留 0.5pp 余量）。基线文件登记 cache/database/migrate/orm/queue/session 六包；
 quality 同款脚本 `coverage-check.sh` 通过 `COV_FILE`/`BASELINE`/`MIN_COVERAGE`
 环境变量参数化复用。2026-12-18 实测（`-tags integration`，本地 PG/Redis）total **88.8%** ≥75%：
 cache 84.56 ≥84.1、database 89.71 ≥75.9、migrate 86.56 ≥80.4、orm 89.97 ≥80.1、
@@ -105,11 +105,12 @@ v1.7.13（2026-12-17）替代发布（ADR-037）：补齐 `schedule` 确定性�
 
 ## 结论
 
-顶层公开包全部纳入分项棘轮，新包（audit/openapi）已登记基线；当前核心包大多 ≥80%
-（cli 79.9% 接近），数据层 quality 口径仍未达 85% 目标（integration 实测 81.1%，
-其中 queue/cache/session 已超 85%，database/migrate 仍低于 85%）。
-继续按「补测 → 上调基线」路径推进，禁止下调；integration 门禁已纳入
-queue/cache/session，需在 CI 注入 PostgreSQL/Redis services 后复测确认。
+顶层公开包全部纳入分项棘轮（`docs/coverage-baseline.txt` 共 26 个基线包）；2026-12-18 质量口径
+total **82.7%**（阈值 61%），27 个包中 26 个登记包全部 ≥ 基线，数据层 quality 口径
+（database 88.48%、migrate 85.90%、orm 89.89%、queue 87.20%）均已达到 ≥85% 目标；
+integration 口径 total **88.8%**（六包基线 cache/database/migrate/orm/queue/session 均通过）。
+继续按「补测 → 上调基线」推进，禁止下调。
+
 
 > ADR-035（PostgreSQL 单库收口）移除了 MySQL/SQLite 适配器与方言分支，代码与测试口径已变化；
 > 分项基线与覆盖率数值以 CI 实测为准，变更后应同步更新基线并保持只升不降的原则。

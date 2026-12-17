@@ -111,6 +111,14 @@ func (d *Document) Add(method, path string, op OperationSpec) error {
 	if !strings.HasPrefix(path, "/") {
 		return errs.NewError("invalid_argument", "openapi: path 必须以 / 开头")
 	}
+	if op.RequestBody != nil && op.RequestBodyRef != "" {
+		return errs.NewError("invalid_argument", "openapi: RequestBody 与 RequestBodyRef 只能设置一个")
+	}
+	for code, rr := range op.Responses {
+		if rr.Schema != nil && rr.Ref != "" {
+			return errs.NewError("invalid_argument", "openapi: 响应 "+strconv.Itoa(code)+" 的 Schema 与 Ref 只能设置一个")
+		}
+	}
 	if op.OperationID != "" {
 		for _, methods := range d.paths {
 			for _, existing := range methods {
@@ -252,13 +260,36 @@ func (d *Document) Spec() map[string]any {
 	return doc
 }
 
-// JSON 返回格式化 JSON。
+// JSON 返回格式化 JSON；输出前校验所有组件引用均已经 DefineSchema 注册。
 func (d *Document) JSON() ([]byte, error) {
+	if err := d.validateRefs(); err != nil {
+		return nil, err
+	}
 	b, err := json.MarshalIndent(d.Spec(), "", "  ")
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "openapi: 序列化失败")
 	}
 	return b, nil
+}
+
+func (d *Document) validateRefs() error {
+	for path, methods := range d.paths {
+		for method, op := range methods {
+			if op.RequestBodyRef != "" {
+				if _, ok := d.schemas[op.RequestBodyRef]; !ok {
+					return errs.NewError("invalid_argument", "openapi: "+strings.ToUpper(method)+" "+path+" 请求体引用未注册 schema: "+op.RequestBodyRef)
+				}
+			}
+			for _, rr := range op.Responses {
+				if rr.Ref != "" {
+					if _, ok := d.schemas[rr.Ref]; !ok {
+						return errs.NewError("invalid_argument", "openapi: "+strings.ToUpper(method)+" "+path+" 响应引用未注册 schema: "+rr.Ref)
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // Handler 返回提供文档 JSON 的 http.Handler。

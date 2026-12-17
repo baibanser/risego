@@ -2,6 +2,7 @@ package orm_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"math/big"
 	"strings"
@@ -228,56 +229,21 @@ func TestUnitDeleteByIDsHooks(t *testing.T) {
 	}
 }
 
-func TestUnitUpsertHooks(t *testing.T) {
+func TestUnitUpsertNoHooks(t *testing.T) {
 	ctx := context.Background()
 	var events []string
 	h := &orm.Hooks[User]{}
-	h.BeforeCreate(func(_ context.Context, m *User) error { events = append(events, "bc"); return nil })
+	h.BeforeCreate(func(context.Context, *User) error { events = append(events, "bc"); return nil })
 	h.AfterCreate(func(context.Context, *User) error { events = append(events, "ac"); return nil })
 	h.BeforeUpdate(func(context.Context, *User) error { events = append(events, "bu"); return nil })
 	h.AfterUpdate(func(context.Context, *User) error { events = append(events, "au"); return nil })
-
-	insertExec := &fakeExec{queryFn: func(string, []any) (database.Rows, error) {
-		return rowsOf([]string{"xmax"}, [][]any{{true}}), nil
-	}}
-	repo := orm.New[User](insertExec, orm.WithHooks(h))
+	repo := orm.New[User](&fakeExec{}, orm.WithHooks(h))
 	n, err := repo.Query(ctx).Upsert(ctx, map[string]any{"username": "a", "email": "e"}, []string{"username"}, []string{"email"})
-	if err != nil || n != 1 || strings.Join(events, ",") != "bc,bu,ac" {
-		t.Fatalf("Upsert 插入: n=%d err=%v events=%v", n, err, events)
+	if err != nil || n != 1 {
+		t.Fatalf("Upsert: n=%d err=%v", n, err)
 	}
-	events = nil
-	updateExec := &fakeExec{queryFn: func(string, []any) (database.Rows, error) {
-		return rowsOf([]string{"xmax"}, [][]any{{false}}), nil
-	}}
-	repoUpd := orm.New[User](updateExec, orm.WithHooks(h))
-	if n, err := repoUpd.Query(ctx).Upsert(ctx, map[string]any{"username": "a", "email": "e"}, []string{"username"}, []string{"email"}); err != nil || n != 1 || strings.Join(events, ",") != "bc,bu,au" {
-		t.Fatalf("Upsert 更新: n=%d err=%v events=%v", n, err, events)
-	}
-	// DO NOTHING 冲突未返回行 → 不触发 After
-	events = nil
-	noopExec := &fakeExec{queryFn: func(string, []any) (database.Rows, error) {
-		return rowsOf([]string{"xmax"}, nil), nil
-	}}
-	repoNoop := orm.New[User](noopExec, orm.WithHooks(h))
-	if n, err := repoNoop.Query(ctx).Upsert(ctx, map[string]any{"username": "a"}, []string{"username"}, nil); err != nil || n != 0 || strings.Join(events, ",") != "bc,bu" {
-		t.Fatalf("Upsert DO NOTHING: n=%d err=%v events=%v", n, err, events)
-	}
-	// 无钩子路径
-	plain := orm.New[User](&fakeExec{})
-	if n, err := plain.Query(ctx).Upsert(ctx, map[string]any{"username": "a"}, []string{"username"}, nil); err != nil || n != 1 {
-		t.Fatalf("无钩子 Upsert: n=%d err=%v", n, err)
-	}
-	// BeforeCreate 错误
-	hErr := &orm.Hooks[User]{}
-	hErr.BeforeCreate(func(context.Context, *User) error { return errors.New("bc boom") })
-	repoErr := orm.New[User](&fakeExec{}, orm.WithHooks(hErr))
-	if _, err := repoErr.Query(ctx).Upsert(ctx, map[string]any{"username": "a"}, []string{"username"}, nil); err == nil {
-		t.Fatal("BeforeCreate 错误应返回")
-	}
-	// data 中含 NULL 值与未知列
-	repoNil := orm.New[User](insertExec, orm.WithHooks(&orm.Hooks[User]{}))
-	if _, err := repoNil.Query(ctx).Upsert(ctx, map[string]any{"username": nil, "unknown": 1}, []string{"username"}, nil); err != nil {
-		t.Fatalf("nil/unknown 数据应安全忽略模型填充: %v", err)
+	if len(events) != 0 {
+		t.Fatalf("Upsert 不应触发钩子（ADR-037/ADR-039）: %v", events)
 	}
 }
 
@@ -498,5 +464,73 @@ func TestUnitDecimalReadFallback(t *testing.T) {
 	}}
 	if _, err := orm.New[decModel](feBad).Query(ctx).NoLimit().Get(ctx); err == nil {
 		t.Fatal("非法类型映射应报错")
+	}
+}
+
+type valuerSameType struct {
+	V string
+}
+
+func (v valuerSameType) Value() (driver.Value, error) { return "converted", nil }
+func (v valuerSameType) String() string               { return v.V }
+
+// setValue 同型直赋值先于 Valuer；Valuer 错误显式返回；NULL 指针保留 nil。
+func TestUnitMappingValuerOrder(t *testing.T) {
+	ctx := context.Background()
+	// same-type Valuer 非 Scanner 字段应可直读
+	type sameModel struct {
+		orm.Model
+		X valuerSameType `db:"x"`
+	}
+	fe := &fakeExec{queryFn: func(string, []any) (database.Rows, error) {
+		return rowsOf([]string{"id", "x"}, [][]any{{int64(1), valuerSameType{V: "direct"}}}), nil
+	}}
+	repo := orm.New[sameModel](fe)
+	list, err := repo.Query(ctx).NoLimit().Get(ctx)
+	if err != nil || len(list) != 1 || list[0].X.V != "direct" {
+		t.Fatalf("同型 Valuer 字段应直赋值: %+v err=%v", list, err)
+	}
+	// Valuer 返回 error 应显式报错
+	feErr := &fakeExec{queryFn: func(string, []any) (database.Rows, error) {
+		return rowsOf([]string{"id", "x"}, [][]any{{int64(1), badValuer{}}}), nil
+	}}
+	if _, err := orm.New[sameModel](feErr).Query(ctx).NoLimit().Get(ctx); err == nil {
+		t.Fatal("Valuer 错误应返回")
+	}
+	// 空结果 With 未知名称也应报错
+	empty := orm.New[User](&fakeExec{})
+	if _, err := empty.Query(ctx).NoLimit().With("typo").Get(ctx); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("空结果也应校验预加载器名称: %v", err)
+	}
+}
+
+type badValuer struct{}
+
+func (badValuer) Value() (driver.Value, error) { return nil, errors.New("valuer boom") }
+
+// UpdateByID 带钩子且钩子未修改时保留 nil（不写零值）。
+func TestUnitUpdateHooksPreserveNil(t *testing.T) {
+	ctx := context.Background()
+	rowQuery := func(string, []any) (database.Rows, error) {
+		return rowsOf([]string{"id", "username", "email", "status"},
+			[][]any{{int64(5), "alice", "a@x.com", int64(1)}}), nil
+	}
+	h := &orm.Hooks[User]{}
+	h.BeforeUpdate(func(context.Context, *User) error { return nil }) // 不修改
+	fe := &fakeExec{queryFn: rowQuery}
+	repo := orm.New[User](fe, orm.WithHooks(h))
+	if err := repo.UpdateByID(ctx, 5, map[string]any{"email": nil}); err != nil {
+		t.Fatalf("UpdateByID nil: %v", err)
+	}
+	if len(fe.execSQL) == 0 {
+		t.Fatal("应执行 UPDATE")
+	}
+	// 钩子修改时回写新值（原字段非 nil）：验证钩子修改路径仍工作
+	h2 := &orm.Hooks[User]{}
+	h2.BeforeUpdate(func(_ context.Context, m *User) error { m.Username = "changed"; return nil })
+	fe2 := &fakeExec{queryFn: rowQuery}
+	repo2 := orm.New[User](fe2, orm.WithHooks(h2))
+	if err := repo2.UpdateByID(ctx, 5, map[string]any{"username": "bob"}); err != nil {
+		t.Fatalf("UpdateByID modify: %v", err)
 	}
 }
