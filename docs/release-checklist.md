@@ -78,7 +78,8 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 - 移除/改名导出符号即 CI 失败；有意 BREAKING 须 ADR + CHANGELOG 迁移说明，
   并显式设置 `API_SURFACE_ALLOW_REMOVALS=1` 放行（需评审）。
 - v1.7.11（ADR-036）：v1.7.10 在 1.x 内移除 MySQL/SQLite/Dialect API 记为历史兼容例外；自 v1.7.11 起恢复 tag 触发 API 门禁（不再跳过 `refs/tags/v*`），1.x 仅允许增量符号，重点禁止移除/改名/签名不兼容变更。
-- v1.7.12（ADR-037）：框架侧 P0 治理，无导出 API 变更（`api-surface.json` 无 diff）；CI integration job 增加 PostgreSQL 16/18 双版本矩阵，覆盖率棘轮仅 PG16；PostgreSQL 18 本地集成/竞态、doctest strict、mkdocs strict、API surface 与版本一致性门禁通过。
+- v1.7.12（ADR-037）：框架侧 P0 治理，无导出 API 变更（`api-surface.json` 无 diff）；CI integration job 增加 PostgreSQL 16/18 双版本矩阵，覆盖率棘轮仅 PG16；Action 上质量口径覆盖率门禁因 `schedule 91.45% < 92.9%` 失败，标签保留不移动，以 v1.7.13 替代发布。
+- v1.7.13（ADR-037 替代发布）：补 `schedule` 确定性覆盖率用例，本地 `schedule 100%`、质量口径 total 82.9% 门禁通过；其余内容同 v1.7.12，无导出 API 变更。
 - v1.0.0 首版曾执行 `gorelease -version=v1.0.0 -base=none`（输出
   “v1.0.0 is a valid semantic version for this release.”），仅存档，不再作为门禁依据。
 - **SemVer 与弃用政策（ADR-031）**：1.x 内禁止 BREAKING（公开签名、返回类型、
@@ -123,7 +124,8 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.9 | 2026-12-17 | 评审整改与安全加固（ADR-034：正确性/稳定性、数据层默认与显式超时/重试、迁移 checksum/预构建/锁超时、OIDC JWKS、API 语义签名门禁、Release verify+security、ORM 分页上限 100、脚手架默认鉴权与文档一致性） | 无符号移除；新增导出符号已登记 surface；行为变化见 CHANGELOG 升级说明 |
 | v1.7.10 | 2026-12-17 | PostgreSQL 单库收口（ADR-035）：移除 MySQL/SQLite 适配器、Dialect 抽象与非 pgx 路径，依赖移除 mysql/sqlite 驱动；测试改用隔离 schema 本地 PostgreSQL；修复 ORM UUID 映射与 session SaveVersion 参数编号 | BREAKING：移除导出符号（ADR-015 major≥2 放行条件未满足，1.x 门禁会拦截）；迁移说明见 CHANGELOG v1.7.10 |
 | v1.7.11 | 2026-12-17 | 企业级审查整改与 1.x API 冻结（ADR-036：数据库超时/取消映射 504/499、Remember panic 隔离、队列停机 drain（WithShutdownTimeout）、指标 method 归一、异步审计排空与 panic 隔离、OIDC 状态清理、Starter 安全默认、状态码/边界校验、gosec）；数据层覆盖率四包 ≥85%、示例烟雾测试 | 无兼容变更；新增 queue.WithShutdownTimeout；记录 v1.7.10 为历史例外并恢复 tag API 门禁；分项覆盖率基线上调（database 87.5/migrate 85.0/orm 89.0/queue 86.0） |
-| v1.7.12 | 2026-12-17 | 框架侧 P0 治理（ADR-037：PostgreSQL 16/18 支持矩阵与 Doctor 最低版本校验、嵌套事务 broken/清理/序列化语义、ORM After Hook 失败契约锁定、Transactional Outbox 标准与 blog-api 示例、幂等规范与 `examples/idempotency`） | 无导出 API 变更（surface 无 diff）；本地 PG18 集成/竞态/覆盖率、doctest、mkdocs strict、lint、版本一致性通过；嵌套事务行为变化见 CHANGELOG 升级说明 |
+| v1.7.12（未完成发布） | 2026-12-17 | 框架侧 P0 治理（ADR-037：PostgreSQL 16/18 支持矩阵与 Doctor 最低版本校验、嵌套事务 broken/清理/序列化语义、ORM After Hook 失败契约锁定、Transactional Outbox 标准与 blog-api 示例、幂等规范与 `examples/idempotency`） | 无导出 API 变更（surface 无 diff）；Release/CI 因质量口径覆盖率门禁 `schedule 91.45% < 92.9%` 失败；标签保留不移动；替代版本 v1.7.13 |
+| v1.7.13 | 2026-12-17 | 替代发布：同 v1.7.12 + `schedule` 确定性覆盖率用例（ADR-037） | 无导出 API 变更；本地 PG18 集成/竞态/覆盖率、质量口径覆盖率（schedule 100%，total 82.9%）、doctest、mkdocs strict、lint、版本一致性通过；嵌套事务行为变化见 CHANGELOG 升级说明 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

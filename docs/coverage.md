@@ -97,6 +97,8 @@ quality 口径本机（真实 PostgreSQL/Redis）实测 total **82.7%**（阈值
 
 v1.7.12（2026-12-17）框架侧 P0 治理（ADR-037）：新增 PostgreSQL 18 兼容回归（嵌套事务 40001 整体回滚、Doctor 最低版本校验）、ORM After Hook 语义测试、blog-api Outbox 原子性测试与 `examples/idempotency` 测试；本地 PG18 integration 口径（`-coverpkg=./database/...,./orm/...,./migrate/...,./queue/...,./cache/...,./session/...`）实测 total **88.8%**：cache 85.54%、database 89.61%、migrate 86.56%、orm 89.91%、queue 89.59%、session 87.56%，均高于 `docs/coverage-baseline-int.txt` 现有基线；无导出 API 变更。
 
+v1.7.13（2026-12-17）替代发布（ADR-037）：补齐 `schedule` 确定性覆盖率用例（默认 slogRecorder skipped/error、EveryMinute/Add 校验、每日任务 due 分支、锁获取错误），修复 CI quality 覆盖率门禁 `schedule 91.45% < 92.9%`；本地实测 `schedule 100.0%`、质量口径全仓 total **82.9%**（阈值 61%），28 包全部 ≥ 现有基线。
+
 ## 结论
 
 顶层公开包全部纳入分项棘轮，新包（audit/openapi）已登记基线；当前核心包大多 ≥80%

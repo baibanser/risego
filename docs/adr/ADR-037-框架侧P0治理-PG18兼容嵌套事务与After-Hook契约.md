@@ -1,6 +1,6 @@
 # ADR-037：框架侧 P0 治理（PostgreSQL 18 兼容、嵌套事务边界与 After Hook 契约）
 
-- 状态：已采纳（v1.7.12）
+- 状态：已采纳（v1.7.13，替代未完成发布的 v1.7.12）
 - 日期：2026-12-17
 - 影响文档：README、docs/04-数据库与ORM设计规范、docs/05-实施与质量验收规范、docs/queue-contract、docs/idempotency、docs/observability、docs/release-checklist、docs/en/quick-start、docs/coverage、llms.txt、mkdocs.yml、ci.yml、examples
 - 依据：企业级审查优先级矩阵与 2026-12-17 治理评审结论

@@ -2,6 +2,35 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.13] — 替代发布：框架侧 P0 治理与覆盖率门禁修复（ADR-037）
+
+> 本版本替代 v1.7.12（因质量口径覆盖率门禁 `schedule` 未达基线而未完成 Release；标签保留不移动）。内容包含 v1.7.12 全部变更与 schedule 覆盖率确定性用例。
+
+### Fixed
+
+- **覆盖率门禁回归**：新增 `schedule/coverage_internal_test.go`，覆盖默认 `slogRecorder` skipped/error、`EveryMinute`/`Add` 校验、每日任务 `due` 分支与锁获取错误路径；`schedule` 覆盖率由 91.45% 提升至 **100%**，质量口径全仓 total **82.9%**，全部门禁通过。
+- **嵌套事务边界加固（ADR-037）**：清理失败（`SAVEPOINT` 创建、`ROLLBACK TO SAVEPOINT`、`RELEASE SAVEPOINT` 失败）不再静默丢弃，错误通过 cause 链保留原始业务错误与清理错误（顶层 `internal_error`）；内层返回序列化冲突/死锁（40001/40P01）时保留 `db.deadlock` 供 `WithRetry` 识别，同时将根事务标记为 broken，外层即使捕获错误返回 nil，`DB.Transaction` 也会回滚并返回错误。普通内层错误保持 CORE-005 契约（调用方捕获后可提交、透传整体回滚）；嵌套 panic 清理失败同样阻止外层提交。清理使用独立 5s 超时（不随调用方 ctx 取消）。
+- **Doctor PostgreSQL 版本检查**：`rise doctor` 的 `pingDB` 查询 `server_version_num`，低于 16 返回明确错误。
+- **ORM After Hook 语义明确（不改变行为）**：godoc 与文档 04 §5.1 明确 Before/After 钩子失败语义、事务边界与写方法覆盖矩阵；补充 PostgreSQL 测试锁定非事务 After 错误不自动回滚、显式事务透传回滚、首错中止后续钩子。
+
+### Changed
+
+- **PostgreSQL 16/18 支持矩阵**：CI `integration` job 增加 `pg: ["16", "18"]` 双版本矩阵（集成测试与 `-race` 双版本执行，覆盖率棘轮仅 PG16）；文档同步为 PostgreSQL 16 / 18 验证矩阵。
+- **Transactional Outbox 标准与示例**：`docs/queue-contract.md` 新增 §6 关键业务事件标准；`examples/blog-api` 的 `PostService.Create` 改为单事务写 post + `queue.DispatchTx`，新增集成测试验证投递失败回滚。
+- **幂等规范与示例**：新增 `docs/idempotency.md` 与 `examples/idempotency/` 可运行示例及 PostgreSQL 测试；文档导航、`llms.txt`、README 索引同步。
+- **文档与覆盖率**：`docs/adr/ADR-037`、`docs/audit-2026-12-17.md`、`mkdocs.yml` 导航与发布文档同步；本地 PG18 集成覆盖率 total 88.8%，质量口径 total 82.9%（schedule 100%）。
+
+### Added
+
+- 新增 PostgreSQL 18 集成/竞态回归测试（嵌套 40001 整体回滚、Doctor 版本校验、ORM After Hook 语义、blog-api Outbox 原子性、幂等示例）与 schedule 确定性单测；无新增导出 API 符号（`api-surface.json` 无变化）。
+
+### 升级说明（v1.7.13）
+
+- 与 v1.7.12 相同：**嵌套事务行为变化**——内层清理失败或返回 40001/40P01 时根事务不可提交，序列化冲突重试请用 `database.WithRetry` 包裹整个 `DB.Transaction`。
+- **Doctor**：`rise doctor --database` 对 PostgreSQL <16 返回失败；支持矩阵为 16 / 18。
+- **After Hook**：行为不变；非事务调用下 After 钩子返回错误时 SQL 已执行，请勿直接重试写入，需原子性时在显式事务内调用并透传错误。
+- **API 兼容**：v1.7.13 为 1.x 增量兼容版本，无导出符号移除/改名/签名变更；替代未完成发布的 v1.7.12。
+
 ## [v1.7.12] — 框架侧 P0 治理（PostgreSQL 18 兼容、嵌套事务边界与 After Hook 契约，ADR-037）
 
 ### Fixed
