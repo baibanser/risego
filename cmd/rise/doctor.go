@@ -53,7 +53,10 @@ func parseVersion(s string) []int {
 	return out
 }
 
-// pingDB 数据库连通性（doctor）。
+// minPGServerVersionNum PostgreSQL 最低支持版本 16（16/18 为验证矩阵）。
+const minPGServerVersionNum = 160000
+
+// pingDB 数据库连通性与版本检查（doctor）。
 func pingDB(dsn string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -61,7 +64,26 @@ func pingDB(dsn string) error {
 	if err != nil {
 		return err
 	}
-	pool.Close()
+	defer pool.Close()
+	db := database.New(pool)
+	rows, err := db.Query(ctx, "SELECT current_setting('server_version_num')::int AS ver")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return errors.New("PostgreSQL 版本查询无结果")
+	}
+	var ver int
+	if err := rows.Scan(&ver); err != nil {
+		return err
+	}
+	if ver < minPGServerVersionNum {
+		return fmt.Errorf("PostgreSQL 版本 %d 低于最低支持 16（支持矩阵 16/18）", ver/10000)
+	}
 	return nil
 }
 

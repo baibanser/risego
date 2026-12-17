@@ -95,6 +95,8 @@ integration 口径本机 PG/Redis 实测 total **81.1%**：cache 85.11%、databa
 v1.7.11（2026-12-17）企业级审查整改（ADR-036）：新增数据库超时/取消错误映射、Remember panic 隔离、队列 drain（WithShutdownTimeout）、指标 method 归一、异步审计排空/panic 隔离、OIDC 状态清理、Starter 安全默认与边界校验回归测试；补齐示例烟雾测试（`examples/plugin-hello` 插件路由、`examples/blog-api` 迁移金丝雀）。
 quality 口径本机（真实 PostgreSQL/Redis）实测 total **82.7%**（阈值 61%）：database **88.49%**、migrate **85.90%**、orm **89.91%**、queue **86.67%**、cache 85.54%、auth 83.01%、audit 89.52%、metrics 84.11%、risego 84.24%、storage 94.34%、errs 93.94%（其余包均高于既有基线）；**数据层四包均达到 ≥85% 目标**，本轮分项基线按实测上调（database 87.5、migrate 85.0、orm 89.0、queue 86.0，未下调任何基线）。integration 口径本轮 `-tags integration` 与 `-race` 全量通过（真实 PG + Redis 本地环境）。
 
+v1.7.12（2026-12-17）框架侧 P0 治理（ADR-037）：新增 PostgreSQL 18 兼容回归（嵌套事务 40001 整体回滚、Doctor 最低版本校验）、ORM After Hook 语义测试、blog-api Outbox 原子性测试与 `examples/idempotency` 测试；本地 PG18 integration 口径（`-coverpkg=./database/...,./orm/...,./migrate/...,./queue/...,./cache/...,./session/...`）实测 total **88.8%**：cache 85.54%、database 89.61%、migrate 86.56%、orm 89.91%、queue 89.59%、session 87.56%，均高于 `docs/coverage-baseline-int.txt` 现有基线；无导出 API 变更。
+
 ## 结论
 
 顶层公开包全部纳入分项棘轮，新包（audit/openapi）已登记基线；当前核心包大多 ≥80%

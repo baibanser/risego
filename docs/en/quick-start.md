@@ -1,6 +1,6 @@
 # Quick Start
 
-Requirements: Go ≥ 1.24, PostgreSQL 16.
+Requirements: Go ≥ 1.27, PostgreSQL 16 or 18 (both tested in CI).
 
 ```bash
 go install github.com/baibanser/risego/cmd/rise@latest

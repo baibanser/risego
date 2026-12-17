@@ -166,8 +166,19 @@ err = repo.Delete(ctx, 100)
 1. `Find` 未命中返回 `errs.ErrNotFound`，不返回零值 + nil（ADR-001）。
 2. `Create` 回填自增 ID 与时间戳。
 3. `Query` 返回 `*orm.Builder[T]`，条件方法与 `database` 同名同义；终结 `Get/First/Paginate`。（v1.4.0 B1：Join/WhereRaw/JSON 系/Or 系/Upsert/Increment/Decrement 透传已落地，见 ADR-017。）
-4. 模型事件（P1）：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/AfterUpdate/BeforeDelete/AfterDelete`；不靠方法名反射。TP 模型事件对照（`before_insert` 等，源码 `ModelEvent.php`）写入迁移对照表；`Restore` 事件对随软删除恢复能力 v1.1 一并补。
+4. 模型事件（P1）：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/AfterUpdate/BeforeDelete/AfterDelete`；不靠方法名反射。TP 模型事件对照（`before_insert` 等，源码 `ModelEvent.php`）写入迁移对照表；`Restore` 事件对随软删除恢复能力 v1.1 一并补。失败语义与覆盖矩阵见 §5.1（ADR-037）。
 5. `Get` 返回 `[]T` 值切片；关联/预加载 v1.1，v1 仅 `orm.LoadHasMany` 显式二次查询。
+
+### 5.1 模型事件失败语义与覆盖矩阵（ADR-037，v1.x 锁定）
+
+| 钩子 | 时机 | 返回 error 的语义 | 注意 |
+| --- | --- | --- | --- |
+| `Before*` | SQL 执行前 | 中止操作并原样返回错误，SQL 不执行，后续钩子不执行 | 可用于校验/拒绝 |
+| `After*` | SQL 执行后 | 原样返回错误，**不会自动回滚**已执行的写入 | 非事务调用下写入已持久化；MUST NOT 当作“未写入”直接重试；需回滚 MUST 在 `DB.Transaction` 内调用并透传错误 |
+
+- 同一类钩子中首个返回 error 的钩子即中止后续同类钩子；钩子 panic 不做 recover，向上传播。
+- 触发矩阵（与实现一致）：`Create`、`Save`（主键零值走 Create；否则走 BeforeUpdate/AfterUpdate）、`Delete`、`Restore` 触发；`CreateAll`、`UpdateByID`、`UpdateByIDs`、`DeleteByIDs`、`Builder.Upsert` 及 Builder 批量 Update/Delete **不触发**。
+- v1.x 保持现有行为不变（1.x API 冻结）；若需自动回滚语义 MUST 由调用方显式事务 + 错误传播实现，框架不在非事务路径自动补偿。
 
 ---
 
@@ -199,7 +210,10 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 2. 事务内误用 `db`：Debug 构建 `WithTxGuard` 检测并 panic。
 3. 闭包 error → 回滚；panic → 回滚后重抛（Recover 转 500）。
 4. 提交失败 MUST 返回调用者。
-5. 嵌套：`tx.Transaction` 用 `SAVEPOINT`，默认两层，超三层 Debug 告警。错误传播契约（v1.3.3 CORE-005 明确）：内层失败执行 `ROLLBACK TO SAVEPOINT` 并将错误**返回给调用方**；调用方捕获错误后继续返回 nil → 外层可提交；调用方透传错误 → 外层整体回滚。panic 一律整体回滚并向上传播；v1.7.7 起嵌套层 panic 在重抛前先回滚到本层 SAVEPOINT 并丢弃本层 OnCommit 回调（外层 recover 后提交不会包含内层写入）。
+5. 嵌套：`tx.Transaction` 用 `SAVEPOINT`，默认两层，超过三层（创建第 4 层）Warn 告警。错误传播契约（v1.3.3 CORE-005 明确，v1.7.x ADR-037 加固）：
+   - 普通内层失败执行 `ROLLBACK TO SAVEPOINT` + `RELEASE SAVEPOINT` 并将错误**返回给调用方**；调用方捕获错误后继续返回 nil → 外层可提交；调用方透传错误 → 外层整体回滚。
+   - panic 一律整体回滚并向上传播；v1.7.7 起嵌套层 panic 在重抛前先回滚到本层 SAVEPOINT 并丢弃本层 OnCommit 回调（外层 recover 后提交不会包含内层写入）。
+   - 清理失败（`SAVEPOINT` 创建、`ROLLBACK TO SAVEPOINT`、`RELEASE SAVEPOINT` 失败）或内层返回序列化冲突/死锁（40001/40P01，需整事务重试）时，根事务被标记为 **broken** 并不可提交：外层即使捕获错误返回 nil，`DB.Transaction` 也会回滚并返回失败；清理失败的顶层错误为 `internal_error`（cause 链保留原始业务错误与清理错误），普通 40001/40P01 保留 `db.deadlock` 供 `WithRetry` 识别。
 6. 隔离级别选项 `database.Isolation(Serializable)`；默认 ReadCommitted。
 7. 序列化冲突（40001）提供 `db.WithRetry(3, fn)` 指数退避，仅幂等操作。
 8. ctx 取消 MUST 回滚并释放连接（测试覆盖）。

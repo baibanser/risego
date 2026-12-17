@@ -42,8 +42,11 @@ nav:
   - 性能基线: performance.md
   - 覆盖率: coverage.md
   - 安全清单: security-checklist.md
+  - 队列契约: queue-contract.md
+  - 幂等处理规范: idempotency.md
   - 发布清单: release-checklist.md
   - 验收审计: audit-2026-12-12.md
+  - 治理审计（2026-12-17）: audit-2026-12-17.md
   - ADR 索引: adr/README.md
   - English:
       - Overview: en/index.md

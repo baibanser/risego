@@ -55,7 +55,19 @@
 | `Worker.Failed` / `Backend.Lag` | 失败清单与积压查询 |
 | Trace | v1.4.0 E2 内建：`WithTraceID(tid)` 投递（PG 落 rise_jobs.trace_id，Redis 落 data hash `id:trace`，v1.4.1 补齐）→ worker 注入 Handle ctx（`queue.TraceIDFrom(ctx)` 读取）+ 日志带 trace_id；v1.7.9 起失败归档与 `RetryFailed` 重投保留/恢复 trace（PG/Redis 一致；历史数据空串） |
 
-## 6. 责任边界汇总
+## 6. 关键业务事件（Transactional Outbox）标准
+
+适用范围：状态变更会触发必须送达的后续业务（下单/支付/预约确认/账务流水/关键通知等）。
+
+- **MUST**：在显式事务中写入业务数据并调用 `queue.DispatchTx(ctx, tx, job, opts...)`，任务行与业务写同事务原子提交或回滚；当前仅 PostgreSQL（ADR-018 / ADR-035）。
+- **MUST NOT**：使用 `event.Bus`、`tx.OnCommit` 或“先提交业务、后 `DispatchDB`”承载关键业务事件——它们是进程内/提交后尽力语义，进程崩溃或投递失败会丢事件；仅用于非关键通知或可重算副作用。
+- **幂等消费 MUST**：至少一次投递意味着任务可能重复执行；handler 必须通过业务唯一键、状态条件更新（CAS）或去重表实现幂等（规范见 [幂等处理规范](idempotency.md)）。
+- **任务设计**：payload 只含标识与最小必要字段，不写入密钥/敏感数据；`Unique(key)` 冲突静默（需要感知冲突时自行组合查询）；重试次数经 `queue.MaxAttempts` 按业务容忍度设置；trace 经 `queue.WithTraceID` 或 HTTP trace 贯穿；投递侧指标经 `queue.WithDispatchMetrics` 注入。
+- **事务边界**：`DispatchTx` 与业务写必须在同一 `DB.Transaction` 内；嵌套事务/序列化失败按文档 04 §7.5 处理（序列化失败标记根事务不可提交，经 `WithRetry` 重试整个事务）；事务内 MUST NOT 发起外部网络副作用。
+- **失败管理**：`Worker.Failed` / `cli queue:failed` 查看失败归档，`queue:retry <id>` 重放；重放仍是至少一次投递，handler 须幂等。
+- **参考实现**：`examples/blog-api/app/api/service/post.go`（单事务写 post + `DispatchTx`）与 `examples/idempotency/`。
+
+## 7. 责任边界汇总
 
 | 项 | 框架保证 | handler/调用方责任 |
 | --- | --- | --- |

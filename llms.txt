@@ -4,7 +4,8 @@
 
 ## Docs
 - [Design docs 01–06 (zh, authoritative)](docs/): requirements, architecture, API spec, database/ORM, quality, error model
-- [Queue contract](docs/queue-contract.md): delivery semantics, idempotency boundary, DispatchTx, retry/lease, observability
+- [Queue contract](docs/queue-contract.md): delivery semantics, idempotency boundary, DispatchTx (Transactional Outbox standard §6), retry/lease, observability
+- [Idempotency standard](docs/idempotency.md): Idempotency-Key pattern, consumer inbox/CAS, payment callbacks, anti-patterns (example: examples/idempotency)
 - [Database contract](docs/db-dialects.md): PostgreSQL-only feature contract (MySQL/SQLite removed per ADR-035)
 - [Observability guide](docs/observability.md): slog key conventions, frozen metric names, trace propagation (HTTP→Queue via rise_jobs.trace_id), dashboards
 - [ADRs](docs/adr/README.md): decision records (errs layering, Field naming, DispatchAfterCommit, column names, Limit semantics, Input order)

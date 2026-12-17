@@ -663,3 +663,47 @@ func TestPGQueryTimeoutErrorMapping(t *testing.T) {
 		t.Fatalf("取消不得映射为 internal_error: %v", err)
 	}
 }
+
+// ADR-037：嵌套事务遇到序列化失败（40001）时，即使外层捕获并返回 nil，
+// 根事务也必须标记不可提交并整体回滚（序列化失败要求整事务重试，WithRetry 包裹根事务）。
+func TestPGTransactionNestedSerializationFailureBlocksOuterCommit(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "tx_ser_t"`)
+	if _, err := db.Raw(ctx, `CREATE TABLE "tx_ser_t" (id BIGSERIAL PRIMARY KEY, v TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Raw(context.Background(), `DROP TABLE IF EXISTS "tx_ser_t"`)
+	})
+
+	err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		if _, err := tx.Table("tx_ser_t").Insert(ctx, map[string]any{"v": "outer"}); err != nil {
+			return err
+		}
+		innerErr := tx.Transaction(ctx, func(ctx context.Context, inner *database.Tx) error {
+			_, err := inner.Raw(ctx, `DO $$ BEGIN RAISE EXCEPTION 'serialization conflict' USING ERRCODE = '40001'; END $$`)
+			return err
+		})
+		if innerErr == nil {
+			t.Fatal("内层应返回序列化失败错误")
+		}
+		if !errors.Is(innerErr, errs.ErrDeadlock) {
+			t.Fatalf("内层错误应映射为 db.deadlock: %v", innerErr)
+		}
+		return nil // 外层捕获错误并返回 nil：不得提交
+	})
+	if err == nil {
+		t.Fatal("外层捕获序列化失败后根事务不得提交")
+	}
+	if !errors.Is(err, errs.ErrDeadlock) {
+		t.Fatalf("根事务应返回可重试的序列化错误: %v", err)
+	}
+	rows, err := db.Table("tx_ser_t").Field("id").NoLimit().Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("根事务应整体回滚，不保留外层写入: %v", rows)
+	}
+}

@@ -34,7 +34,7 @@
 | `queue.Dispatch` | 持久化至少一次（PG/Redis） | 否 | queue, job id, name, trace_id, attempts, duration, result |
 | `queue.DispatchTx` | 与业务写同事务原子投递（PG） | 否 | 同上 + 事务提交语义 |
 
-统一字段约定：Event/Job Name、Queue Name、Job ID、Trace ID、Attempt、Execution Duration、Failure Reason、Delivery Status（`in-process` / `persisted` / `enqueued`）。需要持久化保证的业务事件 MUST 使用 `queue.DispatchTx`（PG Outbox 语义），不得依赖 OnCommit/Event Bus。
+统一字段约定：Event/Job Name、Queue Name、Job ID、Trace ID、Attempt、Execution Duration、Failure Reason、Delivery Status（`in-process` / `persisted` / `enqueued`）。需要持久化保证的业务事件 MUST 使用 `queue.DispatchTx`（PG Outbox 语义），不得依赖 OnCommit/Event Bus；关键业务事件标准与幂等消费规范见 `docs/queue-contract.md` §6 与 `docs/idempotency.md`。
 
 ### 级别约定
 

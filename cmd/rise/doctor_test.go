@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/baibanser/risego/auth"
+	"github.com/baibanser/risego/internal/testpg"
 )
 
 // ---- 纯函数（此前零覆盖）----
@@ -227,5 +228,13 @@ func TestDoctorMigrateFlag(t *testing.T) {
 	_, err = runDoctor(t, "doctor", "--migrate")
 	if err == nil {
 		t.Fatal("不可达 DSN 应失败")
+	}
+}
+
+// TestPingDBPGVersion：真实 PostgreSQL 可用时 pingDB 通过版本门槛检查（16/18 矩阵）。
+func TestPingDBPGVersion(t *testing.T) {
+	dsn := testpg.DSN(t)
+	if err := pingDB(dsn); err != nil {
+		t.Fatalf("pingDB 应接受支持版本 PostgreSQL: %v", err)
 	}
 }

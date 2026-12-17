@@ -2,12 +2,17 @@ package database
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/jackc/pgx/v5"
 )
+
+// txCleanupTimeout 事务回滚 / savepoint 清理的独立超时（不随调用方 ctx 取消）。
+const txCleanupTimeout = 5 * time.Second
 
 // IsolationLevel 事务隔离级别（文档 04 §7.6）。
 type IsolationLevel string
@@ -29,6 +34,28 @@ func Isolation(level IsolationLevel) TxOption {
 // txKey 在事务闭包的 ctx 上标记当前 Tx（WithTxGuard 检测用，非事务传播）。
 type txKey struct{}
 
+// txStateKey 在事务闭包 ctx 上携带根事务共享状态（不改变 Tx 公开结构布局；
+// api-surface 会记录导出 struct 的未导出字段，故状态不挂在 Tx 字段上）。
+type txStateKey struct{}
+
+type txState struct {
+	broken error // 非 nil 表示根事务已破坏、禁止提交（清理失败/序列化冲突等）
+}
+
+func txStateFrom(ctx context.Context) *txState {
+	if s, ok := ctx.Value(txStateKey{}).(*txState); ok {
+		return s
+	}
+	return nil
+}
+
+func (s *txState) markBroken(err error) {
+	if s == nil || err == nil || s.broken != nil {
+		return
+	}
+	s.broken = err
+}
+
 // Transaction 执行事务闭包（D10：tx 显式传参）。
 // 闭包返回 error → 回滚；panic → 回滚后重抛；提交失败返回给调用者。
 func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *Tx) error, opts ...TxOption) error {
@@ -44,8 +71,16 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 		return wrapDBMessage(err, "database: 开启事务失败")
 	}
 	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, onCommitExec: db.onCommitExec}
-	if err := t.run(ctx, fn); err != nil {
+	state := &txState{}
+	runCtx := context.WithValue(ctx, txStateKey{}, state)
+	if err := t.run(runCtx, fn); err != nil {
 		return err
+	}
+	// 嵌套事务清理失败或序列化/死锁错误会把根事务标记为 broken：
+	// 外层即使捕获内层错误并返回 nil，也不得提交。
+	if state.broken != nil {
+		t.abort(ctx)
+		return state.broken
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return wrapDBMessage(err, "database: 提交事务失败")
@@ -116,6 +151,39 @@ type Tx struct {
 	onCommit      []func()
 
 	onCommitExec *onCommitExecutor // 可选有界执行器（ADR-025；嵌套 tx 继承）
+}
+
+func (tx *Tx) logCleanupError(msg, sp string, err error) {
+	logger := tx.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Error(msg, "savepoint", sp, "error", err)
+}
+
+// cleanupSavepoint 以独立超时回滚并释放 savepoint；不随调用方 ctx 取消而中断清理。
+func (tx *Tx) cleanupSavepoint(ctx context.Context, sp string) error {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txCleanupTimeout)
+	defer cancel()
+	if _, err := tx.q.Exec(cctx, "ROLLBACK TO SAVEPOINT "+sp); err != nil {
+		return fmt.Errorf("rollback to savepoint %s: %w", sp, err)
+	}
+	if _, err := tx.q.Exec(cctx, "RELEASE SAVEPOINT "+sp); err != nil {
+		return fmt.Errorf("release savepoint %s: %w", sp, err)
+	}
+	return nil
+}
+
+// nestedCleanupError 合并原始错误与清理错误（保留错误链可追溯，顶层归为 internal_error）。
+func nestedCleanupError(msg string, primary, cleanup error) error {
+	cause := primary
+	if cleanup != nil {
+		cause = errors.Join(primary, cleanup)
+	}
+	if cause == nil {
+		return errs.NewError("internal_error", msg)
+	}
+	return errs.NewError("internal_error", msg, errs.WithCause(cause))
 }
 
 func (tx *Tx) Table(name string) *QueryBuilder {
@@ -198,44 +266,83 @@ func (tx *Tx) abort(ctx context.Context) {
 	if tx.depth > 1 {
 		return
 	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txCleanupTimeout)
+	defer cancel()
 	if tx.pt != nil {
-		_ = tx.pt.Rollback(context.WithoutCancel(ctx))
+		if err := tx.pt.Rollback(cctx); err != nil {
+			tx.logCleanupError("事务回滚失败", "", err)
+		}
 		return
 	}
-	_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK")
+	if _, err := tx.q.Exec(cctx, "ROLLBACK"); err != nil {
+		tx.logCleanupError("事务回滚失败", "", err)
+	}
 }
 
 // Transaction 嵌套事务：SAVEPOINT 实现（文档 04 §7.5）。
-// 深度 ≥ 3 视为设计问题并记录 Warn 日志（文档 04 §7.5：默认两层，超三层告警）。
+// 深度超过三层（创建第 4 层）记录 Warn 日志（文档 04 §7.5：默认两层）。
 func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) error {
+	state := txStateFrom(ctx)
+	if state == nil {
+		state = &txState{}
+	}
+	if state.broken != nil {
+		return state.broken
+	}
 	if tx.depth >= 3 && tx.logger != nil {
-		tx.logger.Warn("嵌套事务过深（≥3 层），视为设计问题",
-			"depth", tx.depth, "建议", "拆分事务边界或在 Service 层组合")
+		tx.logger.Warn("嵌套事务过深（超过三层），视为设计问题",
+			"depth", tx.depth+1, "建议", "拆分事务边界或在 Service 层组合")
 	}
 	sp := "risego_sp_" + itoaDepth(tx.depth)
 	if _, err := tx.q.Exec(ctx, "SAVEPOINT "+sp); err != nil {
-		return wrapDBMessage(err, "database: SAVEPOINT 失败")
+		werr := wrapDBMessage(err, "database: SAVEPOINT 失败")
+		state.markBroken(werr)
+		return werr
 	}
 	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, queryTimeout: tx.queryTimeout, onCommitExec: tx.onCommitExec}
+	runCtx := context.WithValue(ctx, txStateKey{}, state)
 	// v1.7.7 P1-02：内层闭包 panic 时 inner.run 只对 depth>1 做空 abort 后重抛；
 	// 此处必须回滚到本层 SAVEPOINT 并丢弃本层回调，否则外层 recover 吞掉 panic
 	// 后提交会把本应回滚的内层写入一并落库。
+	// 清理失败时标记根事务 broken，外层即使 recover 也无法提交。
 	defer func() {
 		if r := recover(); r != nil {
-			_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+sp)
-			_, _ = tx.q.Exec(context.WithoutCancel(ctx), "RELEASE SAVEPOINT "+sp)
+			if cleanupErr := tx.cleanupSavepoint(ctx, sp); cleanupErr != nil {
+				state.markBroken(cleanupErr)
+				tx.logCleanupError("savepoint 清理失败（panic 路径）", sp, cleanupErr)
+			}
 			inner.onCommit = nil
 			panic(r)
 		}
 	}()
-	err := inner.run(ctx, fn)
+	err := inner.run(runCtx, fn)
 	if err != nil {
-		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+sp)
-		_, _ = tx.q.Exec(context.WithoutCancel(ctx), "RELEASE SAVEPOINT "+sp)
+		cleanupErr := tx.cleanupSavepoint(ctx, sp)
+		if cleanupErr != nil {
+			state.markBroken(errors.Join(err, cleanupErr))
+			tx.logCleanupError("savepoint 清理失败", sp, cleanupErr)
+			return nestedCleanupError("database: 嵌套事务回滚失败，外层事务已标记不可提交", err, cleanupErr)
+		}
+		// 序列化冲突/死锁要求整体事务重试（WithRetry 包裹根事务）；
+		// 标记根事务 broken，避免外层捕获后继续提交。
+		if isSerializationFailure(err) {
+			state.markBroken(err)
+			return err
+		}
 		return err
 	}
 	if _, err := tx.q.Exec(ctx, "RELEASE SAVEPOINT "+sp); err != nil {
-		return wrapDBMessage(err, "database: RELEASE SAVEPOINT 失败")
+		cleanupErr := tx.cleanupSavepoint(ctx, sp)
+		joined := error(err)
+		if cleanupErr != nil {
+			joined = errors.Join(err, cleanupErr)
+			tx.logCleanupError("savepoint 释放失败后清理失败", sp, cleanupErr)
+		}
+		state.markBroken(joined)
+		if cleanupErr != nil {
+			return nestedCleanupError("database: RELEASE SAVEPOINT 失败且清理失败，外层事务已标记不可提交", err, cleanupErr)
+		}
+		return wrapDBMessage(err, "database: RELEASE SAVEPOINT 失败，外层事务已标记不可提交")
 	}
 	// 只有 Savepoint 成功释放后，该层回调才合并到父层；
 	// 内层回滚/释放失败时 inner.onCommit 随 inner 丢弃。

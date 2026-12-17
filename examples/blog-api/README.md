@@ -2,8 +2,8 @@
 
 展示 RiseGo 全栈能力端到端：**Migration → Seed → route → controller →
 bind/validate → service → orm → 响应/错误包络**，外加 **RBAC（ADR-013）**
-与 **Queue 异步任务**（创建文章 → 派发 `post.summarize` → `queue:work`
-消费 → 摘要落库）。
+与 **Transactional Outbox（创建文章与 `post.summarize` 任务 `DispatchTx`
+同事务原子提交，`queue:work` 消费后摘要落库）**。
 
 ## 目录
 
@@ -24,7 +24,7 @@ database/migrations/     迁移清单（0001_create_user、0002_create_post）
 
 ```bash
 docker run -d --name risego-blog-pg -p 5432:5432 \
-  -e POSTGRES_DB=blog -e POSTGRES_PASSWORD=risego postgres:16
+  -e POSTGRES_DB=blog -e POSTGRES_PASSWORD=risego postgres:18
 ```
 
 ```bash

@@ -21,7 +21,7 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
 
 - `gofmt -l .` 无输出、`go vet ./...`、`golangci-lint run`。
 - `go test ./... -count=1` 与 `go test -race ./...` 零失败、零告警。
-- `-tags integration`（CI services：PostgreSQL 16 + Redis 7）通过。
+- `-tags integration`（CI services：PostgreSQL 16 / 18 双版本矩阵 + Redis 7）通过。
 - 覆盖率双轨棘轮：`scripts/coverage-check.sh`（`docs/coverage-baseline.txt`）；
   integration 口径（`docs/coverage-baseline-int.txt`）。
 - S01–S20（[安全清单](security-checklist.md)）全部有用例。
@@ -78,6 +78,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 - 移除/改名导出符号即 CI 失败；有意 BREAKING 须 ADR + CHANGELOG 迁移说明，
   并显式设置 `API_SURFACE_ALLOW_REMOVALS=1` 放行（需评审）。
 - v1.7.11（ADR-036）：v1.7.10 在 1.x 内移除 MySQL/SQLite/Dialect API 记为历史兼容例外；自 v1.7.11 起恢复 tag 触发 API 门禁（不再跳过 `refs/tags/v*`），1.x 仅允许增量符号，重点禁止移除/改名/签名不兼容变更。
+- v1.7.12（ADR-037）：框架侧 P0 治理，无导出 API 变更（`api-surface.json` 无 diff）；CI integration job 增加 PostgreSQL 16/18 双版本矩阵，覆盖率棘轮仅 PG16；PostgreSQL 18 本地集成/竞态、doctest strict、mkdocs strict、API surface 与版本一致性门禁通过。
 - v1.0.0 首版曾执行 `gorelease -version=v1.0.0 -base=none`（输出
   “v1.0.0 is a valid semantic version for this release.”），仅存档，不再作为门禁依据。
 - **SemVer 与弃用政策（ADR-031）**：1.x 内禁止 BREAKING（公开签名、返回类型、
@@ -122,6 +123,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.9 | 2026-12-17 | 评审整改与安全加固（ADR-034：正确性/稳定性、数据层默认与显式超时/重试、迁移 checksum/预构建/锁超时、OIDC JWKS、API 语义签名门禁、Release verify+security、ORM 分页上限 100、脚手架默认鉴权与文档一致性） | 无符号移除；新增导出符号已登记 surface；行为变化见 CHANGELOG 升级说明 |
 | v1.7.10 | 2026-12-17 | PostgreSQL 单库收口（ADR-035）：移除 MySQL/SQLite 适配器、Dialect 抽象与非 pgx 路径，依赖移除 mysql/sqlite 驱动；测试改用隔离 schema 本地 PostgreSQL；修复 ORM UUID 映射与 session SaveVersion 参数编号 | BREAKING：移除导出符号（ADR-015 major≥2 放行条件未满足，1.x 门禁会拦截）；迁移说明见 CHANGELOG v1.7.10 |
 | v1.7.11 | 2026-12-17 | 企业级审查整改与 1.x API 冻结（ADR-036：数据库超时/取消映射 504/499、Remember panic 隔离、队列停机 drain（WithShutdownTimeout）、指标 method 归一、异步审计排空与 panic 隔离、OIDC 状态清理、Starter 安全默认、状态码/边界校验、gosec）；数据层覆盖率四包 ≥85%、示例烟雾测试 | 无兼容变更；新增 queue.WithShutdownTimeout；记录 v1.7.10 为历史例外并恢复 tag API 门禁；分项覆盖率基线上调（database 87.5/migrate 85.0/orm 89.0/queue 86.0） |
+| v1.7.12 | 2026-12-17 | 框架侧 P0 治理（ADR-037：PostgreSQL 16/18 支持矩阵与 Doctor 最低版本校验、嵌套事务 broken/清理/序列化语义、ORM After Hook 失败契约锁定、Transactional Outbox 标准与 blog-api 示例、幂等规范与 `examples/idempotency`） | 无导出 API 变更（surface 无 diff）；本地 PG18 集成/竞态/覆盖率、doctest、mkdocs strict、lint、版本一致性通过；嵌套事务行为变化见 CHANGELOG 升级说明 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 
@@ -140,7 +142,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 需真实环境执行（本仓库无法代办）。核对单：
 
 - [ ] 试点项目 `go get github.com/baibanser/risego@vX.Y.Z` 构建通过
-- [ ] 预发环境：PostgreSQL 16 + Redis 7；`migrate` 执行成功（advisory lock 日志正常）
+- [ ] 预发环境：PostgreSQL 16 或 18（验证矩阵）+ Redis 7；`migrate` 执行成功（advisory lock 日志正常）
 - [ ] `queue:work` + `schedule:run` 独立进程运行，优雅停机（SIGTERM）顺序日志符合 §11.5
 - [ ] `/metrics` 被 Prometheus 抓取（risego_* 指标出现）
 - [ ] `/readyz` 在 DB/Redis 故障演练时返回 503 并恢复

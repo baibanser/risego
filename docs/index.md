@@ -25,6 +25,6 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.7.11（企业级审查整改与 1.x API 冻结，ADR-036：修复数据库超时/取消映射 504/499、Remember panic 隔离、队列停机 drain、指标 method 归一、异步审计排空、OIDC 状态清理、Starter 安全默认、状态码/边界校验与 gosec；记录 v1.7.10 为历史兼容例外并恢复 tag API 门禁）。
+当前：v1.7.12（框架侧 P0 治理，ADR-037：PostgreSQL 16/18 支持矩阵与 Doctor 最低版本校验、嵌套事务清理失败/序列化冲突标记不可提交、ORM After Hook 失败语义与覆盖矩阵锁定、Transactional Outbox 标准与 blog-api DispatchTx 示例、幂等处理规范与示例；无导出 API 变更）。
 文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`
 （仅 major 版本冻结，策略见[发布清单](release-checklist.md)）。

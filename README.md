@@ -5,9 +5,9 @@
 面向商业应用的 Go 全栈开发框架：让 ThinkPHP 5.1 开发者沿用既有心智模型，同时获得 Go 的类型安全、并发模型与工程化能力。
 
 - 模块路径：`github.com/baibanser/risego`
-- 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 首发（pgx/v5）· Redis（可选）
+- 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.11（企业级审查整改与 1.x API 冻结，ADR-036）**：修复数据库超时/取消错误映射（504/499）、`cache.Remember` panic 隔离、队列停机 drain 宽限期（`WithShutdownTimeout`）、指标 `method` 高基数、异步审计排空与 panic 隔离、OIDC 内存状态清理/容量上限、Starter `/metrics`/认证/Redis Session 安全默认、非法状态码兜底与 Upsert/Dispatch/迁移边界校验；记录 v1.7.10 为历史兼容例外并恢复 tag API 兼容门禁；
+- 当前版本：**v1.7.12（框架侧 P0 治理：PostgreSQL 18 兼容、嵌套事务边界与 After Hook 契约，ADR-037）**：PostgreSQL 16/18 双版本 CI 集成矩阵与 Doctor 最低版本校验；嵌套事务清理失败/序列化冲突/死锁标记根事务不可提交（清理错误不再静默丢弃）；ORM After Hook 失败语义与覆盖矩阵文档+测试锁定（1.x 行为不变）；Transactional Outbox 标准与 blog-api `DispatchTx` 示例改造；幂等处理规范与 `examples/idempotency` 可运行示例；无导出 API 变更；
   v1.7.10（PostgreSQL 单库收口，ADR-035，历史兼容例外）：移除 MySQL/SQLite 适配器与 `database.Dialect`/`Dialecter` 等方言抽象，依赖移除 `go-sql-driver/mysql`/`modernc.org/sqlite`；测试改为隔离 schema 的本地 PostgreSQL（`-short` 跳过），CI 移除 MySQL service；修复 ORM PostgreSQL `uuid` 列映射与 `session/database.SaveVersion` 参数编号；文档改为 PostgreSQL 单库契约；
   v1.7.9（评审整改与安全加固，ADR-034）：修复校验消息、`readyz`/停机 hook 稳定性、内存锁、Argon2 边界、Redis 队列 trace 与 `cache/database Set(Forever)`；数据层默认连接池 20/2/30m、显式查询超时/启动重试；迁移 checksum/预构建/锁超时；OIDC HTTPS/JWKS 冷缺/state 辅助；API 语义签名门禁；Release 依赖 `verify`+`security`；ORM 分页上限 100；脚手架共享 `requireAuth` 与文档一致性；
   v1.7.8（CI 修复：Cosign bundle 签名与 GolangCI 告警清零）：修复 Release 签名配置与 lint 告警，行为/API 同 v1.7.7；
@@ -30,7 +30,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.11
+go install github.com/baibanser/risego/cmd/rise@v1.7.12
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -239,7 +239,7 @@ page, _ := repo.Query(ctx).Where("status", 1).Paginate(ctx, 1, 15)
 ```
 
 模型事件：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/
-AfterUpdate/BeforeDelete/AfterDelete`；模型任意 `float32/float64` 字段在构造期报错（D18；金额须用 decimal/pgtype.Numeric）。
+AfterUpdate/BeforeDelete/AfterDelete`；Before 钩子错误中止 SQL，After 钩子错误**不会自动回滚**已执行写入（需原子性请在显式事务内调用并透传错误，文档 04 §5.1）；模型任意 `float32/float64` 字段在构造期报错（D18；金额须用 decimal/pgtype.Numeric）。
 
 ### Schema 与迁移
 
@@ -455,17 +455,20 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…036 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…037 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
+| — | [队列契约](docs/queue-contract.md)（Outbox 标准） / [幂等处理规范](docs/idempotency.md) | 异步可靠性与幂等示例（`examples/blog-api`、`examples/idempotency`） |
 
 ## 里程碑
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.11**，见 ADR-036/CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.12**，见 ADR-037/CHANGELOG）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.7.11）
+## 已知限制（v1.7.12）
 
+- **v1.7.12 嵌套事务边界（ADR-037）**：内层清理失败或返回序列化冲突/死锁（40001/40P01）会使根事务不可提交，外层捕获错误后仍会回滚并返回错误；序列化冲突重试请用 `database.WithRetry` 包裹整个 `DB.Transaction`。
+- **v1.7.12 After Hook 语义（ADR-037）**：After 钩子在 SQL 执行后运行并原样返回错误，不自动回滚写入；非事务调用下写入已持久化，需要原子回滚时在显式 `DB.Transaction` 内调用并透传错误（1.x 行为不变，文档 04 §5.1）。
 - **v1.7.11（ADR-036）**：v1.7.10 在 1.x 内移除 MySQL/SQLite/Dialect API 记为**历史兼容例外**；自 v1.7.11 起 1.x 严格冻结公开 API，破坏性变更仅允许 `/v2`，CI tag/PR/main 均执行 API 兼容门禁。
 - **v1.7.11 队列/审计/OIDC/State 边界**：`queue.Worker` 停机默认等待在途任务最多 30s（`queue.WithShutdownTimeout` 可调），超时取消任务并立即按重试重排；Handler MUST 尊重 ctx。异步 `audit` 在 App Shutdown `StageFlush` 自动排空，observer 可能被并发调用（须并发安全）。`oidc.MemoryStateStore` 仅单实例/测试用（过期清理 + 上限 4096），多实例需共享 `StateStore`。
 - **v1.7.11 Starter 默认值**：`/metrics` 仅在配置 `METRICS_TOKEN` 时注册；配置 `RISEGO_AUTH_SECRET`（≥32 字节）才启用 `middleware.TokenAuth`；配置 `REDIS_ADDR` 使用 Redis Session，否则保留内存 Session（仅单实例/开发）并记录警告。

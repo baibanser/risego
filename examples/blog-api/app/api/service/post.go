@@ -30,15 +30,19 @@ func (s *PostService) Find(ctx context.Context, id int64) (*model.Post, error) {
 	return s.repo.Find(ctx, id)
 }
 
-// Create 创建文章并派发 post.summarize 任务；投递失败返回错误
-// （创建成功 + 投递失败的组合态由调用方感知，任务可经 RetryFailed 重放）。
+// Create 在单一事务内创建文章并经 DispatchTx 投递 post.summarize 任务
+// （Transactional Outbox，ADR-018）：业务写与任务同事务原子提交，
+// 任一步失败则整体回滚，消除「文章已落库但任务未投递」的丢失窗口。
 func (s *PostService) Create(ctx context.Context, in validate.CreatePostRequest) (int64, error) {
 	p := model.Post{UserID: in.UserID, Title: in.Title, Body: in.Body}
-	if err := s.repo.Create(ctx, &p); err != nil {
+	if err := s.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		txRepo := orm.New[model.Post](tx)
+		if err := txRepo.Create(ctx, &p); err != nil {
+			return err
+		}
+		return queue.DispatchTx(ctx, tx, job.NewSummarizePostJob(s.repo, p.ID))
+	}); err != nil {
 		return 0, err
-	}
-	if err := queue.DispatchDB(ctx, s.db, job.NewSummarizePostJob(s.repo, p.ID)); err != nil {
-		return p.ID, err
 	}
 	return p.ID, nil
 }
