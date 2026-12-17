@@ -21,7 +21,7 @@ curl http://localhost:8080/api/v1/healthz
 模板系统：[总览](template/README.md) · [专项设计](template/design.md)（ADR-022 已采纳；v1.6.0 已交付 M1–M4：语法层、布局继承、过滤器、`Globals`、开发错误页与 `view:check`/`view:list`）。
 
 Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面、
-`resources/view` 与 `public/assets` 静态资源）。
+`view` 与 `public/assets` 静态资源）。
 
 ## 版本
 

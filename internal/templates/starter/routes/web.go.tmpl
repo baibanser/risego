@@ -5,7 +5,7 @@ package routes
 import "github.com/baibanser/risego"
 
 // RegisterWeb 注册首页、静态资源{{if .IsAdmin}}与 /admin 页面{{end}}。
-// 模板名 = resources/view 下的相对路径（去后缀）：index/index → resources/view/index/index.html。
+// 模板名 = view 下的相对路径（去后缀）：index/index → view/index/index.html。
 // 由 bootstrap 经 risego.WithViewConfig 按目录加载渲染（html/template 兼容，自动转义）。
 func RegisterWeb(r *risego.Router) {
 	r.Static("/assets", "public/assets")

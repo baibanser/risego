@@ -1,6 +1,6 @@
 # AI 使用规则（模板系统）
 
-1. 页面模板统一位于 `resources/view/`，后缀 `.html`；模板名 = 相对根目录路径（去后缀或带后缀）。
+1. 页面模板统一位于 `view/`，后缀 `.html`；模板名 = 相对根目录路径（去后缀或带后缀）。
 2. 控制器统一 `ctx.View(name, data)`；不要使用不存在的 `Assign`/`Fetch`/`Display`。
 3. 数据显式传递；站点常量放 `Config.Globals`，模板不查库、不写业务逻辑。
 4. 默认使用 RiseGo 语法（`{$x}`/`{if}`/`{volist}`/`{include}`/`{extend}`）；需要原生能力时用 `{{ }}`，

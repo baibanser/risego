@@ -144,18 +144,32 @@ func TestAfterHookFirstErrorStopsSubsequentHooks(t *testing.T) {
 	}
 }
 
-// 不触发钩子的写方法（文档 04 §5.4 覆盖矩阵）：UpdateByID 不调用 AfterUpdate。
-func TestUpdateByIDDoesNotTriggerHooks(t *testing.T) {
+// v1.7.15（ADR-038）：UpdateByID 在注册钩子时触发 BeforeUpdate/AfterUpdate
+// （先读取目标行；不存在的行返回 ErrNotFound 且不触发钩子）。
+func TestUpdateByIDTriggersHooks(t *testing.T) {
 	ctx := context.Background()
 	calls := 0
 	h := &orm.Hooks[User]{}
 	h.BeforeUpdate(func(context.Context, *User) error { calls++; return nil })
 	h.AfterUpdate(func(context.Context, *User) error { calls++; return nil })
-	repo := orm.New[User](&fakeExec{}, orm.WithHooks(h))
+	fe := &fakeExec{queryFn: func(string, []any) (database.Rows, error) {
+		return rowsOf([]string{"id", "username"}, [][]any{{int64(5), "alice"}}), nil
+	}}
+	repo := orm.New[User](fe, orm.WithHooks(h))
 	if err := repo.UpdateByID(ctx, 5, map[string]any{"status": 1}); err != nil {
 		t.Fatalf("UpdateByID 失败: %v", err)
 	}
+	if calls != 2 {
+		t.Fatalf("UpdateByID 应触发 Before+AfterUpdate，实际调用 %d 次", calls)
+	}
+	// 不存在行：ErrNotFound 且不触发
+	feEmpty := &fakeExec{}
+	repoEmpty := orm.New[User](feEmpty, orm.WithHooks(h))
+	calls = 0
+	if err := repoEmpty.UpdateByID(ctx, 9, map[string]any{"status": 1}); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("不存在行应 ErrNotFound: %v", err)
+	}
 	if calls != 0 {
-		t.Fatalf("UpdateByID 不应触发钩子，实际调用 %d 次", calls)
+		t.Fatalf("不存在行不应触发钩子: %d", calls)
 	}
 }

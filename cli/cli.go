@@ -308,18 +308,24 @@ func NewRootCommand(o Options) *cobra.Command {
 	freshCmd.Flags().BoolVar(&force, "force", false, "确认执行破坏性回滚")
 	root.AddCommand(freshCmd)
 
-	root.AddCommand(&cobra.Command{
+	var queueWorkOnce bool
+	queueWorkCmd := &cobra.Command{
 		Use:   "queue:work",
 		Short: "启动队列消费进程",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if o.Worker == nil {
 				return errs.NewError("internal_error", "queue:work 需要 cli.Options.Worker")
 			}
-			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			if queueWorkOnce {
+				return o.Worker.RunOnce(cmd.Context())
+			}
+			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 			return o.Worker.Run(ctx)
 		},
-	})
+	}
+	queueWorkCmd.Flags().BoolVar(&queueWorkOnce, "once", false, "执行一轮认领/消费后退出（脚本/运维巡检）")
+	root.AddCommand(queueWorkCmd)
 
 	queueFailedCmd := &cobra.Command{
 		Use:   "queue:failed",
@@ -362,18 +368,24 @@ func NewRootCommand(o Options) *cobra.Command {
 		},
 	})
 
-	root.AddCommand(&cobra.Command{
+	var scheduleOnce bool
+	scheduleCmd := &cobra.Command{
 		Use:   "schedule:run",
 		Short: "启动调度器常驻进程",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if o.Scheduler == nil {
 				return errs.NewError("internal_error", "schedule:run 需要 cli.Options.Scheduler")
 			}
-			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			if scheduleOnce {
+				return o.Scheduler.RunOnce(cmd.Context())
+			}
+			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 			return o.Scheduler.Run(ctx)
 		},
-	})
+	}
+	scheduleCmd.Flags().BoolVar(&scheduleOnce, "once", false, "执行一轮 tick 调度后退出（运维巡检）")
+	root.AddCommand(scheduleCmd)
 
 	root.AddCommand(&cobra.Command{
 		Use:   "db:seed",

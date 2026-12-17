@@ -6,10 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"os"
+	"path/filepath"
 
 	"github.com/baibanser/risego"
 	"github.com/baibanser/risego/auth"
 	"github.com/baibanser/risego/auth/rbac"
+	"github.com/baibanser/risego/cache/memory"
 	"github.com/baibanser/risego/cli"
 	"github.com/baibanser/risego/config"
 	"github.com/baibanser/risego/database"
@@ -17,11 +20,14 @@ import (
 	"github.com/baibanser/risego/examples/blog-api/app/api/job"
 	"github.com/baibanser/risego/examples/blog-api/app/api/model"
 	"github.com/baibanser/risego/examples/blog-api/app/api/service"
+	webcontroller "github.com/baibanser/risego/examples/blog-api/app/web/controller"
 	"github.com/baibanser/risego/examples/blog-api/database/migrations"
+	"github.com/baibanser/risego/examples/blog-api/database/seeders"
 	"github.com/baibanser/risego/examples/blog-api/routes"
 	"github.com/baibanser/risego/middleware"
 	"github.com/baibanser/risego/orm"
 	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/view"
 )
 
 // 配置结构（ADR-007）：yaml（config/*.yaml）→ env RISEGO_<NAME>_<FIELD> 覆盖 → required 校验。
@@ -38,19 +44,29 @@ type AppConfig struct {
 	Addr string // 空 → 默认 :8080
 }
 
+// ViewConfig 模板目录（config/view.yaml）；空 → 自动探测 view。
+type ViewConfig struct {
+	Directory string
+}
+
 // Execute 装配并进入 CLI 分发（cli.Execute 不返回直至命令结束）。
 func Execute() error {
 	ctx := context.Background()
 
-	dbCfg, err := config.Load[DatabaseConfig]("database")
+	cfgDir := resolveConfigDir()
+	dbCfg, err := config.Load[DatabaseConfig]("database", config.WithDir(cfgDir))
 	if err != nil {
 		return err
 	}
-	authCfg, err := config.Load[AuthConfig]("auth")
+	authCfg, err := config.Load[AuthConfig]("auth", config.WithDir(cfgDir))
 	if err != nil {
 		return err
 	}
-	appCfg, err := config.Load[AppConfig]("app")
+	appCfg, err := config.Load[AppConfig]("app", config.WithDir(cfgDir))
+	if err != nil {
+		return err
+	}
+	viewCfg, err := config.Load[ViewConfig]("view", config.WithDir(cfgDir))
 	if err != nil {
 		return err
 	}
@@ -65,11 +81,14 @@ func Execute() error {
 	// ORM 仓储：业务依赖经构造函数注入，不经全局容器
 	userRepo := orm.New[model.User](db)
 	postRepo := orm.New[model.Post](db)
+	commentRepo := orm.New[model.Comment](db)
+	cacheStore := memory.New() // 演示用内存缓存（单实例；生产替换为 cache/redis）
 
 	// RBAC（ADR-013）：建表 + 幂等种子 + Store
 	if err := rbac.EnsureTables(ctx, db); err != nil {
 		return err
 	}
+	rbacStore := rbac.NewStore(db)
 	seed := func(ctx context.Context) error {
 		if err := rbac.SeedDefaults(ctx, db, map[string][]string{
 			"admin":  {"*"},
@@ -77,11 +96,22 @@ func Execute() error {
 		}); err != nil {
 			return err
 		}
-		return seedDemoUsers(ctx, rbac.NewStore(db), service.NewUserService(userRepo))
+		adminID, err := seedDemoUsers(ctx, rbacStore, service.NewUserService(userRepo))
+		if err != nil {
+			return err
+		}
+		created, err := seeders.DemoContent(ctx, postRepo, commentRepo, adminID)
+		if err != nil {
+			return err
+		}
+		if created > 0 {
+			slog.Info("seeded demo posts", "count", created)
+		}
+		return nil
 	}
-	if err := seed(ctx); err != nil { // 启动期幂等种子（db:seed 可重复触发）
-		return err
-	}
+	// 种子经 db:seed 子命令执行：迁移前 user/post 表可能尚不存在，
+	// 装配期无条件运行会导致全新数据库上 `migrate` 失败。
+	postSvc := service.NewPostService(db, postRepo, commentRepo, cacheStore)
 
 	// JWT issuer（S07）：密钥经 env 注入，不落盘
 	issuer, err := auth.NewHS256([]byte(authCfg.Secret), "blog-api")
@@ -106,6 +136,10 @@ func Execute() error {
 	app := risego.New(
 		risego.WithDB(db), // 框架内部使用；业务依赖经构造函数注入
 		risego.WithAddr(defaultString(appCfg.Addr, ":8080")),
+		risego.WithViewConfig(view.Config{
+			Directory: resolveViewDir(viewCfg.Directory),
+			Globals:   map[string]any{"site_name": "RiseGo 博客"},
+		}),
 	)
 	app.Use(
 		middleware.Recover(),
@@ -113,13 +147,14 @@ func Execute() error {
 		middleware.AccessLog(slog.Default()),
 		middleware.SecurityHeaders(),
 	)
-	// rbac.Middleware 替代 TokenAuth：Token → 自动查表装配 Permissions（ADR-013）
-	app.Use(rbac.Middleware(issuer, rbac.NewStore(db)))
 	app.Routes(func(r *risego.Router) {
-		routes.Register(r,
+		// API：JWT + RBAC（仅 /api/v1 分组）
+		routes.Register(r, rbac.Middleware(issuer, rbacStore),
 			controller.NewUserController(service.NewUserService(userRepo)),
-			controller.NewPostController(service.NewPostService(db, postRepo)),
+			controller.NewPostController(postSvc),
 		)
+		// Web MVC 页面：无需 Token，复合同一个 PostService；静态样式经 /assets 提供
+		routes.RegisterWeb(r, resolveAssetsDir(), webcontroller.NewPostController(postSvc))
 	})
 
 	// D14：内置子命令（serve/migrate/migrate:status/db:seed/queue:work/route:list/...）
@@ -134,21 +169,81 @@ func Execute() error {
 
 // seedDemoUsers 演示用户：admin/admin@blog.local、editor/editor@blog.local，
 // 关联角色后签发 JWT（sub=<用户 ID>）即可演示 RBAC（无需手工 psql）。
-func seedDemoUsers(ctx context.Context, store *rbac.Store, users *service.UserService) error {
+// 返回 admin 用户 ID，供示例文章作为作者。
+func seedDemoUsers(ctx context.Context, store *rbac.Store, users *service.UserService) (int64, error) {
 	demo := []struct{ username, email, role string }{
 		{"admin", "admin@blog.local", "admin"},
 		{"editor", "editor@blog.local", "editor"},
 	}
+	var adminID int64
 	for _, d := range demo {
 		u, err := users.FirstOrCreateByUsername(ctx, d.username, d.email)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if err := store.AssignRole(ctx, u.ID, d.role); err != nil {
-			return err
+			return 0, err
+		}
+		if d.username == "admin" {
+			adminID = u.ID
 		}
 	}
-	return nil
+	return adminID, nil
+}
+
+// resolveConfigDir 定位示例配置目录：兼容仓库根（go run ./examples/blog-api）、
+// 示例目录（cd examples/blog-api && go run .）与包测试目录；BLOG_CONFIG_DIR 可显式覆盖。
+func resolveConfigDir() string {
+	if d := os.Getenv("BLOG_CONFIG_DIR"); d != "" {
+		return d
+	}
+	for _, d := range []string{"examples/blog-api/config", "config", "../config"} {
+		if fi, err := os.Stat(filepath.Join(d, "database.yaml")); err == nil && !fi.IsDir() {
+			return d
+		}
+	}
+	return "config"
+}
+
+// resolveAssetsDir 定位静态资源目录（/assets → public/assets）；
+// 兼容仓库根、示例目录与包测试目录运行，BLOG_ASSETS_DIR 可显式覆盖。
+func resolveAssetsDir() string {
+	if d := os.Getenv("BLOG_ASSETS_DIR"); d != "" {
+		return d
+	}
+	for _, d := range []string{"public/assets", "examples/blog-api/public/assets", "../public/assets"} {
+		if fi, err := os.Stat(filepath.Join(d, "style.css")); err == nil && !fi.IsDir() {
+			return d
+		}
+	}
+	return "public/assets"
+}
+
+// resolveViewDir 兼容从仓库根（go run ./examples/blog-api）、示例目录与包测试目录运行。
+// 优先级：config/view.yaml（或 RISEGO_VIEW_DIRECTORY）→ BLOG_VIEW_DIR → 自动探测。
+func resolveViewDir(configured string) string {
+	candidates := make([]string, 0, 5)
+	if configured != "" {
+		candidates = append(candidates, configured)
+	}
+	if d := os.Getenv("BLOG_VIEW_DIR"); d != "" {
+		candidates = append(candidates, d)
+	}
+	candidates = append(candidates,
+		"view",
+		"examples/blog-api/view",
+		"../view",
+	)
+	for _, d := range candidates {
+		// 以示例布局文件为标记，避免从仓库根运行时误命中框架的 view/ 源码包目录。
+		if _, err := os.Stat(filepath.Join(d, "layout", "base.html")); err == nil { //nolint:gosec // 候选目录来自固定列表或启动期环境变量（示例布局探测），不接收请求输入
+			return d
+		}
+	}
+	if configured != "" {
+		return configured
+	}
+	return "view"
 }
 
 func defaultString(v, def string) string {

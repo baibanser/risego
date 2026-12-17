@@ -9,7 +9,7 @@
 ```text
 app := risego.New(
     risego.WithViewConfig(view.Config{
-        Directory: "resources/view",
+        Directory: "view",
         Funcs: template.FuncMap{
             "format_date": func(t time.Time) string { return t.Format("2006-01-02") },
         },

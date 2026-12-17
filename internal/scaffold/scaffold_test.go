@@ -32,7 +32,7 @@ func gen(t *testing.T, template string) string {
 // TestNewProjectAPITemplate 默认模板不生成页面/静态覆盖层。
 func TestNewProjectAPITemplate(t *testing.T) {
 	root := gen(t, "")
-	if _, err := os.Stat(filepath.Join(root, "resources/view/index/index.html")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "view/index/index.html")); !os.IsNotExist(err) {
 		t.Fatal("api 模板不应生成页面模板")
 	}
 	bootstrap := readFile(t, filepath.Join(root, "bootstrap/app.go"))
@@ -63,6 +63,32 @@ func TestNewProjectAPITemplate(t *testing.T) {
 	if !strings.Contains(bootstrap, "sessionredis.New") || !strings.Contains(bootstrap, "REDIS_ADDR") {
 		t.Fatal("starter 应支持 REDIS_ADDR 切换 Redis Session")
 	}
+	for _, tok := range []string{
+		`config.Load[LogConfig]("log")`, "newLogger(logCfg)", "slog.NewJSONHandler",
+		"slog.NewTextHandler", "risego.WithLogger(logger)", "AccessLog(logger)",
+	} {
+		if !strings.Contains(bootstrap, tok) {
+			t.Fatalf("starter 应按 config/log.yaml 接线日志（缺少 %s）", tok)
+		}
+	}
+	logYAML := readFile(t, filepath.Join(root, "config", "log.yaml"))
+	if !strings.Contains(logYAML, "format: text") || !strings.Contains(logYAML, "level: info") {
+		t.Fatalf("starter log.yaml 应包含默认 format/level: %s", logYAML)
+	}
+	envLog := readFile(t, filepath.Join(root, ".env.example"))
+	for _, key := range []string{"RISEGO_LOG_FORMAT", "RISEGO_LOG_LEVEL"} {
+		if !strings.Contains(envLog, key) {
+			t.Fatalf(".env.example 应说明 %s", key)
+		}
+	}
+	for _, tok := range []string{
+		"initTracing(app)", "OTEL_EXPORTER_OTLP_ENDPOINT", "otlptracehttp.New",
+		"otel.SetTracerProvider", `app.OnShutdown(risego.StageFlush, "otel"`,
+	} {
+		if !strings.Contains(bootstrap, tok) {
+			t.Fatalf("starter 应按 OTEL_EXPORTER_OTLP_ENDPOINT 可选装配 TracerProvider（缺少 %s）", tok)
+		}
+	}
 	web := readFile(t, filepath.Join(root, "routes", "web.go"))
 	if strings.Contains(web, "r.Static(") {
 		t.Fatal("api 模板不应注册静态资源")
@@ -90,8 +116,8 @@ func TestNewProjectAPITemplate(t *testing.T) {
 // TestNewProjectWebTemplate 页面、静态资源与模板装配齐备。
 func TestNewProjectWebTemplate(t *testing.T) {
 	root := gen(t, scaffold.TemplateWeb)
-	if _, err := os.Stat(filepath.Join(root, "resources/view/index/index.html")); err != nil {
-		t.Fatalf("web 模板缺少 resources/view/index/index.html: %v", err)
+	if _, err := os.Stat(filepath.Join(root, "view/index/index.html")); err != nil {
+		t.Fatalf("web 模板缺少 view/index/index.html: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "public/assets/style.css")); err != nil {
 		t.Fatalf("web 模板缺少静态资源: %v", err)
@@ -100,7 +126,7 @@ func TestNewProjectWebTemplate(t *testing.T) {
 	if !strings.Contains(bootstrap, "WithViewConfig") || !strings.Contains(bootstrap, "RegisterWeb") {
 		t.Fatal("web 模板未接线模板渲染/页面路由")
 	}
-	if !strings.Contains(bootstrap, `WithViewConfig(view.Config{Directory: "resources/view"})`) {
+	if !strings.Contains(bootstrap, `WithViewConfig(view.Config{Directory: "view"})`) {
 		t.Fatal("web 模板应经 risego.WithViewConfig 按相对路径加载模板")
 	}
 	web := readFile(t, filepath.Join(root, "routes/web.go"))
@@ -115,8 +141,8 @@ func TestNewProjectWebTemplate(t *testing.T) {
 // TestNewProjectAdminTemplate admin = web + /admin 页面。
 func TestNewProjectAdminTemplate(t *testing.T) {
 	root := gen(t, scaffold.TemplateAdmin)
-	if _, err := os.Stat(filepath.Join(root, "resources/view/admin/index.html")); err != nil {
-		t.Fatalf("admin 模板缺少 resources/view/admin/index.html: %v", err)
+	if _, err := os.Stat(filepath.Join(root, "view/admin/index.html")); err != nil {
+		t.Fatalf("admin 模板缺少 view/admin/index.html: %v", err)
 	}
 	web := readFile(t, filepath.Join(root, "routes/web.go"))
 	if !strings.Contains(web, `r.Group("/admin"`) || !strings.Contains(web, `c.View("admin/index"`) {
@@ -125,7 +151,7 @@ func TestNewProjectAdminTemplate(t *testing.T) {
 	if !strings.Contains(web, "requireAuth(func(c *risego.Context) error") {
 		t.Fatal("admin 路由应默认经 requireAuth 保护")
 	}
-	adminHTML := readFile(t, filepath.Join(root, "resources", "view", "admin", "index.html"))
+	adminHTML := readFile(t, filepath.Join(root, "view", "admin", "index.html"))
 	if !strings.Contains(adminHTML, "401") {
 		t.Fatal("admin 页面提示应说明默认未认证返回 401")
 	}

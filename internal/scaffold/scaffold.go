@@ -146,7 +146,7 @@ var placeholderDirs = []string{
 	"app/api/controller", "app/api/service", "app/api/model", "app/api/validate",
 	"app/admin/controller", "app/admin/service", "app/admin/model", "app/admin/validate",
 	"database/seeders", "database/factories",
-	"public", "resources/view",
+	"public", "view",
 	"storage/app", "storage/logs",
 	"tests",
 }

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"strings"
 	"sync"
 	"weak"
 
@@ -36,6 +37,64 @@ type Plugin interface {
 	Version() string
 	// Register 装配插件；只注册能力，不发起网络请求。
 	Register(app *risego.App, deps Deps) error
+}
+
+// Dependent 可选接口：声明依赖的其它插件 Name（v1.7.15）。依赖须在同次 Register
+// 列表中且先于本插件注册；缺失依赖或循环依赖返回 invalid_argument。
+type Dependent interface {
+	Dependencies() []string
+}
+
+// orderPlugins 依赖拓扑排序（稳定：无依赖约束时保持声明顺序；依赖先于依赖方）。
+func orderPlugins(plugins []Plugin) ([]Plugin, error) {
+	byName := make(map[string]int, len(plugins))
+	for i, p := range plugins {
+		byName[p.Name()] = i
+	}
+	const (
+		unvisited = iota
+		visiting
+		done
+	)
+	state := make([]int, len(plugins))
+	out := make([]Plugin, 0, len(plugins))
+	var visit func(i int, stack []string) error
+	visit = func(i int, stack []string) error {
+		switch state[i] {
+		case done:
+			return nil
+		case visiting:
+			return errs.NewError("invalid_argument",
+				fmt.Sprintf("plugin: 循环依赖: %s -> %s", strings.Join(stack, " -> "), plugins[i].Name()))
+		}
+		state[i] = visiting
+		name := plugins[i].Name()
+		if d, ok := plugins[i].(Dependent); ok {
+			for _, dep := range d.Dependencies() {
+				if strings.TrimSpace(dep) == "" {
+					return errs.NewError("invalid_argument",
+						fmt.Sprintf("plugin: %q 声明了空依赖名", name))
+				}
+				j, exists := byName[dep]
+				if !exists {
+					return errs.NewError("invalid_argument",
+						fmt.Sprintf("plugin: %q 依赖未注册的插件 %q", name, dep))
+				}
+				if err := visit(j, append(stack, name)); err != nil {
+					return err
+				}
+			}
+		}
+		state[i] = done
+		out = append(out, plugins[i])
+		return nil
+	}
+	for i := range plugins {
+		if err := visit(i, nil); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // Database 插件可用的最小数据库能力接口（v1.7.0，ADR-025）：
@@ -123,7 +182,11 @@ func Register(app *risego.App, deps Deps, plugins ...Plugin) error {
 		pluginAppMu.Unlock()
 	}, wp)
 
-	for _, p := range plugins {
+	ordered, oerr := orderPlugins(plugins)
+	if oerr != nil {
+		return oerr
+	}
+	for _, p := range ordered {
 		if err := p.Register(app, deps); err != nil {
 			// 插件已给出业务错误码（invalid_argument 等）时保留，不降级为
 			// internal_error；仅未知错误补插件名上下文。

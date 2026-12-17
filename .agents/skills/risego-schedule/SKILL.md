@@ -1,0 +1,31 @@
+# 定时任务与调度
+
+适用版本：v1.7.14+（risego）
+
+## 模块用途
+schedule.Runner 支持 Interval、每日 At(HH:MM) 与 5 字段 Cron；多实例经 cache.LockStore 互斥并续期；
+WithLastRunStore 持久化槽位去重；pgrecorder 可将记录落库。
+
+## 正确 API（可编译）
+```go
+r := schedule.New().WithTickInterval(time.Second)
+if err := r.Cron("nightly", "0 2 * * *", func(ctx context.Context) error { return nil },
+	schedule.WithTimezone(time.UTC)); err != nil {
+	panic(err)
+}
+```
+
+## 关键约定
+- Interval/At/Cron 三选一，注册期校验；Cron 仅支持 `* , - /`，日与周同时受限取 OR。
+- 重启/多实例去重：同时注入 WithLocker(store) 与 WithLastRunStore(store)，槽位键随周期滚动。
+- 执行记录默认 slog；持久化使用 schedule/pgrecorder 的 Recorder 经 WithRecorder 注入。
+- schedule:run --once 执行一轮 tick 后退出，适合脚本巡检；常驻模式响应 SIGINT/SIGTERM 并等待在途任务。
+
+## 常见反例
+仅配置 WithLastRunStore 而不配多实例锁；误以为支持秒级 cron 或持久化历史内置落库。
+
+## 测试与门禁
+```bash
+RISEGO_TEST_PG_DSN=... RISEGO_TEST_REDIS_ADDR=... go test -tags integration ./schedule/...
+go test ./cli -run Schedule
+```

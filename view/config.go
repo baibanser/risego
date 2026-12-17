@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	defaultDirectory       = "resources/view"
+	defaultDirectory       = "view"
 	defaultSuffix          = ".html"
 	defaultMaxTemplateSize = 1 << 20 // 1 MiB
 	defaultMaxIncludeDepth = 32

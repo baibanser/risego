@@ -142,3 +142,27 @@ sink 写入失败只记录错误日志，不覆盖业务响应。
   回调 `ok`/`error`/`dropped` 供业务接指标。进程内队列不保证跨实例/重启不丢。
 - v1.7.11：异步队列在首次非跳过请求时绑定当前 `App` 的 `Shutdown` `StageFlush` 自动排空；sink 与 observer 的 panic 被隔离为 `error`（worker 继续处理后续事件），关闭后事件安全丢弃并记日志；observer 可能被请求 goroutine 与 worker 并发调用，须并发安全。
 - `Tx.OnCommit` v1.7.9 起默认有界执行器（2 worker/256 队列），队列满丢弃并记日志；进程崩溃仍可能丢失未执行回调，关键事件用 `queue.DispatchTx`。
+
+## 4. v1.7.15 增补（ADR-038）
+
+### 日志接线（Starter）
+- 新生成项目在 `bootstrap.New` 经 `config.Load[LogConfig]("log")` 读取 `config/log.yaml`：
+  `format: json|text`（默认 text）、`level: debug|info|warn|error`（默认 info）；env `RISEGO_LOG_FORMAT` / `RISEGO_LOG_LEVEL` 覆盖。
+- 非法 format/level 在启动期返回 `invalid_argument`，不静默降级；logger 经 `risego.WithLogger` 注入并用于 `middleware.AccessLog`（同时 `slog.SetDefault`）。生产建议 `format: json`。
+
+### OTel Provider 与 span 边界
+- 设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 时，Starter 安装 OTLP/HTTP TracerProvider（`OTEL_TRACES_SAMPLER_ARG` 0..1 采样，默认 1），并在 `app.OnShutdown(risego.StageFlush, "otel", ...)` 刷新导出；未设置时不初始化导出器。
+- 当前 span 覆盖：HTTP 入口（`middleware.Trace`，含 W3C `traceparent` 提取）。**未插桩**：database 查询与 queue 生产/消费；跨 HTTP→Queue 通过 `trace_id` 字符串透传（`queue.TraceIDFrom`），不产生 span link，属后续评估项。
+
+### 队列指标 result 语义（测试锁定）
+- `risego_queue_jobs_total` 与 `risego_queue_job_duration_seconds`：`done`（成功）、`retry`（未达上限失败并重排）、`failed`（达到 `MaxAttempts` 归档或未知处理器/payload 错误）；投递侧 `enqueued`/`enqueue_failed`。
+- 终态失败不再记 `retry`；监控面板/告警请按该语义聚合。
+
+### 运维 CLI 与快照
+- `queue:work --once` / `schedule:run --once` 执行一轮后退出（供脚本/巡检）；常驻模式仍响应 SIGINT/SIGTERM 优雅停机。
+- `doctor --config` 按 Starter 七件套内置结构拒绝未知字段与非法枚举/数值，并提示应用自定义类型校验使用 `config:check` + `ConfigSchemas`。
+
+### Cache 操作观测示例（WithObserver）
+- 包内提供 `cache.WithObserver(store, cache.ObserverFunc(func(op, key string, hit bool, err error) { ... }))`，op 为 get/set/delete/exists/incr/expire；需要接入 `risego_cache_ops_total` 时在回调中调用 `metrics.Metrics.IncCacheOp(driver, op, result)`（result 取 hit/miss/error）。
+- `WithJitter` 与 `WithObserver` 仅包装 Store 数据操作，不实现 LockStore；分布式锁请使用原始 Store。
+

@@ -53,7 +53,7 @@ go run . migrate           # 建表（advisory lock 互斥）
 go run . route:list        # 查看路由表
 ```
 
-Starter 模板：`api`（默认，纯 JSON API）/ `web`（`resources/view` 子目录页面模板 +
+Starter 模板：`api`（默认，纯 JSON API）/ `web`（`view` 子目录页面模板 +
 `public/assets` + `view` 包渲染）/ `admin`（web + `/admin` 页面骨架；登录与鉴权按业务接入
 `auth`、`auth/rbac`，不随 Starter 生成）。
 
@@ -418,9 +418,9 @@ risego/
 ├── validate/ cache/ session/ auth/ crypt/ middleware/
 ├── queue/ schedule/ event/ storage/ mail/ metrics/ cli/ view/
 ├── internal/{templates,scaffold,doctest,apisurface}/
-├── examples/blog-api/   # 可运行示例（/api/v1/users 三条路由）
+├── examples/blog-api/   # 可运行示例（完整 MVC 页面 + /api/v1 API）
 ├── docs/                # 01–06 设计文档 + 模板系统 + ADR + en/ + 快照
-└── .agents/skills/      # AI 代理技能（12 个）
+└── .agents/skills/      # AI 代理技能（16 个）
 ```
 
 ---
@@ -455,7 +455,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…037 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…038 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 | — | [队列契约](docs/queue-contract.md)（Outbox 标准） / [幂等处理规范](docs/idempotency.md) | 异步可靠性与幂等示例（`examples/blog-api`、`examples/idempotency`） |
 
@@ -464,6 +464,17 @@ pip install -r requirements-docs.txt && mkdocs serve
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
 **M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.14**，见 ADR-037/CHANGELOG）。完整路线图见文档 01 §4。
+
+## 未发布增量（基于 v1.7.14，ADR-038）
+
+- Starter 日志按 `config/log.yaml` 装配 slog（JSON/Text + 级别，非法值启动失败），OTel 按 `OTEL_EXPORTER_OTLP_ENDPOINT` 可选装配 Provider 并在停机刷新；仅 HTTP span，DB/Queue 以 trace_id 透传。
+- 队列终态失败指标由 retry 修正为 failed；新增 `queue:work --once`、`schedule:run --once`、`Worker.RunOnce`、`Runner.RunOnce`；`doctor --config` 严格校验 starter 配置字段/枚举。
+- 调度新增 `Runner.Cron`（5 字段）、`WithLastRunStore` 槽位去重、`schedule/pgrecorder`；新增真实 PG/Redis 多实例与队列 soak 集成测试。
+- ORM：批量/按 ID/Upsert 触发钩子（行为变更）；`decimal.Decimal` 读取默认兼容；新增 `LoadManyToMany`/`LoadManyToManyStr`、`Preloader`/`WithPreloader`/`Builder.With`。
+- Session 新增 `Flash`/`GetFlash`/`Flashes`；memory 驱动过期清扫；Cache 新增 `WithJitter`/`WithObserver`。
+- OpenAPI 新增 `Document`（components `$ref`/多状态码/安全方案/路由一致性校验）与 blog-api `/openapi.json` 示例；插件新增 `Dependent` 依赖拓扑排序。
+- storage 新增 `WithMaxBytes`，local 文件 0600/子目录 0700，S3 真实端点联调测试（env gated）；mail 新增 `RetryPolicy`/`smtp.NewWithPolicy`。
+- AI Skills 扩至 16 个；详见 `docs/audit-2026-12-18.md` 与 `CHANGELOG.md` Unreleased。
 
 ## 已知限制（v1.7.14）
 
@@ -516,9 +527,10 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
   仍为显式 PostgreSQL 驱动 API。自定义实现与类型声明需按 CHANGELOG 迁移。
 - `plugin.Deps.DB` 为最小接口 `plugin.Database`；`plugin.Register` 同一 App 只允许调用一次。
 - `plugin` 包与插件契约标记**实验性**（v1.5.x 内可能调整）；官方插件
-  `storage/s3` 先行验证，契约冻结前不建议第三方大规模接入。
-- `storage/s3` 的单测基于 S3 兼容模拟端点；真实 AWS/MinIO 的签名与错误码
-  差异建议先在预发环境联调。
+  `storage/s3` 先行验证，契约冻结前不建议第三方大规模接入。v1.7.15 新增可选
+  `plugin.Dependent` 依赖拓扑排序（缺失/循环依赖报 invalid_argument），仍无运行期加载与反射发现。
+- `storage/s3` 的单测基于 S3 兼容模拟端点；真实 AWS/MinIO 联调经环境变量
+  `RISEGO_TEST_S3_ENDPOINT`/`RISEGO_TEST_S3_BUCKET` 显式启用（`-tags integration`，未设置自动跳过）。
 - `view` 模板渲染基于 `html/template`，不提供渲染中强制取消/超时；不开放
   `raw`/`SafeHTML`/`template.HTML` 直通（S02）；编译产物/依赖图持久化不在
   v1.6.x，调用方需控制模板复杂度与数据规模。`Globals` 的 map/slice/array

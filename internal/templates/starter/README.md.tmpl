@@ -23,11 +23,11 @@ curl http://localhost:8080/api/v1/healthz
 
 ## 页面与静态资源
 
-- `/`：`resources/view/index/index.html`（`ctx.View("index/index")`，html/template 自动转义）
+- `/`：`view/index/index.html`（`ctx.View("index/index")`，html/template 自动转义）
 - `/assets/*`：`public/assets/` 下的静态文件（`r.Static`）
-- 模板名 = `resources/view/` 下的相对路径去后缀；按子目录组织（`layout/`、`partials/`、`admin/`）
+- 模板名 = `view/` 下的相对路径去后缀；按子目录组织（`layout/`、`partials/`、`admin/`）
 {{- if .IsAdmin}}
-- `/admin`：后台页面骨架 `resources/view/admin/index.html`（**不含登录/鉴权**；按业务接入
+- `/admin`：后台页面骨架 `view/admin/index.html`（**不含登录/鉴权**；按业务接入
   `middleware.Session` / `auth` / `auth/rbac`，见 ADR-013）
 {{- end}}
 {{- end}}
@@ -45,4 +45,6 @@ rise make:crud User --module=api
 
 - `/metrics`：仅配置 `METRICS_TOKEN` 时注册并要求 `Authorization: Bearer <token>`；未配置时不暴露。
 - Session：配置 `REDIS_ADDR` 时自动使用 Redis Session；未配置时为内存 Session（仅单实例/开发）。
+- 日志：`config/log.yaml`（`format: json|text`、`level: debug|info|warn|error`）在 `bootstrap.New` 中装配为 `slog.Logger` 并用于访问日志；env `RISEGO_LOG_FORMAT` / `RISEGO_LOG_LEVEL` 覆盖。
+- Trace：设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 时启用 OTLP/HTTP 导出并在停机 StageFlush 刷新（`OTEL_TRACES_SAMPLER_ARG` 控制采样率 0..1）；未设置则不初始化导出器。当前仅 HTTP 入口产生 span，DB/Queue 通过 trace_id 字符串透传。
 - 认证：配置 `RISEGO_AUTH_SECRET` 后启用 HS256 Bearer JWT（密钥须 ≥32 字节）。

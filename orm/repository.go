@@ -2,12 +2,15 @@ package orm
 
 import (
 	"context"
+
 	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/errs"
 )
 
 type modelOpts[T any] struct {
-	meta  metaOptions
-	hooks *Hooks[T]
+	meta       metaOptions
+	hooks      *Hooks[T]
+	preloaders map[string]Preloader[T]
 }
 
 // RepositoryOption 仓储选项（ADR-004 列名覆盖、钩子注册）。
@@ -63,7 +66,16 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 	if hooks == nil {
 		hooks = &Hooks[T]{}
 	}
-	return &Repository[T]{exec: exec, meta: meta, hooks: hooks}
+	for name, fn := range o.preloaders {
+		if name == "" || fn == nil {
+			panic(errs.NewError("invalid_argument", "orm: WithPreloader 需要非空名称与非 nil 函数"))
+		}
+	}
+	repo := &Repository[T]{exec: exec, meta: meta, hooks: hooks}
+	if len(o.preloaders) > 0 {
+		attachPreloaders(repo, o.preloaders)
+	}
+	return repo
 }
 
 // Table 模型表名（D20）。

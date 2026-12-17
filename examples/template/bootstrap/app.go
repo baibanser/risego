@@ -4,6 +4,7 @@ package bootstrap
 import (
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/baibanser/risego"
@@ -52,12 +53,13 @@ func templateDir() string {
 	if d := os.Getenv("TEMPLATE_DIR"); d != "" {
 		return d
 	}
-	for _, d := range []string{"resources/view", "examples/template/resources/view"} {
-		if _, err := os.Stat(d); err == nil {
+	for _, d := range []string{"view", "examples/template/view", "../view"} {
+		// 以示例模板文件为标记，避免从仓库根运行时误命中框架的 view/ 源码包目录。
+		if _, err := os.Stat(filepath.Join(d, "index", "index.html")); err == nil {
 			return d
 		}
 	}
-	return "resources/view"
+	return "view"
 }
 
 func envOr(k, def string) string {

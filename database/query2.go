@@ -233,21 +233,20 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 	return affected, nil
 }
 
-// Upsert 插入或更新：ON CONFLICT (conflictCols) DO UPDATE SET updateCols；
-// updateCols 为空 → DO NOTHING。
-func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (int64, error) {
+// buildUpsert 构造 PostgreSQL ON CONFLICT SQL（Upsert / UpsertReturning 共用）。
+func (b *QueryBuilder) buildUpsert(data map[string]any, conflictCols, updateCols []string) (string, []any, error) {
 	if b.err != nil {
-		return 0, b.err
+		return "", nil, b.err
 	}
 	if len(data) == 0 {
-		return 0, errs.NewError("invalid_argument", "Upsert 数据不能为空")
+		return "", nil, errs.NewError("invalid_argument", "Upsert 数据不能为空")
 	}
 	if len(conflictCols) == 0 {
-		return 0, errs.NewError("invalid_argument", "Upsert 需要至少一个冲突列")
+		return "", nil, errs.NewError("invalid_argument", "Upsert 需要至少一个冲突列")
 	}
 	tbl, err := b.quoteTable()
 	if err != nil {
-		return 0, err
+		return "", nil, err
 	}
 	cols := make([]string, 0, len(data))
 	for k := range data {
@@ -264,14 +263,14 @@ func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflict
 		args = append(args, data[c])
 	}
 	if b.err != nil {
-		return 0, b.err
+		return "", nil, b.err
 	}
 	qconf := make([]string, 0, len(conflictCols))
 	for _, c := range conflictCols {
 		qconf = append(qconf, b.checkIdent("列", c))
 	}
 	if b.err != nil {
-		return 0, b.err
+		return "", nil, b.err
 	}
 	sql := "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ") ON CONFLICT (" + strings.Join(qconf, ", ") + ")"
 	if len(updateCols) == 0 {
@@ -281,22 +280,62 @@ func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflict
 		for _, c := range updateCols {
 			qc := b.checkIdent("列", c)
 			if b.err != nil {
-				return 0, b.err
+				return "", nil, b.err
 			}
 			v, ok := data[c]
 			if !ok {
-				return 0, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
+				return "", nil, errs.NewError("invalid_argument", "Upsert 更新列不在数据中: "+c)
 			}
 			sets = append(sets, qc+" = "+phs.next())
 			args = append(args, v)
 		}
 		sql += " DO UPDATE SET " + strings.Join(sets, ", ")
 	}
+	return sql, args, nil
+}
+
+// Upsert 插入或更新：ON CONFLICT (conflictCols) DO UPDATE SET updateCols；
+// updateCols 为空 → DO NOTHING。
+func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (int64, error) {
+	sql, args, err := b.buildUpsert(data, conflictCols, updateCols)
+	if err != nil {
+		return 0, err
+	}
 	tag, err := b.exec(ctx, sql, args...)
 	if err != nil {
 		return 0, wrapDB(err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// UpsertReturning 同 Upsert，但经 RETURNING (xmax = 0) 报告本次是插入（true）还是更新（false），
+// 返回受影响行数（DO NOTHING 冲突未写入时为 0）。供 ORM 按结果选择 After 钩子（v1.7.15）。
+func (b *QueryBuilder) UpsertReturning(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (inserted bool, affected int64, err error) {
+	sql, args, err := b.buildUpsert(data, conflictCols, updateCols)
+	if err != nil {
+		return false, 0, err
+	}
+	rows, err := b.rows(ctx, sql+" RETURNING (xmax = 0)", args)
+	if err != nil {
+		return false, 0, wrapDB(err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		vals, verr := rows.Values()
+		if verr != nil {
+			return false, 0, wrapDB(verr)
+		}
+		if len(vals) > 0 {
+			if ins, ok := vals[0].(bool); ok {
+				inserted = ins
+			}
+		}
+		return inserted, 1, nil
+	}
+	if rerr := rows.Err(); rerr != nil {
+		return false, 0, wrapDB(rerr)
+	}
+	return false, 0, nil
 }
 
 // Increment 原子自增（UPDATE ... SET col = col + ?）；amount 必须 > 0。

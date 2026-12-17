@@ -1,0 +1,24 @@
+// Package routes Web MVC 页面路由（bootstrap 调用；全部显式注册，无反射扫描）。
+// 对照参考博客：/、/post/new、POST /post、/post/:id、POST /post/:id/delete。
+package routes
+
+import (
+	"github.com/baibanser/risego"
+	webcontroller "github.com/baibanser/risego/examples/blog-api/app/web/controller"
+)
+
+// RegisterWeb 注册静态资源与文章列表/详情/新建/发布/删除页面路由。
+// 样式走同源静态文件 public/assets/style.css（SecurityHeaders 默认 CSP
+// default-src 'self' 会拦截内联 <style>，故不将样式写在模板里）。
+// assetsDir 对应 URL 前缀 /assets 的根目录（即 public/assets）。
+func RegisterWeb(r *risego.Router, assetsDir string, posts *webcontroller.PostController) {
+	r.Static("/assets", assetsDir)
+
+	// 静态段 /post/new 先于 /post/{id} 注册，避免被动态段匹配。
+	r.Get("/post/new", posts.New)
+	r.Post("/post", posts.Create)
+
+	r.Get("/", posts.Index)
+	r.Get("/post/{id}", posts.Show)
+	r.Post("/post/{id}/delete", posts.Delete)
+}

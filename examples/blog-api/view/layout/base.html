@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{block name="title"}{$site_name|default="RiseGo 博客"}{/block}</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="site-header">
+    <div class="brand"><a href="/">{$site_name|default="RiseGo 博客"}</a></div>
+    <nav>
+      <a href="/">文章列表</a>
+      <a href="/post/new">写文章</a>
+    </nav>
+  </header>
+
+  <main class="card">
+    {block name="content"}这里放正文{/block}
+  </main>
+
+  <footer class="site-footer">{$site_name|default="RiseGo 博客"} · RiseGo Framework 示例</footer>
+</div>
+</body>
+</html>

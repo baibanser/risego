@@ -3,11 +3,11 @@
 `{extend}` 子模板在父模板的区块（block）上做覆盖，比 `{layout}` 更适合“子页面只改局部”。
 
 ```html
-<!-- resources/view/layout/base.html -->
+<!-- view/layout/base.html -->
 <title>{block name="title"}RiseGo{/block}</title>
 <body>{block name="body"}{__CONTENT__}{/block}</body>
 
-<!-- resources/view/article/show.html -->
+<!-- view/article/show.html -->
 {extend name="layout/base" /}
 {block name="title"}{$title}{/block}
 {block name="body"}<article>{$title}</article>{/block}

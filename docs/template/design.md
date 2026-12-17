@@ -87,7 +87,7 @@ RiseGo 的定位是：保留 ThinkPHP 5.1 简洁、易用的开发体验，同�
 | 包结构偏差记录 | `docs/02-总体架构设计规范.md:189`：`view/` 未拆包，能力已交付 | 本文需撤销该记录 |
 | 渲染缓冲 | `response.go:11-17`（D09：只记录意图，handler 返回后统一写出） | `View` 已符合边界 |
 | 脚手架模板 | `internal/templates/templates.go:7`（`go:embed`） | 与页面模板完全隔离，正确 |
-| Starter 用法（v1.5.0 发布时） | `internal/templates/starter/bootstrap/app.go.tmpl:29` `template.ParseGlob("resources/view/*.html")`；`routes/web.go.tmpl:12` `c.View("home.html", nil)` | 平铺目录 + 带后缀名称 |
+| Starter 用法（v1.5.0 发布时） | `internal/templates/starter/bootstrap/app.go.tmpl:29` `template.ParseGlob("view/*.html")`；`routes/web.go.tmpl:12` `c.View("home.html", nil)` | 平铺目录 + 带后缀名称 |
 | CLI 子命令风格 | `cli/cli.go:99` `route:list`、`:118` `config:check` | `view:*` 应归此包 |
 
 **结论：模板运行时能力已存在且已被契约冻结。本专项是增强，不是新建。**
@@ -272,7 +272,7 @@ func (c *HomeController) Index(ctx *risego.Context) error {
 
 app := risego.New(
     risego.WithViewConfig(view.Config{
-        Directory: "resources/view",
+        Directory: "view",
         Suffix:    ".html",
         MissingKey: view.MissingKeyEmpty, // 缺失变量输出空串
         DevReload:  true,                 // 仅开发环境
@@ -287,7 +287,7 @@ app := risego.New(
 
 | 字段 | 类型 | 默认 | 状态 | 说明 |
 | --- | --- | --- | --- | --- |
-| `Directory` | `string` | `"resources/view"` | M1 | 模板根目录；`FS` 为 nil 时读取该磁盘目录 |
+| `Directory` | `string` | `"view"` | M1 | 模板根目录；`FS` 为 nil 时读取该磁盘目录 |
 | `FS` | `fs.FS` | `nil` | M1 | 非 nil 时**直接作为模板根**（需子目录由调用方 `fs.Sub`）；支持 `embed.FS`/`fstest.MapFS` |
 | `Suffix` | `string` | `".html"` | M1 | 模板后缀，必须以 `.` 开头 |
 | `MissingKey` | `MissingKeyPolicy` | `MissingKeyEmpty` | M1 | `MissingKeyEmpty` / `MissingKeyError`（开发严格） |
@@ -304,7 +304,7 @@ app := risego.New(
 （目标 API）
 
 app := risego.New(
-    risego.WithViewConfig(view.Config{Directory: "resources/view"}),
+    risego.WithViewConfig(view.Config{Directory: "view"}),
     risego.WithViewFuncs(template.FuncMap{
         "format_date": func(t time.Time) string { return t.Format("2006-01-02") },
     }),
@@ -590,24 +590,23 @@ project/
 │   ├── controller/
 │   ├── model/
 │   └── service/
-├── resources/
-│   └── view/
-│       ├── layout/
-│       │   └── base.html
-│       ├── index/
-│       │   ├── index.html            # 首页：ctx.View("index/index")
-│       │   └── detail.html
-│       ├── admin/
-│       │   └── index.html            # 后台：ctx.View("admin/index")
-│       └── partials/
-│           ├── header.html
-│           └── footer.html
+├── view/
+│   ├── layout/
+│   │   └── base.html
+│   ├── index/
+│   │   ├── index.html            # 首页：ctx.View("index/index")
+│   │   └── detail.html
+│   ├── admin/
+│   │   └── index.html            # 后台：ctx.View("admin/index")
+│   └── partials/
+│       ├── header.html
+│       └── footer.html
 ├── config/
 └── main.go
 ```
 
 Starter（`rise new --template web|admin`）即按此结构生成；框架侧同时兼容历史的平铺写法
-（`resources/view/home.html` + `ctx.View("home.html")`，§8.2）。
+（`view/home.html` + `ctx.View("home.html")`，§8.2）。
 
 ### 8.2 名称解析与注册键
 
@@ -629,7 +628,7 @@ Starter（`rise new --template web|admin`）即按此结构生成；框架侧同
 
 ### 8.3 模板分组
 
-首期不做模块化模板体系。后续如需 `resources/view/admin/*`、`resources/view/frontend/*`，使用子目录即可（注册键天然带前缀），不引入额外“分组查找优先级”，避免同名模板随机命中。
+首期不做模块化模板体系。后续如需 `view/admin/*`、`view/frontend/*`，使用子目录即可（注册键天然带前缀），不引入额外“分组查找优先级”，避免同名模板随机命中。
 
 ---
 
@@ -757,7 +756,7 @@ return errs.NewError("view.parse_failed", "模板语法错误").WithCause(&posEr
 ```text
 Template Parse Error
 
-File:   resources/view/index/index.html
+File:   view/index/index.html
 Line:   18
 Column: 12
 
@@ -1007,13 +1006,13 @@ docs/template/
 | `api-surface.json` | 再生成（`go run ./internal/apisurface . api-surface.json`） |
 | `llms.txt` / `docs/en/` | 新增 `view` 能力条目与 `View` 语义 |
 | `.agents/skills/risego-controller/SKILL.md` | 控制器示例改为 `ctx.View("index/index", ...)` 并说明双模命名 |
-| `internal/templates/starter-*` | **已改**：页面模板改为子目录（`resources/view/index/index.html`、`resources/view/admin/index.html`），bootstrap 递归注册相对路径名称 |
+| `internal/templates/starter-*` | **已改**：页面模板改为子目录（`view/index/index.html`、`view/admin/index.html`），bootstrap 递归注册相对路径名称 |
 | `CHANGELOG.md` | v1.6.0 段：新增能力 + 两条行为收紧 |
 | `docs/index.md` / `mkdocs.yml` | 导航新增 `template/` 分组（否则 `mkdocs build --strict` 报页面未入 nav） |
 
 ### 15.3 AI 规则要点（`docs/template/ai-rules.md`）
 
-1. 页面模板统一放 `resources/view/`，后缀 `.html`。
+1. 页面模板统一放 `view/`，后缀 `.html`。
 2. Controller 统一 `ctx.View(name, data)`；不使用不存在的 `Assign`/`Fetch`/`Display`。
 3. 数据显式传递；站点常量用 `Config.Globals`，不在模板中查库。
 4. 默认 RiseGo 语法；需要原生能力时用 `{{ }}`，不混写自定义语法。
@@ -1023,7 +1022,7 @@ docs/template/
 
 ### 15.4 示例与 doctest 约束
 
-- 示例目录：`examples/template/`（`main.go` + `app/controller/home.go` + `resources/view/...`），MUST 可 `go run`。
+- 示例目录：`examples/template/`（`main.go` + `app/controller/home.go` + `view/...`），MUST 可 `go run`。
 - 本文已位于 `docs/` 内，CI 以 `go run ./internal/doctest -strict ./docs ./examples` 校验：
   - 只有含 `package ` 声明的 `go` 围栏会被提取编译；
   - `-strict` 下**存在无 `package` 的 `go` 围栏即失败**，因此本文与 `docs/template/*` 的**目标 API 统一用 text 围栏**（`docs/05 §5:90`）；
@@ -1085,7 +1084,7 @@ view/compat/thinkphp51/
 | 渲染入口 | `ctx.View(name string, data any) error`（**签名不变**） |
 | 名称解析 | 注册键精确优先，其次无后缀映射（双模） |
 | 装配 | `WithViewConfig(view.Config)`；`WithTemplates` 保留为逃生口，二者互斥 |
-| 目录 | `resources/view/`，支持子目录 |
+| 目录 | `view/`，支持子目录 |
 | 后缀 | `.html` |
 | 变量传递 | `View(name, data)` + `Config.Globals`；**无 `ctx.Assign`** |
 | 空值 | 默认输出空串；开发可切严格模式 |

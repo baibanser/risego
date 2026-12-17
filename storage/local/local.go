@@ -72,7 +72,7 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, opts ...storag
 	}
 	dir := filepath.Dir(rel)
 	if dir != "." {
-		if err := s.rootFS.MkdirAll(dir, 0o755); err != nil {
+		if err := s.rootFS.MkdirAll(dir, 0o700); err != nil {
 			if isEscape(err) {
 				return errs.NewError("invalid_argument", "storage: 符号链接逃逸被拒绝")
 			}
@@ -80,17 +80,28 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, opts ...storag
 		}
 	}
 	tmp := tempName(dir)
-	f, err := s.rootFS.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	f, err := s.rootFS.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		if isEscape(err) {
 			return errs.NewError("invalid_argument", "storage: 符号链接逃逸被拒绝")
 		}
 		return errs.Wrap(err, "internal_error", "storage: 写入失败")
 	}
-	if _, err := io.Copy(f, r); err != nil {
+	src := r
+	maxBytes := storage.MaxBytes(opts)
+	if maxBytes > 0 {
+		src = io.LimitReader(r, maxBytes+1)
+	}
+	written, err := io.Copy(f, src)
+	if err != nil {
 		_ = f.Close()
 		_ = s.rootFS.Remove(tmp)
 		return errs.Wrap(err, "internal_error", "storage: 写入失败")
+	}
+	if maxBytes > 0 && written > maxBytes {
+		_ = f.Close()
+		_ = s.rootFS.Remove(tmp)
+		return errs.NewError("invalid_argument", "storage: 对象大小超过上限")
 	}
 	if err := f.Close(); err != nil {
 		_ = s.rootFS.Remove(tmp)

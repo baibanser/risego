@@ -240,10 +240,12 @@ func doctorCmd() *cobra.Command {
 			default:
 				skip("Redis", "未配置 REDIS_ADDR")
 			}
-			// --config：config/*.yaml 七件套 + .env 提示
+			// --config：config/*.yaml 七件套 + .env 提示（含已知字段严格类型校验）
 			if wantConfig {
-				problems := config.Check("config", "app", "database", "cache",
-					"queue", "log", "session", "auth")
+				names := []string{"app", "database", "cache",
+					"queue", "log", "session", "auth"}
+				problems := config.Check("config", names...)
+				problems = append(problems, checkKnownConfigTypes("config", names)...)
 				if _, err := os.Stat(".env"); os.IsNotExist(err) {
 					if _, err2 := os.Stat(".env.example"); err2 == nil {
 						problems = append(problems, "未找到 .env（可从 .env.example 复制）")
@@ -252,7 +254,7 @@ func doctorCmd() *cobra.Command {
 				cfgErr := firstProblem(problems)
 				check("config (--config)", cfgErr)
 				if cfgErr == nil {
-					_, _ = fmt.Fprintln(out, "提示: doctor --config 仅校验 YAML 语法/存在性，不执行 typed required/类型校验；类型化校验请使用 config:check + ConfigSchemas")
+					_, _ = fmt.Fprintln(out, "提示: doctor --config 已按内置模板结构严格校验字段；应用自定义配置类型校验请使用 config:check + ConfigSchemas")
 				}
 			}
 			// --security：.env 权限 + 常见密钥长度（值不打印）

@@ -167,9 +167,9 @@ err = repo.Delete(ctx, 100)
 2. `Create` 回填自增 ID 与时间戳。
 3. `Query` 返回 `*orm.Builder[T]`，条件方法与 `database` 同名同义；终结 `Get/First/Paginate`。（v1.4.0 B1：Join/WhereRaw/JSON 系/Or 系/Upsert/Increment/Decrement 透传已落地，见 ADR-017。）
 4. 模型事件（P1）：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/AfterUpdate/BeforeDelete/AfterDelete`；不靠方法名反射。TP 模型事件对照（`before_insert` 等，源码 `ModelEvent.php`）写入迁移对照表；`Restore` 事件对随软删除恢复能力 v1.1 一并补。失败语义与覆盖矩阵见 §5.1（ADR-037）。
-5. `Get` 返回 `[]T` 值切片；关联/预加载 v1.1，v1 仅 `orm.LoadHasMany` 显式二次查询。
+5. `Get` 返回 `[]T` 值切片；关联/预加载：v1 仅 `orm.LoadHasMany` 显式二次查询；v1.7.15 新增 `LoadManyToMany`/`LoadManyToManyStr` 与命名预加载 `Preloader[T]`/`WithPreloader`/`Builder.With`（详见 §5.7）。
 
-### 5.1 模型事件失败语义与覆盖矩阵（ADR-037，v1.x 锁定）
+### 5.1 模型事件失败语义与覆盖矩阵（ADR-037 / v1.7.15 ADR-038）
 
 | 钩子 | 时机 | 返回 error 的语义 | 注意 |
 | --- | --- | --- | --- |
@@ -177,8 +177,15 @@ err = repo.Delete(ctx, 100)
 | `After*` | SQL 执行后 | 原样返回错误，**不会自动回滚**已执行的写入 | 非事务调用下写入已持久化；MUST NOT 当作“未写入”直接重试；需回滚 MUST 在 `DB.Transaction` 内调用并透传错误 |
 
 - 同一类钩子中首个返回 error 的钩子即中止后续同类钩子；钩子 panic 不做 recover，向上传播。
-- 触发矩阵（与实现一致）：`Create`、`Save`（主键零值走 Create；否则走 BeforeUpdate/AfterUpdate）、`Delete`、`Restore` 触发；`CreateAll`、`UpdateByID`、`UpdateByIDs`、`DeleteByIDs`、`Builder.Upsert` 及 Builder 批量 Update/Delete **不触发**。
-- v1.x 保持现有行为不变（1.x API 冻结）；若需自动回滚语义 MUST 由调用方显式事务 + 错误传播实现，框架不在非事务路径自动补偿。
+- 触发矩阵（v1.7.15 / ADR-038 起）：`Create`、`Save`（主键零值走 Create；否则走 BeforeUpdate/AfterUpdate）、`Delete`、`Restore` 触发；`CreateAll` 逐项触发 BeforeCreate/AfterCreate；`UpdateByID`/`UpdateByIDs` 仅对存在行逐行触发 BeforeUpdate/AfterUpdate（`UpdateByID` 不存在仍返回 `ErrNotFound`；BeforeUpdate 对 data 涉及列的修改回写 UPDATE）；`DeleteByIDs` 仅对存在行逐行触发 BeforeDelete/AfterDelete；`Builder.Upsert` 先执行 BeforeCreate+BeforeUpdate，SQL 后按 `RETURNING (xmax = 0)` 执行 AfterCreate 或 AfterUpdate（DO NOTHING 冲突未写入不触发 After）；Builder 批量 Update/Delete **不触发**。
+- 未注册任何钩子时，`CreateAll`/`UpdateByID`/`UpdateByIDs`/`DeleteByIDs` 保持原单条批量 SQL 路径（不改变性能与部分命中语义）。
+- 自动回滚语义仍 MUST 由调用方显式事务 + 错误传播实现，框架不在非事务路径自动补偿。
+
+### 5.7 关联加载、多对多与预加载（v1.7.15）
+
+- `orm.LoadManyToMany[P,C](ctx, childRepo, parents, joinTable, joinParentCol, joinChildCol, parentField)`：中间表 IN 批量查询（500 分块）+ 子表主键 IN 批量查询，按父键分组去重；`LoadManyToManyStr` 为 string/UUID 键变体；子查询遵循 `childRepo` 软删除过滤。
+- 命名预加载：`WithPreloader[T](name, fn Preloader[T])` 注册到 `Repository`；查询时 `repo.Query(ctx).With("name").Get/First/Paginate(ctx)` 在映射完成后按 `With` 声明顺序（重复名称只执行一次）调用 `fn(ctx, repo, parents)`；未注册名称返回 `invalid_argument`，错误直接传播。
+- `decimal.Decimal` 字段：读路径先经 `driver.Valuer`（如 pgtype.Numeric → 文本）再走 `sql.Scanner`，写路径由 decimal 的 Valuer 支持；无需额外 codec 即可读写 `NUMERIC`。
 
 ---
 
@@ -322,3 +329,4 @@ func ExampleQuery() {
 	fmt.Println(sql, args, err)
 }
 ```
+

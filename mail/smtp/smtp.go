@@ -7,7 +7,9 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net"
 	"net/smtp"
@@ -32,14 +34,98 @@ func New(cfg mail.SMTPConfig) (*Mailer, error) {
 	return &Mailer{cfg: cfg}, nil
 }
 
+// RetryMailer 带重试策略的 SMTP 驱动（v1.7.15 新增类型，保持 Mailer 结构不变）。
+type RetryMailer struct {
+	base   *Mailer
+	policy mail.RetryPolicy
+}
+
+// NewWithPolicy 构造带重试策略的 SMTP 驱动；cfg 与 policy 均在构造期校验。
+func NewWithPolicy(cfg mail.SMTPConfig, policy mail.RetryPolicy) (*RetryMailer, error) {
+	base, err := New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := policy.Validate(); err != nil {
+		return nil, err
+	}
+	return &RetryMailer{base: base, policy: policy}, nil
+}
+
+// Send 发送邮件；网络错误与 SMTP 4xx 等瞬时失败按 RetryPolicy 重试；
+// 5xx 永久失败、校验错误与 ctx 取消不重试。
+func (m *RetryMailer) Send(ctx context.Context, msg mail.Message) error {
+	if err := msg.Validate(m.base.cfg.AttachLimit()); err != nil {
+		return err
+	}
+	body, _ := buildMIME(msg, m.base.cfg.From)
+	host := m.base.cfg.Host
+	var lastErr error
+	for attempt := 0; attempt <= m.policy.MaxRetries; attempt++ {
+		if attempt > 0 {
+			if err := sleepCtx(ctx, m.policy.BackoffDuration()); err != nil {
+				return errs.Wrap(err, "mail.unavailable", "SMTP 重试等待被取消")
+			}
+		}
+		err := m.base.sendOnce(ctx, host, msg, body)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !retryableMailErr(err, ctx) {
+			return err
+		}
+	}
+	return lastErr
+}
+
 // Send 发送邮件；ctx 控制连接与发送全程超时。
 func (m *Mailer) Send(ctx context.Context, msg mail.Message) error {
 	if err := msg.Validate(m.cfg.AttachLimit()); err != nil {
 		return err
 	}
 	body, _ := buildMIME(msg, m.cfg.From)
+	return m.sendOnce(ctx, m.cfg.Host, msg, body)
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// retryableMailErr 判断是否可重试：排除 ctx 取消/超时，仅网络错误与 SMTP 4xx 临时错误。
+func retryableMailErr(err error, ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var te *textproto.Error
+	if errors.As(err, &te) {
+		return te.Code >= 400 && te.Code < 500
+	}
+	var ne net.Error
+	if errors.As(err, &ne) {
+		return true
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	return false
+}
+
+func (m *Mailer) sendOnce(ctx context.Context, host string, msg mail.Message, body []byte) error {
 	dialer := &net.Dialer{Timeout: m.cfg.SendTimeout()}
-	host := m.cfg.Host
 	addr := m.cfg.Addr()
 	var conn net.Conn
 	var err error

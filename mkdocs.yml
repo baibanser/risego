@@ -47,6 +47,7 @@ nav:
   - 发布清单: release-checklist.md
   - 验收审计: audit-2026-12-12.md
   - 治理审计（2026-12-17）: audit-2026-12-17.md
+  - 能力复核与整改（2026-12-18）: audit-2026-12-18.md
   - ADR 索引: adr/README.md
   - English:
       - Overview: en/index.md

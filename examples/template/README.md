@@ -2,9 +2,9 @@
 
 展示 RiseGo 页面模板系统（ADR-022/023）的最小可运行应用：
 
-- `resources/view/layout/base.html`：布局/基础模板（`{block}` + `{__CONTENT__}`）
-- `resources/view/index/index.html`：`{extend}` 继承 + 变量/条件/循环 + 过滤器
-- `resources/view/partials/footer.html`：`{include}` 片段
+- `view/layout/base.html`：布局/基础模板（`{block}` + `{__CONTENT__}`）
+- `view/index/index.html`：`{extend}` 继承 + 变量/条件/循环 + 过滤器
+- `view/partials/footer.html`：`{include}` 片段
 - `bootstrap/app.go`：`WithViewConfig`（`Globals`）与 `WithViewFuncs` 显式装配
 
 ## 运行

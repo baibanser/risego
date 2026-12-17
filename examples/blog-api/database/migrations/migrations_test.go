@@ -25,20 +25,25 @@ func TestBlogAPIMigrationsSmoke(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 	tables, err := db.QueryRaw(ctx, `SELECT table_name FROM information_schema.tables
-WHERE table_schema = current_schema() AND table_name IN ('user', 'post') ORDER BY table_name`)
-	if err != nil || len(tables) != 2 {
-		t.Fatalf("迁移后应有 user/post 表: %v err=%v", tables, err)
+WHERE table_schema = current_schema() AND table_name IN ('user', 'post', 'comment') ORDER BY table_name`)
+	if err != nil || len(tables) != 3 {
+		t.Fatalf("迁移后应有 user/post/comment 表: %v err=%v", tables, err)
 	}
 	st, err := r.Status(ctx, ms)
-	if err != nil || len(st) != 2 || !st[0].Applied || !st[1].Applied {
-		t.Fatalf("迁移状态应全部 applied: %+v err=%v", st, err)
+	if err != nil || len(st) != 4 {
+		t.Fatalf("迁移清单应有 4 条: %+v err=%v", st, err)
+	}
+	for i, row := range st {
+		if !row.Applied {
+			t.Fatalf("第 %d 条迁移未应用: %+v", i, row)
+		}
 	}
 	if err := r.Rollback(ctx, ms, 1); err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
 	tables, err = db.QueryRaw(ctx, `SELECT table_name FROM information_schema.tables
-WHERE table_schema = current_schema() AND table_name IN ('user', 'post')`)
+WHERE table_schema = current_schema() AND table_name IN ('user', 'post', 'comment')`)
 	if err != nil || len(tables) != 0 {
-		t.Fatalf("回滚后 user/post 应删除: %v err=%v", tables, err)
+		t.Fatalf("回滚后 user/post/comment 应删除: %v err=%v", tables, err)
 	}
 }

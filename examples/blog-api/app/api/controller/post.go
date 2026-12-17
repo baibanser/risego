@@ -12,20 +12,24 @@ import (
 
 // PostResponse 响应 DTO（总纲 §7.3：不直接编码 Model）。
 type PostResponse struct {
-	ID      int64  `json:"id"`
-	UserID  int64  `json:"user_id"`
-	Title   string `json:"title"`
-	Body    string `json:"body"`
-	Summary string `json:"summary"`
+	ID         int64  `json:"id"`
+	UserID     int64  `json:"user_id"`
+	Title      string `json:"title"`
+	Body       string `json:"body"`
+	Summary    string `json:"summary"`
+	Status     int    `json:"status"`
+	StatusText string `json:"status_text"`
 }
 
 func toPostResponse(p *model.Post) PostResponse {
 	return PostResponse{
-		ID:      p.ID,
-		UserID:  p.UserID,
-		Title:   p.Title,
-		Body:    p.Body,
-		Summary: p.Summary,
+		ID:         p.ID,
+		UserID:     p.UserID,
+		Title:      p.Title,
+		Body:       p.Body,
+		Summary:    p.Summary,
+		Status:     p.Status,
+		StatusText: p.StatusText(),
 	}
 }
 

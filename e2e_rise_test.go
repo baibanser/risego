@@ -134,7 +134,7 @@ func TestScaffoldEndToEnd(t *testing.T) {
 		"database/seeders/.gitkeep",
 		"database/factories/.gitkeep",
 		"public/.gitkeep",
-		"resources/view/.gitkeep",
+		"view/.gitkeep",
 		"storage/app/.gitkeep",
 		"storage/logs/.gitkeep",
 		"tests/.gitkeep",
@@ -241,7 +241,7 @@ func TestScaffoldWebAdminTemplates(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("web 模板编译失败: %v\n%s", err, out)
 	}
-	if _, err := os.Stat(filepath.Join(web, "resources/view/index/index.html")); err != nil {
+	if _, err := os.Stat(filepath.Join(web, "view/index/index.html")); err != nil {
 		t.Fatalf("web 模板缺少 index/index.html: %v", err)
 	}
 	// §14.6：web Starter 的 view:check 必须通过
@@ -300,7 +300,7 @@ func TestScaffoldWebAdminTemplates(t *testing.T) {
 	if aout, err := abuild.CombinedOutput(); err != nil {
 		t.Fatalf("admin 模板编译失败: %v\n%s", err, aout)
 	}
-	if _, err := os.Stat(filepath.Join(admin, "resources/view/admin/index.html")); err != nil {
+	if _, err := os.Stat(filepath.Join(admin, "view/admin/index.html")); err != nil {
 		t.Fatalf("admin 模板缺少 admin/index.html: %v", err)
 	}
 	adminCheck := exec.Command(adminBin, "view:check")

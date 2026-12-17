@@ -1,0 +1,3 @@
+# 页面模板目录（config/view.yaml；env RISEGO_VIEW_DIRECTORY 覆盖优先）。
+# 留空时自动探测 view；从仓库根运行时回退到 examples/blog-api/view。
+# directory: view

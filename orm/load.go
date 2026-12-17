@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 
+	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
 )
 
@@ -220,4 +222,202 @@ func loadMany[P any, C any, K comparable](ctx context.Context, childRepo *Reposi
 		}
 	}
 	return out, nil
+}
+
+// LoadManyToMany 批量加载多对多关联（v1.7.15）：
+// parents 经 parentField 取父键 → 查中间表 joinTable(joinParentCol, joinChildCol) →
+// 批量查 childRepo 主键 = joinChildCol 值的子行 → 按父键分组返回。
+// 键均为 int64（string/UUID 键用 LoadManyToManyStr）；子行查询遵循 childRepo 软删除过滤。
+func LoadManyToMany[P, C any](ctx context.Context, childRepo *Repository[C], parents []P,
+	joinTable, joinParentCol, joinChildCol, parentField string) (map[int64][]C, error) {
+	return loadManyToMany[P, C, int64](ctx, childRepo, parents, joinTable, joinParentCol, joinChildCol, parentField)
+}
+
+// LoadManyToManyStr 多对多关联的 string（UUID）键变体。
+func LoadManyToManyStr[P, C any](ctx context.Context, childRepo *Repository[C], parents []P,
+	joinTable, joinParentCol, joinChildCol, parentField string) (map[string][]C, error) {
+	return loadManyToMany[P, C, string](ctx, childRepo, parents, joinTable, joinParentCol, joinChildCol, parentField)
+}
+
+func loadManyToMany[P, C any, K comparable](ctx context.Context, childRepo *Repository[C], parents []P,
+	joinTable, joinParentCol, joinChildCol, parentField string) (map[K][]C, error) {
+	out := make(map[K][]C)
+	if len(parents) == 0 {
+		return out, nil
+	}
+	quote := func(role, name string) (string, error) {
+		q, err := database.QuoteIdent(name)
+		if err != nil {
+			return "", errs.NewError("invalid_argument", fmt.Sprintf("orm: 多对多%s %q 非法: %v", role, name, err))
+		}
+		return q, nil
+	}
+	qTable, err := quote("中间表", joinTable)
+	if err != nil {
+		return nil, err
+	}
+	qParent, err := quote("父列", joinParentCol)
+	if err != nil {
+		return nil, err
+	}
+	qChild, err := quote("子列", joinChildCol)
+	if err != nil {
+		return nil, err
+	}
+	qChildPK, err := quote("子模型主键列", childRepo.meta.pkCol)
+	if err != nil {
+		return nil, err
+	}
+	_ = qChildPK
+
+	keys := make([]K, 0, len(parents))
+	seen := make(map[K]bool, len(parents))
+	for i := range parents {
+		pv := deref(reflect.ValueOf(&parents[i]))
+		k, kerr := keyField[K](pv, parentField, "多对多父")
+		if kerr != nil {
+			return nil, kerr
+		}
+		var zero K
+		if any(k) == any(zero) {
+			continue
+		}
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return out, nil
+	}
+
+	links := make(map[K][]K)
+	var childKeys []K
+	childSeen := make(map[K]bool)
+	for start := 0; start < len(keys); start += 500 {
+		end := min(start+500, len(keys))
+		ph := make([]string, 0, end-start)
+		args := make([]any, 0, end-start)
+		for i, k := range keys[start:end] {
+			ph = append(ph, "$"+itoa(i+1))
+			args = append(args, k)
+		}
+		sqlStr := "SELECT " + qParent + " AS __p, " + qChild + " AS __c FROM " + qTable +
+			" WHERE " + qParent + " IN (" + strings.Join(ph, ", ") + ")"
+		rows, qerr := childRepo.queryRows(ctx, sqlStr, args...)
+		if qerr != nil {
+			return nil, wrapDB(qerr)
+		}
+		scanErr := func() error {
+			defer rows.Close()
+			for rows.Next() {
+				vals, verr := rows.Values()
+				if verr != nil {
+					return wrapDB(verr)
+				}
+				if len(vals) < 2 {
+					return errs.NewError("internal_error", "orm: 多对多中间表查询列数不足")
+				}
+				pk, perr := anyToKey[K](vals[0])
+				if perr != nil {
+					return perr
+				}
+				ck, cerr := anyToKey[K](vals[1])
+				if cerr != nil {
+					return cerr
+				}
+				links[pk] = append(links[pk], ck)
+				if !childSeen[ck] {
+					childSeen[ck] = true
+					childKeys = append(childKeys, ck)
+				}
+			}
+			if rerr := rows.Err(); rerr != nil {
+				return wrapDB(rerr)
+			}
+			return nil
+		}()
+		if scanErr != nil {
+			return nil, scanErr
+		}
+	}
+	if len(childKeys) == 0 {
+		return out, nil
+	}
+
+	childByKey := make(map[K]C, len(childKeys))
+	for start := 0; start < len(childKeys); start += 500 {
+		end := min(start+500, len(childKeys))
+		vals := make([]any, 0, end-start)
+		for _, k := range childKeys[start:end] {
+			vals = append(vals, k)
+		}
+		children, cerr := childRepo.Query(ctx).NoLimit().WhereIn(childRepo.meta.pkCol, vals...).Get(ctx)
+		if cerr != nil {
+			return nil, cerr
+		}
+		for i := range children {
+			cv := deref(reflect.ValueOf(&children[i]))
+			f := fieldByIndex(cv, childRepo.meta.pkIndex)
+			ck, kerr := keyAt[K](f, childRepo.meta.pkCol, "多对多子主键")
+			if kerr != nil {
+				return nil, kerr
+			}
+			childByKey[ck] = children[i]
+		}
+	}
+
+	for pk, cks := range links {
+		added := make(map[K]bool, len(cks))
+		for _, ck := range cks {
+			if added[ck] {
+				continue
+			}
+			added[ck] = true
+			if child, ok := childByKey[ck]; ok {
+				out[pk] = append(out[pk], child)
+			}
+		}
+	}
+	return out, nil
+}
+
+// anyToKey 将驱动值归一化为键类型 K（整数或 string/UUID）。
+func anyToKey[K comparable](v any) (K, error) {
+	var zero K
+	if v == nil {
+		return zero, errs.NewError("invalid_argument", "orm: 多对多键值为 NULL")
+	}
+	kt := reflect.TypeOf((*K)(nil)).Elem()
+	out := reflect.New(kt).Elem()
+	switch kt.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		switch n := v.(type) {
+		case int64:
+			out.SetInt(n)
+		case int32:
+			out.SetInt(int64(n))
+		case int:
+			out.SetInt(int64(n))
+		default:
+			return zero, errs.NewError("invalid_argument",
+				fmt.Sprintf("orm: 多对多整数键类型不支持驱动值 %T", v))
+		}
+	case reflect.String:
+		switch s := v.(type) {
+		case string:
+			out.SetString(s)
+		case []byte:
+			out.SetString(string(s))
+		case [16]byte:
+			out.SetString(fmt.Sprintf("%x-%x-%x-%x-%x", s[0:4], s[4:6], s[6:8], s[8:10], s[10:16]))
+		default:
+			return zero, errs.NewError("invalid_argument",
+				fmt.Sprintf("orm: 多对多字符串键类型不支持驱动值 %T", v))
+		}
+	default:
+		return zero, errs.NewError("invalid_argument",
+			fmt.Sprintf("orm: 多对多键类型 %s 不受支持", kt))
+	}
+	return out.Interface().(K), nil
 }

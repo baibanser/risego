@@ -78,6 +78,32 @@ type SMTPConfig struct {
 	MaxAttachMB int64
 }
 
+// RetryPolicy 邮件发送重试策略（v1.7.15 新增类型，避免改动 SMTPConfig 既有布局）。
+// MaxRetries 为瞬时失败（网络错误/SMTP 4xx）的额外重试次数；Backoff 为每次重试前等待（默认 200ms）。
+type RetryPolicy struct {
+	MaxRetries int
+	Backoff    time.Duration
+}
+
+// Validate 校验重试策略。
+func (p RetryPolicy) Validate() error {
+	if p.MaxRetries < 0 {
+		return errs.NewError("internal_error", "mail: MaxRetries 不得为负")
+	}
+	if p.Backoff < 0 {
+		return errs.NewError("internal_error", "mail: Backoff 不得为负")
+	}
+	return nil
+}
+
+// BackoffDuration 重试退避时长（默认 200ms）。
+func (p RetryPolicy) BackoffDuration() time.Duration {
+	if p.Backoff > 0 {
+		return p.Backoff
+	}
+	return 200 * time.Millisecond
+}
+
 // RequireTLSEnabled 是否强制 STARTTLS（默认 true）。
 func (c SMTPConfig) RequireTLSEnabled() bool {
 	return c.RequireTLS == nil || *c.RequireTLS

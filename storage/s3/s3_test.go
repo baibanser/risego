@@ -181,3 +181,22 @@ func TestURLPresign(t *testing.T) {
 		t.Fatalf("预签名 URL 异常: %q", u)
 	}
 }
+
+// v1.7.15：WithMaxBytes 超限拒绝（不发起 PutObject 请求）。
+func TestS3MaxBytesRejected(t *testing.T) {
+	ctx := context.Background()
+	store, c := newTestStore(t, s3drv.Config{})
+	err := store.Put(ctx, "big.bin", strings.NewReader(strings.Repeat("x", 11)), storage.WithMaxBytes(10))
+	if codeOf(err) != "invalid_argument" {
+		t.Fatalf("超限应 invalid_argument: %v", err)
+	}
+	if c.object {
+		t.Fatal("超限不应写入对象")
+	}
+	if err := store.Put(ctx, "ok.bin", strings.NewReader("1234567890"), storage.WithMaxBytes(10)); err != nil {
+		t.Fatalf("上限内应成功: %v", err)
+	}
+	if !c.object {
+		t.Fatal("上限内应发起写入")
+	}
+}

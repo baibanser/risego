@@ -2,6 +2,8 @@ package orm
 
 import (
 	"context"
+	"reflect"
+
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/paginate"
@@ -62,6 +64,13 @@ func (b *Builder[T]) Limit(n int) *Builder[T]          { b.qb.Limit(n); return b
 func (b *Builder[T]) Page(p, per int) *Builder[T]      { b.qb.Page(p, per); return b }
 func (b *Builder[T]) NoLimit() *Builder[T]             { b.qb.NoLimit(); return b }
 func (b *Builder[T]) Field(cols ...string) *Builder[T] { b.qb.Field(cols...); return b }
+
+// With 声明本次终结查询（Get/First/Paginate）后执行的命名预加载器（v1.7.15）。
+// 名称须在 Repository 经 WithPreloader 注册；未注册名称在终结时返回 invalid_argument。
+func (b *Builder[T]) With(names ...string) *Builder[T] {
+	addBuilderWith(b, names...)
+	return b
+}
 
 // ---- 透传补齐（v1.4.0 B1，docs/04 §5.3「条件方法与 database 同名同义」）----
 
@@ -140,8 +149,60 @@ func (b *Builder[T]) WhereOrBetween(col string, a, b2 any) *Builder[T] {
 
 // Upsert 写终结（database 层：PostgreSQL ON CONFLICT）。
 // 列校验（updateCols ⊆ data）由 database 层负责；主键/软删列由调用方自律。
+// v1.7.15：若 Repository 注册 Create/Update 钩子，从 data 构造模型并执行
+// BeforeCreate+BeforeUpdate；SQL 经 RETURNING (xmax = 0) 判定插入/更新后
+// 执行对应 AfterCreate/AfterUpdate（DO NOTHING 冲突未写入不触发 After）。
 func (b *Builder[T]) Upsert(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (int64, error) {
-	return b.qb.Upsert(ctx, data, conflictCols, updateCols)
+	h := b.repo.hooks
+	if !h.has(hookBeforeCreate) && !h.has(hookAfterCreate) &&
+		!h.has(hookBeforeUpdate) && !h.has(hookAfterUpdate) {
+		return b.qb.Upsert(ctx, data, conflictCols, updateCols)
+	}
+	m := new(T)
+	rv := deref(reflect.ValueOf(m))
+	for col, v := range data {
+		idx, ok := b.repo.meta.colIndex[col]
+		if !ok {
+			continue
+		}
+		fv := fieldByIndex(rv, idx)
+		if v == nil {
+			if fv.CanSet() {
+				fv.Set(reflect.Zero(fv.Type()))
+			}
+			continue
+		}
+		if err := setValue(fv, v); err != nil {
+			return 0, err
+		}
+	}
+	if h.has(hookBeforeCreate) {
+		if err := h.run(ctx, m, hookBeforeCreate); err != nil {
+			return 0, err
+		}
+	}
+	if h.has(hookBeforeUpdate) {
+		if err := h.run(ctx, m, hookBeforeUpdate); err != nil {
+			return 0, err
+		}
+	}
+	inserted, n, err := b.qb.UpsertReturning(ctx, data, conflictCols, updateCols)
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	if inserted {
+		if h.has(hookAfterCreate) {
+			return n, h.run(ctx, m, hookAfterCreate)
+		}
+		return n, nil
+	}
+	if h.has(hookAfterUpdate) {
+		return n, h.run(ctx, m, hookAfterUpdate)
+	}
+	return n, nil
 }
 
 // Increment/Decrement 原子增减（amount>0；空条件 panic——database 层守卫）。
@@ -165,7 +226,14 @@ func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
-	return mapRows[T](rows, b.repo.meta)
+	list, err := mapRows[T](rows, b.repo.meta)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.runPreloads(ctx, list); err != nil {
+		return nil, err
+	}
+	return list, nil
 }
 
 // First 取单行；未命中返回 errs.ErrNotFound。
@@ -187,6 +255,9 @@ func (b *Builder[T]) First(ctx context.Context) (*T, error) {
 	}
 	if len(list) == 0 {
 		return nil, errs.ErrNotFound
+	}
+	if err := b.runPreloads(ctx, list); err != nil {
+		return nil, err
 	}
 	return &list[0], nil
 }

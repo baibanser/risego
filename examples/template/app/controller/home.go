@@ -17,7 +17,7 @@ type Article struct {
 // HomeController 首页控制器。
 type HomeController struct{}
 
-// Index 渲染 resources/view/index/index.html。
+// Index 渲染 view/index/index.html。
 func (HomeController) Index(ctx *risego.Context) error {
 	return ctx.View("index/index", map[string]any{
 		"title": "页面模板示例",

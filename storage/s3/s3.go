@@ -7,6 +7,7 @@
 package s3
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -112,6 +113,16 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, opts ...storag
 	}
 	if ct := storage.ContentType(opts); ct != "" {
 		in.ContentType = aws.String(ct)
+	}
+	if maxBytes := storage.MaxBytes(opts); maxBytes > 0 {
+		data, rerr := io.ReadAll(io.LimitReader(r, maxBytes+1))
+		if rerr != nil {
+			return errs.Wrap(rerr, "internal_error", "storage/s3: 读取上传内容失败")
+		}
+		if int64(len(data)) > maxBytes {
+			return errs.NewError("invalid_argument", "storage/s3: 对象大小超过上限")
+		}
+		in.Body = bytes.NewReader(data)
 	}
 	if _, err := s.client.PutObject(ctx, in); err != nil {
 		return errs.Wrap(err, "internal_error", "storage/s3: 写入失败")

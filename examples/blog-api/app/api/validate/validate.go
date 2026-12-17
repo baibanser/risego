@@ -19,3 +19,9 @@ type UpdatePostRequest struct {
 	Title string `json:"title" validate:"required,min=1,max=128"`
 	Body  string `json:"body"  validate:"required,min=1"`
 }
+
+// CreatePostForm POST /post（Web MVC 表单提交；规则对应参考博客标题/正文约束）。
+type CreatePostForm struct {
+	Title string `form:"title" json:"title" validate:"required,max=100"`
+	Body  string `form:"body"  json:"body"  validate:"required,min=10"`
+}

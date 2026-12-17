@@ -47,10 +47,27 @@ type PutOption func(*putOpts)
 
 type putOpts struct {
 	contentType string
+	maxBytes    int64
 }
 
 // WithContentType 内容类型。
 func WithContentType(ct string) PutOption { return func(o *putOpts) { o.contentType = ct } }
+
+// WithMaxBytes 对象大小上限（字节；n > 0 生效，v1.7.15）。驱动在拷贝时超限即拒绝并清理
+// 半成品；返回 invalid_argument。0/负数表示不限制。
+func WithMaxBytes(n int64) PutOption { return func(o *putOpts) { o.maxBytes = n } }
+
+// MaxBytes 读取 Put 选项中的大小上限（0 = 未限制）；供独立 module 的驱动复用。
+func MaxBytes(opts []PutOption) int64 {
+	o := putOpts{maxBytes: 0}
+	for _, f := range opts {
+		f(&o)
+	}
+	if o.maxBytes < 0 {
+		return 0
+	}
+	return o.maxBytes
+}
 
 // ContentType 读取 Put 选项中的内容类型（无则空串）。
 // 供驱动实现使用：putOpts 非导出，独立 module 的云驱动无法自行解析选项。

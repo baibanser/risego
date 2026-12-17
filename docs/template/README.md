@@ -35,7 +35,7 @@ RiseGo 页面模板：**Go `html/template` 负责转义与执行，RiseGo 负责
 | 能力 | 用法 |
 | --- | --- |
 | 页面渲染 | `ctx.View("index/index", map[string]any{...})` / `ctx.View("index/index.html", ...)` |
-| 模板系统装配 | `risego.WithViewConfig(view.Config{Directory: "resources/view"})` |
+| 模板系统装配 | `risego.WithViewConfig(view.Config{Directory: "view"})` |
 | 模板函数 | `risego.WithViewFuncs(template.FuncMap{...})`（与 `Config.Funcs` 合并，重名报错） |
 | 手工装配（逃生口） | `risego.WithTemplates(tpl)`；与 `WithViewConfig` 互斥 |
 | 开发期热重载 | `view.Config{DevReload: true}`（生产 MUST 关闭） |
@@ -55,7 +55,7 @@ RiseGo 页面模板：**Go `html/template` 负责转义与执行，RiseGo 负责
 ```text
 app := risego.New(
     risego.WithViewConfig(view.Config{
-        Directory:       "resources/view", // 默认值，可省略
+        Directory:       "view", // 默认值，可省略
         DevReload:       true,             // 仅开发环境
         MissingKey:      view.MissingKeyEmpty,
         MaxIncludeDepth: 32,
@@ -72,7 +72,7 @@ app := risego.New(
 ## 目录约定
 
 ```text
-resources/view/
+view/
 ├── layout/base.html          # 布局
 ├── partials/header.html      # 片段
 ├── index/index.html          # 首页（ctx.View("index/index")）
@@ -80,7 +80,7 @@ resources/view/
 ```
 
 - 模板名 = 相对模板根目录的路径（不含后缀），也接受带后缀的精确写法。
-- 模板文件 MUST 位于 `resources/view/` 内，不允许绝对路径或 `..`。
+- 模板文件 MUST 位于 `view/` 内，不允许绝对路径或 `..`。
 - 后缀默认 `.html`，由配置决定。
 
 ## 语法速览

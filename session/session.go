@@ -332,8 +332,85 @@ func loadAndBuild(ctx context.Context, store Store, cfg Config, cookieID string,
 	s.data = d
 	s.loaded = true
 	s.version = ver
+	s.ageFlashOnLoad()
 	// v1.7.4：纯读取不立即写存储/续期；Save 时按 lastSeenRefreshEvery 节流续期。
 	return s, nil
+}
+
+// Flash 保留键（存于 Values；业务代码不得复用这些键）。
+const (
+	flashNewKey = "_risego_flash_new"
+	flashOldKey = "_risego_flash_old"
+)
+
+// ageFlashOnLoad 请求加载时翻转 Flash：上一请求的 new → 本次可见的 old，
+// 并丢弃更早的 old；结果需在请求结束时持久化（置 dirty）。
+func (s *Session) ageFlashOnLoad() {
+	if s.data == nil || s.data.Values == nil {
+		return
+	}
+	_, hasOld := s.data.Values[flashOldKey]
+	newRaw, hasNew := s.data.Values[flashNewKey]
+	if !hasOld && !hasNew {
+		return
+	}
+	delete(s.data.Values, flashOldKey)
+	if m, ok := newRaw.(map[string]any); ok && len(m) > 0 {
+		s.data.Values[flashOldKey] = m
+	}
+	delete(s.data.Values, flashNewKey)
+	s.dirty = true
+}
+
+// Flash 设置一次性提示数据（v1.7.15）：本次请求及下一个请求通过 GetFlash 可见，
+// 下一个请求结束保存后失效（典型用于重定向后的提示消息）。
+func (s *Session) Flash(key string, v any) {
+	s.ensure()
+	m, _ := s.data.Values[flashNewKey].(map[string]any)
+	if m == nil {
+		m = make(map[string]any)
+		s.data.Values[flashNewKey] = m
+	}
+	m[key] = v
+	s.dirty = true
+	s.dataChanged = true
+}
+
+// GetFlash 读取 Flash 数据（优先本次请求新写入，其次上一请求遗留）。
+func (s *Session) GetFlash(key string) (any, bool) {
+	if s == nil || s.data == nil {
+		return nil, false
+	}
+	if m, ok := s.data.Values[flashNewKey].(map[string]any); ok {
+		if v, hit := m[key]; hit {
+			return v, true
+		}
+	}
+	if m, ok := s.data.Values[flashOldKey].(map[string]any); ok {
+		if v, hit := m[key]; hit {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+// Flashes 返回当前可见的全部 Flash 数据副本（old 被 new 覆盖）。
+func (s *Session) Flashes() map[string]any {
+	out := make(map[string]any)
+	if s == nil || s.data == nil {
+		return out
+	}
+	if m, ok := s.data.Values[flashOldKey].(map[string]any); ok {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	if m, ok := s.data.Values[flashNewKey].(map[string]any); ok {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // save 由中间件在响应写出前调用。
@@ -371,6 +448,10 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 	}
 	if s.data == nil {
 		s.data = newData(now)
+	}
+	// Flash 老化清理：本次请求可见的 old 在请求结束保存时失效。
+	if s.data.Values != nil {
+		delete(s.data.Values, flashOldKey)
 	}
 	if vs, ok := s.store.(VersionedStore); ok {
 		if err := s.saveVersioned(ctx, vs, now); err != nil {

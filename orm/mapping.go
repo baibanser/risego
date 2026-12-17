@@ -2,6 +2,7 @@ package orm
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/errs"
@@ -47,6 +48,23 @@ func scannerOf(fv reflect.Value) (sql.Scanner, bool) {
 }
 
 func setValue(fv reflect.Value, v any) error {
+	// v1.7.15：驱动值实现 driver.Valuer（如 pgtype.Numeric → 文本）先归一化，
+	// 再交给指针解包/目标字段的 sql.Scanner（如 shopspring/decimal），无需注册 codec。
+	if v != nil {
+		if valuer, ok := v.(driver.Valuer); ok {
+			converted, verr := valuer.Value()
+			if verr == nil {
+				if converted == nil {
+					switch fv.Kind() {
+					case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
+						fv.Set(reflect.Zero(fv.Type()))
+					}
+					return nil
+				}
+				v = converted
+			}
+		}
+	}
 	if v == nil {
 		switch fv.Kind() {
 		case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:

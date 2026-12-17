@@ -1,41 +1,59 @@
 # blog-api 官方完整示例
 
 展示 RiseGo 全栈能力端到端：**Migration → Seed → route → controller →
-bind/validate → service → orm → 响应/错误包络**，外加 **RBAC（ADR-013）**
+bind/validate → service → orm → 响应/错误包络**，外加 **Web MVC 页面
+（列表/搜索/分页/详情/新建/删除 + 评论预载 + 缓存总数）**、**RBAC（ADR-013）**
 与 **Transactional Outbox（创建文章与 `post.summarize` 任务 `DispatchTx`
 同事务原子提交，`queue:work` 消费后摘要落库）**。
 
 ## 目录
 
 ```text
-main.go                  极薄入口 → bootstrap.Execute()
-bootstrap/app.go         唯一装配点（config.Load + DB + 中间件 + RBAC + Worker + Routes）
-config/*.yaml            配置占位（env RISEGO_<NAME>_<FIELD> 覆盖优先，ADR-007）
-routes/api.go            路由注册（权限逐路由声明）
-app/api/controller/      解析输入/调用 service/组织响应（DTO）
-app/api/service/         业务逻辑（orm.Repository；事务显式传参，D10）
-app/api/model/           ORM 模型（orm.Model；表名 snake_case 单数，D20）
-app/api/validate/        请求验证目标（*validate.Errors → 422）
-app/api/job/             异步任务（post.summarize）
-database/migrations/     迁移清单（0001_create_user、0002_create_post）
+main.go                     极薄入口 → bootstrap.Execute()
+bootstrap/app.go            唯一装配点（config.Load + DB + 视图模板 + 中间件 + RBAC + Worker + Routes）
+config/*.yaml               配置占位（env RISEGO_<NAME>_<FIELD> 覆盖优先，ADR-007）
+routes/api.go               /api/v1 接口路由（JWT + RBAC 逐路由权限声明）
+routes/web.go               Web MVC 页面路由（/、/post/new、/post/{id}、POST /post、删除）
+app/api/controller/         接口控制器（解析输入/调用 service/组织 JSON 响应 DTO）
+app/api/service/            业务逻辑（orm.Repository + 缓存；事务显式传参，D10）
+app/api/model/              ORM 模型（User/Post/Comment；表名 snake_case 单数，D20）
+app/api/validate/           请求验证目标（API JSON 与 Web 表单）
+app/api/job/                异步任务（post.summarize）
+app/web/controller/         Web MVC 页面控制器（ctx.View 渲染模板）
+database/migrations/        迁移清单（0001_create_user、0002_create_post、
+                            0003_add_post_status、0004_create_comment）
+database/seeders/           幂等种子数据（示例文章 + 评论）
+view/             页面模板（layout/base.html、post/index|show|new.html）
+public/assets/style.css     页面样式（同源静态文件，经 /assets 提供，符合默认 CSP）
 ```
 
+> 默认 `middleware.SecurityHeaders()` 的 CSP 为 `default-src 'self'`，会拦截内联 `<style>`；
+> 因此示例样式放在 `public/assets/style.css`，由 `routes.RegisterWeb` 的 `r.Static("/assets", "public/assets")` 提供。
+
 ## 运行（两个终端）
+
+本地 PostgreSQL（用户名/密码 `root`，库名 `blog`）已在 `config/database.yaml` 预配置：
+
+```yaml
+dsn: "postgres://root:root@localhost:5432/blog?sslmode=disable"
+```
+
+```bash
+export RISEGO_AUTH_SECRET=""   # 填入 ≥32 字节随机密钥（勿提交真实密钥）
+
+go run ./examples/blog-api migrate      # 迁移：user + post + comment 表
+go run ./examples/blog-api db:seed      # 幂等种子：RBAC 角色 + demo 用户 + 示例文章/评论
+```
+
+如需改用其他 PostgreSQL 实例，用环境变量 `RISEGO_DATABASE_DSN` 覆盖即可，例如 Docker：
 
 ```bash
 docker run -d --name risego-blog-pg -p 5432:5432 \
   -e POSTGRES_DB=blog -e POSTGRES_PASSWORD=risego postgres:18
-```
-
-```bash
 export RISEGO_DATABASE_DSN="postgres://postgres:risego@localhost:5432/blog?sslmode=disable"
-export RISEGO_AUTH_SECRET=""   # 填入 ≥32 字节随机密钥（勿提交真实密钥）
-
-go run ./examples/blog-api migrate      # 迁移：user + post 表
-go run ./examples/blog-api db:seed      # 幂等种子：RBAC 角色 + demo 用户
 ```
 
-终端 A——API 服务：
+终端 A——HTTP 服务（Web 页面 + API）：
 
 ```bash
 go run ./examples/blog-api serve
@@ -47,7 +65,25 @@ go run ./examples/blog-api serve
 go run ./examples/blog-api queue:work
 ```
 
-## 全流程演示
+## Web MVC 演示
+
+浏览器访问 `http://127.0.0.1:8080/`：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/` | 文章列表：`kw` 标题搜索、分页（5 条/页）、站点总数（缓存 60 秒） |
+| GET | `/post/new` | 新建文章表单 |
+| POST | `/post` | 表单绑定 + 校验（标题 ≤100、正文 ≥10）→ 事务写入 + Outbox 派发摘要任务 → 跳转详情 |
+| GET | `/post/{id}` | 文章详情 + 评论列表（`orm.LoadHasMany` 一次 IN 查询预载） |
+| POST | `/post/{id}/delete` | 软删除（写 `deleted_at`）并失效总数缓存 |
+
+- 示例数据含 12 篇文章（每页 5 篇 → 3 页，可测试翻页）与数量不等的评论，可直接看到评论列表与空评论分支。
+- 模板遵循框架安全默认：`html/template` 自动转义、无 `raw` 过滤器；正文以 `pre-wrap` 展示。
+- Web 页面无需 Token（演示公开站点）；`/api/v1/*` 仍整体要求 Bearer JWT，写接口再叠加 `post.create` / `post.update` 权限。
+- 模板目录经 `config/view.yaml`（或 `RISEGO_VIEW_DIRECTORY` / `BLOG_VIEW_DIR`）配置；从仓库根运行时自动定位到 `examples/blog-api/view`。
+- 模板门禁：`go run ./examples/blog-api view:check`；模板列表：`go run ./examples/blog-api view:list --tree`。
+
+## API 全流程演示
 
 1. 签发 JWT（sub = 种子用户 ID：1=admin、2=editor；可用任意 HS256 工具，
    aud=blog-api）。
@@ -81,7 +117,8 @@ curl -s -X POST localhost:8080/api/v1/posts \
 | --- | --- |
 | `serve` | HTTP 服务（:8080，`RISEGO_APP_ADDR` 覆盖） |
 | `migrate` / `migrate:status` / `migrate:rollback` / `migrate:fresh --force` | 迁移全流程 |
-| `db:seed` | 幂等种子（RBAC + demo 用户） |
+| `db:seed` | 幂等种子（RBAC + demo 用户 + 示例文章/评论） |
 | `queue:work` | 队列 Worker（post.summarize） |
 | `route:list` | 路由清单 |
+| `view:check` / `view:list` | 模板校验 / 模板清单（`--dump`、`--tree`） |
 | `config:check` | 配置/密钥校验（S20） |

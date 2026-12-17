@@ -6,12 +6,15 @@ package schedule
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/baibanser/risego/cache"
 	"github.com/baibanser/risego/errs"
@@ -24,6 +27,36 @@ type Task struct {
 	Interval time.Duration // 周期任务
 	At       string        // "02:00" 每日任务
 	Loc      *time.Location
+}
+
+// runnerState 附加状态（cron 注册表、槽位去重存储、测试时钟），
+// 存于包内 weak map 以保持 Runner 既有导出结构布局不变（1.x API 冻结）。
+type runnerState struct {
+	cron    map[string]*cronSpec
+	lastRun cache.Store
+	now     func() time.Time
+}
+
+var (
+	runnerStatesMu sync.Mutex
+	runnerStates   = map[weak.Pointer[Runner]]*runnerState{}
+)
+
+func stateOf(r *Runner) *runnerState {
+	wp := weak.Make(r)
+	runnerStatesMu.Lock()
+	defer runnerStatesMu.Unlock()
+	st := runnerStates[wp]
+	if st == nil {
+		st = &runnerState{cron: map[string]*cronSpec{}}
+		runnerStates[wp] = st
+		runtime.AddCleanup(r, func(p weak.Pointer[Runner]) {
+			runnerStatesMu.Lock()
+			delete(runnerStates, p)
+			runnerStatesMu.Unlock()
+		}, wp)
+	}
+	return st
 }
 
 // Recorder 执行记录接口（MUST 记录开始/结束/结果/耗时，总纲 §9.3）。
@@ -90,6 +123,11 @@ func (r *Runner) WithLockTTL(d time.Duration) *Runner { r.lockTTL = d; return r 
 // WithRecorder 执行记录（默认 slog）。
 func (r *Runner) WithRecorder(rec Recorder) *Runner { r.recorder = rec; return r }
 
+// WithLastRunStore 按计划槽位持久化去重（v1.7.15）：取得互斥锁后记录/检查
+// 「任务+计划槽位」键，使重启或其它实例在互斥锁释放后不会重复执行同一槽位。
+// 复用 cache.Store（memory / Redis / cache/database 驱动均可）。
+func (r *Runner) WithLastRunStore(store cache.Store) *Runner { stateOf(r).lastRun = store; return r }
+
 // Add 注册任务（Name/Fn/Interval 或 At）。
 func (r *Runner) Add(t Task) error {
 	if t.Name == "" || t.Fn == nil {
@@ -136,15 +174,48 @@ func (r *Runner) DailyAt(name, at string, fn func(ctx context.Context) error, op
 	return r.Add(t)
 }
 
-// WithTimezone DailyAt 时区选项。
+// WithTimezone DailyAt/Cron 时区选项。
 func WithTimezone(loc *time.Location) func(*Task) {
 	return func(t *Task) { t.Loc = loc }
+}
+
+// Cron 注册 5 字段 cron 任务（分 时 日 月 周；支持 * , - /，日期与星期同时受限时取 OR）。
+func (r *Runner) Cron(name, expr string, fn func(ctx context.Context) error, opts ...func(*Task)) error {
+	if name == "" || fn == nil {
+		return errs.NewError("invalid_argument", "schedule: 任务需要 Name 与 Fn")
+	}
+	spec, err := parseCron(expr)
+	if err != nil {
+		return err
+	}
+	t := Task{Name: name, Fn: fn}
+	for _, f := range opts {
+		f(&t)
+	}
+	if t.Loc == nil {
+		t.Loc = time.UTC
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, existing := range r.tasks {
+		if existing.Name == t.Name {
+			return errs.NewError("invalid_argument", fmt.Sprintf("schedule: 任务名 %q 重复", t.Name))
+		}
+	}
+	r.tasks = append(r.tasks, t)
+	stateOf(r).cron[t.Name] = spec
+	return nil
 }
 
 // Run 常驻循环：ctx 取消后等待在跑任务完成再退出（v1.3.4 兑现注释承诺，
 // 此前 ctx.Done 直接 return，不等待 goroutine）。
 // 错过执行：每次 tick 检查「上次应运行时间」，缺多次只补一次（默认补偿）。
-func (r *Runner) Run(ctx context.Context) error {
+func (r *Runner) Run(ctx context.Context) error { return r.run(ctx, false) }
+
+// RunOnce 执行一轮 tick 调度（触发到期任务并等待本轮任务完成）后返回。
+func (r *Runner) RunOnce(ctx context.Context) error { return r.run(ctx, true) }
+
+func (r *Runner) run(ctx context.Context, once bool) error {
 	if r.tick <= 0 {
 		return errs.NewError("invalid_argument", "schedule: tick interval 必须 > 0")
 	}
@@ -168,24 +239,48 @@ func (r *Runner) Run(ctx context.Context) error {
 	defer ticker.Stop()
 	var wg sync.WaitGroup
 	for {
+		if once {
+			select {
+			case <-ctx.Done():
+				wg.Wait()
+				return nil
+			case tick := <-ticker.C:
+				r.dispatch(ctx, &wg, last, r.currentTime(tick))
+				wg.Wait()
+				return nil
+			}
+		}
 		select {
 		case <-ctx.Done():
 			wg.Wait() // Q4 的锁续期/释放随任务完成自然收尾后再退出
 			return nil
 		case now := <-ticker.C:
-			for _, t := range r.snapshot() {
-				if !r.due(t, last, now) {
-					continue
-				}
-				last[t.Name] = now
-				wg.Add(1)
-				go func(t Task, now time.Time) {
-					defer wg.Done()
-					r.runTask(ctx, t, now) // 并发运行不同任务；单任务由互斥保证
-				}(t, now)
-			}
+			r.dispatch(ctx, &wg, last, r.currentTime(now))
 		}
 	}
+}
+
+// dispatch 对一个 tick 时刻判定并并发触发所有到期任务。
+func (r *Runner) dispatch(ctx context.Context, wg *sync.WaitGroup, last map[string]time.Time, now time.Time) {
+	for _, t := range r.snapshot() {
+		if !r.due(t, last, now) {
+			continue
+		}
+		last[t.Name] = now
+		wg.Add(1)
+		go func(t Task, now time.Time) {
+			defer wg.Done()
+			r.runTask(ctx, t, now) // 并发运行不同任务；单任务由互斥保证
+		}(t, now)
+	}
+}
+
+// currentTime 优先使用注入时钟（测试确定性），否则使用 ticker 时间。
+func (r *Runner) currentTime(tick time.Time) time.Time {
+	if fn := stateOf(r).now; fn != nil {
+		return fn()
+	}
+	return tick
 }
 
 func (r *Runner) snapshot() []Task {
@@ -202,6 +297,20 @@ func (r *Runner) due(t Task, last map[string]time.Time, now time.Time) bool {
 			return true // 周期任务首次立即执行
 		}
 		return now.Sub(prev) >= t.Interval
+	}
+	if t.Interval <= 0 && t.At == "" {
+		spec := stateOf(r).cron[t.Name]
+		if spec == nil {
+			return false
+		}
+		slot := spec.mostRecentSlot(now, t.Loc)
+		if slot.IsZero() {
+			return false
+		}
+		if !ran {
+			return true // 启动晚于最近槽位 → 补一次
+		}
+		return prev.Before(slot)
 	}
 	// 每日任务：本地时区到达 At 时刻且今天未跑（启动晚于时刻 → 补一次）
 	hh, mm, err := parseAt(t.At)
@@ -286,8 +395,54 @@ func (r *Runner) runTask(ctx context.Context, t Task, now time.Time) {
 			defer close(stop)
 		}
 	}
+	if lastRun := stateOf(r).lastRun; lastRun != nil {
+		// 槽位去重（取得任务互斥锁之后）：已执行过该槽位则跳过，避免重启/多实例重复触发。
+		key := cache.MustKey("schedule", "slot", t.Name, r.slotID(t, now))
+		if _, gerr := cache.Get[bool](ctx, lastRun, key); gerr == nil {
+			r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Skipped: true})
+			return
+		} else if !errors.Is(gerr, errs.ErrMiss) {
+			r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Err: gerr})
+			return
+		}
+		if serr := cache.Set(ctx, lastRun, key, true, lastRunTTL(t)); serr != nil {
+			r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Err: serr})
+			return
+		}
+	}
 	err := callTask(taskCtx, t.Fn)
 	r.recorder.Record(ctx, RunRecord{Task: t.Name, StartedAt: started, Duration: time.Since(started), Err: err})
+}
+
+// slotID 生成计划槽位标识（仅缓存键合法字符）。
+func (r *Runner) slotID(t Task, now time.Time) string {
+	switch {
+	case t.Interval > 0:
+		return "i" + strconv.FormatInt(now.UTC().UnixNano()/int64(t.Interval), 10)
+	case t.At != "":
+		loc := t.Loc
+		if loc == nil {
+			loc = time.UTC
+		}
+		return "d" + now.In(loc).Format("20060102")
+	default:
+		if spec := stateOf(r).cron[t.Name]; spec != nil {
+			slot := spec.mostRecentSlot(now, t.Loc)
+			if !slot.IsZero() {
+				return "c" + strconv.FormatInt(slot.Unix(), 10)
+			}
+		}
+		return "x" + strconv.FormatInt(now.UTC().Unix(), 10)
+	}
+}
+
+// lastRunTTL 槽位去重键保留时长：至少 48h；周期任务不短于 2 个周期。
+func lastRunTTL(t Task) time.Duration {
+	ttl := 48 * time.Hour
+	if t.Interval > 0 && t.Interval*2 > ttl {
+		ttl = t.Interval * 2
+	}
+	return ttl
 }
 
 func (r *Runner) beginTask(name string) bool {

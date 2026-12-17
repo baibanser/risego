@@ -9,7 +9,7 @@ examples/template/
 ├── main.go                         极薄入口 → bootstrap.Execute()
 ├── bootstrap/app.go                显式装配 WithViewConfig(Globals) + WithViewFuncs + 中间件 + 路由
 ├── app/controller/home.go          ctx.View("index/index", data)
-└── resources/view/
+└── view/
     ├── layout/base.html            {block} + {__CONTENT__}
     ├── index/index.html            {extend} + 变量/条件/循环/过滤器 + Go 原生动作
     └── partials/footer.html        {include} 片段

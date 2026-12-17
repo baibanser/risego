@@ -3,7 +3,7 @@
 ```text
 app := risego.New(
     risego.WithViewConfig(view.Config{
-        Directory:       "resources/view",
+        Directory:       "view",
         Suffix:          ".html",
         MissingKey:      view.MissingKeyEmpty,
         DevReload:       false,
@@ -21,7 +21,7 @@ app := risego.New(
 
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `Directory` | `string` | `"resources/view"` | 模板根目录；`FS` 为 nil 时读取磁盘 |
+| `Directory` | `string` | `"view"` | 模板根目录；`FS` 为 nil 时读取磁盘 |
 | `FS` | `fs.FS` | `nil` | 非 nil 时直接作为模板根（需子目录由调用方 `fs.Sub`）；支持 `embed.FS`/`fstest.MapFS` |
 | `Suffix` | `string` | `".html"` | 模板后缀，必须以 `.` 开头且不含路径分隔符 |
 | `MissingKey` | `MissingKeyPolicy` | `MissingKeyEmpty` | 缺失变量策略（`MissingKeyEmpty` / `MissingKeyError`） |

@@ -1,0 +1,2 @@
+# Web 页面总数缓存：bootstrap 显式注入内存 Store（cache/memory.New），
+# 创建/删除文章后主动失效，TTL 60 秒；多实例部署请替换为 cache/redis。

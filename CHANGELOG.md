@@ -2,6 +2,40 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [Unreleased]
+
+> 基于 v1.7.14 的未发布增量（ADR-038）；不改变版本常量/tag，仅新增导出符号（api-surface diff：0 移除、0 签名变更）。
+
+### Added
+
+- **Starter 日志与 OTel 接线**：`config/log.yaml`（format/level，env `RISEGO_LOG_FORMAT`/`RISEGO_LOG_LEVEL`）装配 slog JSON/Text 并用于 `WithLogger`/`AccessLog`，非法值启动失败；设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 时安装 OTLP/HTTP TracerProvider（`OTEL_TRACES_SAMPLER_ARG` 0..1 采样）并注册 `StageFlush` Shutdown，未设置 no-op。
+- **运维 CLI**：`queue.Worker.RunOnce`、`schedule.Runner.RunOnce`；`queue:work --once`、`schedule:run --once`；`doctor --config` 按 starter 七件套内置结构严格校验未知字段/枚举/数值。
+- **调度增强**：`Runner.Cron`（标准 5 字段 `* , - /`，日/周受限取 OR）、`WithLastRunStore(cache.Store)` 计划槽位持久化去重（重启/多实例）、`schedule/pgrecorder`（`EnsureTable`/`New`/`Recorder`，表 `rise_schedule_runs`）。
+- **ORM 增量**：`LoadManyToMany`/`LoadManyToManyStr`；命名预加载 `Preloader[T]`、`WithPreloader`、`Builder.With`（Get/First/Paginate 终结后执行）；`decimal.Decimal` 字段经 `driver.Valuer` 文本回退默认兼容读写。
+- **Session/Cache**：`Session.Flash`/`GetFlash`/`Flashes`（下个请求可见一次）；`cache.WithJitter`（正 TTL ±ratio，Forever 不变）、`cache.WithObserver`/`ObserverFunc`；session/memory 惰性清扫过期条目。
+- **OpenAPI**：`Document` 构建器（`NewDocument`/`Add`/`DefineSchema`/`SetServers`/`AddSecurityScheme`/`SetSecurity`/`Spec`/`JSON`/`Handler`/`ValidateRouter`），支持 components/schemas `$ref`、多状态码、请求体可选与安全方案；`SchemaOf` 识别 `validate` 的 `oneof/email/url/uuid`；blog-api 新增 `/openapi.json` 示例与路由一致性测试。
+- **插件**：可选 `plugin.Dependent`（`Dependencies() []string`）依赖拓扑排序；缺失/循环/空依赖返回 `invalid_argument`。
+- **存储/邮件**：`storage.WithMaxBytes`/`storage.MaxBytes`（local/s3 超限拒绝并清理半成品）；local 文件 0600/子目录 0700；S3 真实端点集成测试（env gated）；`mail.RetryPolicy` 与 `smtp.NewWithPolicy`（瞬时网络/4xx 重试，5xx/取消不重试）。
+- **AI Skills**：新增 4 个（observability/schedule/cache-session/storage-mail）并扩充既有 12 个，共 16 个（skillcheck 140 引用）。
+- **测试与文档**：队列终态失败指标、PG 多 Worker soak、队列/调度 CLI 端到端、调度 PG/Redis 多实例去重、ORM 钩子/Preloader/M2M/decimal、Session Flash、Cache 抖动/观测、存储上限/权限、邮件重试集成或单元测试；新增 ADR-038、`docs/audit-2026-12-18.md`、observability/03/04/coverage 与 README 同步。
+
+### Changed（行为变更）
+
+- **队列指标 result 语义**：达到 `MaxAttempts` 归档终态记 `failed`（原误记 `retry`），未达上限记 `retry`；投递侧保持 `enqueued`/`enqueue_failed`。依赖该标签的监控/告警需同步调整。
+- **ORM 钩子覆盖矩阵**：`CreateAll`（逐项 Before/AfterCreate）、`UpdateByID`/`UpdateByIDs`（仅存在行 Before/AfterUpdate；BeforeUpdate 对 data 涉及列的修改回写 UPDATE）、`DeleteByIDs`（仅存在行 Before/AfterDelete）、`Builder.Upsert`（先 BeforeCreate+BeforeUpdate，SQL 后按 `RETURNING (xmax = 0)` 执行 AfterCreate/AfterUpdate；DO NOTHING 未写入不触发 After）现触发钩子；未注册钩子的调用路径保持原单条 SQL。
+- **调度**：`Cron` 与槽位去重为显式注册能力，默认行为不变；`schedule.Runner` 状态改为内部 weak map 保存（不改变导出结构布局）。
+
+### Fixed
+
+- Starter 日志配置（log.yaml）此前未实际读取，现按配置生效；OTel 文档宣称的 Provider 装配落地为可选实现并明确 DB/Queue span 边界。
+- `docs/coverage.md` 覆盖率表与基线漂移同步；文档中事务/队列/插件/OpenAPI/存储/邮件/MVC 的过时或过誉表述按 2026-12-18 复核结论修正。
+
+### 升级说明
+
+- 1.x API 兼容：仅新增导出符号与方法，无移除/改名/签名变更（`api-surface.json` 重新生成，diff 结果 0 移除/0 签名变更）。
+- ORM 钩子行为变化与队列指标标签变化详见上；如依赖旧行为请调整业务或监控。
+- `storage/s3` 真实联调需设置 `RISEGO_TEST_S3_ENDPOINT`/`RISEGO_TEST_S3_BUCKET` 并运行 `-tags integration`；未配置自动跳过。
+
 ## [v1.7.14] — 修复登录路径计时测试偶发失败
 
 ### Fixed

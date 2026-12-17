@@ -1,0 +1,24 @@
+{extend name="layout/base" /}
+
+{block name="title"}写文章{/block}
+
+{block name="content"}
+<h1>写文章</h1>
+<p class="lead">标题最多 100 字，正文至少 10 字；发布后会经队列异步生成摘要，并回到列表展示更新后的文章总数。</p>
+
+{notempty name="error"}
+<p class="error">{$error}</p>
+{/notempty}
+
+<form class="stack" method="post" action="/post">
+  <label>
+    标题
+    <input name="title" value="{$form.title}" maxlength="100" placeholder="给文章起一个清晰的标题" required autofocus>
+  </label>
+  <label>
+    正文
+    <textarea name="body" rows="12" placeholder="写点值得分享的内容（至少 10 个字）……" required>{$form.body}</textarea>
+  </label>
+  <button type="submit">发布文章</button>
+</form>
+{/block}

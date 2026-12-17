@@ -36,3 +36,8 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 queue.Dispatch(ctx, be, job, queue.WithTraceID(c.TraceID()))
 tid, ok := queue.TraceIDFrom(ctx) // Handle 内读取
 ```
+
+## 交付检查（v1.7.15）
+- 修改导出符号时同步生成 `api-surface.json` 并补 ADR/CHANGELOG；本 Skill 的符号引用由 skillcheck 门禁校验。
+- 运行相关测试：`go test ./queue/... -count=1`；数据层改动补 `-tags integration`（本地 PostgreSQL/Redis）。
+- 错误一律使用 errs 包错误码与 `errors.Is`；禁止字符串比较错误；集成测试未配置环境变量应 skip 而非伪造通过。

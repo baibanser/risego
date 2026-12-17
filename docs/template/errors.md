@@ -33,7 +33,7 @@
 ```text
 Template Error
 
-File:   resources/view/index/index.html
+File:   view/index/index.html
 Line:   18
 Column: 12
 
@@ -44,7 +44,7 @@ Template:
   > 18 | ...
 
 Included from:
-  - resources/view/index/index.html
+  - view/index/index.html
 ```
 
 - RiseGo 语法（标签/变量/表达式）错误由自研解析器给出精确行列。

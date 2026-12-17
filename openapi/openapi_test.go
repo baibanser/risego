@@ -130,3 +130,54 @@ func TestOpenAPIDefaultsAndPrimitiveSchemas(t *testing.T) {
 		}
 	}
 }
+
+type enumReq struct {
+	Status string `json:"status" validate:"required,oneof=draft published"`
+	Email  string `json:"email" validate:"email"`
+	Home   string `json:"home" validate:"url"`
+	UID    string `json:"uid" validate:"uuid"`
+}
+
+// v1.7.15：SchemaOf 读取 oneof/email/url/uuid 约束；Document 输出 components/servers/security/多状态码。
+func TestOpenAPIExtended(t *testing.T) {
+	s := openapi.SchemaOf(enumReq{})
+	if got := s.Properties["status"].Enum; len(got) != 2 || got[0] != "draft" || got[1] != "published" {
+		t.Fatalf("oneof 应生成 enum: %#v", got)
+	}
+	if s.Properties["email"].Format != "email" || s.Properties["home"].Format != "uri" || s.Properties["uid"].Format != "uuid" {
+		t.Fatalf("format 映射不符: %+v", s.Properties)
+	}
+
+	reg := openapi.NewDocument(openapi.Info{Title: "Ext", Version: "2.0.0"})
+	reg.SetServers(openapi.Server{URL: "https://api.example.com", Description: "prod"})
+	reg.AddSecurityScheme("bearerAuth", openapi.SecurityScheme{Type: "http", Scheme: "bearer", BearerFormat: "JWT"})
+	reg.SetSecurity([]string{"bearerAuth"})
+	reg.DefineSchema("UserCreate", enumReq{})
+	opt := false
+	if err := reg.Add("POST", "/users", openapi.OperationSpec{
+		OperationID:         "createUser",
+		RequestBodyRef:      "UserCreate",
+		RequestBodyRequired: &opt,
+		Responses: map[int]openapi.ResponseSpec{
+			201: {Description: "Created", Ref: "UserCreate"},
+			422: {Description: "Validation error"},
+		},
+		Security: [][]string{{"bearerAuth"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := reg.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	for _, want := range []string{
+		"https://api.example.com", "bearerAuth", `"security"`,
+		`"components"`, `"schemas"`, `"$ref": "#/components/schemas/UserCreate"`,
+		`"201"`, `"422"`, `"Created"`, `"required": false`, `"enum"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("扩展 OpenAPI 输出缺少 %q:\n%s", want, text)
+		}
+	}
+}

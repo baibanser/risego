@@ -151,7 +151,9 @@ func schemaOfType(t reflect.Type, seen map[reflect.Type]bool) *Schema {
 				if name == "" {
 					name = f.Name
 				}
-				s.Properties[name] = schemaOfType(f.Type, seen)
+				prop := schemaOfType(f.Type, seen)
+				applyValidateTag(prop, f.Tag.Get("validate"))
+				s.Properties[name] = prop
 				if strings.Contains(f.Tag.Get("validate"), "required") {
 					s.Required = append(s.Required, name)
 				}
@@ -162,6 +164,34 @@ func schemaOfType(t reflect.Type, seen map[reflect.Type]bool) *Schema {
 		return s
 	default:
 		return &Schema{}
+	}
+}
+
+// applyValidateTag 将 validate 标签的常用约束映射到 JSON Schema（v1.7.15）：
+// oneof=a b → enum；email/url/uuid → format（required 由结构体字段处理）。
+func applyValidateTag(s *Schema, tag string) {
+	if s == nil || tag == "" {
+		return
+	}
+	for _, rule := range strings.Split(tag, ",") {
+		rule = strings.TrimSpace(rule)
+		switch {
+		case strings.HasPrefix(rule, "oneof="):
+			vals := strings.Fields(strings.TrimPrefix(rule, "oneof="))
+			if len(vals) > 0 {
+				enum := make([]any, len(vals))
+				for i, v := range vals {
+					enum[i] = v
+				}
+				s.Enum = enum
+			}
+		case rule == "email":
+			s.Format = "email"
+		case rule == "url":
+			s.Format = "uri"
+		case rule == "uuid":
+			s.Format = "uuid"
+		}
 	}
 }
 

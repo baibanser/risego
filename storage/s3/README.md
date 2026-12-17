@@ -56,3 +56,18 @@ cd storage/s3 && go test ./...
 ```
 
 单测用 `httptest` 模拟 S3 兼容端点（无需真实云服务或容器）。
+
+## 真实环境联调测试（v1.7.15）
+
+默认单测仅使用 `httptest` 模拟端点；真实 MinIO/AWS S3 联调由环境变量显式启用并自动跳过：
+
+```bash
+cd storage/s3
+RISEGO_TEST_S3_ENDPOINT=http://127.0.0.1:9000 \
+RISEGO_TEST_S3_BUCKET=your-bucket \
+RISEGO_TEST_S3_REGION=us-east-1 \
+AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin \
+go test -tags integration -run TestS3RealEndpoint ./...
+```
+
+覆盖 Put/Get/Exists/预签名 URL/Delete/未命中错误语义与 `storage.WithMaxBytes` 上限。

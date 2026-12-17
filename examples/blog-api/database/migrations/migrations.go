@@ -9,5 +9,7 @@ func All() []migrate.Migration {
 	return []migrate.Migration{
 		MigrationCreateUser{},
 		MigrationCreatePost{},
+		MigrationAddPostStatus{},
+		MigrationCreateComment{},
 	}
 }

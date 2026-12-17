@@ -1,0 +1,68 @@
+//go:build integration
+
+package s3_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/storage"
+	s3drv "github.com/baibanser/risego/storage/s3"
+)
+
+// 真实 MinIO/AWS S3 兼容端点联调（v1.7.15）：未配置环境变量时自动跳过。
+// 所需环境：RISEGO_TEST_S3_ENDPOINT、RISEGO_TEST_S3_BUCKET；凭证经 AWS_ACCESS_KEY_ID /
+// AWS_SECRET_ACCESS_KEY；可选 RISEGO_TEST_S3_REGION（默认 us-east-1）。
+func TestS3RealEndpoint(t *testing.T) {
+	endpoint := os.Getenv("RISEGO_TEST_S3_ENDPOINT")
+	bucket := os.Getenv("RISEGO_TEST_S3_BUCKET")
+	if endpoint == "" || bucket == "" {
+		t.Skip("未设置 RISEGO_TEST_S3_ENDPOINT/RISEGO_TEST_S3_BUCKET，跳过真实 S3 联调")
+	}
+	region := os.Getenv("RISEGO_TEST_S3_REGION")
+	if region == "" {
+		region = "us-east-1"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store, err := s3drv.New(ctx, s3drv.Config{
+		Bucket: bucket, Region: region, Endpoint: endpoint, PathStyle: true,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	key := fmt.Sprintf("risego-it-%d.txt", time.Now().UnixNano())
+	if err := store.Put(ctx, key, strings.NewReader("risego-s3-it"), storage.WithContentType("text/plain"), storage.WithMaxBytes(64)); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	defer func() { _ = store.Delete(ctx, key) }()
+	rc, err := store.Get(ctx, key)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	body, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if string(body) != "risego-s3-it" {
+		t.Fatalf("内容不符: %q", body)
+	}
+	if ok, err := store.Exists(ctx, key); err != nil || !ok {
+		t.Fatalf("Exists: ok=%v err=%v", ok, err)
+	}
+	url, err := store.URL(ctx, key)
+	if err != nil || !strings.HasPrefix(url, "http") {
+		t.Fatalf("预签名 URL 异常: %q err=%v", url, err)
+	}
+	if err := store.Delete(ctx, key); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := store.Get(ctx, key); !errors.Is(err, errs.NewError("storage.not_found", "")) {
+		t.Fatalf("删除后应 storage.not_found: %v", err)
+	}
+}

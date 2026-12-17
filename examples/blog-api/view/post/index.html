@@ -1,0 +1,53 @@
+{extend name="layout/base" /}
+
+{block name="title"}文章列表{/block}
+
+{block name="content"}
+<h1>文章列表</h1>
+<p class="lead">记录后端迁移、查询构造、模板安全与异步队列的示例小站。标题支持搜索，文章按每页 5 篇分页展示。</p>
+
+<form class="search" method="get" action="/">
+  <input type="search" name="kw" value="{$kw}" placeholder="按标题搜索，例如：模板 / 队列">
+  <button type="submit">搜索</button>
+</form>
+
+{notempty name="list"}
+<ul class="posts">
+  {volist name="list" id="vo"}
+  <li>
+    <a href="/post/{$vo.id}">{$vo.title}</a>
+    <span class="meta">{$vo.created_at|date="Y-m-d"} · {$vo.status_text}</span>
+    <form method="post" action="/post/{$vo.id}/delete">
+      <button class="danger" type="submit">删除</button>
+    </form>
+  </li>
+  {/volist}
+</ul>
+{/notempty}
+{empty name="list"}
+<p class="empty">没有找到文章。</p>
+{/empty}
+
+{notempty name="pageLinks"}
+<div class="pager">
+  <p class="pager-info">第 {$page.current} / {$page.last} 页 · 共 {$page.total} 篇匹配文章</p>
+  <ul class="pagination">
+    {notempty name="page.prev_url"}
+    <li><a href="{$page.prev_url}">← 上一页</a></li>
+    {/notempty}
+    {volist name="pageLinks" id="pl"}
+    {if condition="$pl.active"}
+    <li class="active"><span>{$pl.num}</span></li>
+    {else /}
+    <li><a href="{$pl.url}">{$pl.num}</a></li>
+    {/if}
+    {/volist}
+    {notempty name="page.next_url"}
+    <li><a href="{$page.next_url}">下一页 →</a></li>
+    {/notempty}
+  </ul>
+</div>
+{/notempty}
+
+<p class="total">站点共 {$total} 篇文章</p>
+{/block}

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/baibanser/risego/cache/memory"
 	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/examples/blog-api/app/api/model"
 	"github.com/baibanser/risego/examples/blog-api/app/api/service"
@@ -35,7 +36,8 @@ func TestPostServiceCreateOutboxAtomic(t *testing.T) {
 		t.Fatalf("queue.EnsureTables: %v", err)
 	}
 	repo := orm.New[model.Post](db)
-	svc := service.NewPostService(db, repo)
+	commentRepo := orm.New[model.Comment](db)
+	svc := service.NewPostService(db, repo, commentRepo, memory.New())
 
 	id, err := svc.Create(ctx, validate.CreatePostRequest{UserID: 1, Title: "outbox", Body: "body"})
 	if err != nil || id == 0 {

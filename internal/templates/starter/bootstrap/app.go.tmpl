@@ -6,6 +6,8 @@ import (
 	"crypto/subtle"
 	"log/slog"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/baibanser/risego"
@@ -13,6 +15,7 @@ import (
 	"github.com/baibanser/risego/cli"
 	"github.com/baibanser/risego/config"
 	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/metrics"
 	"github.com/baibanser/risego/middleware"
 	"github.com/baibanser/risego/session"
@@ -23,6 +26,11 @@ import (
 {{- end}}
 	"{{.Module}}/routes"
 	goredis "github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
 // DatabaseConfig 数据库配置（config/database.yaml；env RISEGO_DATABASE_DSN 覆盖优先，ADR-007）。
@@ -40,10 +48,97 @@ type AuthConfig struct {
 	Audience string `yaml:"audience"`
 }
 
+// LogConfig 日志配置（config/log.yaml 或 env：RISEGO_LOG_FORMAT / RISEGO_LOG_LEVEL）。
+// Format 支持 json/text（默认 text）；Level 支持 debug/info/warn/error（默认 info）。
+type LogConfig struct {
+	Format string `yaml:"format"`
+	Level  string `yaml:"level"`
+}
+
+// newLogger 按 LogConfig 构造 slog.Logger；非法 format/level 返回错误（不静默降级）。
+func newLogger(cfg LogConfig) (*slog.Logger, error) {
+	format := strings.ToLower(strings.TrimSpace(cfg.Format))
+	if format == "" {
+		format = "text"
+	}
+	levelStr := strings.ToLower(strings.TrimSpace(cfg.Level))
+	if levelStr == "" {
+		levelStr = "info"
+	}
+	var level slog.Level
+	switch levelStr {
+	case "debug":
+		level = slog.LevelDebug
+	case "info":
+		level = slog.LevelInfo
+	case "warn":
+		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
+	default:
+		return nil, errs.NewError("invalid_argument",
+			"bootstrap: 非法日志级别 "+cfg.Level+"（可选 debug/info/warn/error）")
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	switch format {
+	case "json":
+		return slog.New(slog.NewJSONHandler(os.Stdout, opts)), nil
+	case "text":
+		return slog.New(slog.NewTextHandler(os.Stdout, opts)), nil
+	default:
+		return nil, errs.NewError("invalid_argument",
+			"bootstrap: 非法日志格式 "+cfg.Format+"（可选 json/text）")
+	}
+}
+
+// initTracing 在设置 OTEL_EXPORTER_OTLP_ENDPOINT 时安装 OTLP/HTTP TracerProvider，
+// 并在停机 StageFlush 刷新导出；未设置时不初始化导出器（no-op）。
+// 采样率经 OTEL_TRACES_SAMPLER_ARG（0..1，默认 1）配置。
+// 仅 HTTP 入口产生 span；DB/Queue 以 trace_id 字符串透传（见 docs/observability.md）。
+func initTracing(app *risego.App) error {
+	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") == "" {
+		return nil
+	}
+	ratio := 1.0
+	if raw := os.Getenv("OTEL_TRACES_SAMPLER_ARG"); raw != "" {
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil || v < 0 || v > 1 {
+			return errs.NewError("invalid_argument",
+				"bootstrap: OTEL_TRACES_SAMPLER_ARG 须为 0..1 的小数")
+		}
+		ratio = v
+	}
+	exporter, err := otlptracehttp.New(context.Background())
+	if err != nil {
+		return errs.Wrap(err, "internal_error", "bootstrap: 初始化 OTLP 导出器失败")
+	}
+	tp := sdktrace.NewTracerProvider(
+		sdktrace.WithBatcher(exporter),
+		sdktrace.WithResource(resource.NewSchemaless(
+			attribute.String("service.name", "{{.Module}}"),
+		)),
+		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))),
+	)
+	otel.SetTracerProvider(tp)
+	app.OnShutdown(risego.StageFlush, "otel", func(ctx context.Context) error {
+		return tp.Shutdown(ctx)
+	})
+	return nil
+}
+
 // New 构造应用。配置了数据库 DSN（yaml 或 env）时接线数据库连接与就绪检查。
 // v1.7.5：返回 error 由调用方（Execute/main）决定退出，不在构造期 os.Exit。
 // v1.7.7：配置解析失败向上返回（不再静默降级为无数据库模式）；数据库关闭挂接停机钩子。
 func New() (*risego.App, *database.DB, error) {
+	logCfg, err := config.Load[LogConfig]("log")
+	if err != nil {
+		return nil, nil, err
+	}
+	logger, err := newLogger(logCfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	slog.SetDefault(logger)
 	dbCfg, err := config.Load[DatabaseConfig]("database")
 	if err != nil {
 		return nil, nil, err
@@ -54,7 +149,10 @@ func New() (*risego.App, *database.DB, error) {
 	}
 	var db *database.DB
 	// 监听地址统一 canonical RISEGO_APP_ADDR，兼容历史 APP_ADDR。
-	opts := []risego.Option{risego.WithAddr(envOr("RISEGO_APP_ADDR", envOr("APP_ADDR", ":8080")))}
+	opts := []risego.Option{
+		risego.WithAddr(envOr("RISEGO_APP_ADDR", envOr("APP_ADDR", ":8080"))),
+		risego.WithLogger(logger),
+	}
 	if dbCfg.DSN != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -70,11 +168,14 @@ func New() (*risego.App, *database.DB, error) {
 		opts = append(opts, risego.WithDB(db))
 	}
 {{- if .IsWeb}}
-	// 页面模板：resources/view 下按相对路径命名（index/index → index/index.html）。
+	// 页面模板：view 下按相对路径命名（index/index → index/index.html）。
 	// 配置或模板语法错误在 New 期 panic（启动即失败），见 docs/template/。
-	opts = append(opts, risego.WithViewConfig(view.Config{Directory: "resources/view"}))
+	opts = append(opts, risego.WithViewConfig(view.Config{Directory: "view"}))
 {{- end}}
 	app := risego.New(opts...)
+	if err := initTracing(app); err != nil {
+		return nil, nil, err
+	}
 	mt := metrics.New()
 
 	// Session 存储：配置 REDIS_ADDR 时使用 Redis；未配置时退回内存存储（仅适合单实例/开发）。
@@ -89,7 +190,7 @@ func New() (*risego.App, *database.DB, error) {
 
 	middlewares := []risego.Middleware{
 		middleware.RequestID(),
-		middleware.AccessLog(slog.Default()),
+		middleware.AccessLog(logger),
 		middleware.Metrics(mt),
 		middleware.Trace(),
 		// Recover 位于观测中间件内侧：panic 请求仍写入 AccessLog/Metrics 500。

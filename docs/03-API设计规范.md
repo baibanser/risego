@@ -437,3 +437,13 @@ func Show(c *risego.Context) error {
 	return c.Success("操作成功", nil)
 }
 ```
+
+---
+
+## OpenAPI 文档生成（v1.7.15，ADR-038）
+
+- 框架**不自动推导** handler 入参/出参；操作需显式登记。
+- `openapi.Registry`（v1.7.7）保持原行为：`Add(method, path, Operation)` + `SchemaOf`（反射 `json` / `validate:"required"`；v1.7.15 起额外识别 `oneof` → enum、`email`/`url`/`uuid` → format），`Spec` 输出基础 OpenAPI 3.1（200 响应）。
+- 新增 `openapi.Document`（`NewDocument`）：`Add(method, path, OperationSpec)` 支持多状态码 `Responses`、`RequestBodyRef`/`Resp.Ref` 引用 `components/schemas`（`DefineSchema`）、`SetServers`、`AddSecurityScheme`/`SetSecurity`；`ValidateRouter(router)` 校验已登记 operation 与 `Router.RouteList()` 的 method+path 一致。示例见 `examples/blog-api/routes/openapi.go`（挂载 `/openapi.json`）。
+- `Parameter` 路径参数仍自动补齐（`{id}`）；`Handler()` 仅输出 JSON，不含 UI。
+

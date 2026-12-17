@@ -1,3 +1,5 @@
-# 日志配置（总纲 §11.1）
-# format: json          # json（生产）/ text（开发）
-# level: info
+# 日志配置（总纲 §11.1；env RISEGO_LOG_FORMAT / RISEGO_LOG_LEVEL 覆盖优先）
+# format: text          # json（生产）/ text（开发，默认）
+# level: info           # debug / info（默认）/ warn / error
+format: text
+level: info

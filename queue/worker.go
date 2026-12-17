@@ -127,7 +127,13 @@ func NewWorker(backend Backend, handlers HandlerRegistry, opts ...WorkerOption) 
 
 // Run 主循环：ctx 取消后停止取新任务，等待在途任务在 shutdownTimeout 宽限期内完成；
 // 宽限期满取消在途任务 ctx 并按失败重试路径重排（不再依赖租约过期）。
-func (w *Worker) Run(ctx context.Context) error {
+func (w *Worker) Run(ctx context.Context) error { return w.run(ctx, false) }
+
+// RunOnce 执行一轮认领/消费（含租约过期重投与到期任务处理）后返回；
+// 停机仍遵循 shutdownTimeout 与优雅排空语义（v1.7.15 运维补齐，供 queue:work --once 与脚本使用）。
+func (w *Worker) RunOnce(ctx context.Context) error { return w.run(ctx, true) }
+
+func (w *Worker) run(ctx context.Context, once bool) error {
 	if err := w.validate(); err != nil {
 		return err
 	}
@@ -148,6 +154,8 @@ func (w *Worker) Run(ctx context.Context) error {
 	jobBase := context.WithoutCancel(ctx)
 	jobsCtx, cancelJobs := context.WithCancel(jobBase)
 	defer cancelJobs()
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
 
 	jobs := make(chan Claimed)
 	var workerErr error
@@ -178,7 +186,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			ticker := time.NewTicker(w.lagEvery)
 			defer ticker.Stop()
 			collect := func() {
-				lag, err := w.backend.Lag(ctx)
+				lag, err := w.backend.Lag(runCtx)
 				if err != nil {
 					w.logError(err)
 					return
@@ -188,7 +196,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			collect()
 			for {
 				select {
-				case <-ctx.Done():
+				case <-runCtx.Done():
 					return
 				case <-ticker.C:
 					collect()
@@ -208,18 +216,18 @@ func (w *Worker) Run(ctx context.Context) error {
 		defer timer.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-runCtx.Done():
 				return
 			case <-timer.C:
 				busy := false
-				if n, err := w.backend.RequeueExpired(ctx); err != nil {
+				if n, err := w.backend.RequeueExpired(runCtx); err != nil {
 					w.logError(err)
 				} else if n > 0 {
 					busy = true
 					w.logger.Warn("租约过期任务重投", "count", n)
 				}
 				for i := 0; i < w.concurrency; i++ {
-					c, err := w.backend.Claim(ctx, w.lease)
+					c, err := w.backend.Claim(runCtx, w.lease)
 					if err != nil {
 						w.logError(err)
 						break
@@ -230,7 +238,7 @@ func (w *Worker) Run(ctx context.Context) error {
 					busy = true
 					select {
 					case jobs <- *c:
-					case <-ctx.Done():
+					case <-runCtx.Done():
 						return
 					}
 				}
@@ -243,11 +251,15 @@ func (w *Worker) Run(ctx context.Context) error {
 					}
 				}
 				timer.Reset(backoff)
+				if once {
+					cancelRun()
+					return
+				}
 			}
 		}
 	}()
 
-	<-ctx.Done()
+	<-runCtx.Done()
 	// 等待轮询协程退出并关闭 jobs，确保不再认领新任务。
 	<-loopDone
 
@@ -369,15 +381,21 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 	}
 	if runErr != nil {
 		next := c.Attempts + 1
+		// 指标 result 语义（docs/observability.md）：达到最大尝试次数归档失败记 failed，
+		// 否则进入重试队列记 retry；与 PostgresBackend.Fail 的归档条件一致。
+		result := "retry"
+		if next >= c.MaxAttempts {
+			result = "failed"
+		}
 		if ctx.Err() != nil {
 			// 停机宽限期超时：任务 ctx 被取消，立即按失败重试路径重排，避免依赖租约过期。
-			w.observeQueueJobDuration(c.Name, "retry", duration)
-			w.incQueueJob(c.Name, "retry")
+			w.observeQueueJobDuration(c.Name, result, duration)
+			w.incQueueJob(c.Name, result)
 			logger.Warn("shutdown timeout: requeue interrupted job", "name", c.Name, "id", c.ID, "error", runErr.Error())
 			return w.fail(context.WithoutCancel(ctx), c, next, time.Now().UTC(), runErr.Error())
 		}
-		w.observeQueueJobDuration(c.Name, "retry", duration)
-		w.incQueueJob(c.Name, "retry")
+		w.observeQueueJobDuration(c.Name, result, duration)
+		w.incQueueJob(c.Name, result)
 		logger.Warn("job failed", "name", c.Name, "id", c.ID, "error", runErr.Error())
 		return w.fail(context.WithoutCancel(ctx), c, next, time.Now().UTC().Add(backoff(next)), runErr.Error())
 	}

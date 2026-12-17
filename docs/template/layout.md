@@ -3,14 +3,14 @@
 布局用于把页面内容套进公共外壳。
 
 ```html
-<!-- resources/view/layout/base.html -->
+<!-- view/layout/base.html -->
 <!doctype html>
 <html>
 <head><title>{block name="title"}RiseGo{/block}</title></head>
 <body>{__CONTENT__}</body>
 </html>
 
-<!-- resources/view/index/index.html -->
+<!-- view/index/index.html -->
 {layout name="layout/base" /}
 <h1>首页</h1>
 ```

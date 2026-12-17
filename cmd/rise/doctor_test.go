@@ -145,8 +145,28 @@ func TestDoctorConfigFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err = runDoctor(t, "doctor", "--config")
-	if err != nil || !strings.Contains(out, "未做 typed") && !strings.Contains(out, "不执行 typed") {
-		t.Fatalf("doctor --config 通过时应提示 typed 校验边界: %v\n%s", err, out)
+	if err != nil || !strings.Contains(out, "已按内置模板结构严格校验") {
+		t.Fatalf("doctor --config 通过时应提示已知字段严格校验边界: %v\n%s", err, out)
+	}
+	// 未知字段应被拒绝（KnownFields(true)）
+	if err := os.WriteFile(filepath.Join("config", "log.yaml"), []byte("format: json\nunknown_key: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = runDoctor(t, "doctor", "--config"); err == nil || !strings.Contains(out, "unknown_key") {
+		t.Fatalf("未知配置字段应检出: %v\n%s", err, out)
+	}
+	// 非法枚举值应被拒绝
+	if err := os.WriteFile(filepath.Join("config", "log.yaml"), []byte("format: xml\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = runDoctor(t, "doctor", "--config"); err == nil || !strings.Contains(out, "log.yaml") {
+		t.Fatalf("非法日志格式应检出: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join("config", "log.yaml"), []byte("format: json\nlevel: debug\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = runDoctor(t, "doctor", "--config"); err != nil {
+		t.Fatalf("合法 log.yaml 应通过: %v\n%s", err, out)
 	}
 }
 

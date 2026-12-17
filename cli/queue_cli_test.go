@@ -74,3 +74,20 @@ func TestQueueCLIRequiresWorker(t *testing.T) {
 		}
 	}
 }
+
+func TestQueueWorkOnceFlag(t *testing.T) {
+	backend := &queueCLIBackend{}
+	worker := queue.NewWorker(backend, queue.HandlerRegistry{})
+	root := cli.NewRootCommand(cli.Options{App: testApp(), Worker: worker})
+	root.SetArgs([]string{"queue:work", "--once"})
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(context.Background()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("queue:work --once: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queue:work --once 未在一轮后退出")
+	}
+}
