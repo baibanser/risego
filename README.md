@@ -7,7 +7,7 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.13（框架侧 P0 治理与覆盖率门禁修复，ADR-037；替代未完成发布的 v1.7.12）**：PostgreSQL 16/18 双版本 CI 集成矩阵与 Doctor 最低版本校验；嵌套事务清理失败/序列化冲突/死锁标记根事务不可提交（清理错误不再静默丢弃）；ORM After Hook 失败语义与覆盖矩阵文档+测试锁定（1.x 行为不变）；Transactional Outbox 标准与 blog-api `DispatchTx` 示例改造；幂等处理规范与 `examples/idempotency` 可运行示例；补齐 schedule 确定性覆盖率用例（schedule 100%，质量口径 total 82.9%）；无导出 API 变更；
+- 当前版本：**v1.7.14（登录路径计时测试稳定性修复，内容同 v1.7.13）**：PostgreSQL 16/18 双版本 CI 集成矩阵与 Doctor 最低版本校验；嵌套事务清理失败/序列化冲突/死锁标记根事务不可提交（清理错误不再静默丢弃）；ORM After Hook 失败语义与覆盖矩阵文档+测试锁定（1.x 行为不变）；Transactional Outbox 标准与 blog-api `DispatchTx` 示例改造；幂等处理规范与 `examples/idempotency` 可运行示例；补齐 schedule 确定性覆盖率用例（schedule 100%，质量口径 total 82.9%）；无导出 API 变更；
   v1.7.10（PostgreSQL 单库收口，ADR-035，历史兼容例外）：移除 MySQL/SQLite 适配器与 `database.Dialect`/`Dialecter` 等方言抽象，依赖移除 `go-sql-driver/mysql`/`modernc.org/sqlite`；测试改为隔离 schema 的本地 PostgreSQL（`-short` 跳过），CI 移除 MySQL service；修复 ORM PostgreSQL `uuid` 列映射与 `session/database.SaveVersion` 参数编号；文档改为 PostgreSQL 单库契约；
   v1.7.9（评审整改与安全加固，ADR-034）：修复校验消息、`readyz`/停机 hook 稳定性、内存锁、Argon2 边界、Redis 队列 trace 与 `cache/database Set(Forever)`；数据层默认连接池 20/2/30m、显式查询超时/启动重试；迁移 checksum/预构建/锁超时；OIDC HTTPS/JWKS 冷缺/state 辅助；API 语义签名门禁；Release 依赖 `verify`+`security`；ORM 分页上限 100；脚手架共享 `requireAuth` 与文档一致性；
   v1.7.8（CI 修复：Cosign bundle 签名与 GolangCI 告警清零）：修复 Release 签名配置与 lint 告警，行为/API 同 v1.7.7；
@@ -30,7 +30,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.13
+go install github.com/baibanser/risego/cmd/rise@v1.7.14
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -463,9 +463,9 @@ pip install -r requirements-docs.txt && mkdocs serve
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.13**，见 ADR-037/CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.14**，见 ADR-037/CHANGELOG）。完整路线图见文档 01 §4。
 
-## 已知限制（v1.7.13）
+## 已知限制（v1.7.14）
 
 - **v1.7.12 嵌套事务边界（ADR-037）**：内层清理失败或返回序列化冲突/死锁（40001/40P01）会使根事务不可提交，外层捕获错误后仍会回滚并返回错误；序列化冲突重试请用 `database.WithRetry` 包裹整个 `DB.Transaction`。
 - **v1.7.12 After Hook 语义（ADR-037）**：After 钩子在 SQL 执行后运行并原样返回错误，不自动回滚写入；非事务调用下写入已持久化，需要原子回滚时在显式 `DB.Transaction` 内调用并透传错误（1.x 行为不变，文档 04 §5.1）。
