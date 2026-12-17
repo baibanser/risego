@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/baibanser/risego/errs"
 )
@@ -67,6 +68,56 @@ func newRouter(app *App) *Router {
 	return &Router{app: app, mux: http.NewServeMux(), named: map[string]map[string]*routeEntry{}}
 }
 
+// ensureMutable 路由只能在 App.Routes 注册阶段（routing=true 且 built=false）变更；
+// 构建后注册/修改一律 panic，避免并发写 Router/ServeMux 与 405 索引过期。
+func (r *Router) ensureMutable() {
+	if r == nil || r.app == nil {
+		return
+	}
+	a := r.app
+	a.mu.Lock()
+	ok := a.routing && !a.built
+	a.mu.Unlock()
+	if !ok {
+		panic("router: 路由只能在 App.Routes 注册阶段注册/修改")
+	}
+}
+
+// normalizeGroupPrefix 校验并规范化分组前缀：空串或 / 开头、禁止 //、去掉尾斜杠（"/" 归一为 ""）。
+func normalizeGroupPrefix(prefix string) string {
+	if prefix == "" {
+		return ""
+	}
+	if !strings.HasPrefix(prefix, "/") {
+		panic(fmt.Sprintf("router: 分组前缀必须以 / 开头: %q", prefix))
+	}
+	if strings.Contains(prefix, "//") {
+		panic(fmt.Sprintf("router: 分组前缀不得包含 //: %q", prefix))
+	}
+	p := strings.TrimRight(prefix, "/")
+	if p == "" {
+		return ""
+	}
+	return p
+}
+
+// joinGroupPath 拼接分组前缀与子路由路径：禁止子路径非 / 开头与 //，避免 ServeMux unclean path panic。
+func joinGroupPath(prefix, pattern string) string {
+	if pattern == "" {
+		if prefix == "" {
+			return "/"
+		}
+		return prefix
+	}
+	if !strings.HasPrefix(pattern, "/") {
+		panic(fmt.Sprintf("router: 路由路径必须以 / 开头: %q", pattern))
+	}
+	if strings.Contains(pattern, "//") {
+		panic(fmt.Sprintf("router: 路由路径不得包含 //: %q", pattern))
+	}
+	return prefix + pattern
+}
+
 // normalizePattern 统一 {id} 参数语法：解析器同时接受 :id 并归一化（文档 03 §7.2.1）。
 func normalizePattern(p string) string {
 	parts := strings.Split(p, "/")
@@ -80,8 +131,18 @@ func normalizePattern(p string) string {
 
 // register 注册路由；冲突由 ServeMux 在注册期 panic（文档 03 §7.2.2）。
 func (r *Router) register(method, pattern string, h Handler, mws []Middleware, group string) {
+	r.ensureMutable()
 	if h == nil {
 		panic(fmt.Sprintf("router: 路由 %s %s 注册了 nil handler", method, pattern))
+	}
+	if pattern == "" {
+		panic("router: 路由路径不能为空")
+	}
+	if !strings.HasPrefix(pattern, "/") {
+		panic(fmt.Sprintf("router: 路由路径必须以 / 开头: %q", pattern))
+	}
+	if strings.Contains(pattern, "//") {
+		panic(fmt.Sprintf("router: 路由路径不得包含 //: %q", pattern))
 	}
 	p := normalizePattern(pattern)
 	key := method + " " + p
@@ -93,13 +154,21 @@ func (r *Router) register(method, pattern string, h Handler, mws []Middleware, g
 		panic(fmt.Sprintf("router: 路由冲突（重复注册）: %s", key))
 	}
 	r.named[p][method] = entry
-	r.mux.HandleFunc(key, func(w http.ResponseWriter, req *http.Request) {
+	// Go 1.22+ ServeMux 中尾部 "/" 表示子树通配（如 GET / 会兜底所有未匹配 GET），
+	// 与框架“尾部斜杠默认严格匹配 / 根路径仅匹配 /”的契约冲突：注册时对尾部 "/" 追加 {$}
+	// 精确匹配（"/" → "/{$}"，"/a/" → "/a/{$}"），保证未知路径落入 404 包络。
+	muxPattern := p
+	if strings.HasSuffix(muxPattern, "/") {
+		muxPattern += "{$}"
+	}
+	r.mux.HandleFunc(method+" "+muxPattern, func(w http.ResponseWriter, req *http.Request) {
 		r.app.runRoute(w, req, entry)
 	})
 }
 
 // registerNamed 注册带名称的路由（Named builder 调用）。
 func (r *Router) registerNamed(name, method, pattern string, h Handler, mws []Middleware) {
+	r.ensureMutable()
 	if r.namedRoutes == nil {
 		r.namedRoutes = map[string]namedRoute{}
 	}
@@ -138,8 +207,8 @@ func (r *Router) Named(name string) *NamedRouteBuilder {
 	return &NamedRouteBuilder{router: r, name: name}
 }
 
-// urlParamRe 路由占位符（normalizePattern 生成的 {name} 形式，CORE-001）。
-var urlParamRe = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+// urlParamRe 路由占位符：{name} 单段与 {name...} 多段通配（normalizePattern 生成形式）。
+var urlParamRe = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(\.\.\.)?\}`)
 
 // URL 路由反向生成（文档 03 §7.2.5 P1）：按名称替换 {param} 占位符。
 // params key 为路由参数名；未知名 → errs.ErrInvalid。
@@ -154,32 +223,85 @@ func (r *Router) URL(name string, params map[string]string) (string, error) {
 	if !ok {
 		return "", errs.NewError("invalid_argument", fmt.Sprintf("router: 未知名路由 %q", name))
 	}
-	var missing, extra []string
-	used := map[string]bool{}
-	u := urlParamRe.ReplaceAllStringFunc(nr.Pattern, func(m string) string {
-		k := m[1 : len(m)-1]
+	matches := urlParamRe.FindAllStringSubmatch(nr.Pattern, -1)
+	seen := make(map[string]bool, len(matches))
+	escaped := make(map[string]string, len(matches))
+	var missing []string
+	for _, m := range matches {
+		wildcard := m[2] != ""
+		k := m[1]
+		seen[k] = true
 		v, ok := params[k]
 		if !ok {
 			missing = append(missing, k)
-			return m
+			continue
 		}
-		used[k] = true
-		return url.PathEscape(v)
-	})
+		if wildcard {
+			ev, err := escapeWildcardPath(v)
+			if err != nil {
+				return "", err
+			}
+			escaped[k] = ev
+		} else {
+			escaped[k] = url.PathEscape(v)
+		}
+	}
 	if len(missing) > 0 {
 		return "", errs.NewError("invalid_argument",
 			fmt.Sprintf("router: URL %q 缺少参数 %v（路由 %q）", nr.Pattern, missing, name))
 	}
+	var extra []string
 	for k := range params {
-		if !used[k] {
+		if !seen[k] {
 			extra = append(extra, k)
 		}
 	}
 	if len(extra) > 0 {
 		return "", errs.NewError("invalid_argument",
-			fmt.Sprintf("router: URL %q 存在路由未声明的多余参数 %v（路由 %q）", u, extra, name))
+			fmt.Sprintf("router: URL %q 存在路由未声明的多余参数 %v（路由 %q）", nr.Pattern, extra, name))
 	}
+	u := urlParamRe.ReplaceAllStringFunc(nr.Pattern, func(m string) string {
+		sub := urlParamRe.FindStringSubmatch(m)
+		return escaped[sub[1]]
+	})
 	return u, nil
+}
+
+// escapeWildcardPath 校验并编码 {path...} 多段通配参数：保留 / 分段、逐段 PathEscape，
+// 拒绝空段/`.`/`..`（空值整体允许生成空路径）。
+func escapeWildcardPath(v string) (string, error) {
+	if v == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(v, "/") || strings.HasSuffix(v, "/") {
+		return "", errs.NewError("invalid_argument", fmt.Sprintf("router: 通配路径参数不得以 / 开头或结尾: %q", v))
+	}
+	parts := strings.Split(v, "/")
+	out := make([]string, len(parts))
+	for i, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", errs.NewError("invalid_argument", fmt.Sprintf("router: 通配路径参数含非法段 %q: %q", seg, v))
+		}
+		out[i] = url.PathEscape(seg)
+	}
+	return strings.Join(out, "/"), nil
+}
+
+// safeLocalRedirectPath 校验尾斜杠重定向目标为安全的站内绝对路径，防 //host、\ 与控制字符绕过。
+func safeLocalRedirectPath(loc string) bool {
+	if loc == "" || !strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, "//") || strings.Contains(loc, "\\") {
+		return false
+	}
+	for _, r := range loc {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	u, err := url.Parse(loc)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || strings.Contains(u.Path, "\\") {
+		return false
+	}
+	return true
 }
 
 func (r *Router) handle(method, pattern string, h Handler) {
@@ -187,7 +309,8 @@ func (r *Router) handle(method, pattern string, h Handler) {
 }
 
 func (g *Group) handle(method, pattern string, h Handler) {
-	g.router.register(method, g.prefix+pattern, h, g.mws, g.name)
+	g.router.ensureMutable()
+	g.router.register(method, joinGroupPath(g.prefix, pattern), h, g.mws, g.name)
 }
 
 // ---- Router 公开方法 ----
@@ -203,11 +326,34 @@ func (r *Router) Options(p string, h Handler) { r.handle(http.MethodOptions, p, 
 // Group 创建分组；执行顺序 = 全局 → 分组（父到子）→ 路由。
 // Name 选项（v1.4.0 落地）：分组名经 RouteInfo.Name 在 route:list 展示。
 func (r *Router) Group(prefix string, fn func(g *Group), opts ...GroupOption) *Group {
+	return r.newGroup("", nil, prefix, fn, opts...)
+}
+
+func (r *Router) newGroup(basePrefix string, parentMws []Middleware, prefix string, fn func(g *Group), opts ...GroupOption) *Group {
+	r.ensureMutable()
 	o := groupOpts{}
 	for _, f := range opts {
 		f(&o)
 	}
-	g := &Group{prefix: prefix + o.prefix, name: o.name, router: r}
+	full := normalizeGroupPrefix(prefix)
+	if basePrefix != "" {
+		if full == "" {
+			full = basePrefix
+		} else {
+			full = basePrefix + full
+		}
+	}
+	if o.prefix != "" {
+		op := normalizeGroupPrefix(o.prefix)
+		if op != "" {
+			if full == "" {
+				full = op
+			} else {
+				full += op
+			}
+		}
+	}
+	g := &Group{prefix: full, name: o.name, mws: append([]Middleware(nil), parentMws...), router: r}
 	fn(g)
 	return g
 }
@@ -301,55 +447,47 @@ func (r *Router) Resource(prefix string, ctrl any) {
 	}
 }
 
-// matchMethods 返回与 path 按段匹配的 pattern 的方法集合（405 判定，A2）。
-// 字面段相等、{param} 通配非空单段；段数不等即不匹配；根路径仅匹配 "/"。
-// v1.7.4 P-03：通过段数 + 首段字面量索引缩小候选集，不再每请求遍历全部路由。
+// matchMethods 返回与 path 匹配的 pattern 的方法集合（405 判定）。
+// 与 ServeMux 语义一致：保留尾部空段（/a 与 /a/ 严格区分）、{name} 单段非空通配、
+// {name...} 多段通配；索引按段数/首段字面量缩小候选，多段通配单独列表。
 func (r *Router) matchMethods(path string) ([]string, bool) {
-	trimmed := strings.TrimRight(path, "/")
-	if trimmed == "" {
-		trimmed = "/"
+	if path == "" {
+		path = "/"
+	}
+	if !strings.HasPrefix(path, "/") {
+		return nil, false
+	}
+	if r.methodIndex == nil {
+		r.buildMethodIndex()
 	}
 	allowed := map[string]bool{}
-	if trimmed == "/" {
-		for m := range r.named["/"] {
+	addMethods := func(pattern string) {
+		for m := range r.named[pattern] {
 			allowed[m] = true
 		}
-	} else {
-		if r.methodIndex == nil {
-			r.buildMethodIndex()
-		}
-		reqSegs := strings.Split(strings.TrimPrefix(trimmed, "/"), "/")
-		byFirst := r.methodIndex[len(reqSegs)]
-		if byFirst == nil {
-			return nil, false
-		}
+	}
+	reqSegs := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	byFirst := r.methodIndex[len(reqSegs)]
+	if byFirst != nil {
 		first := reqSegs[0]
-		candidates := make([]string, 0, len(byFirst[first])+len(byFirst[""]))
-		candidates = append(candidates, byFirst[first]...)
-		if first != "" {
-			candidates = append(candidates, byFirst[""]...)
+		for _, pattern := range byFirst[first] {
+			if patternMatches(pattern, path) {
+				addMethods(pattern)
+			}
 		}
-		for _, pattern := range candidates {
-			pSegs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
-			if len(pSegs) != len(reqSegs) {
-				continue
-			}
-			matched := true
-			for i := range pSegs {
-				if pSegs[i] == reqSegs[i] {
-					continue
+		if first != "" {
+			for _, pattern := range byFirst[""] {
+				if patternMatches(pattern, path) {
+					addMethods(pattern)
 				}
-				if strings.HasPrefix(pSegs[i], "{") && strings.HasSuffix(pSegs[i], "}") && reqSegs[i] != "" {
-					continue
-				}
-				matched = false
-				break
 			}
-			if !matched {
-				continue
-			}
-			for m := range r.named[pattern] {
-				allowed[m] = true
+		}
+	}
+	// 含 {name...} 多段通配的 pattern（段数不固定，单列候选）
+	if wild := r.methodIndex[-1]; wild != nil {
+		for _, pattern := range wild["*"] {
+			if patternMatches(pattern, path) {
+				addMethods(pattern)
 			}
 		}
 	}
@@ -364,16 +502,60 @@ func (r *Router) matchMethods(path string) ([]string, bool) {
 	return ms, true
 }
 
-// buildMethodIndex 构建 405 判定索引：段数 → 首段字面量（参数化首段归入 ""）。
+// patternMatches 单 pattern 与纯路径匹配（保留尾部空段，镜像 ServeMux 语义）。
+func patternMatches(pattern, path string) bool {
+	if pattern == "/" {
+		return path == "/"
+	}
+	if !strings.HasPrefix(pattern, "/") || !strings.HasPrefix(path, "/") || path == "/" {
+		return false
+	}
+	pSegs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
+	rSegs := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	for i, ps := range pSegs {
+		if strings.HasPrefix(ps, "{") && strings.HasSuffix(ps, "}") && len(ps) > 2 {
+			name := ps[1 : len(ps)-1]
+			if strings.HasSuffix(name, "...") {
+				// 多段通配匹配剩余 0..N 段，但要求路径存在该斜杠后位置
+				// （/assets/{path...} 匹配 /assets/ 与 /assets/a/b，不匹配 /assets）。
+				return i < len(rSegs)
+			}
+			if i >= len(rSegs) || rSegs[i] == "" {
+				return false
+			}
+			continue
+		}
+		if i >= len(rSegs) || ps != rSegs[i] {
+			return false
+		}
+	}
+	return len(pSegs) == len(rSegs)
+}
+
+// buildMethodIndex 构建 405 判定索引：段数 → 首段字面量（参数化首段归入 ""）→ patterns；
+// 含多段通配 {name...} 的 pattern 存入保留桶 -1["*"]。
 func (r *Router) buildMethodIndex() {
 	idx := make(map[int]map[string][]string)
 	for pattern := range r.named {
-		if pattern == "/" {
+		segs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
+		hasRest := false
+		for _, seg := range segs {
+			if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") && strings.HasSuffix(seg[:len(seg)-1], "...") {
+				hasRest = true
+				break
+			}
+		}
+		if hasRest {
+			b := idx[-1]
+			if b == nil {
+				b = map[string][]string{}
+				idx[-1] = b
+			}
+			b["*"] = append(b["*"], pattern)
 			continue
 		}
-		segs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
 		first := ""
-		if !strings.HasPrefix(segs[0], "{") {
+		if len(segs) > 0 && segs[0] != "" && !strings.HasPrefix(segs[0], "{") {
 			first = segs[0]
 		}
 		byFirst := idx[len(segs)]
@@ -397,12 +579,29 @@ func (r *Router) compile(global []Middleware) {
 }
 
 // Use 分组中间件。
-func (g *Group) Use(mw ...Middleware) { g.mws = append(g.mws, mw...) }
+func (g *Group) Use(mw ...Middleware) {
+	g.router.ensureMutable()
+	g.mws = append(g.mws, mw...)
+}
 
 // ---- Group 公开方法 ----
 
-func (g *Group) Get(p string, h Handler)    { g.handle(http.MethodGet, p, h) }
-func (g *Group) Post(p string, h Handler)   { g.handle(http.MethodPost, p, h) }
-func (g *Group) Put(p string, h Handler)    { g.handle(http.MethodPut, p, h) }
-func (g *Group) Patch(p string, h Handler)  { g.handle(http.MethodPatch, p, h) }
-func (g *Group) Delete(p string, h Handler) { g.handle(http.MethodDelete, p, h) }
+func (g *Group) Get(p string, h Handler)     { g.handle(http.MethodGet, p, h) }
+func (g *Group) Post(p string, h Handler)    { g.handle(http.MethodPost, p, h) }
+func (g *Group) Put(p string, h Handler)     { g.handle(http.MethodPut, p, h) }
+func (g *Group) Patch(p string, h Handler)   { g.handle(http.MethodPatch, p, h) }
+func (g *Group) Delete(p string, h Handler)  { g.handle(http.MethodDelete, p, h) }
+func (g *Group) Head(p string, h Handler)    { g.handle(http.MethodHead, p, h) }
+func (g *Group) Options(p string, h Handler) { g.handle(http.MethodOptions, p, h) }
+
+// Group 创建子分组：继承父分组前缀与当前父分组中间件快照（执行顺序 父→子→路由）。
+func (g *Group) Group(prefix string, fn func(sub *Group), opts ...GroupOption) *Group {
+	g.router.ensureMutable()
+	return g.router.newGroup(g.prefix, append([]Middleware(nil), g.mws...), prefix, fn, opts...)
+}
+
+// Static 在分组下注册静态资源（挂载父分组前缀与中间件；root 为磁盘目录）。
+func (g *Group) Static(prefix, root string) {
+	g.router.ensureMutable()
+	g.router.registerStatic(g.prefix, g.mws, g.name, prefix, root)
+}

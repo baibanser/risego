@@ -2,6 +2,22 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [Unreleased]
+
+### Fixed
+
+- **路由根路径精确匹配**：`Router.register` 注册到 `http.ServeMux` 时对尾部 `/` 追加 `{$}`（`/` → `/{$}`、`/a/` → `/a/{$}`），修复 `GET /` 作为 ServeMux 子树通配兜底所有未匹配 GET 的问题；未知路径现返回 404 JSON 包络而非 Web 首页，与“尾部斜杠默认严格匹配”契约一致（ADR-039 补充）。
+
+### Changed
+
+- **blog-api 示例**：`/api/v1` 分组根路径新增接口索引 JSON（受 RBAC 中间件保护，未带 Token 返回 401 JSON）；README 同步说明。
+
+### 路由复审整改（ADR-040）
+
+- **Security/Fixed**：`WithTrailingSlashRedirect` 拒绝反斜杠/控制字符/协议相对路径且仅目标存在路由时重定向，GET/HEAD 301、其他方法 308，修复开放重定向与对不存在路径的 301。
+- **Fixed**：405 判定严格区分 `/a` 与 `/a/`（`POST /a/` → 404）、支持 `{path...}` 多段通配（深层静态路径方法不允许 → 405 + `Allow`）；分组前缀规范化（`/api/` 不再产生 `/api//...` panic）；构建完成后禁止注册/修改路由（`ensureMutable` 复用 App 状态，防并发写与 405 索引过期）；命名路由 `{path...}` 反向生成与非法段校验；`Static` 拒绝根/空 prefix、`/prefix/` 与 `/prefix` 一致尝试 index；`ParamInt64` 兼容语义补充 godoc。
+- **Added（增量 API）**：`(*Group).Head`、`(*Group).Options`、`(*Group).Group`（继承父前缀与父中间件快照）、`(*Group).Static`。
+
 ## [v1.7.15] — 能力缺口整改与第二轮复审修复（ADR-038/ADR-039）
 
 > 发布版本 v1.7.15：相对 v1.7.14 仅新增导出符号（api-surface diff：0 移除、0 签名变更，新增 62）；含 ADR-038 能力整改与 ADR-039 复审修复。

@@ -79,7 +79,7 @@ go run ./examples/blog-api queue:work
 
 - 示例数据含 12 篇文章（每页 5 篇 → 3 页，可测试翻页）与数量不等的评论，可直接看到评论列表与空评论分支。
 - 模板遵循框架安全默认：`html/template` 自动转义、无 `raw` 过滤器；正文以 `pre-wrap` 展示。
-- Web 页面无需 Token（演示公开站点）；`/api/v1/*` 仍整体要求 Bearer JWT，写接口再叠加 `post.create` / `post.update` 权限。
+- Web 页面无需 Token（演示公开站点）；`/api/v1` 分组根路径返回 API 接口索引 JSON（需 Bearer JWT，未带 Token 返回 401 JSON），`/api/v1/*` 整体要求 Bearer JWT，写接口再叠加 `post.create` / `post.update` 权限。未知路径（如 `/api/v1/unknown`）返回 404 JSON 包络，不再回落到 Web 首页。
 - 模板目录经 `config/view.yaml`（或 `RISEGO_VIEW_DIRECTORY` / `BLOG_VIEW_DIR`）配置；从仓库根运行时自动定位到 `examples/blog-api/view`。
 - 模板门禁：`go run ./examples/blog-api view:check`；模板列表：`go run ./examples/blog-api view:list --tree`。
 

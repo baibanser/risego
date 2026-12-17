@@ -230,11 +230,11 @@ func Name(s string) GroupOption                // 分组名（v1 用于 route:li
 1. 参数语法统一 `{id}`；解析器同时接受 `:id` 并在注册期归一化，文档只教 `{id}`（已定）。
 2. 底层映射 Go 1.22+ `ServeMux` 模式（`"GET /users/{id}"`，D02）；冲突在**注册期** panic，并打印两条冲突路由（已定）。
 3. 优先级由 `ServeMux`「更具体者胜」决定，框架不自定义排序（已定）。
-4. 尾部斜杠默认严格匹配；`WithTrailingSlashRedirect()` 开启 301（已定）。
-5. 命名路由与 URL 反向生成 v1.1（P1）；路由缓存 v2（P2）。
-6. 资源路由 `r.Resource("/users", ctrl)` v1.1；v1 由 `rise make:crud` 展开为显式路由（已定）。
+4. 尾部斜杠默认严格匹配（`/a` 与 `/a/` 严格区分，405 判定同样保持）；`WithTrailingSlashRedirect()` 仅在去尾斜杠后的路径存在已注册路由时重定向：GET/HEAD 用 301、其他方法用 308（保留方法语义）；重定向目标拒绝 `//host`、反斜杠与控制字符等站外/畸形形式，否则返回 404 包络（ADR-040）。
+5. 命名路由与 URL 反向生成 v1.1（P1）；`{path...}` 多段通配反向生成保留 `/` 分段、逐段转义并拒绝 `.`/`..`/空段（ADR-040）；路由缓存 v2（P2）。
+6. 资源路由 `r.Resource("/users", ctrl)` v1.1；v1 由 `rise make:crud` 展开为显式路由（已定）。分组支持 `Group.Head/Options/Group/Static`（嵌套 `Group.Group` 继承父前缀与当前父中间件快照，执行顺序 父→子→路由）；分组前缀须 `/` 开头、禁止 `//` 并自动去尾斜杠；`Static` 不允许根/空前缀，`/prefix/` 与 `/prefix` 一致尝试 `index.html`（ADR-040）。
 7. `r.Static("/assets", "./public")`：内部 `http.FileServer` 包路径规范化 + 符号链接拒绝（S11）（已定）。
-8. `HEAD` 自动由 `GET` 路由承接并丢弃 body；`OPTIONS` 在启用 CORS 中间件时自动响应（已定）。
+8. `HEAD` 自动由 `GET` 路由承接并丢弃 body；`Group.Head/Options` 可显式注册；`OPTIONS` 在启用 CORS 中间件时自动响应（已定）。路由级中间件仍不支持（由全局/分组承担，ADR-040）；注册只能在 `App.Routes` 阶段，构建后注册/修改 panic。
 
 ---
 

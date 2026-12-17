@@ -455,7 +455,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…039 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…040 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 | — | [队列契约](docs/queue-contract.md)（Outbox 标准） / [幂等处理规范](docs/idempotency.md) | 异步可靠性与幂等示例（`examples/blog-api`、`examples/idempotency`） |
 

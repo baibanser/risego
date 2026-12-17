@@ -41,6 +41,7 @@
 | ADR-037 | 框架侧 P0 治理（PostgreSQL 16/18 兼容矩阵、嵌套事务 broken/清理/序列化语义、ORM After Hook 失败契约锁定、Outbox 标准与幂等规范/示例） | 已采纳（v1.7.13，替代未完成发布的 v1.7.12） | 2026-12-17 | README、04、05、queue-contract、idempotency、observability、release-checklist、en/quick-start、coverage、llms.txt、mkdocs.yml、ci.yml、examples |
 | ADR-038 | v1.7.15 能力缺口整改与增量 API（Starter 日志/OTel、队列指标与 RunOnce、调度 Cron/槽位去重/pgrecorder、ORM 钩子与预加载/decimal、Session Flash、Cache 抖动/观测、OpenAPI Document、插件依赖排序、存储上限/权限、邮件重试、Skills 16 个、文档口径） | 已采纳（v1.7.15） | 2026-12-18 | README、docs/02、03、04、05、coverage、observability、audit-2026-12-18、storage/s3/README、.agents/skills、api-surface、CHANGELOG、mkdocs.yml |
 | ADR-039 | v1.7.15 第二轮复审整改（Upsert 钩子回退、Flash 并发/CAS、ORM NULL/映射、调度 Cron/键/游标、队列认领/once、SMTP 重试阶段、Starter 配置/Skills/OpenAPI/文档/存储/pgrecorder/CI S3） | 已采纳（v1.7.15） | 2026-12-18 | CHANGELOG、README、docs/02-04、coverage、observability、security-checklist、audit-2026-12-18、.agents/skills、storage/s3、ci.yml、api-surface |
+| ADR-040 | 路由复审整改与分组 API 增补（尾斜杠重定向安全/308、严格尾斜杠与多段通配 405 判定、分组前缀规范化与 Group Head/Options/Group/Static、构建后只读守卫、命名通配 URL、ParamInt64 文档） | 已采纳（v1.7.15 之后未发布） | 2026-12-18 | CHANGELOG、README、docs/03、api-surface、AD-040 |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

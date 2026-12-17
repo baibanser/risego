@@ -223,6 +223,8 @@ func (c *Context) queryInt64(key string, def int64) int64 {
 
 func (c *Context) Param(key string) string { return c.req.PathValue(key) }
 
+// ParamInt64 读取整型路径参数；缺失或非十进制整数返回 0（与合法值 0 不可区分）。
+// 需要严格校验时请先 Param + strconv.ParseInt，或使用返回 error 的 ParamUUID。
 func (c *Context) ParamInt64(key string) int64 {
 	n, err := strconv.ParseInt(c.Param(key), 10, 64)
 	if err != nil {

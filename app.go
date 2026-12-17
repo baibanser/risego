@@ -389,14 +389,20 @@ func (a *App) Routes(fn func(r *Router)) {
 			if loc == "" {
 				loc = "/"
 			}
-			// 仅允许站内绝对路径，拒绝 //host 协议相对形式（防开放重定向）。
-			if strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
-				if req.URL.RawQuery != "" {
-					loc += "?" + req.URL.RawQuery
+			// 仅允许站内绝对路径（拒绝 //host、反斜杠绕过与控制字符），且目标必须存在已注册路由。
+			if safeLocalRedirectPath(loc) {
+				if _, exists := a.router.matchMethods(loc); exists {
+					if req.URL.RawQuery != "" {
+						loc += "?" + req.URL.RawQuery
+					}
+					status := http.StatusMovedPermanently
+					if req.Method != http.MethodGet && req.Method != http.MethodHead {
+						status = http.StatusPermanentRedirect // 308 保留方法语义
+					}
+					w.Header().Set("Location", loc)
+					w.WriteHeader(status)
+					return
 				}
-				w.Header().Set("Location", loc)
-				w.WriteHeader(http.StatusMovedPermanently)
-				return
 			}
 		}
 		if methods, ok := a.router.matchMethods(req.URL.Path); ok && !slices.Contains(methods, req.Method) {

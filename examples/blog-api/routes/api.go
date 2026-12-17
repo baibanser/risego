@@ -21,6 +21,21 @@ func Register(r *risego.Router, authMW risego.Middleware, users *controller.User
 		// 仅作用于 API 分组，Web 页面无需 Bearer Token。
 		g.Use(authMW)
 
+		// API 分组根路径返回接口索引 JSON（未带 Bearer Token 时由 authMW 返回 401 JSON，
+		// 不再回落到 Web 首页）。
+		g.Get("", func(c *risego.Context) error {
+			return c.Success("API 索引", map[string]any{
+				"name":    "blog-api",
+				"version": "v1",
+				"base":    "/api/v1",
+				"endpoints": []string{
+					"GET /api/v1/users", "GET /api/v1/users/{id}", "POST /api/v1/users",
+					"GET /api/v1/posts", "GET /api/v1/posts/{id}", "POST /api/v1/posts",
+					"PUT /api/v1/posts/{id}", "DELETE /api/v1/posts/{id}",
+				},
+			})
+		})
+
 		g.Get("/users", users.Index)
 		g.Get("/users/{id}", users.Show)
 		g.Post("/users", users.Create)

@@ -15,6 +15,31 @@ import (
 // 每请求不再执行 EvalSymlinks/Stat 的 TOCTOU 路径检查；Range/ETag 由 ServeContent 提供。
 // prefix 如 "/assets"，root 为磁盘目录。
 func (r *Router) Static(prefix, root string) {
+	r.ensureMutable()
+	r.registerStatic("", nil, "", prefix, root)
+}
+
+// registerStatic 注册静态资源（Router/Group 共用；挂父分组前缀与中间件）。
+func (r *Router) registerStatic(basePrefix string, mws []Middleware, group, prefix, root string) {
+	r.ensureMutable()
+	if prefix == "" || prefix == "/" {
+		panic(fmt.Sprintf("router: Static prefix 不能为空或根路径: %q", prefix))
+	}
+	full := prefix
+	if basePrefix != "" {
+		full = joinGroupPath(basePrefix, prefix)
+	} else {
+		if !strings.HasPrefix(prefix, "/") {
+			panic(fmt.Sprintf("router: Static prefix 必须以 / 开头: %q", prefix))
+		}
+		if strings.Contains(prefix, "//") {
+			panic(fmt.Sprintf("router: Static prefix 不得包含 //: %q", prefix))
+		}
+	}
+	full = strings.TrimRight(full, "/")
+	if full == "" {
+		panic(fmt.Sprintf("router: Static prefix 不能为空或根路径: %q", prefix))
+	}
 	rootAbs, err := filepath.Abs(root)
 	if err != nil {
 		panic(fmt.Sprintf("router: Static root 解析失败 %q: %v", root, err))
@@ -27,14 +52,18 @@ func (r *Router) Static(prefix, root string) {
 	if err != nil {
 		panic(fmt.Sprintf("router: Static root 打开失败 %q: %v", root, err))
 	}
-	pattern := strings.TrimSuffix(prefix, "/") + "/{path...}"
+	pattern := full + "/{path...}"
 	r.register(http.MethodGet, pattern, func(c *Context) error {
-		return serveStatic(c, rootFS, c.Param("path"))
-	}, nil, "")
+		rel := c.Param("path")
+		if rel == "" {
+			rel = "index.html" // /assets/ 与 /assets 一致尝试默认索引
+		}
+		return serveStatic(c, rootFS, rel)
+	}, mws, group)
 	// prefix 本身 → 默认索引（存在时）
-	r.register(http.MethodGet, strings.TrimSuffix(prefix, "/"), func(c *Context) error {
+	r.register(http.MethodGet, full, func(c *Context) error {
 		return serveStatic(c, rootFS, "index.html")
-	}, nil, "")
+	}, mws, group)
 }
 
 func serveStatic(c *Context, root *os.Root, rel string) error {
