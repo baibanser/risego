@@ -1,6 +1,7 @@
 package crypt_test
 
 import (
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func TestConstantTimeLoginPath(t *testing.T) {
 	h := crypt.NewHasher(crypt.TestParams())
 	hash, _ := h.Hash("some-password")
 
-	const runs = 30
+	const runs = 31
 	timeUserMissing := benchVerify(h, "", runs)     // 用户不存在 → dummy 校验
 	timeWrongPassword := benchVerify(h, hash, runs) // 用户存在密码错误
 
@@ -70,11 +71,19 @@ func TestConstantTimeLoginPath(t *testing.T) {
 }
 
 func benchVerify(h *crypt.Hasher, hash string, runs int) time.Duration {
-	start := time.Now()
-	for i := 0; i < runs; i++ {
+	// 预热，排除首次调用的初始化与缓存未命中开销。
+	for i := 0; i < 3; i++ {
 		h.VerifyOrDummy(hash, "guess-password")
 	}
-	return time.Since(start) / time.Duration(runs)
+	samples := make([]time.Duration, runs)
+	for i := range samples {
+		start := time.Now()
+		h.VerifyOrDummy(hash, "guess-password")
+		samples[i] = time.Since(start)
+	}
+	// 取中位数而非平均值：偶发 GC/调度停顿不应扭曲整条路径的计时。
+	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+	return samples[runs/2]
 }
 
 // S08：dummy 路径永不成功。
