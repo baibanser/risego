@@ -18,6 +18,11 @@
 - **Fixed**：405 判定严格区分 `/a` 与 `/a/`（`POST /a/` → 404）、支持 `{path...}` 多段通配（深层静态路径方法不允许 → 405 + `Allow`）；分组前缀规范化（`/api/` 不再产生 `/api//...` panic）；构建完成后禁止注册/修改路由（`ensureMutable` 复用 App 状态，防并发写与 405 索引过期）；命名路由 `{path...}` 反向生成与非法段校验；`Static` 拒绝根/空 prefix、`/prefix/` 与 `/prefix` 一致尝试 index；`ParamInt64` 兼容语义补充 godoc。
 - **Added（增量 API）**：`(*Group).Head`、`(*Group).Options`、`(*Group).Group`（继承父前缀与父中间件快照）、`(*Group).Static`。
 
+### Fixed（CI）
+
+- **MinIO 下载源**：`dl.min.io/server/minio/...` 已返回 410，CI 真实 S3 集成改用仍可用的 `dl.min.io/aistor/minio/release/linux-amd64/minio`（带重试与健康检查失败日志）。
+- **性能基准门禁**：`scripts/bench-check.sh` 在 CI 使用同一 runner 的配对基线（`BENCH_BASE_REF`：PR base / push before；release workflow_call 回退 `HEAD^`），本地无配对基线回退静态 `docs/perf-baseline.txt`，避免跨机器噪声误报；回归阈值统一为 15%（与脚本既有容差一致）。
+
 ## [v1.7.15] — 能力缺口整改与第二轮复审修复（ADR-038/ADR-039）
 
 > 发布版本 v1.7.15：相对 v1.7.14 仅新增导出符号（api-surface diff：0 移除、0 签名变更，新增 62）；含 ADR-038 能力整改与 ADR-039 复审修复。

@@ -53,4 +53,4 @@ go test ./database/ ./cache/ ./orm/ -bench . -benchtime=200000x -run '^$' -count
 go test ./view -run '^$' -bench=. -benchmem -count=3
 ```
 
-CI 以 benchstat 对比基线（回归 > 10% 失败，总纲 §13.3）。
+CI 以同一 runner 的配对基线（`BENCH_BASE_REF` / `CI=true` 时上一提交）对比，回归 > 15% 失败；本地无配对基线时回退 `docs/perf-baseline.txt`。15% 判定包含 sub-µs 基准跨机器/负载噪声余量（脚本注释记录），真实回归仍会拦截。

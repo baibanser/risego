@@ -56,6 +56,8 @@ jobs:
           MIN_COVERAGE=61 bash scripts/coverage-check.sh
       - name: Bench regression check（总纲 §13.3）
         run: bash scripts/bench-check.sh
+        env:
+          BENCH_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
       - name: Govulncheck（S19；go.mod tool 固定版本，可复现）
         run: go tool govulncheck ./...
       - name: Doctest（文档示例编译门禁，严格模式——伪代码必须标注 ```text）
@@ -92,13 +94,20 @@ jobs:
           go test ./... -count=1
       - name: 真实 S3/MinIO 集成（storage/s3）
         run: |
-          curl -fsSL https://dl.min.io/server/minio/release/linux-amd64/minio -o /tmp/minio
+          # 官方下载路径 /server/minio 已返回 410，改用仍可用的 /aistor/minio 二进制。
+          curl -fsSL --retry 3 --retry-delay 2 https://dl.min.io/aistor/minio/release/linux-amd64/minio -o /tmp/minio
           chmod +x /tmp/minio
           MINIO_ROOT_USER=minioadmin MINIO_ROOT_PASSWORD=minioadmin /tmp/minio server /tmp/minio-data --address 127.0.0.1:9000 > /tmp/minio.log 2>&1 &
+          ready=0
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1; then break; fi
+            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1; then ready=1; break; fi
             sleep 1
           done
+          if [[ "$ready" -ne 1 ]]; then
+            echo "MinIO 未就绪，日志：" >&2
+            cat /tmp/minio.log >&2 || true
+            exit 1
+          fi
           cd storage/s3
           RISEGO_TEST_S3_ENDPOINT=http://127.0.0.1:9000 \
           RISEGO_TEST_S3_BUCKET=risego-test \

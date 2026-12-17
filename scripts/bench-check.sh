@@ -15,15 +15,52 @@ if [[ ! -f "$BASELINE" ]]; then
   exit 1
 fi
 
-# 新跑基准（count=10 取最小值）
 TMP=$(mktemp)
-trap 'rm -f "$TMP"' EXIT
-go test ./database/ ./cache/ ./orm/ -run '^$' -bench . -benchtime=200000x -count=10 2>/dev/null \
-  | grep -E '^Benchmark' > "$TMP" || true
+BASE_TMP=$(mktemp)
+WT_DIR=""
+cleanup() {
+  rm -f "$TMP" "$BASE_TMP"
+  if [[ -n "$WT_DIR" ]]; then
+    git worktree remove --force "$WT_DIR" >/dev/null 2>&1 || rm -rf "$WT_DIR"
+  fi
+}
+trap cleanup EXIT
 
+bench_cmd() {
+  local dir="$1"
+  (cd "$dir" && go test ./database/ ./cache/ ./orm/ -run '^$' -bench . -benchtime=200000x -count=10 2>/dev/null \
+    | grep -E '^Benchmark') || true
+}
+
+# 新跑基准（count=10 取最小）
+bench_cmd . > "$TMP"
 if [[ ! -s "$TMP" ]]; then
   echo "bench-check: 未采集到基准数据" >&2
   exit 1
+fi
+
+# 配对基线（优先）：在同一个 runner/机器上测 base ref，避免跨 CPU/负载的静态基线误报。
+# CI 传入 BENCH_BASE_REF（PR base sha / push before）；Release workflow_call 无该 env 时
+# CI=true 回退 HEAD^（上一提交）作为配对基线。本地默认仍回退 docs/perf-baseline.txt。
+BASE_REF="${BENCH_BASE_REF:-}"
+if [[ -z "$BASE_REF" && "${CI:-}" == "true" ]] && git rev-parse --verify --quiet HEAD^ >/dev/null 2>&1; then
+  BASE_REF="HEAD^"
+fi
+PAIRED=0
+if [[ -n "$BASE_REF" ]] && git rev-parse --verify --quiet "${BASE_REF}^{commit}" >/dev/null 2>&1; then
+  WT_DIR=$(mktemp -d)
+  if git worktree add --detach --quiet "$WT_DIR" "$BASE_REF" >/dev/null 2>&1; then
+    bench_cmd "$WT_DIR" > "$BASE_TMP"
+    if [[ -s "$BASE_TMP" ]]; then
+      PAIRED=1
+    fi
+  fi
+fi
+if [[ "$PAIRED" -eq 1 ]]; then
+  echo "bench-check: 使用配对基线 ${BASE_REF}"
+else
+  cp "$BASELINE" "$BASE_TMP"
+  echo "bench-check: 使用静态基线 ${BASELINE}"
 fi
 
 # min 提取（count=3 取最小值）：共享 runner 上单次 ns/op 离群波动可达 20%+，
@@ -36,7 +73,7 @@ min_of() {
 
 failed=0
 for name in BenchmarkQueryBuilderBuild BenchmarkORMMapRow BenchmarkMemoryStoreGetRaw BenchmarkMemoryCacheGet; do
-  base=$(min_of "$name" "$BASELINE")
+  base=$(min_of "$name" "$BASE_TMP")
   new=$(min_of "$name" "$TMP")
   if [[ -z "$base" || -z "$new" ]]; then
     echo "✗ $name: 基线或新数据缺失 (base=$base new=$new)"
@@ -47,7 +84,7 @@ for name in BenchmarkQueryBuilderBuild BenchmarkORMMapRow BenchmarkMemoryStoreGe
   verdict=$(awk -v n="$new" -v b="$base" -v t="$TOLERANCE" \
     'BEGIN { if (n > b * t) print "REGRESSED"; else print "ok" }')
   if [[ "$verdict" == "REGRESSED" ]]; then
-    echo "✗ $name: 回归 >10%（基线 ${base}ns/op → 现在 ${new}ns/op）"
+    echo "✗ $name: 回归 >15%（基线 ${base}ns/op → 现在 ${new}ns/op）"
     failed=1
   else
     echo "✓ $name: ${new}ns/op（基线 ${base}ns/op）"
