@@ -89,6 +89,9 @@ func aggregate[T any](ctx context.Context, b *QueryBuilder, op aggOp, col string
 	if b.err != nil {
 		return zero, b.err
 	}
+	if err := b.rejectAdvancedAggregate("聚合"); err != nil {
+		return zero, err
+	}
 	c := b.checkIdent("列", col)
 	tbl, err := b.quoteTable()
 	if err != nil {
@@ -156,6 +159,9 @@ func Min[T any](ctx context.Context, b *QueryBuilder, col string) (T, error) {
 func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (int64, error) {
 	if b.err != nil {
 		return 0, b.err
+	}
+	if err := b.rejectCTE("InsertAll"); err != nil {
+		return 0, err
 	}
 	if len(rows) == 0 {
 		return 0, errs.NewError("invalid_argument", "InsertAll 需要至少一行")
@@ -237,6 +243,9 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 func (b *QueryBuilder) buildUpsert(data map[string]any, conflictCols, updateCols []string) (string, []any, error) {
 	if b.err != nil {
 		return "", nil, b.err
+	}
+	if err := b.rejectCTE("Upsert"); err != nil {
+		return "", nil, err
 	}
 	if len(data) == 0 {
 		return "", nil, errs.NewError("invalid_argument", "Upsert 数据不能为空")
@@ -322,6 +331,9 @@ func (b *QueryBuilder) Decrement(ctx context.Context, col string, amount int64) 
 func (b *QueryBuilder) incr(ctx context.Context, col string, amount int64, sign string) (int64, error) {
 	if b.err != nil {
 		return 0, b.err
+	}
+	if err := b.rejectCTE(sign + "Increment"); err != nil {
+		return 0, err
 	}
 	if amount <= 0 {
 		return 0, errs.NewError("invalid_argument", sign+"Increment 金额必须 > 0")

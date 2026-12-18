@@ -9,6 +9,7 @@ import (
 	"github.com/baibanser/risego"
 	"github.com/baibanser/risego/auth"
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/tenant"
 )
 
 // TokenAuth JWT API Token 认证中间件（S07）：
@@ -55,7 +56,64 @@ func parseBearer(c *risego.Context, issuer *auth.TokenIssuer) (*auth.Principal, 
 	if id, err := strconv.ParseInt(claims.Subject, 10, 64); err == nil {
 		p.ID = id
 	}
+	if len(claims.Extra) > 0 {
+		p.Extra = make(map[string]any, len(claims.Extra))
+		for k, v := range claims.Extra {
+			p.Extra[k] = v
+		}
+	}
 	return p, nil
+}
+
+// TenantFromClaim 在认证中间件之后从 Principal.Extra 的指定 claim 提取租户
+// （ADR-048）：仅接受 string，经 tenant.Validate 校验后同时写入 c.TenantID() 与
+// 标准 context.Context（tenant.WithID）；缺失/非字符串/非法返回 unauthorized(401)。
+// 不使用 X-Tenant-ID 等请求头或 query 参数作为租户来源。
+func TenantFromClaim(claim string) risego.Middleware {
+	return func(next risego.Handler) risego.Handler {
+		return func(c *risego.Context) error {
+			if claim == "" {
+				return errs.NewError("invalid_argument", "middleware: TenantFromClaim claim 不能为空")
+			}
+			p, _ := c.User().(*auth.Principal)
+			if p == nil {
+				p = auth.CurrentUser(c.Context)
+			}
+			if p == nil {
+				return errs.NewError("unauthorized", "tenant: 未认证或缺少主体", errs.WithStatus(401))
+			}
+			raw, ok := p.Extra[claim]
+			if !ok {
+				return errs.NewError("unauthorized", "tenant: 缺少租户声明", errs.WithStatus(401))
+			}
+			s, ok := raw.(string)
+			if !ok {
+				return errs.NewError("unauthorized", "tenant: 租户声明必须为字符串", errs.WithStatus(401))
+			}
+			id := tenant.ID(s)
+			if err := tenant.Validate(id); err != nil {
+				return errs.NewError("unauthorized", "tenant: 租户声明非法", errs.WithStatus(401))
+			}
+			c.SetTenantID(id)
+			c.Context = tenant.WithID(c.Context, id)
+			return next(c)
+		}
+	}
+}
+
+// RequireTenant 校验当前请求标准 context 中存在合法租户（供 Cookie/Session/自定义
+// 认证路径使用；缺失/非法返回 unauthorized 401 fail-closed）。
+func RequireTenant() risego.Middleware {
+	return func(next risego.Handler) risego.Handler {
+		return func(c *risego.Context) error {
+			id, err := tenant.Require(c.Context)
+			if err != nil {
+				return err
+			}
+			c.SetTenantID(id)
+			return next(c)
+		}
+	}
 }
 
 // RequirePermission 授权中间件（总纲 §10 授权 v1 只有 Policy）：

@@ -102,24 +102,19 @@ func setValue(fv reflect.Value, v any) error {
 	// 常见 pgx 驱动类型转换
 	switch fv.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		switch x := v.(type) {
-		case int64:
-			fv.SetInt(x)
-			return nil
-		case int32:
-			fv.SetInt(int64(x))
-			return nil
-		case string:
+		n, ok := toInt64(v)
+		if !ok || fv.OverflowInt(n) {
 			return scanFail(fv, v)
 		}
+		fv.SetInt(n)
+		return nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		if x, ok := v.(int64); ok {
-			if x < 0 {
-				return scanFail(fv, v)
-			}
-			fv.SetUint(uint64(x)) //nolint:gosec // 已拒绝负值，非负 int64 转 uint64 安全
-			return nil
+		u, ok := toUint64(v)
+		if !ok || fv.OverflowUint(u) {
+			return scanFail(fv, v)
 		}
+		fv.SetUint(u)
+		return nil
 	case reflect.String:
 		switch x := v.(type) {
 		case string:
@@ -161,6 +156,83 @@ func setValue(fv reflect.Value, v any) error {
 func scanFail(fv reflect.Value, v any) error {
 	return errs.NewError("internal_error",
 		fmt.Sprintf("orm: 无法从 %T(%q) 映射到 %s", v, v, fv.Type()))
+}
+
+const maxInt64Uint64 uint64 = 1<<63 - 1
+
+// toInt64 将驱动整数值安全转为 int64（目标位宽溢出由调用方 OverflowInt 判定）。
+func toInt64(v any) (int64, bool) {
+	switch x := v.(type) {
+	case int:
+		return int64(x), true
+	case int8:
+		return int64(x), true
+	case int16:
+		return int64(x), true
+	case int32:
+		return int64(x), true
+	case int64:
+		return x, true
+	case uint:
+		if uint64(x) > maxInt64Uint64 {
+			return 0, false
+		}
+		return int64(x), true
+	case uint8:
+		return int64(x), true
+	case uint16:
+		return int64(x), true
+	case uint32:
+		return int64(x), true
+	case uint64:
+		if x > maxInt64Uint64 {
+			return 0, false
+		}
+		return int64(x), true
+	}
+	return 0, false
+}
+
+// toUint64 将驱动整数值安全转为 uint64（拒绝负值；目标位宽溢出由调用方 OverflowUint 判定）。
+func toUint64(v any) (uint64, bool) {
+	switch x := v.(type) {
+	case int:
+		if x < 0 {
+			return 0, false
+		}
+		return uint64(x), true
+	case int8:
+		if x < 0 {
+			return 0, false
+		}
+		return uint64(x), true
+	case int16:
+		if x < 0 {
+			return 0, false
+		}
+		return uint64(x), true
+	case int32:
+		if x < 0 {
+			return 0, false
+		}
+		return uint64(x), true
+	case int64:
+		if x < 0 {
+			return 0, false
+		}
+		return uint64(x), true
+	case uint:
+		return uint64(x), true
+	case uint8:
+		return uint64(x), true
+	case uint16:
+		return uint64(x), true
+	case uint32:
+		return uint64(x), true
+	case uint64:
+		return x, true
+	}
+	return 0, false
 }
 
 func deref(v reflect.Value) reflect.Value {

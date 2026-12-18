@@ -62,6 +62,7 @@ type metaData struct {
 	uuidPK   bool             // ADR-011：UUID 字符串主键
 	cols     []string         // 插入/全量更新列（按声明序；不含 pk 与软删除列）
 	colIndex map[string][]int // 列名 → 字段索引路径（映射用）
+	defaults map[string]bool  // 带 default 标签的列（Create 插入零值时省略并由 DB DEFAULT 生效）
 	created  string           // created_at 列名（"" = 无时间戳）
 	createdI []int
 	updated  string
@@ -119,16 +120,14 @@ type metaOptions struct {
 
 func parseMeta[T any](o metaOptions) (*metaData, error) {
 	typ := reflect.TypeOf(*new(T))
-	for typ.Kind() == reflect.Pointer {
-		typ = typ.Elem()
-	}
 	if typ.Kind() != reflect.Struct {
-		return nil, errs.NewError("internal_error", fmt.Sprintf("orm: %s 必须为结构体", typ))
+		return nil, errs.NewError("internal_error",
+			fmt.Sprintf("orm: %s 必须为结构体值类型（请使用 orm.New[T] 而非指针模型类型）", typ))
 	}
 	if v, ok := metaCache.Load(cacheKey(typ, o)); ok {
 		return v.(*metaData), nil
 	}
-	m := &metaData{typ: typ, colIndex: map[string][]int{}, uuidPK: o.uuidPK}
+	m := &metaData{typ: typ, colIndex: map[string][]int{}, defaults: map[string]bool{}, uuidPK: o.uuidPK}
 	if tn, ok := any(new(T)).(interface{ TableName() string }); ok {
 		m.table = tn.TableName()
 	} else {
@@ -269,6 +268,9 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 				fmt.Sprintf("orm: %s 列名 %q 重复定义（db 标签或嵌入结构体字段冲突）", m.typ, col))
 		}
 		m.colIndex[col] = idx
+		if f.Tag.Get("default") != "" {
+			m.defaults[col] = true
+		}
 		// Q5：时间戳/软删除列类型守卫——非时间字段占据这些列会静默丢失
 		// 时间戳写入（createdI/updatedI 错指或缺失），构造期直接报错。
 		createdT := reflect.TypeOf(time.Time{})
@@ -330,6 +332,44 @@ func (m *metaData) insertValues(v reflect.Value) ([]string, []any) {
 		args = append(args, fieldByIndex(v, idx).Interface())
 	}
 	return cols, args
+}
+
+// insertValuesForCreateAll 批量插入的固定列集：仅当 default 列在所有行均为零值时省略
+// （混合零/非零行时保留该列以保持 InsertAll 行键一致；零值行按显式 0 写入）。
+func (m *metaData) insertValuesForCreateAll(v reflect.Value, omit map[string]bool) ([]string, []any) {
+	cols := make([]string, 0, len(m.cols))
+	args := make([]any, 0, len(m.cols))
+	for _, col := range m.cols {
+		idx, ok := m.colIndex[col]
+		if !ok || omit[col] {
+			continue
+		}
+		cols = append(cols, col)
+		args = append(args, fieldByIndex(v, idx).Interface())
+	}
+	return cols, args
+}
+
+// insertValuesForInsert 用于 Create（及 Save 主键零值走 Create）的插入取值：
+// 带 default 标签且当前为零值的列不写入，由数据库 DEFAULT 生效；返回被省略的
+// 默认列名单，供 INSERT ... RETURNING 回填模型字段。Save 更新路径仍用 insertValues 写全列。
+func (m *metaData) insertValuesForInsert(v reflect.Value) (cols []string, args []any, omittedDefaults []string) {
+	cols = make([]string, 0, len(m.cols))
+	args = make([]any, 0, len(m.cols))
+	for _, col := range m.cols {
+		idx, ok := m.colIndex[col]
+		if !ok {
+			continue
+		}
+		fv := fieldByIndex(v, idx)
+		if m.defaults[col] && fv.IsZero() {
+			omittedDefaults = append(omittedDefaults, col)
+			continue
+		}
+		cols = append(cols, col)
+		args = append(args, fv.Interface())
+	}
+	return cols, args, omittedDefaults
 }
 
 func fieldByIndex(v reflect.Value, idx []int) reflect.Value {

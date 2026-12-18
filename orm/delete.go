@@ -16,6 +16,10 @@ import (
 // 逐条触发钩子并逐行删除（不再单条批量 SQL）；部分写入失败返回已生效行数与错误。
 func (r *Repository[T]) DeleteByIDs(ctx context.Context, ids []any) (int64, error) {
 	database.CheckGuard(ctx, r.exec)
+	tid, terr := r.requireTenant(ctx)
+	if terr != nil {
+		return 0, terr
+	}
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -34,7 +38,7 @@ func (r *Repository[T]) DeleteByIDs(ctx context.Context, ids []any) (int64, erro
 					return affected, err
 				}
 			}
-			n, err := r.deleteByIDRows(ctx, id)
+			n, err := r.deleteByIDRows(ctx, id, tid)
 			if err != nil {
 				return affected, err
 			}
@@ -50,29 +54,31 @@ func (r *Repository[T]) DeleteByIDs(ctx context.Context, ids []any) (int64, erro
 		}
 		return affected, nil
 	}
-	return r.deleteByIDsRaw(ctx, ids)
+	return r.deleteByIDsRaw(ctx, ids, tid)
 }
 
-func (r *Repository[T]) deleteByIDsRaw(ctx context.Context, ids []any) (int64, error) {
-	var in []string
-	// 占位符编号：软删除时 deleted_at 占 $1，IN 列表从 $2 起（防冲突——
-	// 初版实现 IN 从 $1 起与 deleted_at 撞号，B2 实现期自测发现）
-	start := 1
-	if r.meta.deleted != "" {
-		start = 2
-	}
-	args := make([]any, 0, len(ids)+1)
-	for i, id := range ids {
-		in = append(in, r.ph(start+i))
-		args = append(args, id)
-	}
+func (r *Repository[T]) deleteByIDsRaw(ctx context.Context, ids []any, tid string) (int64, error) {
+	args := make([]any, 0, len(ids)+2)
 	var sql string
 	if r.meta.deleted != "" {
-		args = append([]any{time.Now().UTC()}, args...)
+		args = append(args, time.Now().UTC())
 		sql = "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = " + r.ph(1) +
-			" WHERE " + r.qIdent(r.meta.pkCol) + " IN (" + joinCols(in) + ") AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+			" WHERE " + r.qIdent(r.meta.pkCol) + " IN ("
 	} else {
-		sql = "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " IN (" + joinCols(in) + ")"
+		sql = "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " IN ("
+	}
+	in := make([]string, 0, len(ids))
+	for _, id := range ids {
+		in = append(in, r.ph(len(args)+1))
+		args = append(args, id)
+	}
+	sql += joinCols(in) + ")"
+	if r.meta.deleted != "" {
+		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+	}
+	if r.tenantScoped() {
+		args = append(args, tid)
+		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(len(args))
 	}
 	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
@@ -82,16 +88,20 @@ func (r *Repository[T]) deleteByIDsRaw(ctx context.Context, ids []any) (int64, e
 }
 
 // deleteByIDRows 执行单行删除（软删或物理），返回受影响行数。
-func (r *Repository[T]) deleteByIDRows(ctx context.Context, id any) (int64, error) {
+func (r *Repository[T]) deleteByIDRows(ctx context.Context, id any, tid string) (int64, error) {
+	args := make([]any, 0, 3)
 	var sql string
 	if r.meta.deleted != "" {
+		args = append(args, time.Now().UTC())
 		sql = "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = " + r.ph(1) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(2) + " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+		args = append(args, id)
 	} else {
 		sql = "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(1)
+		args = append(args, id)
 	}
-	args := []any{time.Now().UTC(), id}
-	if r.meta.deleted == "" {
-		args = args[1:]
+	if r.tenantScoped() {
+		args = append(args, tid)
+		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(len(args))
 	}
 	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
@@ -104,6 +114,10 @@ func (r *Repository[T]) deleteByIDRows(ctx context.Context, id any) (int64, erro
 // 含 Before/AfterDelete 钩子；0 行 → errs.ErrNotFound。
 func (r *Repository[T]) Delete(ctx context.Context, id any) error {
 	database.CheckGuard(ctx, r.exec)
+	tid, terr := r.requireTenant(ctx)
+	if terr != nil {
+		return terr
+	}
 	var hookTarget *T
 	if r.hooks.has(hookBeforeDelete) || r.hooks.has(hookAfterDelete) {
 		m, err := r.Find(ctx, id)
@@ -115,7 +129,7 @@ func (r *Repository[T]) Delete(ctx context.Context, id any) error {
 			return err
 		}
 	}
-	n, err := r.deleteByIDRows(ctx, id)
+	n, err := r.deleteByIDRows(ctx, id, tid)
 	if err != nil {
 		return err
 	}

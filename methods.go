@@ -133,6 +133,7 @@ func (DefaultErrorHandler) Handle(c *Context, err error) {
 		}
 		e := errs.ErrInvalid.WithMeta("fields", fields)
 		c.writeErrorEnvelope(e)
+		c.logError(e)
 		return
 	}
 	if errors.Is(err, context.Canceled) {
@@ -143,42 +144,80 @@ func (DefaultErrorHandler) Handle(c *Context, err error) {
 		return
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		c.writeErrorEnvelope(errs.ErrTimeout.WithCause(err))
-		c.logError(err)
+		e := errs.ErrTimeout.WithCause(err)
+		c.writeErrorEnvelope(e)
+		c.logError(e)
 		return
 	}
 	var ce *errs.Error
 	if errors.As(err, &ce) {
 		c.writeErrorEnvelope(ce)
+		c.logError(ce)
 		return
 	}
 	// *http.MaxBytesError → 413（BodyLimit/上传超限，文档 06 §7）
 	var mbe *http.MaxBytesError
 	if errors.As(err, &mbe) {
-		c.writeErrorEnvelope(errs.ErrPayloadTooLarge.WithCause(err))
-		c.logError(err)
+		e := errs.ErrPayloadTooLarge.WithCause(err)
+		c.writeErrorEnvelope(e)
+		c.logError(e)
 		return
 	}
 	// 未识别错误：通用文案，原始错误仅日志可见（S17）
-	c.writeErrorEnvelope(errs.ErrInternal.WithCause(err))
-	c.logError(err)
+	e := errs.ErrInternal.WithCause(err)
+	c.writeErrorEnvelope(e)
+	c.logError(e)
 }
 
-func (c *Context) logError(err error) {
-	c.Logger().Error("request error", "error_code", codeOf(err), "msg", err.Error())
+func (c *Context) logError(e *errs.Error) {
+	status := e.Status
+	if status < 100 || status > 599 {
+		status = http.StatusInternalServerError
+	}
+	attrs := []any{"error_code", e.Code, "message", e.Message}
+	if cause := causeChain(errors.Unwrap(e)); cause != "" {
+		attrs = append(attrs, "cause", cause)
+	}
+	if status >= 500 {
+		c.Logger().Error("request error", attrs...)
+		return
+	}
+	c.Logger().Warn("request error", attrs...)
 }
 
 func (c *Context) logClosed(err error) {
 	c.Logger().Info("client closed request", "msg", err.Error())
 }
 
-func codeOf(err error) string {
-	var ce *errs.Error
-	if errors.As(err, &ce) {
-		return ce.Code
+// causeChain 展开完整错误链文本（支持单 cause 与 errors.Join，深度上限防异常循环）。
+func causeChain(err error) string {
+	const maxDepth = 32
+	var parts []string
+	var walk func(error, int)
+	walk = func(e error, depth int) {
+		if e == nil || depth >= maxDepth {
+			return
+		}
+		if text := e.Error(); text != "" {
+			dup := false
+			for _, p := range parts {
+				if p == text || strings.Contains(p, text) {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				parts = append(parts, text)
+			}
+		}
+		if multi, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, child := range multi.Unwrap() {
+				walk(child, depth+1)
+			}
+			return
+		}
+		walk(errors.Unwrap(e), depth+1)
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "timeout"
-	}
-	return "internal_error"
+	walk(err, 0)
+	return strings.Join(parts, ": ")
 }

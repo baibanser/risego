@@ -44,6 +44,10 @@ func (b *Builder) Create(table string, fn func(t *Table)) {
 	}
 	b.stmts = append(b.stmts, sql)
 	b.stmts = append(b.stmts, t.indexes...)
+	for _, idx := range t.customIndexes {
+		b.stmts = append(b.stmts, idx.build())
+	}
+	b.stmts = append(b.stmts, t.post...)
 }
 
 // DropTable 删表（破坏性：调用方迁移文件名须标注 _destructive）。
@@ -66,10 +70,257 @@ func (b *Builder) AddColumn(table, colDDL string) {
 
 // Table 表定义。
 type Table struct {
-	name    string
-	bq      *Builder
-	cols    []string
-	indexes []string
+	name          string
+	bq            *Builder
+	cols          []string
+	indexes       []string // 列级 Index() 生成的独立索引语句
+	constraints   []string // 表级 CHECK / FOREIGN KEY 约束
+	foreignKeys   []*ForeignKey
+	customIndexes []*Index
+	post          []string // COMMENT 等建表后语句
+}
+
+// Index 表级索引定义（支持复合索引、唯一索引与部分索引 WHERE 谓词）。
+// 链式方法须在 Create 回调内调用，构建在回调返回后统一完成。
+type Index struct {
+	t      *Table
+	cols   []string
+	name   string
+	unique bool
+	where  string
+}
+
+// ForeignKey 外键约束定义（单列或复合列，支持 ON DELETE / ON UPDATE 动作）。
+// 链式方法须在 Create 回调内调用。
+type ForeignKey struct {
+	t        *Table
+	cols     []string
+	refTable string
+	refCols  []string
+	name     string
+	onDelete string
+	onUpdate string
+}
+
+var fkActions = map[string]bool{
+	"CASCADE": true, "RESTRICT": true, "SET NULL": true, "SET DEFAULT": true, "NO ACTION": true,
+}
+
+// Index 添加表级索引（自动命名为 idx_<table>_<cols...>，可用 Name 覆盖）。
+func (t *Table) Index(cols ...string) *Index {
+	if len(cols) == 0 {
+		panic(errs.NewError("invalid_argument", "schema: Index 需要至少一列"))
+	}
+	for _, c := range cols {
+		if _, err := t.bq.q(c); err != nil {
+			panic(err)
+		}
+	}
+	idx := &Index{t: t, cols: append([]string(nil), cols...)}
+	t.customIndexes = append(t.customIndexes, idx)
+	return idx
+}
+
+// UniqueIndex 添加唯一索引。
+func (t *Table) UniqueIndex(cols ...string) *Index {
+	return t.Index(cols...).Unique()
+}
+
+// Unique 标记唯一索引。
+func (idx *Index) Unique() *Index { idx.unique = true; return idx }
+
+// Name 覆盖索引名（标识符白名单校验）。
+func (idx *Index) Name(name string) *Index {
+	if _, err := idx.t.bq.q(name); err != nil {
+		panic(err)
+	}
+	idx.name = name
+	return idx
+}
+
+// Where 为索引追加部分索引谓词（如 "deleted_at IS NULL"）。
+func (idx *Index) Where(predicate string) *Index {
+	validateDDLFragment("WHERE", predicate)
+	idx.where = predicate
+	return idx
+}
+
+func (idx *Index) build() string {
+	name := idx.name
+	if name == "" {
+		name = "idx_" + idx.t.name + "_" + strings.Join(idx.cols, "_")
+	}
+	qn, err := idx.t.bq.q(name)
+	if err != nil {
+		panic(err)
+	}
+	qt, err := idx.t.bq.q(idx.t.name)
+	if err != nil {
+		panic(err)
+	}
+	cols := make([]string, 0, len(idx.cols))
+	for _, c := range idx.cols {
+		qc, err := idx.t.bq.q(c)
+		if err != nil {
+			panic(err)
+		}
+		cols = append(cols, qc)
+	}
+	var sb strings.Builder
+	sb.WriteString("CREATE ")
+	if idx.unique {
+		sb.WriteString("UNIQUE ")
+	}
+	sb.WriteString("INDEX IF NOT EXISTS ")
+	sb.WriteString(qn)
+	sb.WriteString(" ON ")
+	sb.WriteString(qt)
+	sb.WriteString(" (")
+	sb.WriteString(strings.Join(cols, ", "))
+	sb.WriteString(")")
+	if idx.where != "" {
+		sb.WriteString(" WHERE ")
+		sb.WriteString(idx.where)
+	}
+	return sb.String()
+}
+
+// ForeignKey 添加单列外键约束。
+func (t *Table) ForeignKey(col, refTable, refCol string) *ForeignKey {
+	return t.ForeignKeys([]string{col}, refTable, []string{refCol})
+}
+
+// ForeignKeys 添加复合列外键约束（cols 与 refCols 长度必须一致）。
+func (t *Table) ForeignKeys(cols []string, refTable string, refCols []string) *ForeignKey {
+	if len(cols) == 0 || len(cols) != len(refCols) {
+		panic(errs.NewError("invalid_argument", "schema: ForeignKeys 列与引用列必须非空且长度一致"))
+	}
+	for _, c := range cols {
+		if _, err := t.bq.q(c); err != nil {
+			panic(err)
+		}
+	}
+	if _, err := t.bq.q(refTable); err != nil {
+		panic(err)
+	}
+	for _, c := range refCols {
+		if _, err := t.bq.q(c); err != nil {
+			panic(err)
+		}
+	}
+	fk := &ForeignKey{t: t, cols: append([]string(nil), cols...), refTable: refTable, refCols: append([]string(nil), refCols...)}
+	t.foreignKeys = append(t.foreignKeys, fk)
+	return fk
+}
+
+// Name 为外键约束命名。
+func (fk *ForeignKey) Name(name string) *ForeignKey {
+	if _, err := fk.t.bq.q(name); err != nil {
+		panic(err)
+	}
+	fk.name = name
+	return fk
+}
+
+// OnDelete 设置删除动作（CASCADE / RESTRICT / SET NULL / SET DEFAULT / NO ACTION）。
+func (fk *ForeignKey) OnDelete(action string) *ForeignKey {
+	fk.onDelete = normalizeFKAction("ON DELETE", action)
+	return fk
+}
+
+// OnUpdate 设置更新动作（CASCADE / RESTRICT / SET NULL / SET DEFAULT / NO ACTION）。
+func (fk *ForeignKey) OnUpdate(action string) *ForeignKey {
+	fk.onUpdate = normalizeFKAction("ON UPDATE", action)
+	return fk
+}
+
+func normalizeFKAction(kind, action string) string {
+	a := strings.ToUpper(strings.TrimSpace(action))
+	if !fkActions[a] {
+		panic(errs.NewError("invalid_argument", "schema: 非法外键动作 "+kind+" "+action))
+	}
+	return a
+}
+
+func (fk *ForeignKey) build() string {
+	qt, err := fk.t.bq.q(fk.refTable)
+	if err != nil {
+		panic(err)
+	}
+	cols := make([]string, 0, len(fk.cols))
+	for _, c := range fk.cols {
+		qc, err := fk.t.bq.q(c)
+		if err != nil {
+			panic(err)
+		}
+		cols = append(cols, qc)
+	}
+	refCols := make([]string, 0, len(fk.refCols))
+	for _, c := range fk.refCols {
+		qc, err := fk.t.bq.q(c)
+		if err != nil {
+			panic(err)
+		}
+		refCols = append(refCols, qc)
+	}
+	var sb strings.Builder
+	if fk.name != "" {
+		qn, err := fk.t.bq.q(fk.name)
+		if err != nil {
+			panic(err)
+		}
+		sb.WriteString("CONSTRAINT " + qn + " ")
+	}
+	sb.WriteString("FOREIGN KEY (" + strings.Join(cols, ", ") + ") REFERENCES " + qt + " (" + strings.Join(refCols, ", ") + ")")
+	if fk.onDelete != "" {
+		sb.WriteString(" ON DELETE " + fk.onDelete)
+	}
+	if fk.onUpdate != "" {
+		sb.WriteString(" ON UPDATE " + fk.onUpdate)
+	}
+	return sb.String()
+}
+
+// Check 添加表级 CHECK 约束（表达式为开发者 DDL 片段，拒绝分号/注释等危险序列）。
+func (t *Table) Check(expr string) {
+	validateDDLFragment("CHECK", expr)
+	t.constraints = append(t.constraints, "CHECK ("+expr+")")
+}
+
+// CheckNamed 添加命名 CHECK 约束。
+func (t *Table) CheckNamed(name, expr string) {
+	qn, err := t.bq.q(name)
+	if err != nil {
+		panic(err)
+	}
+	validateDDLFragment("CHECK", expr)
+	t.constraints = append(t.constraints, "CONSTRAINT "+qn+" CHECK ("+expr+")")
+}
+
+// Comment 追加表注释语句（COMMENT ON TABLE）。
+func (t *Table) Comment(text string) {
+	qt, err := t.bq.q(t.name)
+	if err != nil {
+		panic(err)
+	}
+	t.post = append(t.post, "COMMENT ON TABLE "+qt+" IS "+sqlCommentLiteral(text))
+}
+
+func validateDDLFragment(kind, expr string) {
+	if strings.TrimSpace(expr) == "" {
+		panic(errs.NewError("invalid_argument", "schema: "+kind+" 表达式不能为空"))
+	}
+	if strings.ContainsAny(expr, "\x00\r\n") || strings.Contains(expr, ";") ||
+		strings.Contains(expr, "--") || strings.Contains(expr, "/*") || strings.Contains(expr, "*/") {
+		panic(errs.NewError("invalid_argument", "schema: "+kind+" 表达式含非法片段"))
+	}
+}
+
+func sqlCommentLiteral(text string) string {
+	if text == "" || strings.ContainsRune(text, 0) {
+		panic(errs.NewError("invalid_argument", "schema: 注释内容不能为空或含 NUL"))
+	}
+	return "'" + strings.ReplaceAll(text, "'", "''") + "'"
 }
 
 type colDef struct {
@@ -199,6 +450,20 @@ func (t *Table) TimestampTZNow(name string) {
 	t.add(colDef{name: name, sqlType: "TIMESTAMPTZ", def: "now()"})
 }
 
+// Comment 追加列注释语句（COMMENT ON COLUMN）。
+func (c *Column) Comment(text string) *Column {
+	qt, err := c.t.bq.q(c.t.name)
+	if err != nil {
+		panic(err)
+	}
+	qc, err := c.t.bq.q(c.name)
+	if err != nil {
+		panic(err)
+	}
+	c.t.post = append(c.t.post, "COMMENT ON COLUMN "+qt+"."+qc+" IS "+sqlCommentLiteral(text))
+	return c
+}
+
 // Default 默认值：数字/布尔裸值，字符串加引号；非法注入字符直接拒绝。
 func (c *Column) Default(v any) *Column {
 	var lit string
@@ -273,8 +538,14 @@ func (t *Table) build() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(t.cols) == 0 {
+	parts := make([]string, 0, len(t.cols)+len(t.constraints)+len(t.foreignKeys))
+	parts = append(parts, t.cols...)
+	parts = append(parts, t.constraints...)
+	for _, fk := range t.foreignKeys {
+		parts = append(parts, fk.build())
+	}
+	if len(parts) == 0 {
 		return "", errs.NewError("invalid_argument", "schema: 表 "+t.name+" 未定义任何列")
 	}
-	return "CREATE TABLE IF NOT EXISTS " + q + " (\n  " + strings.Join(t.cols, ",\n  ") + "\n)", nil
+	return "CREATE TABLE IF NOT EXISTS " + q + " (\n  " + strings.Join(parts, ",\n  ") + "\n)", nil
 }

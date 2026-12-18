@@ -5,6 +5,7 @@ package routes
 
 import (
 	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/auth"
 	"github.com/baibanser/risego/examples/blog-api/app/api/controller"
 	"github.com/baibanser/risego/middleware"
 )
@@ -45,8 +46,8 @@ func Register(r *risego.Router, authMW risego.Middleware, users *controller.User
 		g.Get("/users/{id}", users.Show)
 		g.Post("/users", users.Create)
 
-		g.Post("/posts", middleware.RequirePermission("post.create")(posts.Create))
-		g.Put("/posts/{id}", middleware.RequirePermission("post.update")(posts.Update))
+		g.Post("/posts", middleware.RequirePermissionWithPolicy(auth.DefaultPolicy(), "post.create")(posts.Create))
+		g.Put("/posts/{id}", middleware.RequirePermissionWithPolicy(auth.DefaultPolicy(), "post.update")(posts.Update))
 		g.Delete("/posts/{id}", posts.Destroy)
 	})
 }

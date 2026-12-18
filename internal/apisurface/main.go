@@ -255,7 +255,8 @@ func diffSurfaces(cur, basePkgs []packageSurface) diffResult {
 				if !ok {
 					continue
 				}
-				oldSig := bp.Signatures[k]
+				oldSig := canonicalTypeSignature(k, bp.Signatures[k])
+				curSig = canonicalTypeSignature(k, curSig)
 				if oldSig != curSig {
 					res.changed = append(res.changed, pkg+":"+k)
 					res.lines = append(res.lines, fmt.Sprintf("✗ %s: 签名变更 %s\n  - %s\n  + %s", pkg, k, oldSig, curSig))
@@ -392,7 +393,7 @@ func scan(dir string) packageSurface {
 						case *ast.TypeSpec:
 							if token.IsExported(s.Name.Name) {
 								ps.Types = append(ps.Types, s.Name.Name)
-								ps.Signatures["type:"+s.Name.Name] = formatNode(fset, s)
+								ps.Signatures["type:"+s.Name.Name] = formatTypeSpec(fset, s)
 							}
 						case *ast.ValueSpec:
 							for i, n := range s.Names {
@@ -445,12 +446,104 @@ func formatExpr(fset *token.FileSet, expr ast.Expr) string {
 	return buf.String()
 }
 
+// formatNode 打印 AST 节点。
 func formatNode(fset *token.FileSet, node any) string {
 	var buf bytes.Buffer
 	if err := printer.Fprint(&buf, fset, node); err != nil {
 		return "<?>"
 	}
 	return buf.String()
+}
+
+// formatTypeSpec 导出类型签名：结构体仅记录导出字段（未导出字段属于实现细节，
+// 不纳入 1.x API 冻结契约；R-11/ADR-043）。
+func formatTypeSpec(fset *token.FileSet, s *ast.TypeSpec) string {
+	st, ok := s.Type.(*ast.StructType)
+	if !ok || st.Fields == nil {
+		return formatNode(fset, s)
+	}
+	fields := make([]*ast.Field, 0, len(st.Fields.List))
+	for _, f := range st.Fields.List {
+		if nf := exportedField(f); nf != nil {
+			fields = append(fields, nf)
+		}
+	}
+	stCopy := *st
+	stCopy.Fields = &ast.FieldList{Opening: st.Fields.Opening, List: fields, Closing: st.Fields.Closing}
+	cp := *s
+	cp.Type = &stCopy
+	return formatNode(fset, &cp)
+}
+
+func exportedField(f *ast.Field) *ast.Field {
+	if len(f.Names) == 0 {
+		if isExportedTypeExpr(f.Type) {
+			return f
+		}
+		return nil
+	}
+	names := make([]*ast.Ident, 0, len(f.Names))
+	for _, n := range f.Names {
+		if n.IsExported() {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	cp := *f
+	cp.Names = names
+	return &cp
+}
+
+func isExportedTypeExpr(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.Ident:
+		return t.IsExported()
+	case *ast.StarExpr:
+		return isExportedTypeExpr(t.X)
+	case *ast.IndexExpr:
+		return isExportedTypeExpr(t.X)
+	case *ast.IndexListExpr:
+		return isExportedTypeExpr(t.X)
+	case *ast.SelectorExpr:
+		return t.Sel.IsExported()
+	}
+	return false
+}
+
+// canonicalTypeSignature 将历史/当前类型签名统一规范为“仅导出字段”表示，
+// 使旧基线（含未导出字段）升级后不产生虚假签名变更。
+func canonicalTypeSignature(key, sig string) string {
+	if !strings.HasPrefix(key, "type:") || sig == "" || strings.HasPrefix(sig, "<?>") {
+		return sig
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "signature.go", "package p\ntype "+sig+"\n", 0)
+	if err != nil || len(f.Decls) != 1 {
+		return sig
+	}
+	gd, ok := f.Decls[0].(*ast.GenDecl)
+	if !ok || len(gd.Specs) != 1 {
+		return sig
+	}
+	ts, ok := gd.Specs[0].(*ast.TypeSpec)
+	if !ok {
+		return sig
+	}
+	return compactSignatureLines(formatTypeSpec(fset, ts))
+}
+
+func compactSignatureLines(s string) string {
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for _, ln := range lines {
+		if strings.TrimSpace(ln) == "" {
+			continue
+		}
+		out = append(out, strings.TrimRight(ln, " \t"))
+	}
+	return strings.Join(out, "\n")
 }
 
 // formatFieldListTypes 仅比较类型签名（忽略参数名，避免重命名造成误报）。

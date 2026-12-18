@@ -12,10 +12,8 @@ func (Migration{{.Name}}Create) Name() string { return "{{.Number}}_create_{{.Ta
 func (Migration{{.Name}}Create) Up(b *schema.Builder) error {
 	b.Create("{{.Table}}", func(t *schema.Table) {
 		t.BigIncrements("id")
-		t.String("username", 32).Unique()
-		t.String("email", 128)
-		t.Integer("status").Default("1")
-		t.TimestampsTZ()
+{{range .Fields}}		{{.MigrationDef}}
+{{end}}		t.TimestampsTZ()
 		t.SoftDeletesTZ()
 	})
 	return nil

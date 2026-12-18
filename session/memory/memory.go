@@ -2,10 +2,8 @@ package memory
 
 import (
 	"context"
-	"runtime"
 	"sync"
 	"time"
-	"weak"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/session"
@@ -17,6 +15,10 @@ type Store struct {
 	store    map[string]*session.Data
 	versions map[string]int64
 	expires  map[string]time.Time
+
+	// 清扫节流状态（R-11/ADR-043：直接置于 Store，调用方均持 s.mu 写锁）。
+	sweepLast time.Time
+	sweepOps  uint64
 }
 
 // New 构造内存驱动。
@@ -28,53 +30,18 @@ func New() *Store {
 	}
 }
 
-// 清扫节流状态保存在包内 weak map（不改变导出 Store 结构布局，符合 1.x API 冻结）。
-type memState struct {
-	mu        sync.Mutex
-	lastSweep time.Time
-	ops       uint64
-}
-
-var (
-	memStateMu sync.Mutex
-	memStates  = map[weak.Pointer[Store]]*memState{}
-)
-
 // sweepEveryOps 测试可调（同一包测试覆盖为 1）；默认每 64 次写操作或每分钟清扫一次。
 var sweepEveryOps uint64 = 64
-
-func memStateOf(s *Store) *memState {
-	wp := weak.Make(s)
-	memStateMu.Lock()
-	defer memStateMu.Unlock()
-	st := memStates[wp]
-	if st == nil {
-		st = &memState{}
-		memStates[wp] = st
-		runtime.AddCleanup(s, func(p weak.Pointer[Store]) {
-			memStateMu.Lock()
-			delete(memStates, p)
-			memStateMu.Unlock()
-		}, wp)
-	}
-	return st
-}
 
 // sweepExpiredLocked 清扫过期条目（按操作次数/时间节流），避免未被访问的过期会话长期占用内存。
 func (s *Store) sweepExpiredLocked(now time.Time) {
 	if len(s.expires) == 0 {
 		return
 	}
-	st := memStateOf(s)
-	st.mu.Lock()
-	st.ops++
-	due := st.ops%sweepEveryOps == 0 || st.lastSweep.IsZero() || now.Sub(st.lastSweep) >= time.Minute
+	s.sweepOps++
+	due := s.sweepOps%sweepEveryOps == 0 || s.sweepLast.IsZero() || now.Sub(s.sweepLast) >= time.Minute
 	if due {
-		st.lastSweep = now
-	}
-	st.mu.Unlock()
-	if !due {
-		return
+		s.sweepLast = now
 	}
 	for id, exp := range s.expires {
 		if now.After(exp) {

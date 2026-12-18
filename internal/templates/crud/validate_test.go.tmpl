@@ -9,17 +9,19 @@ import (
 )
 
 func TestCreate{{.Name}}RequestRules(t *testing.T) {
-	valid := validate.Struct(Create{{.Name}}Request{Username: "tom", Email: "t@x.com"})
+	valid := validate.Struct(Create{{.Name}}Request{
+{{range .Fields}}		{{.Name}}: {{.ValidSample}},
+{{end}}	})
 	if valid != nil {
 		t.Fatalf("合法输入不应报错: %v", valid)
 	}
-	var ve interface{ Error() string }
-	bad := validate.Struct(Create{{.Name}}Request{Username: "a", Email: "bad"})
+{{if .HasValidation}}	bad := validate.Struct(Create{{.Name}}Request{
+{{range .Fields}}		{{.Name}}: {{.InvalidSample}},
+{{end}}	})
 	if bad == nil {
 		t.Fatal("非法输入应报错")
 	}
-	_ = ve
 	if bad.Error() == "" {
 		t.Fatal("错误消息不得为空")
 	}
-}
+{{end}}}

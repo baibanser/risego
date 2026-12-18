@@ -92,51 +92,94 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 }
 
 // OnCommit 注册提交成功后的回调（ADR-003）：
-// 事务回滚则不执行；嵌套事务中注册先属于当前层级，仅在 RELEASE SAVEPOINT 成功后
+// 事务回滚则不执行；嵌套事务中注册仅属于当前层级，仅在 RELEASE SAVEPOINT 成功后
 // 合并到父层，Savepoint rollback 丢弃该层回调。
 // 回调 MUST NOT 阻塞（在提交路径外异步执行，失败记日志）。
+// 语义为进程内尽力执行（进程崩溃会丢失）；关键持久化副作用 MUST 使用 queue.DispatchTx
+// 与业务写同事务落库，不得依赖 OnCommit。
 func (tx *Tx) OnCommit(fn func()) {
+	tx.onCommit = append(tx.onCommit, func() error {
+		fn()
+		return nil
+	})
+}
+
+// OnCommitError 注册可返回错误的提交后回调（ADR-050）；错误或 panic 交给
+// WithOnCommitFailureHandler 观察器并记录 Error 日志，不改变旧 OnCommit 语义。
+func (tx *Tx) OnCommitError(fn func() error) {
 	tx.onCommit = append(tx.onCommit, fn)
 }
 
 // fireOnCommit 提交成功后异步执行回调。
-// 回调按注册顺序串行执行；单个回调 panic 被隔离记录，不阻断后续回调。
+// 回调按注册顺序串行执行；单个回调 error/panic 被隔离记录，不阻断后续回调。
 func (tx *Tx) fireOnCommit() {
 	if len(tx.onCommit) == 0 {
 		return
 	}
 	fns := tx.onCommit
 	tx.onCommit = nil
-	task := func() {
+	task := func(overflow bool) {
 		for _, fn := range fns {
-			tx.runOnCommitCallback(fn)
+			tx.runOnCommitCallback(fn, overflow)
 		}
 	}
 	if tx.onCommitExec != nil {
-		if !tx.onCommitExec.submit(task) {
+		if tx.onCommitExec.submit(task) {
 			logger := tx.logger
 			if logger == nil {
 				logger = slog.Default()
 			}
-			logger.Error("OnCommit 有界队列已满，丢弃回调批次")
+			if tx.onCommitExec.overflow == OnCommitOverflowSync {
+				logger.Warn("OnCommit 有界队列已满，回调降级为同步执行（不丢弃）", "delivery", "in-process")
+			} else {
+				logger.Warn("OnCommit 有界队列已满，回调降级为独立 goroutine 执行（不丢弃）", "delivery", "in-process")
+			}
 		}
 		return
 	}
-	go task()
+	go task(false)
 }
 
-// runOnCommitCallback 在独立 recover 边界执行单个 OnCommit 回调。
-func (tx *Tx) runOnCommitCallback(fn func()) {
-	defer func() {
-		if r := recover(); r != nil {
-			logger := tx.logger
-			if logger == nil {
-				logger = slog.Default()
+// runOnCommitCallback 在独立 recover 边界执行单个 OnCommit 回调；失败上报观察器并记日志。
+func (tx *Tx) runOnCommitCallback(fn func() error, overflow bool) {
+	failure := OnCommitFailure{Overflow: overflow}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				failure.Panic = r
 			}
-			logger.Error("OnCommit 回调 panic", "delivery", "in-process", "panic", r)
+		}()
+		if err := fn(); err != nil {
+			failure.Err = err
 		}
 	}()
-	fn()
+	if failure.Err == nil && failure.Panic == nil {
+		return
+	}
+	tx.reportOnCommitFailure(failure)
+}
+
+func (tx *Tx) reportOnCommitFailure(f OnCommitFailure) {
+	logger := tx.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if f.Panic != nil {
+		logger.Error("OnCommit 回调 panic", "delivery", "in-process", "overflow", f.Overflow, "panic", f.Panic)
+	} else {
+		logger.Error("OnCommit 回调失败", "delivery", "in-process", "overflow", f.Overflow, "error", f.Err)
+	}
+	if tx.onCommitExec == nil || tx.onCommitExec.failureHandler == nil {
+		return
+	}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error("OnCommit 失败观察器 panic", "delivery", "in-process", "panic", r)
+			}
+		}()
+		tx.onCommitExec.failureHandler(f)
+	}()
 }
 
 // Tx 事务句柄。闭包内所有操作 MUST 使用 tx（文档 04 §7）。
@@ -148,7 +191,7 @@ type Tx struct {
 	metrics       MetricsHook
 	slowThreshold time.Duration
 	queryTimeout  time.Duration
-	onCommit      []func()
+	onCommit      []func() error
 
 	onCommitExec *onCommitExecutor // 可选有界执行器（ADR-025；嵌套 tx 继承）
 }
@@ -199,44 +242,61 @@ func (tx *Tx) Table(name string) *QueryBuilder {
 
 // QueryObserved 带指标/慢日志的原始查询（v1.7.5，ADR-030）。
 func (tx *Tx) QueryObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error) {
+	ctx, span := startDBSpan(ctx, "query", table, sqlStr)
 	start := time.Now()
 	r, err := queryWithTimeout(ctx, tx.queryTimeout, tx.q, sqlStr, args...)
 	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
+	endDBSpan(span, err)
 	return r, err
 }
 
 // ExecObserved 带指标/慢日志的原始执行（v1.7.5，ADR-030）。
 func (tx *Tx) ExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error) {
+	ctx, span := startDBSpan(ctx, "exec", table, sqlStr)
 	start := time.Now()
 	tag, err := execWithTimeout(ctx, tx.queryTimeout, tx.q, sqlStr, args...)
 	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
+	endDBSpan(span, err)
 	return tag, err
 }
 
 // Raw 事务内执行原生 SQL（Exec 语义；MUST 参数化，仅限 Repository 内部）。
 func (tx *Tx) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
+	ctx, span := startDBSpan(ctx, "exec", "", sql)
 	tag, err := execWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
 	if err != nil {
-		return 0, wrapDB(err)
+		err = wrapDB(err)
+		endDBSpan(span, err)
+		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	n := tag.RowsAffected()
+	endDBSpan(span, nil)
+	return n, nil
 }
 
 // Query 事务内原生查询（Rows）；供 orm 使用。
 func (tx *Tx) Query(ctx context.Context, sql string, args ...any) (Rows, error) {
+	ctx, span := startDBSpan(ctx, "query", "", sql)
 	r, err := queryWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
 	if err != nil {
-		return nil, wrapDB(err)
+		err = wrapDB(err)
+		endDBSpan(span, err)
+		return nil, err
 	}
+	endDBSpan(span, nil)
 	return r, nil
 }
 
 // Exec 事务内原生执行（Result）；供 orm 使用。
 func (tx *Tx) Exec(ctx context.Context, sql string, args ...any) (Result, error) {
+	ctx, span := startDBSpan(ctx, "exec", "", sql)
 	r, err := execWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
 	if err != nil {
-		return nil, wrapDB(err)
+		err = wrapDB(err)
+		endDBSpan(span, err)
+		return nil, err
 	}
+	endDBSpan(span, nil)
 	return r, nil
 }
 

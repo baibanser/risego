@@ -25,7 +25,7 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.7.17（CI MinIO 源码安装修复，修复第三方镜像返回 403）。
+当前：v1.7.18（评审整改与治理收尾，ADR-041–052：ORM 映射/默认值/乐观锁/类型化写、多租户行级隔离、QueryBuilder 高级查询与 Schema 扩展、ORM 关系/N+1、可选 `idempotency`、DB/Queue OTel、OnCommit 溢出策略与失败观测、PG 高级能力配方、v2 清退路线、Go 1.27 策略、`view/i18n` 适配与文档/采用台账）。
 
 历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 

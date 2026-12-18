@@ -11,6 +11,10 @@ import (
 // 含 Before/AfterRestore 钩子。
 func (r *Repository[T]) Restore(ctx context.Context, id any) error {
 	database.CheckGuard(ctx, r.exec)
+	tid, terr := r.requireTenant(ctx)
+	if terr != nil {
+		return terr
+	}
 	if r.meta.deleted == "" {
 		return errs.NewError("invalid_argument", "orm: 模型无软删除列，Restore 不可用")
 	}
@@ -26,7 +30,12 @@ func (r *Repository[T]) Restore(ctx context.Context, id any) error {
 		}
 	}
 	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = NULL WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(1) + " AND " + r.qIdent(r.meta.deleted) + " IS NOT NULL"
-	tag, err := r.execSQL(ctx, sql, id)
+	args := []any{id}
+	if r.tenantScoped() {
+		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(2)
+		args = append(args, tid)
+	}
+	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
 		return wrapDB(err)
 	}

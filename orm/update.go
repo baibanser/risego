@@ -15,7 +15,21 @@ import (
 // + updated_at 自动维护（文档 04 §5.3，语义必须在使用文档写明）。
 // 更新 0 行视为资源不存在 → errs.ErrNotFound。
 func (r *Repository[T]) Save(ctx context.Context, m *T) error {
-	pkField := fieldByIndex(deref(reflect.ValueOf(m)), r.meta.pkIndex)
+	database.CheckGuard(ctx, r.exec)
+	tid, terr := r.requireTenant(ctx)
+	if terr != nil {
+		return terr
+	}
+	if m == nil {
+		return errs.NewError("invalid_argument", "orm: Save 模型不能为 nil")
+	}
+	rv := deref(reflect.ValueOf(m))
+	if r.tenantScoped() {
+		if err := r.bindTenantValue(rv, tid); err != nil {
+			return err
+		}
+	}
+	pkField := fieldByIndex(rv, r.meta.pkIndex)
 	var pkZero bool
 	if r.meta.uuidPK {
 		pkZero = pkField.String() == ""
@@ -25,12 +39,19 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 	if pkZero {
 		return r.Create(ctx, m)
 	}
+	if r.versionScoped() {
+		return r.saveVersioned(ctx, m, rv, tid)
+	}
 	if r.hooks != nil {
 		if err := r.hooks.run(ctx, m, hookBeforeUpdate); err != nil {
 			return err
 		}
 	}
-	rv := deref(reflect.ValueOf(m))
+	if r.tenantScoped() {
+		if err := r.verifyTenantValue(rv, tid); err != nil {
+			return err
+		}
+	}
 	if r.meta.updated != "" {
 		setTime(rv, r.meta.updatedI, time.Now().UTC())
 	}
@@ -40,11 +61,11 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 	filtered := make([]string, 0, len(cols))
 	fargs := make([]any, 0, len(args))
 	for i, c := range cols {
-		if c == r.meta.updated || c == r.meta.created {
+		if c == r.meta.updated || c == r.meta.created || (r.tenantScoped() && c == r.tenantCol) {
 			continue
 		}
 		filtered = append(filtered, c)
-		fargs = append(fargs, args[i])
+		fargs = append(fargs, r.normalizeTenantArg(c, args[i]))
 	}
 	cols, args = filtered, fargs
 	sets := make([]string, 0, len(cols)+1)
@@ -63,8 +84,14 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 	} else {
 		args = append(args, pkField.Int())
 	}
+	nextPh := argN + 2
 	if r.meta.deleted != "" {
 		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+	}
+	if r.tenantScoped() {
+		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(nextPh)
+		args = append(args, tid)
+		nextPh++
 	}
 	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
@@ -79,6 +106,69 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 	return nil
 }
 
+// saveVersioned 执行版本化 Save 更新分支（ADR-049）：期望版本来自模型字段，
+// 更新成功回填 RETURNING 版本，0 行按存在性区分冲突/不存在。
+func (r *Repository[T]) saveVersioned(ctx context.Context, m *T, rv reflect.Value, tid string) error {
+	expected, err := r.versionAt(rv)
+	if err != nil {
+		return err
+	}
+	if r.hooks != nil {
+		if err := r.hooks.run(ctx, m, hookBeforeUpdate); err != nil {
+			return err
+		}
+	}
+	if r.tenantScoped() {
+		if err := r.verifyTenantValue(rv, tid); err != nil {
+			return err
+		}
+	}
+	if err := r.verifyVersionUnchanged(rv, expected); err != nil {
+		return err
+	}
+	if err := r.finishVersionedSave(ctx, rv, tid, expected, time.Now().UTC()); err != nil {
+		return err
+	}
+	if r.hooks != nil {
+		return r.hooks.run(ctx, m, hookAfterUpdate)
+	}
+	return nil
+}
+
+func (r *Repository[T]) finishVersionedSave(ctx context.Context, rv reflect.Value, tid string, expected int64, now time.Time) error {
+	if r.meta.updated != "" {
+		setTime(rv, r.meta.updatedI, now)
+	}
+	cols, args := r.meta.insertValues(rv)
+	filtered := make([]string, 0, len(cols))
+	fargs := make([]any, 0, len(args))
+	for i, c := range cols {
+		if c == r.meta.updated || c == r.meta.created || (r.tenantScoped() && c == r.tenantCol) || c == r.versionCol {
+			continue
+		}
+		filtered = append(filtered, c)
+		fargs = append(fargs, r.normalizeTenantArg(c, args[i]))
+	}
+	pkField := fieldByIndex(rv, r.meta.pkIndex)
+	var pkArg any
+	if r.meta.uuidPK {
+		pkArg = pkField.String()
+	} else {
+		pkArg = pkField.Int()
+	}
+	affected, nv, err := r.execColumnUpdate(ctx, pkArg, filtered, fargs, tid, &expected, now)
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return r.classifyVersionMiss(ctx, pkArg, tid)
+	}
+	if err := r.setVersionAt(rv, nv); err != nil {
+		return err
+	}
+	return nil
+}
+
 // UpdateByID 按主键更新指定列 + updated_at 自动维护（批量更新也更新时间戳，
 // 文档 04 §2.6）；0 行 → errs.ErrNotFound。
 // v1.7.15 起若注册 BeforeUpdate/AfterUpdate 钩子：先读取目标行并把 data 应用到
@@ -86,17 +176,102 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 // AfterUpdate；目标不存在/已软删仍返回 ErrNotFound（不触发钩子）。
 func (r *Repository[T]) UpdateByID(ctx context.Context, id any, data map[string]any) error {
 	database.CheckGuard(ctx, r.exec)
+	tid, terr := r.requireTenant(ctx)
+	if terr != nil {
+		return terr
+	}
 	if len(data) == 0 {
 		return errs.NewError("invalid_argument", "UpdateByID 数据不能为空")
 	}
-	if r.hooks.has(hookBeforeUpdate) || r.hooks.has(hookAfterUpdate) {
-		return r.updateByIDHooks(ctx, id, data)
+	if r.versionScoped() {
+		return r.updateByIDVersioned(ctx, id, data, tid)
 	}
-	return r.updateByIDRaw(ctx, id, data)
+	if r.hooks.has(hookBeforeUpdate) || r.hooks.has(hookAfterUpdate) {
+		return r.updateByIDHooks(ctx, id, data, tid)
+	}
+	return r.updateByIDRaw(ctx, id, data, tid)
 }
 
-func (r *Repository[T]) updateByIDRaw(ctx context.Context, id any, data map[string]any) error {
-	n, err := r.updateByIDRows(ctx, id, data)
+// updateByIDVersioned 版本化 UpdateByID：data 必须包含版本列作为期望版本，版本列不入 SET。
+func (r *Repository[T]) updateByIDVersioned(ctx context.Context, id any, data map[string]any, tid string) error {
+	stripped, expected, err := extractExpectedVersion(data, r.versionCol)
+	if err != nil {
+		return err
+	}
+	if r.hooks.has(hookBeforeUpdate) || r.hooks.has(hookAfterUpdate) {
+		return r.updateByIDVersionedHooks(ctx, id, stripped, tid, expected)
+	}
+	cols, vals, err := r.validateWriteColumns(stripped)
+	if err != nil {
+		return err
+	}
+	affected, _, err := r.execColumnUpdate(ctx, id, cols, vals, tid, &expected, time.Time{})
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return r.classifyVersionMiss(ctx, id, tid)
+	}
+	return nil
+}
+
+func (r *Repository[T]) updateByIDVersionedHooks(ctx context.Context, id any, data map[string]any, tid string, expected int64) error {
+	m, err := r.Find(ctx, id)
+	if err != nil {
+		return err
+	}
+	rv := deref(reflect.ValueOf(m))
+	cur, err := r.versionAt(rv)
+	if err != nil {
+		return err
+	}
+	if cur != expected {
+		return r.versionConflictErr()
+	}
+	eff, baseline, err := r.validateAndApplyData(m, data)
+	if err != nil {
+		return err
+	}
+	if r.hooks.has(hookBeforeUpdate) {
+		if err := r.hooks.run(ctx, m, hookBeforeUpdate); err != nil {
+			return err
+		}
+	}
+	if r.tenantScoped() {
+		if err := r.verifyTenantValue(rv, tid); err != nil {
+			return err
+		}
+	}
+	if err := r.verifyVersionUnchanged(rv, expected); err != nil {
+		return err
+	}
+	eff = r.collectHookData(m, eff, baseline)
+	cols, vals, err := r.validateWriteColumns(eff)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	affected, nv, err := r.execColumnUpdate(ctx, id, cols, vals, tid, &expected, now)
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return r.classifyVersionMiss(ctx, id, tid)
+	}
+	if err := r.setVersionAt(rv, nv); err != nil {
+		return err
+	}
+	if r.meta.updated != "" {
+		setTime(rv, r.meta.updatedI, now)
+	}
+	if r.hooks.has(hookAfterUpdate) {
+		return r.hooks.run(ctx, m, hookAfterUpdate)
+	}
+	return nil
+}
+
+func (r *Repository[T]) updateByIDRaw(ctx context.Context, id any, data map[string]any, tid string) error {
+	n, err := r.updateByIDRows(ctx, id, data, tid)
 	if err != nil {
 		return err
 	}
@@ -106,16 +281,21 @@ func (r *Repository[T]) updateByIDRaw(ctx context.Context, id any, data map[stri
 	return nil
 }
 
-// updateByIDRows 执行单行 UPDATE，返回受影响行数（0 = 不存在/已软删）。
-func (r *Repository[T]) updateByIDRows(ctx context.Context, id any, data map[string]any) (int64, error) {
+// updateByIDRows 执行单行 UPDATE，返回受影响行数（0 = 不存在/已软删/跨租户）。
+func (r *Repository[T]) updateByIDRows(ctx context.Context, id any, data map[string]any, tid string) (int64, error) {
 	sets, args, n, err := r.updateSetClause(data)
 	if err != nil {
 		return 0, err
 	}
 	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + joinCols(sets) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(n+1)
 	args = append(args, id)
+	nextPh := n + 2
 	if r.meta.deleted != "" {
 		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+	}
+	if r.tenantScoped() {
+		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(nextPh)
+		args = append(args, tid)
 	}
 	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
@@ -124,7 +304,7 @@ func (r *Repository[T]) updateByIDRows(ctx context.Context, id any, data map[str
 	return tag.RowsAffected(), nil
 }
 
-func (r *Repository[T]) updateByIDHooks(ctx context.Context, id any, data map[string]any) error {
+func (r *Repository[T]) updateByIDHooks(ctx context.Context, id any, data map[string]any, tid string) error {
 	m, err := r.Find(ctx, id)
 	if err != nil {
 		return err
@@ -139,7 +319,7 @@ func (r *Repository[T]) updateByIDHooks(ctx context.Context, id any, data map[st
 		}
 	}
 	eff = r.collectHookData(m, eff, baseline)
-	n, err := r.updateByIDRows(ctx, id, eff)
+	n, err := r.updateByIDRows(ctx, id, eff, tid)
 	if err != nil {
 		return err
 	}
@@ -171,6 +351,12 @@ func (r *Repository[T]) validateAndApplyData(m *T, data map[string]any) (map[str
 		}
 		if col == r.meta.created || col == r.meta.updated {
 			return nil, nil, errs.NewError("invalid_argument", "orm: 禁止更新自动维护时间戳列 "+col)
+		}
+		if r.tenantScoped() && col == r.tenantCol {
+			return nil, nil, errs.NewError("invalid_argument", "orm: 禁止更新租户列 "+col)
+		}
+		if r.versionScoped() && col == r.versionCol {
+			return nil, nil, errs.NewError("invalid_argument", "orm: 禁止更新版本列 "+col)
 		}
 		fv := fieldByIndex(rv, idx)
 		if data[col] == nil {
@@ -229,6 +415,13 @@ func (r *Repository[T]) collectHookData(m *T, eff, baseline map[string]any) map[
 // UPDATE（不再单条批量 SQL；部分写入失败时返回已生效行数与错误）。
 func (r *Repository[T]) UpdateByIDs(ctx context.Context, ids []any, data map[string]any) (int64, error) {
 	database.CheckGuard(ctx, r.exec)
+	tid, terr := r.requireTenant(ctx)
+	if terr != nil {
+		return 0, terr
+	}
+	if r.versionScoped() {
+		return 0, errs.NewError("invalid_argument", "orm: 版本化仓储不支持 UpdateByIDs，请逐行使用 UpdateByID/UpdatePatch/UpdateChanged")
+	}
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -239,12 +432,12 @@ func (r *Repository[T]) UpdateByIDs(ctx context.Context, ids []any, data map[str
 		if _, _, _, err := r.updateSetClause(data); err != nil {
 			return 0, err
 		}
-		return r.updateByIDsWithHooks(ctx, ids, data)
+		return r.updateByIDsWithHooks(ctx, ids, data, tid)
 	}
-	return r.updateByIDsRaw(ctx, ids, data)
+	return r.updateByIDsRaw(ctx, ids, data, tid)
 }
 
-func (r *Repository[T]) updateByIDsRaw(ctx context.Context, ids []any, data map[string]any) (int64, error) {
+func (r *Repository[T]) updateByIDsRaw(ctx context.Context, ids []any, data map[string]any, tid string) (int64, error) {
 	sets, args, n, err := r.updateSetsByIDs(data)
 	if err != nil {
 		return 0, err
@@ -259,6 +452,10 @@ func (r *Repository[T]) updateByIDsRaw(ctx context.Context, ids []any, data map[
 	if r.meta.deleted != "" {
 		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
 	}
+	if r.tenantScoped() {
+		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(n+1+len(ids))
+		args = append(args, tid)
+	}
 	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {
 		return 0, wrapDB(err)
@@ -266,7 +463,7 @@ func (r *Repository[T]) updateByIDsRaw(ctx context.Context, ids []any, data map[
 	return tag.RowsAffected(), nil
 }
 
-func (r *Repository[T]) updateByIDsWithHooks(ctx context.Context, ids []any, data map[string]any) (int64, error) {
+func (r *Repository[T]) updateByIDsWithHooks(ctx context.Context, ids []any, data map[string]any, tid string) (int64, error) {
 	var affected int64
 	for _, id := range ids {
 		m, err := r.Find(ctx, id)
@@ -286,7 +483,7 @@ func (r *Repository[T]) updateByIDsWithHooks(ctx context.Context, ids []any, dat
 			}
 		}
 		eff = r.collectHookData(m, eff, baseline)
-		n, err := r.updateByIDRows(ctx, id, eff)
+		n, err := r.updateByIDRows(ctx, id, eff, tid)
 		if err != nil {
 			return affected, err
 		}
@@ -303,30 +500,39 @@ func (r *Repository[T]) updateByIDsWithHooks(ctx context.Context, ids []any, dat
 	return affected, nil
 }
 
-// updateSetClause 构造 UPDATE 的 SET 子句与参数（列排序确定性；拒绝主键/
-// 软删除/自动维护时间戳列，避免重复 SET 与不确定 SQL——P2-01）。
-func (r *Repository[T]) updateSetClause(data map[string]any) (sets []string, args []any, n int, err error) {
+// validateWriteColumns 校验列白名单并返回按列名排序的列/值（ADR-049）。
+func (r *Repository[T]) validateWriteColumns(data map[string]any) ([]string, []any, error) {
 	keys := make([]string, 0, len(data))
 	for col := range data {
 		keys = append(keys, col)
 	}
 	sort.Strings(keys)
-	sets = make([]string, 0, len(keys)+1)
-	args = make([]any, 0, len(keys)+1)
-	for _, col := range keys {
-		v := data[col]
-		if _, ok := r.meta.colIndex[col]; !ok {
-			return nil, nil, 0, errs.NewError("invalid_argument", "orm: 未知列 "+col)
+	vals := make([]any, len(keys))
+	for i, col := range keys {
+		if err := r.validateMutableColumn(col); err != nil {
+			return nil, nil, err
 		}
-		if col == r.meta.pkCol || col == r.meta.deleted {
-			return nil, nil, 0, errs.NewError("invalid_argument", "orm: 禁止更新主键/软删除列")
-		}
-		if col == r.meta.created || col == r.meta.updated {
-			return nil, nil, 0, errs.NewError("invalid_argument", "orm: 禁止更新自动维护时间戳列 "+col)
-		}
+		vals[i] = data[col]
+	}
+	return keys, vals, nil
+}
+
+// updateSetClause 构造 UPDATE 的 SET 子句与参数（列排序确定性；拒绝主键/
+// 软删除/自动维护时间戳列，避免重复 SET 与不确定 SQL——P2-01）。
+func (r *Repository[T]) updateSetClause(data map[string]any) (sets []string, args []any, n int, err error) {
+	if len(data) == 0 {
+		return nil, nil, 0, errs.NewError("invalid_argument", "orm: 更新数据不能为空")
+	}
+	cols, vals, verr := r.validateWriteColumns(data)
+	if verr != nil {
+		return nil, nil, 0, verr
+	}
+	sets = make([]string, 0, len(cols)+1)
+	args = make([]any, 0, len(cols)+1)
+	for i, col := range cols {
 		n++
 		sets = append(sets, r.qIdent(col)+" = "+r.ph(n))
-		args = append(args, v)
+		args = append(args, vals[i])
 	}
 	if r.meta.updated != "" {
 		n++

@@ -28,23 +28,43 @@ var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 type condKind int
 
 const (
-	condCmp     condKind = iota // col op ?
-	condNull                    // col IS [NOT] NULL
-	condIn                      // col IN (...)/NOT IN
-	condLike                    // col LIKE ?
-	condBetween                 // col BETWEEN ? AND ?
-	condRaw                     // 原生片段（必须绑定）
+	condCmp        condKind = iota // col op ?
+	condNull                       // col IS [NOT] NULL
+	condIn                         // col IN (...)/NOT IN
+	condLike                       // col LIKE ?
+	condBetween                    // col BETWEEN ? AND ?
+	condRaw                        // 原生片段（可绑定参数）
+	condGroup                      // 括号条件分组
+	condInSubquery                 // col [NOT] IN (子查询)
+	condExists                     // [NOT] EXISTS (子查询)
+	condCmpCol                     // col op otherCol（关联子查询列比较）
 )
 
 type cond struct {
-	conn string // AND / OR
-	kind condKind
-	col  string // 已引号包裹
-	op   string // 依据 kind：=/IN/NOT IN/IS NULL/IS NOT NULL/LIKE
-	val  any    // 单值条件（cmp/like）——避免 []any 包装分配
-	vals []any  // 多值条件（in/between/raw）
-	raw  string
-	nph  int // 占位符数量（IN 用）
+	conn  string // AND / OR
+	kind  condKind
+	col   string // 已引号包裹
+	op    string // 依据 kind：=/IN/NOT IN/IS NULL/IS NOT NULL/LIKE/EXISTS
+	val   any    // 单值条件（cmp/like）——避免 []any 包装分配
+	vals  []any  // 多值条件（in/between/raw）
+	raw   string
+	col2  string        // condCmpCol 右侧已引号列
+	sub   *QueryBuilder // condInSubquery/condExists 冻结子查询
+	group []cond        // condGroup 子条件
+	nph   int           // 占位符数量（IN 用）
+}
+
+// selectItem 类型化 SELECT 列表项：标识符列或窗口表达式快照（R-13）。
+type selectItem struct {
+	text   string
+	window bool
+}
+
+// cteDef 有序非递归 CTE 定义（查询节点在 With 时冻结）。
+type cteDef struct {
+	name   string
+	quoted string
+	query  *QueryBuilder
 }
 
 // QueryBuilder 链式查询构造器（ADR-002：选列方法为 Field）。
@@ -59,9 +79,16 @@ type QueryBuilder struct {
 	table         string
 	alias         string
 	joins         []string
-	cols          []string
+	selects       []selectItem
 	conds         []cond
+	scopes        []cond // 强制条件（ScopeWhere）：在括号外 AND，不受用户 OR 影响
+	ctes          []cteDef
+	groups        []string
+	havings       []cond
+	distinct      bool
+	distinctOn    []string
 	orders        []string
+	lockClause    string
 	limit         int
 	noLimit       bool
 	page          int
@@ -76,7 +103,7 @@ type QueryBuilder struct {
 func NewQueryBuilder(table string) *QueryBuilder {
 	return &QueryBuilder{
 		table:         table,
-		cols:          make([]string, 0, 4),
+		selects:       make([]selectItem, 0, 4),
 		conds:         make([]cond, 0, 10),
 		orders:        make([]string, 0, 2),
 		slowThreshold: 200 * time.Millisecond,
@@ -92,8 +119,32 @@ func newQueriedBuilder(q querier, table string) *QueryBuilder {
 	return b
 }
 
-// quoteCache 标识符引号缓存：同一标识符只校验/包裹一次（热路径零分配）。
-var quoteCache sync.Map
+// quoteCache 有界标识符引号缓存（R-11/ADR-043）：同一标识符只校验/包裹一次；
+// 达到容量上限时清空重建，避免合法长标识符造成无界增长。
+const maxQuoteCacheEntries = 4096
+
+type quoteCacheStore struct {
+	mu sync.RWMutex
+	m  map[string]string
+}
+
+var quoteCache = quoteCacheStore{m: make(map[string]string, 256)}
+
+func (c *quoteCacheStore) get(name string) (string, bool) {
+	c.mu.RLock()
+	v, ok := c.m[name]
+	c.mu.RUnlock()
+	return v, ok
+}
+
+func (c *quoteCacheStore) put(name, quoted string) {
+	c.mu.Lock()
+	if len(c.m) >= maxQuoteCacheEntries {
+		c.m = make(map[string]string, maxQuoteCacheEntries)
+	}
+	c.m[name] = quoted
+	c.mu.Unlock()
+}
 
 // Quote 导出标识符引号包裹（白名单校验），供 orm 等上层使用（PostgreSQL 双引号）。
 func Quote(name string) (string, error) {
@@ -108,14 +159,14 @@ func QuoteIdent(name string) (string, error) {
 
 // quote 标识符白名单校验 + 双引号包裹（覆盖 PG 保留字，如 "user"）。
 func quote(name string) (string, error) {
-	if v, ok := quoteCache.Load(name); ok {
-		return v.(string), nil
+	if v, ok := quoteCache.get(name); ok {
+		return v, nil
 	}
 	if !identRe.MatchString(name) {
 		return "", errIdentifier(name)
 	}
 	q := `"` + name + `"`
-	quoteCache.Store(name, q)
+	quoteCache.put(name, q)
 	return q, nil
 }
 
@@ -173,6 +224,21 @@ func (b *QueryBuilder) WhereOr(col string, val any) *QueryBuilder {
 	return b.addCond("OR", col, val)
 }
 
+// ScopeWhere 添加强制作用域条件（AND 组合）。作用域条件在渲染时包裹全部用户条件之后
+// 以 AND 连接，因此 WhereOr/WhereOrGroup 无法绕过（多租户行级隔离等安全场景使用，ADR-048）。
+func (b *QueryBuilder) ScopeWhere(col string, val any) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	if val == nil {
+		b.scopes = append(b.scopes, cond{conn: "AND", kind: condNull, col: c, op: "IS NULL"})
+		return b
+	}
+	b.scopes = append(b.scopes, cond{conn: "AND", kind: condCmp, col: c, op: "=", val: val})
+	return b
+}
+
 func (b *QueryBuilder) addCond(conn, col string, val any) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
@@ -218,6 +284,35 @@ func (b *QueryBuilder) inCond(conn, op, col string, vals []any) *QueryBuilder {
 
 func (b *QueryBuilder) WhereNull(col string) *QueryBuilder {
 	return b.nullCond("AND", col, "IS NULL")
+}
+
+// WhereGroup 添加括号分组条件（AND 连接）：fn 在独立子构造器上声明组内条件。
+func (b *QueryBuilder) WhereGroup(fn func(*QueryBuilder)) *QueryBuilder {
+	return b.addGroupCond("AND", fn)
+}
+
+// WhereOrGroup 添加括号分组条件（OR 连接前一条件）。
+func (b *QueryBuilder) WhereOrGroup(fn func(*QueryBuilder)) *QueryBuilder {
+	return b.addGroupCond("OR", fn)
+}
+
+func (b *QueryBuilder) addGroupCond(conn string, fn func(*QueryBuilder)) *QueryBuilder {
+	if b.err != nil {
+		return b
+	}
+	if fn == nil {
+		return b.fail(errs.NewError("invalid_argument", "WhereGroup 需要非 nil 回调"))
+	}
+	sub := NewQueryBuilder(b.table)
+	fn(sub)
+	if sub.err != nil {
+		return b.fail(sub.err)
+	}
+	if len(sub.conds) == 0 {
+		return b
+	}
+	b.conds = append(b.conds, cond{conn: conn, kind: condGroup, group: append([]cond(nil), sub.conds...)})
+	return b
 }
 
 func (b *QueryBuilder) WhereNotNull(col string) *QueryBuilder {
@@ -280,9 +375,6 @@ func toFloat(v any) (float64, bool) {
 
 // WhereRaw 追加原生条件，MUST 显式绑定参数（S01）。
 func (b *QueryBuilder) WhereRaw(sql string, args ...any) *QueryBuilder {
-	if len(args) == 0 {
-		return b.fail(errs.NewError("invalid_argument", "WhereRaw 必须显式传绑定值"))
-	}
 	b.conds = append(b.conds, cond{conn: "AND", kind: condRaw, raw: sql, vals: args})
 	return b
 }
@@ -402,8 +494,67 @@ func (b *QueryBuilder) WhereJSONKeyExists(col, key string) *QueryBuilder {
 // Field 选列（ADR-002 正式名；无 Select 方法）。
 func (b *QueryBuilder) Field(cols ...string) *QueryBuilder {
 	for _, c := range cols {
-		b.cols = append(b.cols, b.checkIdent("列", c))
+		b.selects = append(b.selects, selectItem{text: b.checkIdent("列", c)})
 	}
+	return b
+}
+
+// GroupBy 分组列（标识符白名单校验）。
+func (b *QueryBuilder) GroupBy(cols ...string) *QueryBuilder {
+	for _, c := range cols {
+		qc := b.checkIdent("列", c)
+		if b.err != nil {
+			return b
+		}
+		b.groups = append(b.groups, qc)
+	}
+	return b
+}
+
+// Having 添加 HAVING 比较条件（AND 连接；val 为 nil 生成 IS NULL）。
+// 聚合表达式条件使用 HavingRaw。
+func (b *QueryBuilder) Having(col string, val any) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	if val == nil {
+		b.havings = append(b.havings, cond{conn: "AND", kind: condNull, col: c, op: "IS NULL"})
+		return b
+	}
+	b.havings = append(b.havings, cond{conn: "AND", kind: condCmp, col: c, op: "=", val: val})
+	return b
+}
+
+// HavingRaw 添加 HAVING 原生条件片段（支持 ? 占位符，亦允许无占位符静态片段）。
+func (b *QueryBuilder) HavingRaw(sql string, args ...any) *QueryBuilder {
+	b.havings = append(b.havings, cond{conn: "AND", kind: condRaw, raw: sql, vals: args})
+	return b
+}
+
+// Distinct 添加 SELECT DISTINCT；传入列名时生成 PostgreSQL DISTINCT ON (...)。
+func (b *QueryBuilder) Distinct(cols ...string) *QueryBuilder {
+	b.distinct = true
+	b.distinctOn = b.distinctOn[:0]
+	for _, c := range cols {
+		qc := b.checkIdent("列", c)
+		if b.err != nil {
+			return b
+		}
+		b.distinctOn = append(b.distinctOn, qc)
+	}
+	return b
+}
+
+// ForUpdate 追加 SELECT ... FOR UPDATE 行锁（须在事务内使用）。
+func (b *QueryBuilder) ForUpdate() *QueryBuilder {
+	b.lockClause = "FOR UPDATE"
+	return b
+}
+
+// ForShare 追加 SELECT ... FOR SHARE 行共享锁（须在事务内使用）。
+func (b *QueryBuilder) ForShare() *QueryBuilder {
+	b.lockClause = "FOR SHARE"
 	return b
 }
 
@@ -495,230 +646,6 @@ func (b *QueryBuilder) newPH(generic bool) *phState {
 	return &phState{generic: generic}
 }
 
-func (b *QueryBuilder) buildSelect(generic bool) (string, []any, error) {
-	if b.err != nil {
-		return "", nil, b.err
-	}
-	tbl, err := b.quoteTable()
-	if err != nil {
-		return "", nil, err
-	}
-	var sb strings.Builder
-	sb.Grow(256)
-	sb.WriteString("SELECT ")
-	if len(b.cols) > 0 {
-		for i, c := range b.cols {
-			if i > 0 {
-				sb.WriteString(", ")
-			}
-			sb.WriteString(c)
-		}
-	} else {
-		sb.WriteString("*")
-	}
-	sb.WriteString(" FROM ")
-	sb.WriteString(tbl)
-	if b.alias != "" {
-		aq, err := quote(b.alias)
-		if err != nil {
-			return "", nil, err
-		}
-		sb.WriteString(" AS ")
-		sb.WriteString(aq)
-	}
-	for _, j := range b.joins {
-		sb.WriteString(" ")
-		sb.WriteString(j)
-	}
-	ph := b.newPH(generic)
-	args := make([]any, 0, len(b.conds))
-	if len(b.conds) > 0 {
-		sb.WriteString(" WHERE ")
-		for i := range b.conds {
-			if i > 0 {
-				sb.WriteString(" ")
-				sb.WriteString(b.conds[i].conn)
-				sb.WriteString(" ")
-			}
-			var rerr error
-			args, rerr = b.renderCond(&sb, b.conds[i], args, ph)
-			if rerr != nil {
-				return "", nil, rerr
-			}
-		}
-	}
-	if len(b.orders) > 0 {
-		sb.WriteString(" ORDER BY ")
-		for i, o := range b.orders {
-			if i > 0 {
-				sb.WriteString(", ")
-			}
-			sb.WriteString(o)
-		}
-	}
-	switch {
-	case b.page > 0:
-		sb.WriteString(" LIMIT ")
-		sb.WriteString(strconv.Itoa(b.perPage))
-		sb.WriteString(" OFFSET ")
-		sb.WriteString(strconv.Itoa((b.page - 1) * b.perPage))
-	case b.hasLimit && b.limit > 0:
-		sb.WriteString(" LIMIT ")
-		sb.WriteString(strconv.Itoa(b.limit))
-	case b.noLimit:
-		// 无 LIMIT 子句
-	default:
-		sb.WriteString(" LIMIT 0") // 未声明 Limit/Page/NoLimit 的读查询默认安全空集
-	}
-	return sb.String(), args, nil
-}
-
-// renderCond 渲染单条件到 sb：占位符按 ph 方言直接输出（ADR-027 F-04）。
-func (b *QueryBuilder) renderCond(sb *strings.Builder, c cond, args []any, ph *phState) ([]any, error) {
-	switch c.kind {
-	case condCmp:
-		sb.WriteString("(" + c.col + " " + c.op + " " + ph.next() + ")")
-		args = append(args, c.val)
-	case condNull:
-		sb.WriteString("(" + c.col + " " + c.op + ")")
-	case condIn:
-		if c.nph == 0 {
-			sb.WriteString("(" + c.col + " " + c.op + " ())")
-			return args, nil
-		}
-		sb.WriteString("(" + c.col + " " + c.op + " (")
-		for i := 0; i < c.nph; i++ {
-			if i > 0 {
-				sb.WriteString(",")
-			}
-			sb.WriteString(ph.next())
-		}
-		sb.WriteString("))")
-		args = append(args, c.vals...)
-	case condLike:
-		sb.WriteString("(" + c.col + " LIKE " + ph.next() + ")")
-		args = append(args, c.val)
-	case condBetween:
-		sb.WriteString("(" + c.col + " BETWEEN " + ph.next() + " AND " + ph.next() + ")")
-		args = append(args, c.vals...)
-	case condRaw:
-		rendered, err := convertRawPlaceholders(c.raw, len(c.vals), ph)
-		if err != nil {
-			return nil, err
-		}
-		sb.WriteString("(" + rendered + ")")
-		args = append(args, c.vals...)
-	}
-	return args, nil
-}
-
-// convertRawPlaceholders 将 raw 片段中的真实占位符按当前 ph 渲染；
-// 跳过单引号字符串、双引号/反引号标识符、-- 与 /* */ 注释、PG dollar-quoted 字符串，
-// 因此字面量 '?' 不再被误改写；并校验占位符数量与绑定参数数量一致。
-func convertRawPlaceholders(raw string, argc int, ph *phState) (string, error) {
-	var sb strings.Builder
-	sb.Grow(len(raw))
-	count := 0
-	i := 0
-	n := len(raw)
-	for i < n {
-		ch := raw[i]
-		switch {
-		case ch == '\'' || ch == '"' || ch == '`':
-			quoteCh := ch
-			j := i + 1
-			for j < n {
-				if raw[j] == quoteCh {
-					if j+1 < n && raw[j+1] == quoteCh {
-						j += 2
-						continue
-					}
-					j++
-					break
-				}
-				j++
-			}
-			sb.WriteString(raw[i:j])
-			i = j
-		case ch == '-' && i+1 < n && raw[i+1] == '-':
-			j := strings.IndexByte(raw[i:], '\n')
-			if j < 0 {
-				sb.WriteString(raw[i:])
-				i = n
-			} else {
-				sb.WriteString(raw[i : i+j+1])
-				i += j + 1
-			}
-		case ch == '/' && i+1 < n && raw[i+1] == '*':
-			j := strings.Index(raw[i+2:], "*/")
-			if j < 0 {
-				sb.WriteString(raw[i:])
-				i = n
-			} else {
-				end := i + 2 + j + 2
-				sb.WriteString(raw[i:end])
-				i = end
-			}
-		case ch == '$':
-			// PG dollar-quoted 字符串（$tag$...$tag$ 或 $$...$$）
-			j := i + 1
-			for j < n && isDollarTagByte(raw[j]) {
-				j++
-			}
-			if j < n && raw[j] == '$' {
-				tag := raw[i : j+1]
-				if k := strings.Index(raw[j+1:], tag); k >= 0 {
-					end := j + 1 + k + len(tag)
-					sb.WriteString(raw[i:end])
-					i = end
-					continue
-				}
-			}
-			sb.WriteByte(ch)
-			i++
-		case ch == '?':
-			count++
-			sb.WriteString(ph.next())
-			i++
-		default:
-			sb.WriteByte(ch)
-			i++
-		}
-	}
-	if count != argc {
-		return "", errs.NewError("invalid_argument",
-			fmt.Sprintf("WhereRaw 占位符数量(%d)与绑定参数数量(%d)不一致（JSONB ? 运算符请改用 jsonb_exists(col, ?)）", count, argc))
-	}
-	return sb.String(), nil
-}
-
-func isDollarTagByte(c byte) bool {
-	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
-
-// buildWherePh 以已有 ph 状态输出 WHERE 子句（供带前导占位符的写语句复用）。
-func (b *QueryBuilder) buildWherePh(ph *phState) (string, []any, bool, error) {
-	if len(b.conds) == 0 {
-		return "", nil, false, nil
-	}
-	var sb strings.Builder
-	sb.Grow(128)
-	var args []any
-	for i := range b.conds {
-		if i > 0 {
-			sb.WriteString(" ")
-			sb.WriteString(b.conds[i].conn)
-			sb.WriteString(" ")
-		}
-		var err error
-		args, err = b.renderCond(&sb, b.conds[i], args, ph)
-		if err != nil {
-			return "", nil, false, err
-		}
-	}
-	return " WHERE " + sb.String(), args, true, nil
-}
-
 // buildWhere 输出 WHERE 子句（Count/聚合/Delete 等从参数序号 1 开始的语句复用）。
 func (b *QueryBuilder) buildWhere() (string, []any, bool) {
 	ph := b.newPH(false)
@@ -772,9 +699,11 @@ func (b *QueryBuilder) exec(ctx context.Context, sql string, args ...any) (Resul
 	if b.q == nil {
 		return nil, errNoExecutor()
 	}
+	ctx, span := startDBSpan(ctx, "exec", b.table, sql)
 	start := time.Now()
 	tag, err := execWithTimeout(ctx, b.queryTimeout, b.q, sql, args...)
 	b.observe(sql, time.Since(start))
+	endDBSpan(span, err)
 	return tag, err
 }
 
@@ -786,9 +715,11 @@ func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (Rows, 
 	if b.q == nil {
 		return nil, errNoExecutor()
 	}
+	ctx, span := startDBSpan(ctx, "query", b.table, sql)
 	start := time.Now()
 	r, err := queryWithTimeout(ctx, b.queryTimeout, b.q, sql, args...)
 	b.observe(sql, time.Since(start))
+	endDBSpan(span, err)
 	return r, err
 }
 
@@ -825,7 +756,7 @@ func observeDB(metrics MetricsHook, logger *slog.Logger, threshold time.Duration
 func sqlOp(sql string) string {
 	s := strings.TrimSpace(sql)
 	switch {
-	case strings.HasPrefix(s, "SELECT"):
+	case strings.HasPrefix(s, "SELECT"), strings.HasPrefix(s, "WITH"), strings.HasPrefix(s, "("):
 		return "select"
 	case strings.HasPrefix(s, "INSERT"):
 		return "insert"
@@ -876,7 +807,7 @@ func (b *QueryBuilder) First(ctx context.Context) (map[string]any, error) {
 // Value 取首行单列；未命中返回 errs.ErrNotFound。
 func (b *QueryBuilder) Value(ctx context.Context, col string) (any, error) {
 	sel := b.clone()
-	sel.cols = []string{sel.checkIdent("列", col)}
+	sel.selects = []selectItem{{text: sel.checkIdent("列", col)}}
 	sel.orders = nil
 	sql, args, err := sel.limitOne()
 	if err != nil {
@@ -926,6 +857,9 @@ func (b *QueryBuilder) Count(ctx context.Context) (int64, error) {
 	if b.err != nil {
 		return 0, b.err
 	}
+	if err := b.rejectAdvancedAggregate("Count"); err != nil {
+		return 0, err
+	}
 	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
@@ -970,6 +904,9 @@ func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, 
 	if b.err != nil {
 		return 0, b.err
 	}
+	if err := b.rejectCTE("Insert"); err != nil {
+		return 0, err
+	}
 	tbl, err := b.quoteTable()
 	if err != nil {
 		return 0, err
@@ -998,6 +935,9 @@ func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, 
 func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (int64, error) {
 	if b.err != nil {
 		return 0, b.err
+	}
+	if err := b.rejectCTE("InsertGetID"); err != nil {
+		return 0, err
 	}
 	// P2-06：与 Row/Exec 路径一致走 TxGuard 与观测。
 	b.guardCheck(ctx)
@@ -1042,6 +982,9 @@ func (b *QueryBuilder) Update(ctx context.Context, data map[string]any) (int64, 
 	if b.err != nil {
 		return 0, b.err
 	}
+	if err := b.rejectCTE("Update"); err != nil {
+		return 0, err
+	}
 	b.requireWhere()
 	if b.err != nil {
 		return 0, b.err
@@ -1082,6 +1025,9 @@ func (b *QueryBuilder) Delete(ctx context.Context) (int64, error) {
 	if b.err != nil {
 		return 0, b.err
 	}
+	if err := b.rejectCTE("Delete"); err != nil {
+		return 0, err
+	}
 	b.requireWhere()
 	if b.err != nil {
 		return 0, b.err
@@ -1113,15 +1059,26 @@ func (b *QueryBuilder) requireWhere() {
 
 func (b *QueryBuilder) clone() *QueryBuilder {
 	nb := *b
-	nb.cols = append([]string(nil), b.cols...)
+	nb.selects = append([]selectItem(nil), b.selects...)
+	nb.ctes = make([]cteDef, len(b.ctes))
+	for i, c := range b.ctes {
+		nb.ctes[i] = cteDef{name: c.name, quoted: c.quoted, query: c.query.clone()}
+	}
 	nb.conds = make([]cond, len(b.conds))
 	for i, c := range b.conds {
-		if c.vals != nil {
-			c.vals = append([]any(nil), c.vals...)
-		}
-		nb.conds[i] = c
+		nb.conds[i] = cloneCond(c)
+	}
+	nb.scopes = make([]cond, len(b.scopes))
+	for i, c := range b.scopes {
+		nb.scopes[i] = cloneCond(c)
 	}
 	nb.orders = append([]string(nil), b.orders...)
+	nb.groups = append([]string(nil), b.groups...)
+	nb.distinctOn = append([]string(nil), b.distinctOn...)
+	nb.havings = make([]cond, len(b.havings))
+	for i, c := range b.havings {
+		nb.havings[i] = cloneCond(c)
+	}
 	nb.joins = append([]string(nil), b.joins...)
 	return &nb
 }
@@ -1197,4 +1154,21 @@ func wrapDBMessage(err error, message string) error {
 		}
 	}
 	return errs.Wrap(err, "internal_error", message)
+}
+
+func cloneCond(c cond) cond {
+	if c.vals != nil {
+		c.vals = append([]any(nil), c.vals...)
+	}
+	if c.sub != nil {
+		c.sub = c.sub.clone()
+	}
+	if c.group != nil {
+		g := make([]cond, len(c.group))
+		for i := range c.group {
+			g[i] = cloneCond(c.group[i])
+		}
+		c.group = g
+	}
+	return c
 }

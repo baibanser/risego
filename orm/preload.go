@@ -2,9 +2,6 @@ package orm
 
 import (
 	"context"
-	"runtime"
-	"sync"
-	"weak"
 
 	"github.com/baibanser/risego/errs"
 )
@@ -25,94 +22,82 @@ func WithPreloader[T any](name string, fn Preloader[T]) RepositoryOption[T] {
 	}
 }
 
-// 预加载注册表与 With 待执行列表存于包内 weak map，保持 Repository/Builder 既有
-// 结构体布局不变（1.x API 冻结；外部不可构造含未导出字段的结构体）。
-type preloaderSet[T any] struct {
-	m map[string]Preloader[T]
+type loadPlan[T any] struct {
+	relations  []*relation[T]
+	preloaders []Preloader[T]
 }
 
-var preloadersByRepo sync.Map // 键：weak.Pointer[Repository[T]]；值：*preloaderSet[T]
-
-func attachPreloaders[T any](r *Repository[T], m map[string]Preloader[T]) {
-	wp := weak.Make(r)
-	preloadersByRepo.Store(wp, &preloaderSet[T]{m: m})
-	runtime.AddCleanup(r, func(p weak.Pointer[Repository[T]]) {
-		preloadersByRepo.Delete(p)
-	}, wp)
+func (b *Builder[T]) autoPreloadEnabled() bool {
+	switch b.autoMode {
+	case autoPreloadOn:
+		return true
+	case autoPreloadOff:
+		return false
+	default:
+		return b.repo.autoPreload
+	}
 }
 
-func preloaderOf[T any](r *Repository[T]) map[string]Preloader[T] {
-	v, ok := preloadersByRepo.Load(weak.Make(r))
-	if !ok {
+// prepareLoadPlan 校验并组装本次终结查询的加载计划（ADR-046）：
+// 自动关系（声明顺序）→ 显式 Preload（调用顺序，去重）→ 命名 With 预加载器。
+// 任何未声明/未注册名称都在执行任何加载器前返回 invalid_argument（空结果也校验）。
+func (b *Builder[T]) prepareLoadPlan() (*loadPlan[T], error) {
+	plan := &loadPlan[T]{}
+	seenRel := map[string]bool{}
+	addRelation := func(name string) error {
+		if seenRel[name] {
+			return nil
+		}
+		rel := b.repo.relationByName[name]
+		if rel == nil {
+			return errs.NewError("invalid_argument", "orm: 未声明的关联字段 "+name)
+		}
+		seenRel[name] = true
+		plan.relations = append(plan.relations, rel)
 		return nil
 	}
-	set, _ := v.(*preloaderSet[T])
-	if set == nil {
-		return nil
+	if b.autoPreloadEnabled() {
+		for _, rel := range b.repo.relations {
+			if err := addRelation(rel.field); err != nil {
+				return nil, err
+			}
+		}
 	}
-	return set.m
-}
-
-type builderWithHolder struct {
-	names []string
-}
-
-var builderWiths sync.Map
-
-func addBuilderWith[T any](b *Builder[T], names ...string) {
-	if b == nil || len(names) == 0 {
-		return
+	for _, name := range b.preloads {
+		if err := addRelation(name); err != nil {
+			return nil, err
+		}
 	}
-	wp := weak.Make(b)
-	if v, ok := builderWiths.Load(wp); ok {
-		h := v.(*builderWithHolder) //nolint:errcheck // 同键仅存 *builderWithHolder
-		h.names = append(h.names, names...)
-		return
+	if len(plan.relations) > 0 && b.customProjection {
+		return nil, errs.NewError("invalid_argument",
+			"orm: 关系预加载不支持自定义投影（Field/Distinct/Join/GroupBy/Having）")
 	}
-	h := &builderWithHolder{names: append([]string(nil), names...)}
-	builderWiths.Store(wp, h)
-	runtime.AddCleanup(b, func(p weak.Pointer[Builder[T]]) {
-		builderWiths.Delete(p)
-	}, wp)
-}
-
-func builderWithNames[T any](b *Builder[T]) []string {
-	v, ok := builderWiths.Load(weak.Make(b))
-	if !ok {
-		return nil
-	}
-	h, _ := v.(*builderWithHolder)
-	if h == nil {
-		return nil
-	}
-	return h.names
-}
-
-// runPreloads 按 Builder.With 声明顺序执行预加载器（重复名称只执行一次）。
-func (b *Builder[T]) runPreloads(ctx context.Context, list []T) error {
-	names := builderWithNames(b)
-	if len(names) == 0 {
-		return nil
-	}
-	reg := preloaderOf(b.repo)
-	seen := make(map[string]bool, len(names))
-	ordered := make([]string, 0, len(names))
-	// 先校验全部名称再执行，避免部分预加载器产生副作用后才报错（空结果也校验）。
-	for _, name := range names {
-		if seen[name] {
+	seenPre := map[string]bool{}
+	for _, name := range b.withs {
+		if seenPre[name] {
 			continue
 		}
-		seen[name] = true
-		if reg[name] == nil {
-			return errs.NewError("invalid_argument", "orm: 未注册的预加载器 "+name)
+		seenPre[name] = true
+		fn := b.repo.preloaders[name]
+		if fn == nil {
+			return nil, errs.NewError("invalid_argument", "orm: 未注册的预加载器 "+name)
 		}
-		ordered = append(ordered, name)
+		plan.preloaders = append(plan.preloaders, fn)
 	}
-	if len(list) == 0 {
+	return plan, nil
+}
+
+func (b *Builder[T]) executeLoadPlan(ctx context.Context, list []T, plan *loadPlan[T]) error {
+	if len(list) == 0 || plan == nil {
 		return nil
 	}
-	for _, name := range ordered {
-		if err := reg[name](ctx, b.repo, list); err != nil {
+	for _, rel := range plan.relations {
+		if err := rel.load(ctx, list); err != nil {
+			return err
+		}
+	}
+	for _, fn := range plan.preloaders {
+		if err := fn(ctx, b.repo, list); err != nil {
 			return err
 		}
 	}

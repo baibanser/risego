@@ -39,6 +39,14 @@ func LoadHasOne[P, C any](ctx context.Context, related *Repository[C], parents [
 // 挂接由调用方显式完成——避免隐式赋值魔法（D06）。
 // child 查询遵循 childRepo 的软删除过滤；键分块 500。
 func LoadHasMany[P, C any](ctx context.Context, childRepo *Repository[C], parents []P, parentField, childFK string) (map[int64][]C, error) {
+	if childRepo == nil || childRepo.meta == nil {
+		return nil, errs.NewError("invalid_argument", "orm: LoadHasMany 子仓储不能为 nil")
+	}
+	fkIdx := fieldIndexOfCol(childRepo.meta, childFK)
+	if fkIdx == nil {
+		return nil, errs.NewError("invalid_argument",
+			fmt.Sprintf("orm: 子模型缺少外键列 %q 的字段映射", childFK))
+	}
 	if len(parents) == 0 {
 		return map[int64][]C{}, nil
 	}
@@ -50,6 +58,9 @@ func LoadHasMany[P, C any](ctx context.Context, childRepo *Repository[C], parent
 		if err != nil {
 			return nil, err
 		}
+		if k == 0 {
+			continue
+		}
 		if !seen[k] {
 			seen[k] = true
 			keys = append(keys, k)
@@ -58,17 +69,12 @@ func LoadHasMany[P, C any](ctx context.Context, childRepo *Repository[C], parent
 	out := make(map[int64][]C, len(keys))
 	for start := 0; start < len(keys); start += 500 {
 		end := min(start+500, len(keys))
-		children, err := childRepo.Query(ctx).NoLimit().WhereIn(childFK, toAny(keys[start:end])...).Get(ctx)
+		children, err := childRepo.queryNoAuto(ctx).NoLimit().WhereIn(childFK, toAny(keys[start:end])...).Get(ctx)
 		if err != nil {
 			return nil, err
 		}
 		for j := range children {
 			cv := deref(reflect.ValueOf(&children[j]))
-			fkIdx := fieldIndexOfCol(childRepo.meta, childFK)
-			if fkIdx == nil {
-				return nil, errs.NewError("invalid_argument",
-					fmt.Sprintf("orm: 子模型缺少外键列 %q 的字段映射", childFK))
-			}
 			fk, err := keyAt[int64](fieldByIndex(cv, fkIdx), childFK, "子模型外键")
 			if err != nil {
 				return nil, err
@@ -125,11 +131,16 @@ func keyAt[K comparable](f reflect.Value, name, role string) (K, error) {
 			return zero, errs.NewError("invalid_argument",
 				fmt.Sprintf("orm: %s 字段 %q 类型应为整数（实际 %s）", role, name, f.Type()))
 		}
-		if out.OverflowInt(f.Int()) {
+		n, ok := fieldInt64Value(f)
+		if !ok {
 			return zero, errs.NewError("invalid_argument",
 				fmt.Sprintf("orm: %s 字段 %q 值溢出目标键类型 %s", role, name, kt))
 		}
-		out.SetInt(f.Int())
+		if out.OverflowInt(n) {
+			return zero, errs.NewError("invalid_argument",
+				fmt.Sprintf("orm: %s 字段 %q 值溢出目标键类型 %s", role, name, kt))
+		}
+		out.SetInt(n)
 	case reflect.String:
 		if f.Kind() != reflect.String {
 			return zero, errs.NewError("invalid_argument",
@@ -148,8 +159,7 @@ func keyAt[K comparable](f reflect.Value, name, role string) (K, error) {
 
 // LoadHasManyStr HasMany 的 string 键变体（UUID 主键关联）。
 func LoadHasManyStr[P, C any](ctx context.Context, childRepo *Repository[C], parents []P, parentField, childFK string) (map[string][]C, error) {
-	return loadMany[P, C, string](ctx, childRepo, parents, parentField, childFK,
-		func(v reflect.Value) string { return v.String() })
+	return loadMany[P, C, string](ctx, childRepo, parents, parentField, childFK)
 }
 
 // LoadBelongsToStr 反向关联 string 键变体。
@@ -173,8 +183,16 @@ func LoadHasOneStr[P, C any](ctx context.Context, related *Repository[C], parent
 	return LoadBelongsToStr[P, C](ctx, related, parents, parentFKField, relatedKey)
 }
 
-// loadMany 泛化内核：键类型 K comparable，extract 按反射 Kind 取键。
-func loadMany[P any, C any, K comparable](ctx context.Context, childRepo *Repository[C], parents []P, parentField, childFK string, extract func(reflect.Value) K) (map[K][]C, error) {
+// loadMany 泛化内核：键类型 K comparable，按反射 Kind 安全取键。
+func loadMany[P any, C any, K comparable](ctx context.Context, childRepo *Repository[C], parents []P, parentField, childFK string) (map[K][]C, error) {
+	if childRepo == nil || childRepo.meta == nil {
+		return nil, errs.NewError("invalid_argument", "orm: 关联加载子仓储不能为 nil")
+	}
+	fkIdx := fieldIndexOfCol(childRepo.meta, childFK)
+	if fkIdx == nil {
+		return nil, errs.NewError("invalid_argument",
+			fmt.Sprintf("orm: 子模型缺少外键列 %q 的字段映射", childFK))
+	}
 	if len(parents) == 0 {
 		return map[K][]C{}, nil
 	}
@@ -203,14 +221,9 @@ func loadMany[P any, C any, K comparable](ctx context.Context, childRepo *Reposi
 		for _, k := range keys[start:end] {
 			chunk = append(chunk, k)
 		}
-		children, err := childRepo.Query(ctx).NoLimit().WhereIn(childFK, chunk...).Get(ctx)
+		children, err := childRepo.queryNoAuto(ctx).NoLimit().WhereIn(childFK, chunk...).Get(ctx)
 		if err != nil {
 			return nil, err
-		}
-		fkIdx := fieldIndexOfCol(childRepo.meta, childFK)
-		if fkIdx == nil {
-			return nil, errs.NewError("invalid_argument",
-				fmt.Sprintf("orm: 子模型缺少外键列 %q 的字段映射", childFK))
 		}
 		for j := range children {
 			cv := deref(reflect.ValueOf(&children[j]))
@@ -264,12 +277,6 @@ func loadManyToMany[P, C any, K comparable](ctx context.Context, childRepo *Repo
 	if err != nil {
 		return nil, err
 	}
-	qChildPK, err := quote("子模型主键列", childRepo.meta.pkCol)
-	if err != nil {
-		return nil, err
-	}
-	_ = qChildPK
-
 	keys := make([]K, 0, len(parents))
 	seen := make(map[K]bool, len(parents))
 	for i := range parents {
@@ -352,7 +359,7 @@ func loadManyToMany[P, C any, K comparable](ctx context.Context, childRepo *Repo
 		for _, k := range childKeys[start:end] {
 			vals = append(vals, k)
 		}
-		children, cerr := childRepo.Query(ctx).NoLimit().WhereIn(childRepo.meta.pkCol, vals...).Get(ctx)
+		children, cerr := childRepo.queryNoAuto(ctx).NoLimit().WhereIn(childRepo.meta.pkCol, vals...).Get(ctx)
 		if cerr != nil {
 			return nil, cerr
 		}
@@ -420,4 +427,21 @@ func anyToKey[K comparable](v any) (K, error) {
 			fmt.Sprintf("orm: 多对多键类型 %s 不受支持", kt))
 	}
 	return out.Interface().(K), nil
+}
+
+const maxRelationKeyUint64 = uint64(1<<63 - 1)
+
+// fieldInt64Value 安全读取有符号/无符号整数字段（无符号超 MaxInt64 返回 false，不 panic）。
+func fieldInt64Value(f reflect.Value) (int64, bool) {
+	switch f.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return f.Int(), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		u := f.Uint()
+		if u > maxRelationKeyUint64 {
+			return 0, false
+		}
+		return int64(u), true
+	}
+	return 0, false
 }

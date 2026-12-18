@@ -6,6 +6,7 @@ package validate
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/baibanser/risego/errs"
@@ -36,7 +37,7 @@ func (e *Errors) Len() int { return len(e.Fields) }
 var (
 	// validator 实例自身并发安全（go-playground/validator）；无全局自定义注册，
 	// v1.7.4 P-01 移除包级互斥锁，避免所有请求校验被串行化。
-	v = validator.New()
+	v = newValidator()
 	// TP 规则 → 消息生成（避免不同规则占位符数量不一致导致 fmt 产生 %!(EXTRA ...)）
 	msgs = map[string]func(field, param string) string{
 		"required": func(field, _ string) string { return field + " 不能为空" },
@@ -62,6 +63,34 @@ var (
 		"in":       func(a string) string { return "oneof=" + strings.ReplaceAll(a, ",", " ") },
 	}
 )
+
+func newValidator() *validator.Validate {
+	val := validator.New()
+	val.RegisterTagNameFunc(validationTagName)
+	return val
+}
+
+// validationTagName 校验错误字段名：优先 json → form → Go 字段名（与请求字段对齐）。
+func validationTagName(f reflect.StructField) string {
+	if name := fieldTagName(f.Tag.Get("json")); name != "" {
+		return name
+	}
+	if name := fieldTagName(f.Tag.Get("form")); name != "" {
+		return name
+	}
+	return f.Name
+}
+
+func fieldTagName(tag string) string {
+	if i := strings.IndexByte(tag, ','); i >= 0 {
+		tag = tag[:i]
+	}
+	tag = strings.TrimSpace(tag)
+	if tag == "" || tag == "-" {
+		return ""
+	}
+	return tag
+}
 
 func toFieldError(field string, ve validator.FieldError) FieldError {
 	rule := ve.Tag()

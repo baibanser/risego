@@ -10,7 +10,7 @@ import (
 	"github.com/baibanser/risego/database"
 )
 
-// v1.7.0（ADR-025）：OnCommit 有界执行器：队列满丢弃不阻塞提交，WaitOnCommit 排空。
+// v1.7.0（ADR-025）：OnCommit 有界执行器：队列满降级独立 goroutine（不丢弃、不阻塞提交），WaitOnCommit 排空。
 func TestOnCommitBoundedExecutorAndWait(t *testing.T) {
 	ctx, db := txDBWithOptions(t, database.WithOnCommitConfig(database.OnCommitConfig{Workers: 1, Queue: 1}))
 	var ran1, ran2, ran3 atomic.Int32

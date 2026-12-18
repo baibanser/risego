@@ -2,6 +2,7 @@ package risego
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -28,24 +29,28 @@ func toString(v any) string {
 	}
 }
 
-func toInt64(v any) int64 {
+func toInt64(v any) (int64, bool) {
 	switch x := v.(type) {
 	case float64: // JSON 数字
-		return int64(x)
+		if math.IsNaN(x) || math.IsInf(x, 0) || math.Trunc(x) != x ||
+			x < -9223372036854775808.0 || x >= 9223372036854775808.0 {
+			return 0, false
+		}
+		return int64(x), true
 	case int:
-		return int64(x)
+		return int64(x), true
 	case int64:
-		return x
+		return x, true
 	case string:
-		n, _ := strconv.ParseInt(x, 10, 64)
-		return n
+		n, err := strconv.ParseInt(x, 10, 64)
+		return n, err == nil
 	case bool:
 		if x {
-			return 1
+			return 1, true
 		}
-		return 0
+		return 0, true
 	}
-	return 0
+	return 0, false
 }
 
 // bindInvalid 表单/query 绑定错误：invalid_argument（422，文档 06 §4）。

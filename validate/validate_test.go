@@ -50,18 +50,60 @@ func TestStructMessagesExact(t *testing.T) {
 		got[f.Rule] = f.Message
 	}
 	want := map[string]string{
-		"min":      "Username 长度不能小于 3",
-		"required": "Password 不能为空",
-		"email":    "Email 邮箱格式不正确",
+		"min":      "username 长度不能小于 3",
+		"required": "password 不能为空",
+		"email":    "email 邮箱格式不正确",
+	}
+	wantField := map[string]string{
+		"min":      "username",
+		"required": "password",
+		"email":    "email",
+	}
+	gotField := map[string]string{}
+	for _, f := range ve.Fields {
+		got[f.Rule] = f.Message
+		gotField[f.Rule] = f.Field
 	}
 	for rule, msg := range want {
 		if got[rule] != msg {
 			t.Fatalf("%s 消息=%q，期望 %q（全部字段: %+v）", rule, got[rule], msg, ve.Fields)
 		}
+		if gotField[rule] != wantField[rule] {
+			t.Fatalf("%s 字段名=%q，期望 %q（全部字段: %+v）", rule, gotField[rule], wantField[rule], ve.Fields)
+		}
 	}
 	for _, f := range ve.Fields {
 		if strings.Contains(f.Message, "%!") || strings.Contains(f.Message, "EXTRA") {
 			t.Fatalf("字段消息格式损坏: %+v", f)
+		}
+	}
+}
+
+// R-04：校验错误字段名按 json → form → Go 字段名解析。
+func TestStructValidationTagNameResolution(t *testing.T) {
+	type req struct {
+		JsonOnly string `json:"json_name,omitempty" validate:"required"`
+		FormOnly string `form:"form_name" validate:"required"`
+		NoTags   string `validate:"required"`
+		JsonDash string `json:"-" form:"fallback_name" validate:"required"`
+	}
+	ve := asVErr(t, validate.Struct(req{}))
+	if ve.Len() != 4 {
+		t.Fatalf("应有 4 个字段错误，实际 %d: %+v", ve.Len(), ve.Fields)
+	}
+	want := map[string]string{
+		"json_name":     "json_name 不能为空",
+		"form_name":     "form_name 不能为空",
+		"NoTags":        "NoTags 不能为空",
+		"fallback_name": "fallback_name 不能为空",
+	}
+	got := map[string]string{}
+	for _, f := range ve.Fields {
+		got[f.Field] = f.Message
+	}
+	for field, msg := range want {
+		if got[field] != msg {
+			t.Fatalf("字段 %q 消息=%q，期望 %q（全部字段: %+v）", field, got[field], msg, ve.Fields)
 		}
 	}
 }

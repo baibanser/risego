@@ -2,6 +2,88 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.18] — 评审整改与治理收尾（ADR-041–052）
+
+> 发布版本 v1.7.18（2026-12-19）：完成 RiseGo Framework 定位契合度评审报告（`docs/review-2026-12-18.md`）的缺陷整改与能力缺口治理——ORM 映射/默认值/乐观锁/类型化写路径、多租户行级隔离、QueryBuilder 高级查询与 Schema Builder 扩展、ORM 声明式关系/N+1、可选 `idempotency` 包、DB/Queue OTel span、OnCommit 溢出策略/失败观测、PostgreSQL 高级能力配方、v2 清退路线、Go 最低 1.27 策略、`view/i18n` 最小适配与文档/采用台账治理；`api-surface.json` 相对 v1.7.17 基线 0 移除/0 签名变更/159 新增，1.x 兼容。
+
+### Fixed
+
+- **ORM 整数映射（R-01）**：`setValue` 补齐 PostgreSQL `int2/int4/int8` 驱动值（`int16/int32/int64` 等）到 Go 有符号/无符号整型的转换，拒绝负值转无符号并按目标位宽检查溢出；修复 `SMALLINT` 映射到 `int` 字段失败。
+- **ORM 指针模型构造拒绝（R-02）**：`orm.New[*T]` 等指针类型参数现于构造期 panic 并提示使用 `orm.New[T]`，不再在首次读取行时 panic。
+- **默认错误日志（R-03）**：`DefaultErrorHandler` 统一记录错误日志：4xx（含校验 422）`Warn`、5xx `Error`，字段包含 `error_code`/`message`/`cause`/`request_id`；`cause` 展开完整错误链（支持 `errors.Join`）且仅日志可见，响应仍脱敏；`*http.MaxBytesError` 日志 `error_code` 与 413 响应一致为 `payload_too_large`。
+- **校验字段名（R-04）**：`validate.Struct` 注册 tag 名解析，校验错误 `Field` 与消息改用 `json` → `form` → Go 字段名，修复返回大写 Go 字段名问题。
+- **ORM 默认值语义（R-05）**：模型字段支持 `default:"<literal>"` 标签；`Create` 对零值默认列省略并由数据库 `DEFAULT` 生效，经 `INSERT ... RETURNING` 回填模型；`Save` 更新仍写全列可显式清零；`CreateAll` 仅当所有行零值时省略该列；生成 CRUD 的 `status` 附带 `default:"1"`。
+- **make:crud 字段规格（R-06）**：新增 `--field name:type[:size][:min=N][:default=V][:unique]`（type: `string/text/int/bigint/bool`），模板按字段动态生成 model/migration/validate/validate_test/service/controller；缺省保持 username/email/status 兼容；生成 Controller 使用 `ParamInt64E`，多 CRUD 不再因 `itoa` 重名冲突。
+- **OnCommit 队列满降级（R-07）**：有界执行器队列满时降级为独立 goroutine 执行并记 Warn（不丢弃、不阻塞提交，仍计入 `WaitOnCommit`/`Close` 等待）；`OnCommit`/`DispatchAfterCommit` 明确进程内非关键副作用边界与 `queue.DispatchTx` 引导。
+- **严格输入读取器（R-10）**：新增 `(*Context).ParamInt64E`/`PostInt64E` 返回 error；JSON `float64` 校验整数性与 int64 范围（拒绝小数/NaN/Inf/溢出）；旧读取器保持 0 回退兼容且不再截断失真。
+- **Recover 错误回传（R-12）**：`middleware.Recover` 写出 500 后仍返回 `*errs.Error`，AccessLog/Metrics/Trace 可记录 `error_code=internal_error`，外层 `wrapMapped` 不重复写响应。
+- **API 面规则与 weak map 清理（R-11）**：`internal/apisurface` 导出结构体签名仅记录导出字段（旧基线自动规范化比较，不误报签名变更）；移除 `orm` 预加载/Builder With、`queue` 停机宽限、`schedule` 状态、`session/memory` 清扫节流的 weak map 旁路，改为未导出字段；`database.quoteCache` 改为有界缓存（上限 4096，超限清空重建）。
+- **ORM 加载键边界（R-13）**：`keyAt` 无符号整数安全转换/溢出返回 `invalid_argument`（不再 panic）；`LoadHasMany`/`LoadBelongsTo`/`LoadHasOne`/`LoadManyToMany`（含 string 变体）统一跳过零值父键且不发 SQL；子外键列校验在空父集合时也生效；清理未使用泛型参数/标识符变量。
+- **ORM 终结预加载一致性（R-13）**：`CursorPaginate` 现在在裁剪与游标编码后执行 `.With`/`Preload`/自动关系（修复静默忽略）；`First` 无行时先校验名称再返回 `NotFound`；Get/First/Paginate/Cursor 共享加载计划，自动关系先于命名预加载器；自定义投影（Field/Distinct/Join/GroupBy/Having）同时请求关系加载返回 `invalid_argument`。
+
+### Added
+
+- **QueryBuilder 核心扩展（R-13）**：新增 `WhereGroup`/`WhereOrGroup`、`Distinct`（`DISTINCT ON`）、`GroupBy`、`Having`/`HavingRaw`、`ForUpdate`/`ForShare`，ORM `Builder[T]` 同步透传；`WhereRaw` 允许无占位符静态片段（占位符数量校验保持）。
+- **类型化原生查询（R-13）**：新增 `database.Scan[T](Rows)` 与 `database.QueryAs[T](ctx, exec, sql, args...)`，按 `db` 标签/snake_case 映射结构体切片，支持嵌入展平、标量/time/`sql.Scanner`/`driver.Valuer`/UUID/NULL，未知列忽略。
+- **Schema Builder 约束与注释（R-13，ADR-044）**：新增表级 `Index`/`UniqueIndex`（链式 `.Unique()`/`.Name()`/`.Where()` 支持复合/唯一/部分索引）、`ForeignKey`/`ForeignKeys`（`.OnDelete`/`.OnUpdate` 动作白名单）、`Check`/`CheckNamed`、`Table.Comment`/`Column.Comment`（`COMMENT ON TABLE/COLUMN`），表达式拒绝分号/注释注入序列。
+- **DB/Queue OTel span（R-13，ADR-044）**：DB/Tx/QueryBuilder 查询与执行生成 `db.query`/`db.exec` client span（`db.system`/`db.operation`/`db.sql.table`/`db.statement`）；`queue.Dispatch`/`DispatchTx` 生成 `queue.publish` producer span 并在未显式设置 trace id 时继承当前 span TraceID；worker `process` 生成 `queue.process` consumer span（`messaging.*`、`risego.queue.trace_id`、`risego.queue.result`）。
+- **QueryBuilder 高级查询（R-13，ADR-045）**：新增子查询条件 `WhereInSubquery`/`WhereNotInSubquery`/`WhereExists`/`WhereNotExists`/`WhereColumn`，非递归 CTE `With(name, sub)`，`Union`/`UnionAll` 产生的 `CompoundQuery`（排序/分页/构建/执行），以及受控窗口函数 `WindowFunc`/`NewWindow`/`SelectWindow`（PARTITION BY/ORDER BY/偏移/别名）；统一 `renderCtx` 共享占位符流、冻结嵌入节点、Clone 递归深拷贝；ORM `Builder` 透传子查询条件与 `WithCTE`。
+- **ORM 声明式关系与自动预加载（R-13，ADR-046）**：新增 `WithHasMany`/`WithHasOne`/`WithBelongsTo`/`WithManyToMany`/`WithAutoPreload` 仓储选项与 `Builder.Preload`/`WithAutoPreload`/`WithoutAutoPreload`；构造期校验字段（必须 `db:"-"`/`[]C`/`*C`）与键/列，加载时子仓储重绑父执行器并禁用子仓储自动关系（单层不级联）；默认自动预加载关闭；HasMany/M2M 无匹配空非 nil 切片、HasOne/BelongsTo 为 nil。
+- **ORM 读路径 N+1 Tracker（R-13，ADR-046）**：新增 `TrackNPlusOne`/`WithNPlusOneThreshold`/`WithNPlusOneMaxArgs`/`NPlusOneTracker`/`NPlusOneReport`/`NPlusOneGroup`；归一化 SQL 指纹不含参数值，线程安全、最多 256 组，仅采集 `Repository.queryRows` 读路径（Get/First/Paginate/Cursor/Find/Load*/关系加载），只报告不阻断。
+- **可选顶层幂等包（R-13，ADR-047）**：新增 `idempotency` 包：`EnsureTable`、`HashRequest`、`Run`/`RunTx`（`(scope,key)` 复合唯一、事务内状态机、载荷哈希冲突/未完成记录哨兵、BYTEA 响应重放）、`Cleanup`（scope/单次 1000 行上限）、`WithTable`/`WithScope`；不依赖根包、不提供隐式 HTTP 中间件。
+- **pluginApps 弱表移除（R-11，ADR-047）**：`App` 新增 `ClaimPluginRegistration()` 桥接方法（未导出原子字段），`plugin.Register` 在入参校验后抢占单次注册名额；删除 `pluginApps` 弱引用表与 `runtime.AddCleanup`，保留并发/失败占用/入参不占用语义。
+- **窗口固定 frame（R-13，ADR-047）**：`WindowExpr` 新增 `RowsBetween`/`RangeBetween`、`WindowFrameMode`/`WindowFrameBound` 构造器（`WindowUnboundedPreceding/WindowCurrentRow/WindowPreceding/WindowFollowing/WindowUnboundedFollowing`），支持 `ROWS/RANGE BETWEEN` 校验与字面量渲染，不改变占位符/参数。
+- **多租户行级自动隔离（R-13，ADR-048）**：新增顶层 `tenant` 包（`ID`/`Validate`/`WithID`/`FromContext`/`Require`/`Scope`/`UniqueKey`，缺失/非法租户 fail-closed `unauthorized`）；`Context.TenantID()`/`SetTenantID()` 与 `middleware.TenantFromClaim(claim)`/`RequireTenant()`（仅信任已认证主体 string claim 或自定义认证写入的标准 ctx，不信任 `X-Tenant-ID`）；`TokenAuth` 将 JWT `Extra` 复制到 `Principal.Extra`；`database.QueryBuilder.ScopeWhere` 受保护 AND 作用域条件（`WhereOr` 无法绕过，Clone 深拷贝）；ORM `WithTenantColumn[T](col)`/`WithTenant[T](cols...)` 构造期校验并自动隔离读/写全路径（`Query`/`Find`/`Count`/`Paginate`/`CursorPaginate`/`Create`/`CreateAll`/`Save`/`UpdateByID(s)`/`Delete`/`DeleteByIDs`/`Restore`/`Upsert`/`Increment`/`Decrement` 与关联子查询），自动填充/校验租户（钩子可见且篡改被拒）、禁止更新租户列、`Upsert` 冲突列须含租户列、`Builder.ScopeWhere` 支持连接表作用域；真实 PostgreSQL 集成覆盖跨租户读/写/更新/删除/恢复/Upsert 隔离与 OR 绕过防线。
+
+- **ORM 变更列/乐观锁/类型化写（ADR-049）**：新增 `WithVersionColumn[T](col)` 显式乐观锁（`Save`/`UpdateByID` 期望版本、`version = version + 1` + `RETURNING version` 回填、冲突 `conflict`/409 与不存在 `not_found` 分类；版本化仓储拒绝 `UpdateByIDs`/Builder `Upsert/Increment/Decrement`）；新增 `WriteOption`/`ExpectVersion`、`UpdateChanged`（before/after 差异列更新）、`Optional[T]`（未设置/Some/Null 三态）/`Patch[T]`/`PatchOf`/`UpdatePatch`、`FieldSet[T]`/`FieldsOf`/`UpdateFields` 类型化写 API；未配置版本列时既有 SQL/行为不变。新增 `orm/version_patch_test.go` 与 `orm/version_integration_test.go`（真实 PG 并发/回滚/租户/软删除/UUID）。
+- **OnCommit 溢出策略与失败观测（ADR-050）**：新增 `OnCommitOverflow`（默认 goroutine 降级/显式 `OnCommitOverflowSync` 同步降级）、`WithOnCommitOverflow`、`OnCommitFailure`、`WithOnCommitFailureHandler`、`(*Tx).OnCommitError` 与 `event.WithErrorHandler`；保持既有签名/默认语义、嵌套 savepoint 合并/丢弃与进程内尽力交付边界，失败/panic 可通过观察器感知并记日志。
+- **view i18n 最小适配（ADR-052）**：新增可选 `view/i18n` 子包，`Funcs(tr lang.Translator, defaultLocale ...string)` 返回 `template.FuncMap` 注册 `t(locale, code, fallback)`；不改 `view.Config` 布局/不引入全局 locale/保持 html/template 自动转义（S02）；文档新增 `docs/template/i18n.md` 与 `docs/template/components.md`（组件=include+extend/block 最小边界）。
+
+### Changed
+
+- **文档状态（R-09）**：`docs/01–06` 状态头更新为现行维护（版本同步 v1.7.18），清理 M0/M1 前置表述；`cmd/rise` 新增文档状态一致性守卫。
+- **评审 R-08 撤回**：`Argon2id` 为标准拼写且字节级核对无误，不修改文档/快照，评审报告标注误报撤回。
+- **治理范围（ADR-042）**：完成评审报告 P1/P2 中的 R-05/R-06/R-07/R-10/R-12；同步 docs/03、04、06、observability、README 与生成器用法。
+- **第三阶段治理范围（ADR-043）**：完成 R-11（API 面规则、weak map 旁路清理、有界 quoteCache）与 R-13 查询能力核心子集（QueryBuilder 扩展与类型化 Scan）；R-13 其余能力（ORM 声明式关系与 N+1 检测、内置幂等键、多租户自动隔离）及 `pluginApps` 跨包弱引用登记保留后续规划。
+- **第三阶段续（ADR-044）**：完成 R-13 的 Schema Builder 约束/索引/注释与 DB/Queue OTel span；剩余 R-13 能力（ORM 声明式关系与 N+1 检测、内置幂等键、多租户自动隔离、QueryBuilder 子查询/CTE/UNION）保留后续规划。
+- **第四阶段（ADR-045）**：完成 R-13 QueryBuilder 子查询/CTE/UNION/窗口表达式核心子集与 ORM 条件/CTE 透传；剩余 R-13 能力（ORM 声明式关系与 N+1 检测、内置幂等键、多租户自动隔离）及 `pluginApps` 残留保留后续规划。
+- **第五阶段（ADR-046）**：完成 R-13 ORM 声明式关系、自动/显式预加载终结器、键/零键/uint 边界修复与请求级 N+1 Tracker；剩余 R-13 能力（内置幂等键、多租户自动隔离）、窗口 frame 及 `pluginApps` 残留保留后续规划。
+- **第六阶段（ADR-047）**：完成可选顶层 `idempotency` 事务型包（scope+key 复合唯一/清理/重放）、`pluginApps` 弱表移除（App 内聚状态 + `ClaimPluginRegistration`）与窗口固定 `ROWS/RANGE` frame；多租户行级自动隔离保留下一阶段。
+- **第七阶段（ADR-048）**：完成多租户行级自动隔离（`tenant` 包、`Context` 租户字段、`TenantFromClaim`/`RequireTenant` 中间件、`database.ScopeWhere` 受保护条件、ORM 全读写路径自动隔离与关联加载、`Builder.ScopeWhere` 连接表作用域及真实 PG 集成测试）；Join 附加表/原生 SQL/中间表靠调用方显式条件。
+
+- **第八至第十阶段治理范围（ADR-049–052）**：完成 ORM 变更列/乐观锁/类型化写、OnCommit 可配置溢出与失败/事件观测、PG 高级能力评估与配方（COPY/LISTEN/NOTIFY/全文检索/pgvector，不扩核心 API）、v2 清退路线、Go 最低版本坚持 1.27 的策略与文档守卫、采用空台账与对外表述校正、view i18n/组件最小适配及标识符 panic 边界说明；v1.7.18 保持候选未发布（`Version`/tag/CHANGELOG 正式标题不变）。
+- **文档校正（ADR-050/052）**：修正 OnCommit 队列满“丢弃”旧表述（实际为降级执行，不丢弃）、移除 `docs/04` 中已删除的 `NewFromQueryExecer`、更正插件包级注册表已随 ADR-047 移除；`docs/02`/`README`/ADR 索引更新至 052；Go 1.27 支持策略在 README/docs/01/05/release-checklist/CONTRIBUTING/docs/en/support 统一并加一致性测试。
+
+### 升级说明
+
+- 校验失败响应的 `data.fields[].field` 与消息前缀由 Go 字段名改为请求字段名（`json` → `form` → Go 字段名）；依赖旧大写字段名的前端/测试请同步。
+- 默认错误日志新增 `message`、`cause` 字段并移除 `msg` 键；4xx 记 Warn、5xx 记 Error；日志采集与告警规则需同步（`docs/06 §9`、`docs/observability.md`）。
+- `orm.New[*T]` 由读取时 panic 改为构造期 panic；请改用值类型参数 `orm.New[T]`。
+- ORM `Create` 对带 `default` 标签且零值的字段不再显式写 0（由数据库默认值生效并回填）；未添加标签的模型行为不变。`CreateAll` 仅在所有行同列均为零值时省略，混合行保留该列显式写入。
+- `make:crud` 未传 `--field` 时仍生成 username/email/status；传 `--field` 生成任意字段，需重新生成已有 CRUD 才获得新模板行为。
+- `OnCommit` 队列满由丢弃改为降级执行，高负载下可能产生额外 goroutine；关键持久事件请使用 `queue.DispatchTx`。
+- 新增增量 API：`(*Context).ParamInt64E`、`(*Context).PostInt64E`（非 BREAKING）；`ParamInt64`/`PostInt64` 保留 0 回退兼容，但 `PostInt64` 对 JSON 小数/越界值现返回 0（此前截断/失真）。
+- `middleware.Recover` 恢复 panic 后向观测链返回错误对象（响应仍为 500 脱敏包络）；若自定义中间件依赖 panic 时 `err==nil` 需适配。
+- 新增增量 API（ADR-043）：`database.Scan[T]`、`database.QueryAs[T]`、`QueryBuilder` 与 ORM `Builder` 的分组/聚合/行锁方法；`api-surface.json` 按“导出结构体仅记录导出字段”规则重新生成，旧基线 diff 仍为 0 移除/0 签名变更。
+- `WhereRaw("静态片段")` 不再要求“凑参数”，无占位符时可省略绑定参数；含 `?` 时占位符数量仍需与参数严格匹配。
+- 在导出结构体中增加未导出字段不再触发 API 面签名变更；导出字段与函数签名变更仍受 1.x 兼容门禁约束。
+- Schema Builder 新增类型/方法（`Index`/`ForeignKey` 等）为增量 API；`Create` 回调内链式声明索引/外键后在建表后统一生成 DDL，需重新生成 CRUD/迁移代码以使用新能力。
+- 安装 OTel TracerProvider 后自动产生 DB/Queue span；未安装 SDK 时零开销 noop。Queue 投递未显式 `WithTraceID` 时会从当前 span 自动提取 TraceID 写入任务记录。
+- 新增 QueryBuilder 高级 API（子查询条件、`With` CTE、`CompoundQuery.Union/UnionAll`、`WindowFunc`/`NewWindow/SelectWindow`）与 ORM `Builder` 透传（`WithCTE` 等）；子查询/CTE/UNION 分支必须显式 `Limit`/`Page`/`NoLimit`，写操作与 `Count`/聚合遇 CTE/窗口会返回 `invalid_argument`。
+- 窗口表达式仅支持枚举函数（`ROW_NUMBER/RANK/DENSE_RANK/SUM/AVG/COUNT/MIN/MAX/LAG/LEAD`）+ `PARTITION BY` + `ORDER BY` + `As(alias)` + 固定 `ROWS/RANGE BETWEEN` frame（`WindowFrameBound` 构造器，非负偏移字面量输出、不绑定参数；RANGE 带偏移须恰一个 ORDER BY，列类型匹配留执行期）；UNION 分支/子查询拒绝行锁。
+- `Clone` 现在递归深拷贝条件分组与子查询节点；通过 `With`/子查询/Union 嵌入后修改原构建器不再影响已冻结查询。
+- ORM 终结行为变化（ADR-046）：`CursorPaginate` 现在执行已注册的 `.With`/`Preload`/自动关系；`First` 无行且存在未注册 With/关系时优先返回 `invalid_argument`；零值父键在任何 `Load*`/声明式关系下跳过查询（不再查询 0）；无符号父键超 MaxInt64 返回 `invalid_argument` 而非 panic。
+- 声明式关系字段必须 `db:"-"` 且精确为 `[]C` 或 `*C`；非法配置在 `orm.New` 构造期 panic。`WithAutoPreload` 默认关闭，可按查询使用 `.Preload("Field")` 或 `.WithoutAutoPreload()`；自定义投影与关系加载同时使用会被拒绝。
+- N+1 Tracker 仅在 `TrackNPlusOne` 返回的 ctx 上统计 ORM 读查询（`Repository.queryRows`），不统计写操作、Count、原生 DB.Query/Raw；报告只包含归一化 SQL 形态与计数，不含绑定参数值。
+- 新增可选顶层 `idempotency` 包（增量 API，无默认表/无自动 HTTP 中间件）：使用 `EnsureTable`/`Run`/`RunTx`/`Cleanup`；默认表 `rise_idempotency_keys` 以 `(scope,key)` 复合主键隔离租户/用户域；幂等记录、业务写与 `DispatchTx` 必须在同一事务内，`RunTx` 调用方 MUST 将错误返回事务；`Cleanup` 单次最多 1000 行。
+- 窗口固定 frame 为增量 API（`WindowFrameMode`/`WindowFrameBound`/`RowsBetween`/`RangeBetween`），未设置 frame 时输出与旧版逐字节一致；`RANGE` 数值/区间偏移要求恰一个 ORDER BY 列，排序列类型匹配在执行期由 PostgreSQL 校验。
+- `App` 新增增量桥接方法 `ClaimPluginRegistration()`（供 `plugin.Register` 内部使用）；移除 `pluginApps` 包级弱表后注册占用状态随 App 生命周期内聚，现有错误码与失败占用/入参不占用语义不变。
+- 多租户为显式启用能力（ADR-048）：新增 `tenant` 包、`Context.TenantID/SetTenantID`、`middleware.TenantFromClaim/RequireTenant`、`orm.WithTenantColumn/WithTenant`、`orm.Builder.ScopeWhere`、`database.QueryBuilder.ScopeWhere`（全部增量 API，非 BREAKING）；未使用 `WithTenantColumn` 的仓储行为不变。租户仓储缺失/非法租户返回 `unauthorized` 401 且不执行 SQL，跨租户写入 403、跨租户更新/删除/恢复 0 行返回 `ErrNotFound`；`Join` 被连接表须用 `ScopeWhere` 显式加租户条件；原生 `DB.Query/Raw/Exec`、`LoadManyToMany` 中间表与未声明租户外键须调用方自行隔离；后台任务使用租户仓储时必须在任务 ctx 通过 `tenant.WithID` 携带租户。
+
+- 新增 ORM 乐观锁/类型化写 API（全部增量，非 BREAKING）：仅启用 `WithVersionColumn` 的仓储改变 `Save`/`UpdateByID` 更新语义（要求期望版本、0 行冲突返回 `conflict` 409、版本递增回填，`UpdateByIDs` 与 Builder `Upsert/Increment/Decrement` 拒绝）；新 API `UpdateChanged`/`UpdatePatch`/`UpdateFields` 不提供钩子时按列值直接更新，提供钩子时加载行执行 `BeforeUpdate` 并只回写涉及列；文档说明浅拷贝/`reflect.DeepEqual` 边界。未启用版本列仓储 SQL 逐字不变。
+- 新增 OnCommit/事件增量 API（非 BREAKING）：默认行为仍为 goroutine 降级；`OnCommitOverflowSync` 为显式 opt-in，会在提交返回路径内联执行降级回调；`OnCommitError`/失败观察器与 `event.WithErrorHandler` 仅报告失败，不改变事务提交结果；关键持久事件仍使用 `queue.DispatchTx`。
+- Go 支持策略保持最低 1.27（不降级、CI 1.27.x `GOTOOLCHAIN=local`）；`view/i18n` 为新增可选包（`view` 依赖允许 `lang`），不改变既有 `view.Config`/`Render` 签名；采用台账 `docs/adopters.md` 当前 0 条待验证，对外表述不再把目标写成现状。
+
 ## [v1.7.17] — CI MinIO 源码安装修复
 
 > 发布版本 v1.7.17：修复 v1.7.16 中第三方 MinIO 镜像对 CI runner 返回 403 的问题，改用官方推荐的固定版本 AGPL 源码安装。无 API 变更。

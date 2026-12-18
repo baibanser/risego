@@ -3,6 +3,8 @@ package plugin_test
 import (
 	"errors"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/baibanser/risego"
@@ -108,5 +110,75 @@ func TestRegisterSingleCallPerApp(t *testing.T) {
 	// 新 App 不受影响
 	if err := plugin.Register(risego.New(), plugin.Deps{}, p2); err != nil {
 		t.Fatalf("新 App 应可注册: %v", err)
+	}
+}
+
+// ADR-047：依赖排序/插件回调失败仍占用 App（失败后该 App 必须丢弃）。
+func TestRegisterFailureStillClaimsApp(t *testing.T) {
+	app := risego.New()
+	bad := plugin.Func("bad", "v1", func(*risego.App, plugin.Deps) error { return errors.New("boom") })
+	if err := plugin.Register(app, plugin.Deps{}, bad); err == nil {
+		t.Fatal("插件回调失败应返回错误")
+	}
+	if err := plugin.Register(app, plugin.Deps{}, plugin.Func("ok", "v1", func(*risego.App, plugin.Deps) error { return nil })); codeOf(err) != "invalid_argument" {
+		t.Fatalf("失败后同 App 再次 Register 应 invalid_argument: %v", err)
+	}
+	// 依赖排序失败同样占用
+	app2 := risego.New()
+	missingDeps := depPlugin{name: "needs2", deps: []string{"absent"}}
+	if err := plugin.Register(app2, plugin.Deps{}, missingDeps); err == nil {
+		t.Fatal("缺失依赖应报错")
+	}
+	if err := plugin.Register(app2, plugin.Deps{}, plugin.Func("ok", "v1", func(*risego.App, plugin.Deps) error { return nil })); codeOf(err) != "invalid_argument" {
+		t.Fatalf("依赖失败后同 App 应仍被占用: %v", err)
+	}
+}
+
+// ADR-047：入参校验失败不占用 App，修正后同 App 可成功注册。
+func TestRegisterInvalidInputDoesNotClaim(t *testing.T) {
+	app := risego.New()
+	if err := plugin.Register(app, plugin.Deps{}, nil); codeOf(err) != "invalid_argument" {
+		t.Fatalf("nil 插件应 invalid_argument: %v", err)
+	}
+	if err := plugin.Register(app, plugin.Deps{}, plugin.Func("ok", "v1", func(*risego.App, plugin.Deps) error { return nil })); err != nil {
+		t.Fatalf("入参错误后应仍可注册: %v", err)
+	}
+}
+
+// ADR-047：并发对同一 App 调用 Register 仅一个成功。
+func TestRegisterConcurrentSingleWinner(t *testing.T) {
+	app := risego.New()
+	const n = 8
+	var wg sync.WaitGroup
+	var ok, invalid int32
+	p := plugin.Func("one", "v1", func(*risego.App, plugin.Deps) error { return nil })
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := plugin.Register(app, plugin.Deps{}, p); err == nil {
+				atomic.AddInt32(&ok, 1)
+			} else if codeOf(err) == "invalid_argument" {
+				atomic.AddInt32(&invalid, 1)
+			} else {
+				t.Errorf("意外错误: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if ok != 1 || invalid != n-1 {
+		t.Fatalf("并发注册应恰好一个成功: ok=%d invalid=%d", ok, invalid)
+	}
+}
+
+// nil App ClaimPluginRegistration 安全返回 false。
+func TestClaimPluginRegistrationNilAndOnce(t *testing.T) {
+	var nilApp *risego.App
+	if nilApp.ClaimPluginRegistration() {
+		t.Fatal("nil App 应返回 false")
+	}
+	app := risego.New()
+	if !app.ClaimPluginRegistration() || app.ClaimPluginRegistration() {
+		t.Fatal("首次 true、后续 false")
 	}
 }

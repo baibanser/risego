@@ -45,7 +45,7 @@
 - **RBAC 缓存多实例边界**：`NewStoreWithCache` 已标记 Deprecated，仅限单实例且共用同一 Store；多实例/多进程必须使用实时查库的 `NewStore`（`auth/rbac/store.go`）。
 - **MFA**：新增 `Config.Strict=true` 允许 `Skew=0` 严格仅当前时间步（默认仍 ±1）；多实例重放防护需共享 ReplayGuard。
 - **数据层/迁移**：连接池默认值 20/2/30m；查询超时与启动重试默认关闭、仅显式选项启用；迁移预构建全部迁移后执行、checksum 不一致拒绝、锁等待超时参数化；PostgreSQL DDL 事务回滚与迁移失败恢复核对步骤见 `docs/04` §8 与 `docs/db-dialects.md`。
-- **异步边界**：OnCommit 默认有界执行器（队列满丢弃记录），audit 可选 `WithAsyncBuffer` 异步有界队列、`WithPath` 脱敏、`WithObserver` 结果回调；关键事件使用 `queue.DispatchTx`。
+- **异步边界**：OnCommit 默认有界执行器（队列满降级独立 goroutine 执行并记 Warn，不丢弃；ADR-042/ADR-050 可选 Sync 同步降级与失败观察器），audit 可选 `WithAsyncBuffer` 异步有界队列、`WithPath` 脱敏、`WithObserver` 结果回调；关键事件使用 `queue.DispatchTx`。
 - **脚手架**：生成 CRUD 与 `/admin` 默认经共享 `routes/auth.go requireAuth`（未认证 401），分页 `per_page` clamp 1..100；starter 地址变量 canonical `RISEGO_APP_ADDR`。
 - **ORM 分页**：`Paginate perPage` 与 `CursorPaginate limit` 上限 100（超限 `invalid_argument`）。
 - **发布门禁**：`release.yml` 的 `security` job 复用 `security.yml`（CodeQL/gitleaks/DAST），`release` needs `[verify, security]` 并执行 `scripts/version-check.sh --release`。
@@ -69,3 +69,11 @@
 - 邮件：握手失败关闭连接；DATA 命令后仅明确 4xx 重试，网络不确定状态不重发；正文接受后 QUIT 失败不报失败。
 - 配置/运维：`doctor --config` 与 Starter 模板字段一致并由跨组件测试锁定；`queue:work --once`/`schedule:run --once` 响应信号并返回后端错误。
 - 示例：blog-api Web 写路由启用 Session+CSRF（`_csrf` hidden 字段），API 分组保持 Bearer/RBAC。
+
+## v1.7.18 多租户安全门禁（ADR-048）
+
+- **租户来源**：`middleware.TenantFromClaim(claim)` 只从已认证主体 `Principal.Extra` 的字符串 claim 读取并校验租户（`tenant.Validate`）；不信任 `X-Tenant-ID` 等请求头或 query 参数；Cookie/Session/自定义认证经 `middleware.RequireTenant()` 校验标准 ctx。
+- **失败关闭**：租户仓储缺失/非法租户返回 401 且不执行 SQL；跨租户 `Create`/`Save`/`Upsert` 返回 403；跨租户 `Find`/更新/删除/恢复 0 行 → `ErrNotFound`；构造/终结 ctx 租户不一致 `invalid_argument`。
+- **防绕过**：`database.QueryBuilder.ScopeWhere` 把用户条件整体加括号后 AND 租户条件，`WhereOr` 无法绕过；`Unscoped()` 不解除租户；`UpdateByID(s)` 禁止更新租户列；租户仓储 `Upsert` 要求冲突列含租户列且禁止更新租户列。
+- **测试**：`tenant/tenant_test.go`、`middleware/tenant_test.go`、`database/scope_test.go`、`orm/tenant_test.go`、`orm/tenant_integration_test.go`（真实 PostgreSQL 跨租户隔离/OR 绕过/Upsert 隔离）。
+- **边界**：Join 附加表须显式 `Builder.ScopeWhere`；原生 `DB.Query/Raw/Exec` 与 `LoadManyToMany` 中间表不自动过滤；后台任务使用租户仓储须在 ctx 携带租户。多租户不替代 RBAC/授权。

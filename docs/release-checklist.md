@@ -59,8 +59,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
   cosign keyless（bundle 格式）签名 `checksums.txt` 为 `checksums.txt.sigstore.json`；本地/维护者按 release 页面产物校验：
   `cosign verify-blob --certificate-identity 'https://github.com/baibanser/risego/.github/workflows/release.yml@refs/tags/<tag>' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' --bundle checksums.txt.sigstore.json checksums.txt`、
   `sha256sum -c checksums.txt`；SBOM 可使用 `syft`/SCA 工具读取。
-- Go 支持策略：最低 Go 1.27；CI 以 Go 1.27.x 运行完整质量/集成门禁，macOS 运行 `-short` 单测，
-  Windows 执行构建；更早 Go 版本、其它 OS/架构不承诺完整测试（欢迎 issue/PR）。
+- Go 支持策略（ADR-052）：**最低 Go 1.27，坚持 1.27**；CI 质量 job 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，PG16/18+Redis 集成使用 1.27.x，macOS 运行 `-short` 单测、Windows 执行构建；不承诺低于 1.27 的 Go 或其它 OS/架构完整测试（欢迎 issue/PR）；Go 最低版本调整仅在 minor 评审显式决策。
 - 本地未安装 `mkdocs` 时，CI `docs` job 执行 `mkdocs build --strict` 作为文档门禁。
 
 ### 1.5 文档快照策略
@@ -98,6 +97,8 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 
 ## 3. 历史发布记录
 
+> v1.7.14–v1.7.17 已发布记录的完整说明见 `CHANGELOG.md` 与 `README.md` 版本摘要；v1.7.18 于 2026-12-19 正式发布（ADR-041–052）。
+
 | 版本 | 日期 | 主题 | API 兼容判定 |
 | --- | --- | --- | --- |
 | v1.0.0 | 2026-12-11 | 门禁全绿、双语文档、稳定 API | gorelease `-base=none`（首版，历史存档） |
@@ -126,6 +127,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.11 | 2026-12-17 | 企业级审查整改与 1.x API 冻结（ADR-036：数据库超时/取消映射 504/499、Remember panic 隔离、队列停机 drain（WithShutdownTimeout）、指标 method 归一、异步审计排空与 panic 隔离、OIDC 状态清理、Starter 安全默认、状态码/边界校验、gosec）；数据层覆盖率四包 ≥85%、示例烟雾测试 | 无兼容变更；新增 queue.WithShutdownTimeout；记录 v1.7.10 为历史例外并恢复 tag API 门禁；分项覆盖率基线上调（database 87.5/migrate 85.0/orm 89.0/queue 86.0） |
 | v1.7.12（未完成发布） | 2026-12-17 | 框架侧 P0 治理（ADR-037：PostgreSQL 16/18 支持矩阵与 Doctor 最低版本校验、嵌套事务 broken/清理/序列化语义、ORM After Hook 失败契约锁定、Transactional Outbox 标准与 blog-api 示例、幂等规范与 `examples/idempotency`） | 无导出 API 变更（surface 无 diff）；Release/CI 因质量口径覆盖率门禁 `schedule 91.45% < 92.9%` 失败；标签保留不移动；替代版本 v1.7.13 |
 | v1.7.13 | 2026-12-17 | 替代发布：同 v1.7.12 + `schedule` 确定性覆盖率用例（ADR-037） | 无导出 API 变更；本地 PG18 集成/竞态/覆盖率、质量口径覆盖率（schedule 100%，total 82.9%）、doctest、mkdocs strict、lint、版本一致性通过；嵌套事务行为变化见 CHANGELOG 升级说明 |
+| v1.7.18 | 2026-12-19 | 评审整改与治理收尾（ADR-041–052）：ORM 映射/默认值/乐观锁/类型化写、多租户行级隔离、QueryBuilder 高级查询与 Schema 扩展、ORM 声明式关系/N+1、可选 `idempotency`、DB/Queue OTel、OnCommit 溢出策略与失败观测、PG 高级能力配方、Go 1.27 策略、v2 清退路线、`view/i18n` 最小适配、文档/采用台账治理 | 无移除/0 签名变更，新增 159 导出符号（1.x 兼容）；行为变化见 CHANGELOG 升级说明；本地质量/集成/覆盖率/文档门禁通过 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 
@@ -136,7 +138,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | O03 | facade 不提供 | ✅ 已关闭 |
 | O04 | 英文目录级 + 核心四章（docs/en/） | ✅ v1.0.0 交付，随 minor 同步 |
 | O05 | Redis 队列 v1.1 | ✅ v1.1.0 交付（ADR-008） |
-| O06 | Go 最低 1.24（v1.3.3 起上调 1.27，原 D15 废止） | ✅ |
+| O06 | 最低 Go 1.27（坚持 1.27；原 1.24/D15 已废止，CI `GOTOOLCHAIN=local` 验证 1.27.x，ADR-052） | ✅ |
 | O07 | Windows 构建矩阵 + 尽力支持 | ✅（CI + goreleaser 含 windows） |
 
 ## 5. 试点项目生产预发（v1.0.0 退出标准，保留为模板）

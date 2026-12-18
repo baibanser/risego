@@ -45,18 +45,22 @@ func (db *DB) PoolStats() (used, idle, max int) {
 // QueryObserved 带指标/慢日志的原始查询（v1.7.5）。
 func (db *DB) QueryObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error) {
 	CheckGuard(ctx, db)
+	ctx, span := startDBSpan(ctx, "query", table, sqlStr)
 	start := time.Now()
 	r, err := db.query(ctx, sqlStr, args...)
 	observeDB(db.metrics, db.logger, db.slowQueryThreshold, table, sqlStr, time.Since(start))
+	endDBSpan(span, err)
 	return r, err
 }
 
 // ExecObserved 带指标/慢日志的原始执行（v1.7.5）。
 func (db *DB) ExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error) {
 	CheckGuard(ctx, db)
+	ctx, span := startDBSpan(ctx, "exec", table, sqlStr)
 	start := time.Now()
 	tag, err := db.execRaw(ctx, sqlStr, args...)
 	observeDB(db.metrics, db.logger, db.slowQueryThreshold, table, sqlStr, time.Since(start))
+	endDBSpan(span, err)
 	return tag, err
 }
 
@@ -90,7 +94,9 @@ type DB struct {
 	slowQueryThreshold time.Duration
 	queryTimeout       time.Duration // 显式查询超时（WithQueryTimeout；0 = 不强制）
 
-	onCommitExec *onCommitExecutor // 可选有界 OnCommit 执行器（ADR-025）
+	onCommitExec           *onCommitExecutor // 可选有界 OnCommit 执行器（ADR-025）
+	onCommitOverflow       OnCommitOverflow
+	onCommitFailureHandler func(OnCommitFailure)
 }
 
 // DBOption DB 构造选项。
@@ -223,6 +229,7 @@ func New(pool *pgxpool.Pool, opts ...DBOption) *DB {
 	if d.onCommitExec == nil {
 		d.onCommitExec = newOnCommitExecutor(OnCommitConfig{})
 	}
+	d.onCommitExec.configure(d.onCommitOverflow, d.onCommitFailureHandler, d.logger)
 	return d
 }
 
@@ -282,12 +289,17 @@ func (db *DB) Logger() *slog.Logger { return db.logger }
 
 // QueryRaw 原生查询（返回行集）；MUST 参数化，仅限 Repository 内部使用。
 func (db *DB) QueryRaw(ctx context.Context, sql string, args ...any) ([]map[string]any, error) {
+	ctx, span := startDBSpan(ctx, "query", "", sql)
 	rows, err := db.query(ctx, sql, args...)
 	if err != nil {
-		return nil, wrapDB(err)
+		err = wrapDB(err)
+		endDBSpan(span, err)
+		return nil, err
 	}
 	defer rows.Close()
-	return collectRows(rows)
+	out, err := collectRows(rows)
+	endDBSpan(span, err)
+	return out, err
 }
 
 // Acquire 取一条专用连接（迁移 advisory lock 等场景需要持有连接）。
@@ -316,30 +328,43 @@ func (db *DB) Acquire(ctx context.Context) (*Conn, error) {
 // Raw 执行原生 SQL（Exec 语义，返回受影响行数）；
 // MUST 参数化，仅限 Repository/migrate 内部使用（文档 04 §4.1）。
 func (db *DB) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
+	ctx, span := startDBSpan(ctx, "exec", "", sql)
 	tag, err := db.execRaw(ctx, sql, args...)
 	if err != nil {
-		return 0, wrapDB(err)
+		err = wrapDB(err)
+		endDBSpan(span, err)
+		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	n := tag.RowsAffected()
+	endDBSpan(span, nil)
+	return n, nil
 }
 
 // Query 原生查询（Rows）；供 orm 等上层使用，MUST 参数化。
 func (db *DB) Query(ctx context.Context, sql string, args ...any) (Rows, error) {
 	CheckGuard(ctx, db)
+	ctx, span := startDBSpan(ctx, "query", "", sql)
 	r, err := db.query(ctx, sql, args...)
 	if err != nil {
-		return nil, wrapDB(err)
+		err = wrapDB(err)
+		endDBSpan(span, err)
+		return nil, err
 	}
+	endDBSpan(span, nil)
 	return r, nil
 }
 
 // Exec 原生执行（Result）；供 orm 等上层使用，MUST 参数化。
 func (db *DB) Exec(ctx context.Context, sql string, args ...any) (Result, error) {
 	CheckGuard(ctx, db)
+	ctx, span := startDBSpan(ctx, "exec", "", sql)
 	r, err := db.execRaw(ctx, sql, args...)
 	if err != nil {
-		return nil, wrapDB(err)
+		err = wrapDB(err)
+		endDBSpan(span, err)
+		return nil, err
 	}
+	endDBSpan(span, nil)
 	return r, nil
 }
 

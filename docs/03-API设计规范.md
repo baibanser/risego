@@ -1,6 +1,6 @@
 # 文档 03：RiseGo Framework API 设计规范
 
-> M0 交付物 · 总纲 §5/§6 的逐签名展开 · M1 的唯一前置之一
+> 现行设计规范 · 总纲 §5/§6 的签名契约与 API 规范
 
 ---
 
@@ -9,8 +9,8 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 03 |
-| 版本 | 0.1（M0 初稿） |
-| 状态 | 待冻结（冻结后进入 M1） |
+| 版本 | 1.7.18（现行，随框架版本更新） |
+| 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 《RiseGo Framework 建设方案》§2（决策 D01–D22）、§4、§5、§6、§7.2 |
 | 关联文档 | 02《总体架构设计规范》、04《数据库与 ORM 设计规范》、06《错误模型与错误码规范》 |
 | ADR | ADR-001、ADR-002、ADR-003、ADR-005、ADR-006 |
@@ -111,6 +111,8 @@ type Context struct {
 | `Session() *session.Session` | 会话（M5 实装，签名不变；路线图 M5 为 Session/Cookie/CSRF 收口点） | 已定 |
 | `Locale() string` | 当前 locale | 已定 |
 | `User() any` | 当前认证用户；未认证返回 `nil`（M5 实装，签名不变） | 已定 |
+| `TenantID() tenant.ID` | 当前请求租户（`middleware.TenantFromClaim`/`RequireTenant` 装配；每请求重置，未为空）；跨层隔离以标准 `context.Context` 的 `tenant.FromContext/Require` 为准（ADR-048） | 已定（v1.7.18 增量） |
+| `SetTenantID(id tenant.ID)` | 由框架中间件/自定义认证装配租户；同时应写入 `tenant.WithID(c.Context, id)` | 已定（v1.7.18 增量） |
 | `ResponseCommitted() bool` | 流式响应是否已 commit | 已定 |
 
 **MUST NOT 提供**：`ctx.DB()`、`ctx.Cache()`、`ctx.Queue()` 等应用级依赖访问器（D03、总纲 §5.3）。
@@ -268,8 +270,10 @@ func (c *Context) Bind(dst any) error
 | 签名 | 状态 |
 | --- | --- |
 | `Query(key string) string`、`QueryInt(key string, def int) int`、`QueryInt64(key string, def int64) int64` | 已定 |
-| `Post(key string) string`、`PostInt64(key string) int64` | 已定 |
-| `Param(key string) string`、`ParamInt64(key string) int64`、`ParamUUID(key string) string` | 已定 |
+| `Post(key string) string`、`PostInt64(key string) int64` | 已定（宽松兼容：缺失/非法/非整数返回 0；小数与大数不再截断失真） |
+| `PostInt64E(key string) (int64, error)` | 已定（ADR-042：严格读取；缺失、小数、超范围或非法字符串 → `invalid_argument` 422） |
+| `Param(key string) string`、`ParamInt64(key string) int64` | 已定（宽松兼容：缺失/非整数返回 0，与合法 0 不可区分） |
+| `ParamInt64E(key string) (int64, error)`、`ParamUUID(key string) (string, error)` | 已定（ADR-042：缺失/非法/越界 → `invalid_argument` 422） |
 | `Header(key string) string`、`Cookie(key string) string` | 已定 |
 | `File(name string) (*UploadedFile, error)` | 已定（M2 实装） |
 
@@ -318,6 +322,7 @@ func FromRules(rules Rules) RuleSet
 2. TP 规则映射表（`require→required`、`min/max→字符串长度语义` 等）在 M1 实现时冻结并纳入文档 06 附录（已定）。
 3. 支持规则集：required、长度、数值范围、email、手机号（可配正则）、url、regexp、confirmed、in、自定义验证器注册、场景（`validate.Only("create")`）、中英消息（已定）。
 4. 两套写法 MUST NOT 产生两套错误 JSON。
+5. 校验错误字段名（`Field`）与消息前缀解析顺序：`json` 标签名 → `form` 标签名 → Go 字段名（去 tag 选项；空值与 `-` 回退）；`FromRules`/`ValidateMap` 继续使用规则 map 的 key（R-04）。
 
 ---
 
@@ -347,7 +352,7 @@ func (c *Context) ServeHTTP(h http.Handler)    // v1.7.7（ADR-031）：handler 
 > **修订（ADR-031，v1.7.7）**：`WrapHTTP` 与 `Context.ServeHTTP` 均先复制缓冲
 > Header、标记 committed 并同步最终状态码；不再绕过安全头或导致重复写出。
 
-5. v1 内置中间件清单（均已定，M2 实装）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`（v1.7.3 默认含 HSTS/Permissions-Policy/CSP，可覆盖/禁用）、`CORS`（v1.7.3 `AllowHeaders` 白名单与 `ExposeHeaders`）、`RateLimit(n, window)`、`LoginRateLimitDual`（v1.7.3 纯 IP + IP+账号双层）、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5；v1.7.3：仅已验证主体跳过，JSON 仅接受 `X-Csrf-Token` 头）、`Auth`（M5）。
+5. v1 内置中间件清单（均已定，M2 实装）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`（v1.7.3 默认含 HSTS/Permissions-Policy/CSP，可覆盖/禁用）、`CORS`（v1.7.3 `AllowHeaders` 白名单与 `ExposeHeaders`）、`RateLimit(n, window)`、`LoginRateLimitDual`（v1.7.3 纯 IP + IP+账号双层）、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5；v1.7.3：仅已验证主体跳过，JSON 仅接受 `X-Csrf-Token` 头）、`Auth`（M5）、`TenantFromClaim(claim)`/`RequireTenant()`（v1.7.18，ADR-048：从已认证主体 Extra 的 string claim 或自定义认证写入的标准 ctx 读取并校验租户，缺失/非法 401；不使用请求头/query 作为租户来源）。
 6. panic 恢复边界：`Recover` MUST 覆盖 handler、中间件、监听器三个位置；Job 内 panic 由 worker 恢复（文档 05 失败矩阵）。
 
 ---

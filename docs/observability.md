@@ -16,6 +16,7 @@
 | `method` / `path` / `status` / `duration_ms` | AccessLog | 一请求一条 |
 | `error_code` | AccessLog（v1.4.0 E4） | next 返回 *errs.Error 时的业务码；非 errs.Error 不加 |
 | `user_id` | AccessLog | 认证后（*auth.Principal） |
+| `message` / `cause` | DefaultErrorHandler 错误日志（R-03） | `message` 为错误包络消息；`cause` 为完整错误链文本（有 cause 时输出，支持 `errors.Join`） |
 | `msg` | 各组件 | 万能文本键 |
 | `table` / `op` / `duration_ms` / `sql` | database 慢查询（v1.7.4） | 超过阈值（默认 200ms）Warn 日志；SQL 仅含占位符不含参数值 |
 | `name` / `id` / `panic` | queue worker | 任务日志（v1.4.0 E2 起带 trace_id） |
@@ -29,7 +30,7 @@
 
 | 机制 | 可靠性 | 进程退出丢失 | 统一观测字段 |
 | --- | --- | --- | --- |
-| `tx.OnCommit` | 进程内、提交后尽力执行（可配有界执行器） | 是 | delivery=in-process, callback panic |
+| `tx.OnCommit` | 进程内、提交后尽力执行（有界执行器；队列满降级独立 goroutine，不丢弃） | 是 | delivery=in-process, callback panic |
 | `event.Bus` / `DispatchAfterCommit` | 进程内同步/提交后派发 | 是 | event, delivery=in-process, error |
 | `queue.Dispatch` | 持久化至少一次（PG/Redis） | 否 | queue, job id, name, trace_id, attempts, duration, result |
 | `queue.DispatchTx` | 与业务写同事务原子投递（PG） | 否 | 同上 + 事务提交语义 |
@@ -39,7 +40,8 @@
 ### 级别约定
 
 访问日志一请求一条：≥500 Error、≥400 Warn、其余 Info；错误日志只记
-Code/Message/cause/request_id，MUST NOT 记录请求体（S18）。
+`error_code` / `message` / `cause`（有 cause 时完整展开，含 `errors.Join`）/ `request_id`，MUST NOT 记录请求体（S18）。
+`DefaultErrorHandler` 的校验 422 与其他 4xx 记 Warn、5xx 记 Error；`client_closed` 499 记 Info。
 
 ### c.Logger() 与 trace_id
 
@@ -99,8 +101,11 @@ HTTP handler（trace_id = otel TraceID）
 
 ### DB
 
-OTel pgx 集成（总纲 §11.3 承诺）v1.4.0 未落地——DB 观测当前走
-慢 SQL/连接池指标；v1.7.5 提供可选周期采集器 `metrics.NewCollector(m, metrics.CollectorConfig{Interval, DBStats: db.PoolStats, QueueLag: map[string]func(ctx)(float64,error){"default": backend.Lag}})`，调用 `collector.Run(ctx)` 显式启动、随 ctx 停止；可直接写入 `SetDBPoolConns` 与 `SetQueueLag`。
+DB 查询/执行 span（v1.7.18，ADR-044）：`DB`/`Tx` 的 `Query/Exec/Raw/QueryRaw/Observed` 与 `QueryBuilder` 执行路径创建 `db.query`/`db.exec` client span（全局 `otel.Tracer("risego")`，未安装 SDK 时 noop），属性含 `db.system=postgresql`、`db.operation`、`db.sql.table`（可用时）、`db.statement`（截断 1024，占位 SQL 不含参数值）；失败记录错误并置 Error 状态。连接池/慢 SQL 指标与 `metrics.NewCollector` 周期采集继续可用（`SetDBPoolConns`/`SetQueueLag`）。
+
+### ORM N+1 追踪（ADR-046，可选）
+
+`ctx, tracker := orm.TrackNPlusOne(ctx, orm.WithNPlusOneThreshold(5), orm.WithNPlusOneMaxArgs(2))` 将只读 tracker 绑定到请求上下文；`tracker.Report()` 返回 `QueryCount` 与按表+归一化 SQL 形态聚合的 `Groups`（`Fingerprint` 不含参数值；`Executions`、`MaxArgs`、`Suspicious`）。仅采集 `orm.Repository.queryRows` 读路径（Get/First/Paginate/Cursor/Find/Load*/关系与预加载），写操作、`Count`、原生 `database.DB.Query/Raw` 不纳入；tracker 线程安全、最多 256 组指纹，只报告不阻断、不改变查询结果。
 
 ## 4. 健康检查
 
@@ -141,7 +146,7 @@ sink 写入失败只记录错误日志，不覆盖业务响应。
   （worker 串行写 sink，队列满丢弃并记日志，不阻塞业务；默认同步）；`WithObserver(func(result string))`
   回调 `ok`/`error`/`dropped` 供业务接指标。进程内队列不保证跨实例/重启不丢。
 - v1.7.11：异步队列在首次非跳过请求时绑定当前 `App` 的 `Shutdown` `StageFlush` 自动排空；sink 与 observer 的 panic 被隔离为 `error`（worker 继续处理后续事件），关闭后事件安全丢弃并记日志；observer 可能被请求 goroutine 与 worker 并发调用，须并发安全。
-- `Tx.OnCommit` v1.7.9 起默认有界执行器（2 worker/256 队列），队列满丢弃并记日志；进程崩溃仍可能丢失未执行回调，关键事件用 `queue.DispatchTx`。
+- `Tx.OnCommit` v1.7.9 起默认有界执行器（2 worker/256 队列），R-07/ADR-042 起队列满降级为独立 goroutine 执行并记 Warn（不丢弃、不阻塞提交路径，`WaitOnCommit`/`Close` 仍等待）；ADR-050 新增 `WithOnCommitOverflow(OnCommitOverflowSync)` 显式同步降级、`WithOnCommitFailureHandler` + `Tx.OnCommitError` 记录 `OnCommit 回调失败/panic` 与 `Overflow` 摘要（handler 可能并发调用，须并发安全）；`event.WithErrorHandler` 观测事务后事件异步监听失败/panic（同步 `Dispatch` 不变）。进程崩溃仍可能丢失未执行回调，关键事件用 `queue.DispatchTx`。
 
 ## 8. v1.7.15 增补（ADR-038/ADR-039）
 
@@ -152,7 +157,7 @@ sink 写入失败只记录错误日志，不覆盖业务响应。
 
 ### OTel Provider 与 span 边界
 - 设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 时，Starter 安装 OTLP/HTTP TracerProvider（`OTEL_TRACES_SAMPLER_ARG` 0..1 采样，默认 1），并在 `app.OnShutdown(risego.StageFlush, "otel", ...)` 刷新导出；未设置时不初始化导出器。
-- 当前 span 覆盖：HTTP 入口（`middleware.Trace`，含 W3C `traceparent` 提取）。**未插桩**：database 查询与 queue 生产/消费；跨 HTTP→Queue 通过 `trace_id` 字符串透传（`queue.TraceIDFrom`），不产生 span link，属后续评估项。
+- 当前 span 覆盖：HTTP 入口（`middleware.Trace`，含 W3C `traceparent` 提取）、DB 查询/执行（`db.query`/`db.exec`，ADR-044）、Queue 投递/消费（`queue.publish`/`queue.process`，ADR-044）。`queue.Dispatch/DispatchTx` 未显式 `WithTraceID` 时自动继承当前 span TraceID；worker `queue.process` 属性携带 `risego.queue.trace_id` 与 `risego.queue.result`，Job `Handle` 的 ctx 携带 span 上下文。跨 HTTP→Queue 仍通过 `rise_jobs.trace_id` 字符串贯穿，不建立远端 span link。
 
 ### 队列指标 result 语义（测试锁定）
 - `risego_queue_jobs_total` 与 `risego_queue_job_duration_seconds`：`done`（成功）、`retry`（未达上限失败并重排）、`failed`（达到 `MaxAttempts` 归档或未知处理器/payload 还原失败等不可重试终态错误，两条分支均记录 duration）；投递侧 `enqueued`/`enqueue_failed`。

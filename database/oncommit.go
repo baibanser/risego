@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 
 	"github.com/baibanser/risego/errs"
@@ -19,14 +20,35 @@ const (
 	defaultOnCommitQueue   = 256
 )
 
+// OnCommitOverflow 队列满时的溢出策略（ADR-050）。
+// 零值 OnCommitOverflowGoroutine 为默认行为（降级独立 goroutine，不丢弃、不阻塞提交）；
+// OnCommitOverflowSync 在当前提交返回路径内同步降级执行（显式 opt-in，可能阻塞提交返回）。
+type OnCommitOverflow int
+
+const (
+	OnCommitOverflowGoroutine OnCommitOverflow = iota
+	OnCommitOverflowSync
+)
+
+// OnCommitFailure 单个 OnCommit 回调失败/panic 的公开安全摘要（ADR-050）。
+// Err 为回调返回的错误；Panic 为回调 panic 的恢复值；Overflow 表示该回调由队列满降级执行。
+type OnCommitFailure struct {
+	Err      error
+	Panic    any
+	Overflow bool
+}
+
 type onCommitExecutor struct {
-	workers   int
-	size      int
-	startOnce sync.Once
-	queue     chan func()
-	mu        sync.Mutex
-	pending   int
-	idle      chan struct{}
+	workers        int
+	size           int
+	startOnce      sync.Once
+	queue          chan func()
+	mu             sync.Mutex
+	pending        int
+	idle           chan struct{}
+	overflow       OnCommitOverflow
+	failureHandler func(OnCommitFailure)
+	logger         *slog.Logger
 }
 
 func newOnCommitExecutor(cfg OnCommitConfig) *onCommitExecutor {
@@ -39,6 +61,17 @@ func newOnCommitExecutor(cfg OnCommitConfig) *onCommitExecutor {
 		size = defaultOnCommitQueue
 	}
 	return &onCommitExecutor{workers: workers, size: size}
+}
+
+func (e *onCommitExecutor) configure(overflow OnCommitOverflow, handler func(OnCommitFailure), logger *slog.Logger) {
+	if e == nil {
+		return
+	}
+	e.overflow = overflow
+	e.failureHandler = handler
+	if logger != nil {
+		e.logger = logger
+	}
 }
 
 func (e *onCommitExecutor) ensureStarted() {
@@ -57,7 +90,7 @@ func (e *onCommitExecutor) ensureStarted() {
 	})
 }
 
-func (e *onCommitExecutor) submit(task func()) bool {
+func (e *onCommitExecutor) submit(task func(overflow bool)) bool {
 	e.ensureStarted()
 	e.mu.Lock()
 	e.pending++
@@ -65,12 +98,23 @@ func (e *onCommitExecutor) submit(task func()) bool {
 		e.idle = make(chan struct{})
 	}
 	e.mu.Unlock()
+	queued := func() { task(false) }
 	select {
-	case e.queue <- task:
-		return true
-	default:
-		e.finish()
+	case e.queue <- queued:
 		return false
+	default:
+		// 队列满：默认降级为独立 goroutine（不丢弃、不阻塞）；显式 Sync 模式内联执行。
+		// 两种方式仍计入 pending 供 WaitOnCommit/Close 等待。
+		run := func() {
+			defer e.finish()
+			task(true)
+		}
+		if e.overflow == OnCommitOverflowSync {
+			run()
+		} else {
+			go run()
+		}
+		return true
 	}
 }
 
@@ -102,11 +146,24 @@ func (e *onCommitExecutor) wait(ctx context.Context) error {
 }
 
 // WithOnCommitConfig 启用有界 OnCommit 回调执行器（v1.7.0，ADR-025）。
-// 队列满时丢弃回调并记日志，不阻塞事务提交路径（ADR-003）。
+// 队列满时降级为独立 goroutine 执行并记录 Warn 日志，不丢弃回调、不阻塞事务提交路径。
+// 回调仍是进程内尽力交付（进程崩溃丢失），需要持久化保证的关键副作用请使用 queue.DispatchTx。
 func WithOnCommitConfig(cfg OnCommitConfig) DBOption {
 	return func(d *DB) {
 		d.onCommitExec = newOnCommitExecutor(cfg)
 	}
+}
+
+// WithOnCommitOverflow 配置队列满溢出策略（ADR-050）；未知取值按默认 goroutine 降级。
+func WithOnCommitOverflow(mode OnCommitOverflow) DBOption {
+	return func(d *DB) { d.onCommitOverflow = mode }
+}
+
+// WithOnCommitFailureHandler 安装 OnCommit 回调失败/panic 观察器（ADR-050）。
+// handler 在回调执行 goroutine 中调用，可能并发调用，MUST 并发安全且快速返回；
+// 未安装时仅写日志；handler panic 被隔离记录，不阻断后续回调。
+func WithOnCommitFailureHandler(h func(OnCommitFailure)) DBOption {
+	return func(d *DB) { d.onCommitFailureHandler = h }
 }
 
 // WaitOnCommit 等待已入队 OnCommit 回调排空（ctx 取消/超时返回错误）。

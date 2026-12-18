@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
-	"weak"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/metrics"
@@ -23,16 +21,17 @@ type HandlerRegistry map[string]func(payload []byte) (Job, error)
 // 并发认领、租约超时重投、指数退避重试、失败入档、优雅停机。
 // 经 Backend 抽象支持 PG（D13 默认）与 Redis（v1.1）驱动（ADR-008）。
 type Worker struct {
-	backend      Backend
-	handlers     HandlerRegistry
-	concurrency  int
-	lease        time.Duration
-	pollEvery    time.Duration
-	logger       *slog.Logger
-	metrics      *metrics.Metrics
-	leaseRenewal bool
-	lagEvery     time.Duration
-	queueName    string
+	backend         Backend
+	handlers        HandlerRegistry
+	concurrency     int
+	lease           time.Duration
+	pollEvery       time.Duration
+	logger          *slog.Logger
+	metrics         *metrics.Metrics
+	leaseRenewal    bool
+	lagEvery        time.Duration
+	queueName       string
+	shutdownTimeout *time.Duration
 
 	runMu   sync.Mutex
 	running bool
@@ -71,36 +70,18 @@ func WithShutdownTimeout(d time.Duration) WorkerOption {
 		if w == nil {
 			return
 		}
-		wp := weak.Make(w)
-		workerTimeoutMu.Lock()
-		_, existed := workerShutdownTimeouts[wp]
-		workerShutdownTimeouts[wp] = d
-		workerTimeoutMu.Unlock()
-		if !existed {
-			runtime.AddCleanup(w, func(p weak.Pointer[Worker]) {
-				workerTimeoutMu.Lock()
-				delete(workerShutdownTimeouts, p)
-				workerTimeoutMu.Unlock()
-			}, wp)
-		}
+		v := d
+		w.shutdownTimeout = &v
 	}
 }
 
 const defaultShutdownTimeout = 30 * time.Second
 
-var (
-	workerTimeoutMu        sync.Mutex
-	workerShutdownTimeouts = map[weak.Pointer[Worker]]time.Duration{}
-)
-
 func (w *Worker) shutdownTimeoutValue() time.Duration {
-	workerTimeoutMu.Lock()
-	d, ok := workerShutdownTimeouts[weak.Make(w)]
-	workerTimeoutMu.Unlock()
-	if !ok {
+	if w.shutdownTimeout == nil {
 		return defaultShutdownTimeout
 	}
-	return d
+	return *w.shutdownTimeout
 }
 
 // NewWorker 构造消费进程（ADR-008：经 Backend 抽象支持 PG/Redis）。
@@ -343,7 +324,9 @@ func (w *Worker) validate() error {
 
 func (w *Worker) logError(err error) { w.logger.Error("queue worker", "msg", err.Error()) }
 
-func (w *Worker) process(ctx context.Context, c Claimed) error {
+func (w *Worker) process(ctx context.Context, c Claimed) (retErr error) {
+	ctx, span := startQueueProcessSpan(ctx, c.Name, c.ID, c.TraceID, c.Attempts)
+	defer func() { endQueueSpan(span, retErr) }()
 	logger := w.logger
 	if c.TraceID != "" {
 		logger = w.logger.With("trace_id", c.TraceID)
@@ -427,16 +410,21 @@ func (w *Worker) process(ctx context.Context, c Claimed) error {
 		}
 		if ctx.Err() != nil {
 			// 停机宽限期超时：任务 ctx 被取消，立即按失败重试路径重排，避免依赖租约过期。
+			setQueueSpanResult(span, result)
+			recordQueueSpanError(span, runErr)
 			w.observeQueueJobDuration(c.Name, result, duration)
 			w.incQueueJob(c.Name, result)
 			logger.Warn("shutdown timeout: requeue interrupted job", "name", c.Name, "id", c.ID, "error", runErr.Error())
 			return w.fail(context.WithoutCancel(ctx), c, next, time.Now().UTC(), runErr.Error())
 		}
+		setQueueSpanResult(span, result)
+		recordQueueSpanError(span, runErr)
 		w.observeQueueJobDuration(c.Name, result, duration)
 		w.incQueueJob(c.Name, result)
 		logger.Warn("job failed", "name", c.Name, "id", c.ID, "error", runErr.Error())
 		return w.fail(context.WithoutCancel(ctx), c, next, time.Now().UTC().Add(backoff(next)), runErr.Error())
 	}
+	setQueueSpanResult(span, "done")
 	w.observeQueueJobDuration(c.Name, "done", duration)
 	w.incQueueJob(c.Name, "done")
 	return w.complete(context.WithoutCancel(ctx), c)

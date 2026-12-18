@@ -18,6 +18,7 @@ import (
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/session"
+	"github.com/baibanser/risego/tenant"
 	"github.com/baibanser/risego/validate"
 )
 
@@ -34,6 +35,7 @@ type Context struct {
 	pattern    string
 	traceID    string
 	locale     string
+	tenantID   tenant.ID
 	logger     *slog.Logger
 	formParsed bool
 	formErr    error
@@ -75,6 +77,7 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 	c.pattern = ""
 	c.traceID = ""
 	c.locale = ""
+	c.tenantID = ""
 	if requestID != "" {
 		c.logger = app.logger.With("request_id", requestID)
 	} else {
@@ -174,6 +177,13 @@ func (c *Context) Session() *session.Session { return c.sess }
 // SetUser 由框架中间件装配认证用户（文档 03 §4.2）。
 func (c *Context) SetUser(u any) { c.user = u }
 
+// TenantID 当前请求租户（middleware.TenantFromClaim/RequireTenant 装配；未设置为空）。
+// 跨层授权/数据隔离必须以标准 context.Context 的 tenant.FromContext/Require 为准。
+func (c *Context) TenantID() tenant.ID { return c.tenantID }
+
+// SetTenantID 由框架中间件装配租户（同时应写入 tenant.WithID(c.Context, id)）。
+func (c *Context) SetTenantID(id tenant.ID) { c.tenantID = id }
+
 // RoutePattern 命中的路由模板（如 /users/{id}）；未命中为 ""。
 // 指标标签使用模板防高基数（总纲 §11.2）。
 func (c *Context) RoutePattern() string { return c.pattern }
@@ -224,13 +234,25 @@ func (c *Context) queryInt64(key string, def int64) int64 {
 func (c *Context) Param(key string) string { return c.req.PathValue(key) }
 
 // ParamInt64 读取整型路径参数；缺失或非十进制整数返回 0（与合法值 0 不可区分）。
-// 需要严格校验时请先 Param + strconv.ParseInt，或使用返回 error 的 ParamUUID。
+// 需要严格校验时使用 ParamInt64E，或先 Param + strconv.ParseInt / ParamUUID。
 func (c *Context) ParamInt64(key string) int64 {
 	n, err := strconv.ParseInt(c.Param(key), 10, 64)
 	if err != nil {
 		return 0
 	}
 	return n
+}
+
+// ParamInt64E 严格读取整型路径参数；缺失、非十进制或越界返回 invalid_argument（422）。
+func (c *Context) ParamInt64E(key string) (int64, error) {
+	raw := c.Param(key)
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, errs.ErrInvalid.
+			WithMessage(fmt.Sprintf("路径参数 %q 缺失或非 int64 整数：得到 %q", key, raw)).
+			WithCause(err)
+	}
+	return n, nil
 }
 
 // uuidRe UUID 格式（8-4-4-4-12 十六进制；不引第三方依赖）。
@@ -265,10 +287,22 @@ func (c *Context) Post(key string) string {
 }
 
 func (c *Context) PostInt64(key string) int64 {
-	if v, ok := c.bodyMap()[key]; ok {
-		return toInt64(v)
+	n, _ := c.PostInt64E(key)
+	return n
+}
+
+// PostInt64E 严格读取 body 整型字段：JSON 数字须为范围内的整数（拒绝小数/NaN/Inf），
+// 字符串按十进制解析；缺失或非法返回 invalid_argument（422）。
+func (c *Context) PostInt64E(key string) (int64, error) {
+	v, ok := c.bodyMap()[key]
+	if !ok {
+		return 0, errs.ErrInvalid.WithMessage(fmt.Sprintf("请求字段 %q 缺失", key))
 	}
-	return 0
+	n, ok := toInt64(v)
+	if !ok {
+		return 0, errs.ErrInvalid.WithMessage(fmt.Sprintf("请求字段 %q 必须为 int64 整数", key))
+	}
+	return n, nil
 }
 
 // readBody 读取并缓存请求体字节（受 runRoute 的 MaxBytesReader 上限约束）；

@@ -9,7 +9,7 @@ S03–S08 用例为门禁；登录后必须 Session.Regenerate()。
 ```go
 app.Use(middleware.Session(store, session.Config{Secure: true}), middleware.CSRF())
 app.Use(middleware.TokenAuth(issuer))
-app.Use(middleware.RequirePermission("user.update"))
+app.Use(middleware.RequirePermissionWithPolicy(auth.DefaultPolicy(), "user.update"))
 ```
 
 ## 常见反例

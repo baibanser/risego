@@ -9,21 +9,18 @@ import (
 	"github.com/baibanser/risego"
 )
 
-// v1.7.1（ADR-026）：pluginApps 使用 weak.Pointer 键并在 App 回收后由清理回调删除表项。
-func TestPluginRegistrationStateReleasedWithApp(t *testing.T) {
+// ADR-047：移除 pluginApps 弱表后，注册状态内聚到 App，App 不再被包级表持有，可正常被回收。
+func TestRegisteredAppCollectable(t *testing.T) {
 	wp := registerForCleanup(t)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		runtime.GC()
-		pluginAppMu.Lock()
-		_, used := pluginApps[wp]
-		pluginAppMu.Unlock()
-		if !used {
+		if wp.Value() == nil {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("App 回收后 pluginApps 表项未清理（弱引用/清理失效）")
+	t.Fatal("App 在注册后仍未被 GC 回收（疑似存在包级引用残留）")
 }
 
 // registerForCleanup 在独立函数中创建并注册 App，返回其弱指针使 App 在返回后可被回收。

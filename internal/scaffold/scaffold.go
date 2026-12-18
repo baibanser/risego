@@ -19,17 +19,32 @@ import (
 	"github.com/baibanser/risego/internal/templates"
 )
 
+// Field CRUD 生成字段（模板渲染用；内部包不纳入 api-surface）。
+type Field struct {
+	Name              string // Go 字段名（CamelCase）
+	Column            string // DB/JSON/Form 字段名
+	GoType            string // string / int / int64 / bool
+	ModelTag          string // `db:"..." json:"..." [default:"..."]`
+	MigrationDef      string // schema 迁移链式调用
+	CreateValidateTag string
+	UpdateValidateTag string
+	ValidSample       string // 生成测试的合法 Go 字面量
+	InvalidSample     string // 生成测试的非法 Go 字面量
+}
+
 // Data 模板渲染数据。
 type Data struct {
-	Module    string
-	Version   string
-	Name      string // User
-	Table     string // user（snake_case 单数，D20）
-	ModuleDir string // api / admin
-	Number    string // 迁移序号 0001
-	Template  string // api / web / admin（rise new --template）
-	IsWeb     bool   // web/admin：模板渲染 + 静态资源 + 首页
-	IsAdmin   bool   // admin：额外 /admin 页面
+	Module        string
+	Version       string
+	Name          string // User
+	Table         string // user（snake_case 单数，D20）
+	ModuleDir     string // api / admin
+	Number        string // 迁移序号 0001
+	Template      string // api / web / admin（rise new --template）
+	IsWeb         bool   // web/admin：模板渲染 + 静态资源 + 首页
+	IsAdmin       bool   // admin：额外 /admin 页面
+	Fields        []Field
+	HasValidation bool // 任一字段带校验规则（生成 validate_test 用）
 }
 
 // Starter 模板名（rise new --template；默认 api）。
@@ -192,9 +207,249 @@ func templatesRead(name string) (string, error) {
 	return string(raw), nil
 }
 
+// defaultCRUDFieldSpecs 默认 CRUD 字段（与旧模板兼容：username/email/status）。
+func defaultCRUDFieldSpecs() []string {
+	return []string{"username:string:32:min=3:unique", "email:string:128", "status:int:default=1"}
+}
+
+var (
+	fieldColumnRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	fieldGoNameRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
+	defaultValRe  = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+)
+
+func toGoFieldName(col string) string {
+	var sb strings.Builder
+	for _, part := range strings.Split(col, "_") {
+		if part == "" {
+			continue
+		}
+		if part == "id" {
+			sb.WriteString("ID")
+			continue
+		}
+		sb.WriteString(strings.ToUpper(part[:1]))
+		sb.WriteString(part[1:])
+	}
+	return sb.String()
+}
+
+func fieldErr(format string, args ...any) error {
+	return errs.NewError("invalid_argument", fmt.Sprintf(format, args...))
+}
+
+// parseFields 解析 --field 规格（可多值/逗号分隔）；缺省使用默认字段。
+func parseFields(specs []string) ([]Field, error) {
+	var items []string
+	for _, spec := range specs {
+		for _, part := range strings.Split(spec, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				items = append(items, p)
+			}
+		}
+	}
+	if len(items) == 0 {
+		items = defaultCRUDFieldSpecs()
+	}
+	reserved := map[string]bool{"id": true, "created_at": true, "updated_at": true, "deleted_at": true}
+	seen := map[string]bool{}
+	fields := make([]Field, 0, len(items))
+	for _, item := range items {
+		f, err := parseFieldSpec(item)
+		if err != nil {
+			return nil, err
+		}
+		if reserved[f.Column] {
+			return nil, fieldErr("--field 字段名 %q 为保留列（id/created_at/updated_at/deleted_at）", f.Column)
+		}
+		if seen[f.Column] {
+			return nil, fieldErr("--field 字段 %q 重复", f.Column)
+		}
+		seen[f.Column] = true
+		fields = append(fields, f)
+	}
+	return fields, nil
+}
+
+// parseFieldSpec 解析单字段：name:type[:size][:min=N][:default=V][:unique]。
+func parseFieldSpec(spec string) (Field, error) {
+	parts := strings.Split(spec, ":")
+	if len(parts) < 2 {
+		return Field{}, fieldErr("--field 规格 %q 非法（应为 name:type[:size][:min=N][:default=V][:unique]）", spec)
+	}
+	col := strings.TrimSpace(parts[0])
+	typ := strings.ToLower(strings.TrimSpace(parts[1]))
+	if !fieldColumnRe.MatchString(col) {
+		return Field{}, fieldErr("--field 字段名 %q 非法（小写字母开头，仅 a-z0-9_）", col)
+	}
+	name := toGoFieldName(col)
+	if !fieldGoNameRe.MatchString(name) {
+		return Field{}, fieldErr("--field 字段名 %q 无法生成合法 Go 字段名", col)
+	}
+	switch typ {
+	case "string", "text", "int", "bigint", "bool":
+	default:
+		return Field{}, fieldErr("--field 类型 %q 不支持（可选 string/text/int/bigint/bool）", typ)
+	}
+	size, minLen := 0, 0
+	defaultVal := ""
+	hasDefault, unique := false, false
+	for _, raw := range parts[2:] {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			return Field{}, fieldErr("--field 规格 %q 含空参数", spec)
+		}
+		switch {
+		case p == "unique":
+			unique = true
+		case strings.HasPrefix(p, "min="):
+			if typ != "string" && typ != "text" {
+				return Field{}, fieldErr("--field 字段 %q 类型 %s 不支持 min", col, typ)
+			}
+			n, err := strconv.Atoi(strings.TrimPrefix(p, "min="))
+			if err != nil || n < 0 {
+				return Field{}, fieldErr("--field 字段 %q 的 min 参数非法: %q", col, p)
+			}
+			minLen = n
+		case strings.HasPrefix(p, "default="):
+			if hasDefault {
+				return Field{}, fieldErr("--field 字段 %q 重复声明 default", col)
+			}
+			v := strings.TrimPrefix(p, "default=")
+			if !defaultValRe.MatchString(v) || strings.Contains(v, "--") {
+				return Field{}, fieldErr("--field 字段 %q 的 default 值非法: %q", col, v)
+			}
+			defaultVal = v
+			hasDefault = true
+		default:
+			n, err := strconv.Atoi(p)
+			if err != nil {
+				return Field{}, fieldErr("--field 字段 %q 含未知参数 %q", col, p)
+			}
+			if typ != "string" {
+				return Field{}, fieldErr("--field 字段 %q 类型 %s 不支持长度参数", col, typ)
+			}
+			if size != 0 || n <= 0 || n > 65535 {
+				return Field{}, fieldErr("--field 字段 %q 长度参数非法: %q", col, p)
+			}
+			size = n
+		}
+	}
+
+	chain := func(base string) string {
+		if unique {
+			base += ".Unique()"
+		}
+		if hasDefault {
+			base += fmt.Sprintf(".Default(%q)", defaultVal)
+		}
+		return base
+	}
+	f := Field{Column: col, Name: name}
+	switch typ {
+	case "string":
+		if size == 0 {
+			size = 255
+		}
+		if minLen > size {
+			return Field{}, fieldErr("--field 字段 %q 的 min=%d 大于长度 %d", col, minLen, size)
+		}
+		f.GoType = "string"
+		f.MigrationDef = chain(fmt.Sprintf(`t.String(%q, %d)`, col, size))
+		if col == "email" {
+			if hasDefault {
+				f.CreateValidateTag = "omitempty,email"
+			} else {
+				f.CreateValidateTag = "required,email"
+			}
+			f.UpdateValidateTag = "omitempty,email"
+			f.ValidSample = `"a@b.com"`
+			f.InvalidSample = `"not-an-email"`
+		} else {
+			if hasDefault {
+				f.CreateValidateTag = "omitempty"
+			} else {
+				f.CreateValidateTag = "required"
+			}
+			if minLen > 0 {
+				f.CreateValidateTag += fmt.Sprintf(",min=%d", minLen)
+			}
+			f.CreateValidateTag += fmt.Sprintf(",max=%d", size)
+			f.UpdateValidateTag = "omitempty"
+			if minLen > 0 {
+				f.UpdateValidateTag += fmt.Sprintf(",min=%d", minLen)
+			}
+			f.UpdateValidateTag += fmt.Sprintf(",max=%d", size)
+			validLen := minLen
+			if validLen < 1 {
+				validLen = 1
+			}
+			if validLen > size {
+				validLen = size
+			}
+			f.ValidSample = strconv.Quote(strings.Repeat("a", validLen))
+			switch {
+			case minLen > 1:
+				f.InvalidSample = strconv.Quote(strings.Repeat("a", minLen-1))
+			case minLen == 1:
+				f.InvalidSample = `""`
+			case hasDefault:
+				f.InvalidSample = strconv.Quote(strings.Repeat("a", size+1))
+			default:
+				f.InvalidSample = `""`
+			}
+		}
+	case "text":
+		f.GoType = "string"
+		f.MigrationDef = chain(fmt.Sprintf(`t.Text(%q)`, col))
+		if hasDefault {
+			f.CreateValidateTag = "omitempty"
+		} else {
+			f.CreateValidateTag = "required"
+		}
+		if minLen > 0 {
+			f.CreateValidateTag += fmt.Sprintf(",min=%d", minLen)
+		}
+		f.UpdateValidateTag = "omitempty"
+		if minLen > 0 {
+			f.UpdateValidateTag += fmt.Sprintf(",min=%d", minLen)
+		}
+		f.ValidSample = `"sample"`
+		if minLen > 0 {
+			f.ValidSample = strconv.Quote(strings.Repeat("a", minLen))
+		}
+		if minLen > 1 {
+			f.InvalidSample = strconv.Quote(strings.Repeat("a", minLen-1))
+		} else {
+			f.InvalidSample = `""`
+		}
+	case "int":
+		f.GoType = "int"
+		f.MigrationDef = chain(fmt.Sprintf(`t.Integer(%q)`, col))
+		f.ValidSample, f.InvalidSample = "1", "1"
+	case "bigint":
+		f.GoType = "int64"
+		f.MigrationDef = chain(fmt.Sprintf(`t.BigInteger(%q)`, col))
+		f.ValidSample, f.InvalidSample = "1", "1"
+	case "bool":
+		f.GoType = "bool"
+		f.MigrationDef = chain(fmt.Sprintf(`t.Boolean(%q)`, col))
+		f.ValidSample, f.InvalidSample = "true", "true"
+	}
+	f.ModelTag = fmt.Sprintf(`db:"%s" json:"%s"`, col, col)
+	if hasDefault {
+		f.ModelTag += fmt.Sprintf(` default:"%s"`, defaultVal)
+	}
+	return f, nil
+}
+
 // MakeCRUD 一次生成 controller/service/model/validate/migration/测试（总纲 §12.2）。
-func MakeCRUD(root, module, moduleDir, name string) error {
+func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error {
 	if err := validateStructName(name); err != nil {
+		return err
+	}
+	fields, err := parseFields(fieldSpecs)
+	if err != nil {
 		return err
 	}
 	if moduleDir == "" {
@@ -205,6 +460,12 @@ func MakeCRUD(root, module, moduleDir, name string) error {
 		Name:      name,
 		Table:     parseName(name),
 		ModuleDir: moduleDir,
+		Fields:    fields,
+	}
+	for _, f := range fields {
+		if f.CreateValidateTag != "" {
+			data.HasValidation = true
+		}
 	}
 	num, err := NextMigrationNumber(filepath.Join(root, "database", "migrations"))
 	if err != nil {
@@ -304,7 +565,16 @@ func MakeSimple(root, module, moduleDir, name, tmpl string) error {
 	if moduleDir == "" {
 		moduleDir = "api"
 	}
-	data := Data{Module: module, Name: name, Table: parseName(name), ModuleDir: moduleDir}
+	fields, err := parseFields(nil)
+	if err != nil {
+		return err
+	}
+	data := Data{Module: module, Name: name, Table: parseName(name), ModuleDir: moduleDir, Fields: fields}
+	for _, f := range fields {
+		if f.CreateValidateTag != "" {
+			data.HasValidation = true
+		}
+	}
 	content, err := templatesRead(tmpl)
 	if err != nil {
 		return err

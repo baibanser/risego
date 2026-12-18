@@ -15,7 +15,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// versionAtLeast 比较 go 版本（如 "1.24.3" ≥ "1.24"）。
+// versionAtLeast 比较 go 版本（如 "1.27.0" ≥ "1.27"）。
 func versionAtLeast(got, want string) error {
 	g := parseVersion(got)
 	w := parseVersion(want)

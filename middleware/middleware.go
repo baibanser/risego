@@ -16,9 +16,10 @@ import (
 )
 
 // Recover 恢复 handler 链上的 panic，转 500 包络（S17：堆栈仅进日志）。
+// 写出 500 后仍将错误返回给调用链，供 AccessLog/Metrics/Trace 记录 error_code 与 span 错误。
 func Recover() risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
-		return func(c *risego.Context) error {
+		return func(c *risego.Context) (retErr error) {
 			defer func() {
 				if r := recover(); r != nil {
 					// 标准库特殊哨兵：重新 panic 交由 net/http 中止连接。
@@ -28,17 +29,19 @@ func Recover() risego.Middleware {
 					buf := make([]byte, 64<<10)
 					n := runtime.Stack(buf, false)
 					c.Logger().Error("panic recovered", "panic", r, "stack", string(buf[:n]))
-					if c.Response().Committed() {
-						return // 流式已 commit：不再写缓冲错误（文档 03 §5.3）
-					}
-					c.Response().Abandon()
 					var e *errs.Error
 					if ee, ok := r.(*errs.Error); ok {
 						e = ee
 					} else {
 						e = errs.ErrInternal
 					}
+					if c.Response().Committed() {
+						retErr = e
+						return // 流式已 commit：不再写缓冲错误（文档 03 §5.3）
+					}
+					c.Response().Abandon()
 					writeMapped(c, e)
+					retErr = e
 				}
 			}()
 			return next(c)

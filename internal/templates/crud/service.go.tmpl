@@ -35,13 +35,14 @@ func (s *{{.Name}}Service) Find(ctx context.Context, id int64) (*model.{{.Name}}
 
 // CreateInput 创建输入。
 type Create{{.Name}}Input struct {
-	Username string
-	Email    string
-}
+{{range .Fields}}	{{.Name}} {{.GoType}}
+{{end}}}
 
-// Create 创建（时间戳自动维护，软删除由 ORM 处理）。
+// Create 创建（时间戳自动维护，软删除由 ORM 处理；带 default 标签字段零值交由数据库默认值并回填）。
 func (s *{{.Name}}Service) Create(ctx context.Context, in Create{{.Name}}Input) (*model.{{.Name}}, error) {
-	m := &model.{{.Name}}{Username: in.Username, Email: in.Email}
+	m := &model.{{.Name}}{
+{{range .Fields}}		{{.Name}}: in.{{.Name}},
+{{end}}	}
 	if err := s.repo.Create(ctx, m); err != nil {
 		return nil, err
 	}

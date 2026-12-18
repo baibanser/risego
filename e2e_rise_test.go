@@ -84,6 +84,7 @@ func TestScaffoldEndToEnd(t *testing.T) {
 	runCmd(t, project, "go", "mod", "edit",
 		"-replace", "github.com/baibanser/risego="+repo)
 	runCmd(t, project, bin, "make:crud", "User")
+	runCmd(t, project, bin, "make:crud", "Order", "--field", "title:string:64,amount:bigint:default=0,active:bool")
 
 	// DEV-003：显式依赖准备阶段——go mod tidy（允许网络/模块缓存）生成
 	// go.sum 并预热缓存，后续构建在 GOPROXY=off 下验证可独立构建。
@@ -107,13 +108,20 @@ func TestScaffoldEndToEnd(t *testing.T) {
 
 	for _, rel := range []string{
 		"app/api/model/user.go",
+		"app/api/model/order.go",
+		"app/api/service/order.go",
+		"app/api/controller/order.go",
+		"app/api/validate/order.go",
+		"app/api/validate/order_test.go",
+		"routes/order.go",
 		"app/api/service/user.go",
 		"app/api/controller/user.go",
 		"app/api/validate/user.go",
 		"app/api/validate/user_test.go",
 		"routes/user.go",
 		"database/migrations/0001_create_user.go",
-		"database/migrations/0002_add_phone_to_user.go",
+		"database/migrations/0002_create_order.go",
+		"database/migrations/0003_add_phone_to_user.go",
 		"bootstrap/app.go",
 		"main.go",
 		".risego-version",

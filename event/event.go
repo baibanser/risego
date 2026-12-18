@@ -20,6 +20,7 @@ type Bus struct {
 	handlers        map[reflect.Type][]handlerEntry
 	continueOnError bool
 	logger          *slog.Logger
+	errorHandler    func(ctx context.Context, event any, err error)
 }
 
 type handlerEntry struct {
@@ -34,6 +35,13 @@ func ContinueOnError() Option { return func(b *Bus) { b.continueOnError = true }
 
 // WithLogger 日志（事务后派发回调失败时使用）。
 func WithLogger(l *slog.Logger) Option { return func(b *Bus) { b.logger = l } }
+
+// WithErrorHandler 观测事务后异步派发监听器失败/panic（ADR-050）。
+// handler 在派发 goroutine 中调用，可能并发调用，MUST 并发安全且快速返回；
+// handler panic 被隔离记录；同步 Dispatch 仍返回错误，行为不变。
+func WithErrorHandler(h func(ctx context.Context, event any, err error)) Option {
+	return func(b *Bus) { b.errorHandler = h }
+}
 
 // NewBus 构造事件总线。
 func NewBus(opts ...Option) *Bus {
@@ -92,6 +100,8 @@ func safeCall(fn func(ctx context.Context, e any) error, ctx context.Context, e 
 // DispatchAfterCommit 事务后派发（ADR-003 显式传 tx）：
 // tx 提交成功后派发；回滚则不派发。
 // 回调在提交路径外异步执行，失败仅记日志（ADR-003 已定语义）。
+// 仅适用于进程内非关键副作用（进程崩溃会丢失）；需要持久化保证的关键事件 MUST
+// 使用 queue.DispatchTx 与业务写同事务落库（见 docs/queue-contract.md）。
 // listener panic 经 safeCall 转为错误记录，不阻断同批后续 listener。
 func DispatchAfterCommit[T any](ctx context.Context, tx *database.Tx, b *Bus, e T) error {
 	eAny := any(e)
@@ -105,8 +115,23 @@ func DispatchAfterCommit[T any](ctx context.Context, tx *database.Tx, b *Bus, e 
 			if err := safeCall(h.fn, fireCtx, eAny); err != nil {
 				b.logger.Error("事务后事件监听器失败",
 					"event", t.String(), "delivery", "in-process", "msg", err.Error())
+				b.notifyErrorHandler(fireCtx, eAny, err)
 			}
 		}
 	})
 	return nil
+}
+
+func (b *Bus) notifyErrorHandler(ctx context.Context, ev any, err error) {
+	if b == nil || b.errorHandler == nil {
+		return
+	}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				b.logger.Error("事务后事件错误观察器 panic", "delivery", "in-process", "panic", r)
+			}
+		}()
+		b.errorHandler(ctx, ev, err)
+	}()
 }

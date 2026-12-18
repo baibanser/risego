@@ -19,6 +19,9 @@ import (
 //   - UUID 主键（ADR-011 遗留补全，v1.2.0）：composite cursor (created_at, id)——
 //     UUID 非单调，以 created_at 为主排序键、id 决胜；游标 = base64("<RFC3339Nano>|<id>")。
 func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit int) (*paginate.CursorResult[T], error) {
+	if err := b.verifyTenant(ctx); err != nil {
+		return nil, err
+	}
 	if limit <= 0 {
 		return nil, errs.ErrInvalid.WithMeta("reason", "CursorPaginate limit 必须 > 0")
 	}
@@ -141,6 +144,13 @@ func (b *Builder[T]) cursorQuery(ctx context.Context, qb *database.QueryBuilder,
 	var next string
 	if hasMore && len(items) > 0 {
 		next = encodeNext(items)
+	}
+	plan, err := b.prepareLoadPlan()
+	if err != nil {
+		return nil, err
+	}
+	if err := b.executeLoadPlan(ctx, items, plan); err != nil {
+		return nil, err
 	}
 	return &paginate.CursorResult[T]{Items: items, NextCursor: next, HasMore: hasMore}, nil
 }

@@ -2,12 +2,14 @@
 
 > A ThinkPHP-inspired Go Web Framework
 
-面向商业应用的 Go 全栈开发框架：让 ThinkPHP 5.1 开发者沿用既有心智模型，同时获得 Go 的类型安全、并发模型与工程化能力。
+具备 ThinkPHP 5.1 风格语法与显式依赖注入的高工程标准 Go 全栈框架（面向商业应用的 Web/API 服务）。
 
 - 模块路径：`github.com/baibanser/risego`
-- 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
+- 最低 Go 版本：**1.27**（坚持 1.27，不承诺更低版本；CI 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，版本调整仅在 minor 评审显式决策）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.17（CI MinIO 源码安装修复）**：CI 真实 S3 集成改用固定版本的 AGPL MinIO 源码安装，绕开下载源 410/403 与商业 license 限制；
+- 采用与验证：真实用户测试/项目采用记录见 [docs/adopters.md](docs/adopters.md)（当前 0 条，待验证；不将目标表述为已达成）
+- 当前版本：**v1.7.18（评审整改、ORM 写建模、多租户与治理收尾，ADR-041–052）**：ORM 整数映射/指针模型拒绝/默认值语义/乐观锁 `WithVersionColumn` 与 `UpdateChanged`/`UpdatePatch`/`UpdateFields` 类型化写路径；多租户行级自动隔离（`tenant`、`TenantFromClaim`/`RequireTenant`、`database.ScopeWhere`、ORM 全路径）；QueryBuilder 分组/子查询/CTE/UNION/窗口 frame 与类型化 `Scan`/`QueryAs`；Schema Builder 索引/外键/CHECK/注释；ORM 声明式关系/自动预加载/N+1 Tracker；可选 `idempotency` 包；DB/Queue OTel span；OnCommit 溢出策略/失败观测；PG 高级能力配方；v2 清退路线、Go 最低 1.27 策略、`view/i18n` 最小适配与文档/采用台账治理；`api-surface.json` 相对 v1.7.17 0 移除/0 签名变更/159 新增；
+  v1.7.17（CI MinIO 源码安装修复）：CI 真实 S3 集成改用固定版本的 AGPL MinIO 源码安装，绕开下载源 410/403 与商业 license 限制；
   v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）：blog-api 开放博客列表/详情只读接口，OpenAPI `security` 输出改为标准对象数组并支持操作级显式关闭；
   v1.7.15（能力缺口整改与第二轮复审修复，ADR-038/ADR-039）：Starter 日志/Otel 装配、队列指标语义与 `RunOnce --once`、调度 Cron/槽位游标/去重与 pgrecorder、ORM 批量钩子/预加载/多对多/decimal、Session Flash、Cache 抖动与观测、OpenAPI Document、插件依赖排序、存储上限/权限、邮件重试策略、Skills 扩至 16 个；复审修复 Flash 并发/CAS、ORM NULL/Valuer、Cron 边界与任务名、队列认领/RunOnce、SMTP 阶段重试、Starter auth 配置、OpenAPI 校验、memory Session 性能与文档漂移；
   v1.7.10（PostgreSQL 单库收口，ADR-035，历史兼容例外）：移除 MySQL/SQLite 适配器与 `database.Dialect`/`Dialecter` 等方言抽象，依赖移除 `go-sql-driver/mysql`/`modernc.org/sqlite`；测试改为隔离 schema 的本地 PostgreSQL（`-short` 跳过），CI 移除 MySQL service；修复 ORM PostgreSQL `uuid` 列映射与 `session/database.SaveVersion` 参数编号；文档改为 PostgreSQL 单库契约；
@@ -32,7 +34,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.17
+go install github.com/baibanser/risego/cmd/rise@v1.7.18
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -50,7 +52,8 @@ curl http://localhost:8080/api/v1/healthz   # {"code":"ok","data":{"status":"up"
 生成 CRUD 七件套（controller/service/model/validate/migration/routes/测试）：
 
 ```bash
-rise make:crud User        # 实测全流程 ≤3 分钟
+rise make:crud User        # e2e_rise_test.go 断言生成到构建 ≤3 分钟（本地测试口径）
+rise make:crud Order --field "title:string:64,amount:bigint:default=0,active:bool"  # 自定义字段规格
 go run . migrate           # 建表（advisory lock 互斥）
 go run . route:list        # 查看路由表
 ```
@@ -73,7 +76,7 @@ view:check [--dump] / view:list [--tree]
 
 ### 路由与分组
 
-基于 Go 1.22+ `ServeMux`，参数语法 `{id}`（`:id` 自动归一化），冲突在**注册期** panic：
+路由基于 Go 标准库 `ServeMux` 模式（该特性需 Go 1.22+；受支持工具链最低 Go 1.27），参数语法 `{id}`（`:id` 自动归一化），冲突在**注册期** panic：
 
 ```go
 app.Routes(func(r *risego.Router) {
@@ -280,7 +283,7 @@ c.Session().Regenerate()
 // API Token（JWT 仅 HS256/RS256 白名单，S07）
 issuer, _ := auth.NewHS256([]byte(secret), "myapi") // 密钥 ≥32 字节
 app.Use(middleware.TokenAuth(issuer))
-app.Use(middleware.RequirePermission("user.update")) // auth.Can(ctx, action)
+app.Use(middleware.RequirePermissionWithPolicy(auth.DefaultPolicy(), "user.update"))
 ```
 
 ---
@@ -457,15 +460,16 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…040 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…052 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 | — | [队列契约](docs/queue-contract.md)（Outbox 标准） / [幂等处理规范](docs/idempotency.md) | 异步可靠性与幂等示例（`examples/blog-api`、`examples/idempotency`） |
+| — | [PostgreSQL 高级能力配方](docs/pg-advanced.md) / [采用与验证台账](docs/adopters.md) | COPY/LISTEN/NOTIFY/全文检索/pgvector 边界；真实采用记录（当前 0 条待验证） |
 
 ## 里程碑
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.17**，见 ADR-038/039/040 与 CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.18**；见 ADR-041–052 与 CHANGELOG）。完整路线图见文档 01 §4。
 
 ## v1.7.15 增量（ADR-038/ADR-039）
 
@@ -486,7 +490,7 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - **v1.7.11 队列/审计/OIDC/State 边界**：`queue.Worker` 停机默认等待在途任务最多 30s（`queue.WithShutdownTimeout` 可调），超时取消任务并立即按重试重排；Handler MUST 尊重 ctx。异步 `audit` 在 App Shutdown `StageFlush` 自动排空，observer 可能被并发调用（须并发安全）。`oidc.MemoryStateStore` 仅单实例/测试用（过期清理 + 上限 4096），多实例需共享 `StateStore`。
 - **v1.7.11 Starter 默认值**：`/metrics` 仅在配置 `METRICS_TOKEN` 时注册；配置 `RISEGO_AUTH_SECRET`（≥32 字节）才启用 `middleware.TokenAuth`；配置 `REDIS_ADDR` 使用 Redis Session，否则保留内存 Session（仅单实例/开发）并记录警告。
 - **v1.7.10（ADR-035，BREAKING）**：框架仅支持 PostgreSQL；MySQL/SQLite 适配器、`Dialect`/`Dialecter` 与非 pgx 后端接口已移除，升级迁移说明见 CHANGELOG v1.7.10。
-- **v1.7.9（ADR-034）**：OIDC 默认仅允许 HTTPS 端点（本地 HTTP 开发需显式 `AllowInsecureHTTP: true`），新增 `LoginState`/`StateStore` 辅助与 JWKS `Cache-Control` 边界；`database.Open` 默认连接池为 `MaxConns=20/MinConns=2/ConnMaxLifetime=30m`（显式参数优先）；查询超时与启动重试默认不启用，分别通过 `database.WithQueryTimeout` 与 `Options.ConnectRetries/ConnectRetryBackoff` 显式开启；`OnCommit` 默认有界执行器（2 worker/256 队列，队列满丢弃记录）；`audit` 支持 `WithAsyncBuffer/WithPath/WithObserver`；迁移预构建全部迁移并支持 `WithLockTimeout`；RBAC `NewStoreWithCache` 仅限单实例且共用同一 Store 实例（多实例必须使用 `NewStore` 实时查库）；ORM `Paginate`/`CursorPaginate` 单页上限 100；脚手架 CRUD 与 `/admin` 默认 `requireAuth` 与分页 1..100；Release 依赖 `verify`+`security` 并执行 `version-check.sh --release`。
+- **v1.7.9（ADR-034）**：OIDC 默认仅允许 HTTPS 端点（本地 HTTP 开发需显式 `AllowInsecureHTTP: true`），新增 `LoginState`/`StateStore` 辅助与 JWKS `Cache-Control` 边界；`database.Open` 默认连接池为 `MaxConns=20/MinConns=2/ConnMaxLifetime=30m`（显式参数优先）；查询超时与启动重试默认不启用，分别通过 `database.WithQueryTimeout` 与 `Options.ConnectRetries/ConnectRetryBackoff` 显式开启；`OnCommit` 默认有界执行器（2 worker/256 队列，队列满降级独立 goroutine 执行并记 Warn（不丢弃）；可配置同步降级与失败观察器见 ADR-050）；`audit` 支持 `WithAsyncBuffer/WithPath/WithObserver`；迁移预构建全部迁移并支持 `WithLockTimeout`；RBAC `NewStoreWithCache` 仅限单实例且共用同一 Store 实例（多实例必须使用 `NewStore` 实时查库）；ORM `Paginate`/`CursorPaginate` 单页上限 100；脚手架 CRUD 与 `/admin` 默认 `requireAuth` 与分页 1..100；Release 依赖 `verify`+`security` 并执行 `version-check.sh --release`。
 - 框架仅支持 PostgreSQL（ADR-035：MySQL/SQLite 适配器与 `Dialect` 抽象已移除）。
   `WhereJSONPath`/`OrJSONPath` 使用 PostgreSQL JSONB 语法（`#>>` 参数化）；
   `WhereJSONContains`/`WhereJSONKeyExists` 使用 `@>` / `jsonb_exists`。
@@ -514,11 +518,12 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - `ShutdownConfig` 默认总预算 60s（`WithShutdownConfig` 可覆盖）；超时后忽略 ctx 的
   hook 不再阻塞停机（后台 goroutine 仍可能运行，hook 应尊重 ctx）。`OnCommit` 自
   v1.7.9 起默认启用有界 worker pool（2 worker/256 队列，可用 `database.WithOnCommitConfig`
-  调整），队列满时丢弃并记日志，建议 `StageClose` 调用 `DB.WaitOnCommit(ctx)`；
-  关键持久事件仍应使用 `DispatchTx`。
-- `auth.SetCanFunc` 与 `middleware.RequirePermission` 保留兼容但已 Deprecated，新代码
-  使用 `middleware.RequirePermissionWithPolicy(policy, action)`（ADR-025）；计划 **v2.0 移除**，
-  全局 plugin 注册表同步收敛。
+  调整），队列满时降级为独立 goroutine（不丢弃；`WithOnCommitOverflow(Sync)` 可同步降级，
+  `WithOnCommitFailureHandler`/`OnCommitError` 可观测失败，ADR-050），建议 `StageClose` 调用
+  `DB.WaitOnCommit(ctx)`；关键持久事件仍应使用 `DispatchTx`。
+- `auth.SetCanFunc`、`auth.Can` 与 `middleware.RequirePermission` 保留兼容但已 Deprecated，新代码
+  使用 `middleware.RequirePermissionWithPolicy(auth.DefaultPolicy(), action)` / 实例级 `auth.Policy`
+  （ADR-025/052）；计划 **v2.0 移除**。插件包级注册表已随 ADR-047 移除，v2 清退矩阵见 ADR-052。
 - **v1.7.5（ADR-030）**：`config.Load` 严格拒绝未知 YAML 字段并支持嵌套环境变量（`PREFIX_<NAME>_<OUTER>_<INNER>`）与 `time.Duration`；`bootstrap.New` 返回三值（含 error），脚手架默认接线 BodyLimit/Metrics/Trace/RateLimit/CORS/Session/CSRF 与 `/metrics`。
 - **v1.7.4（ADR-029）**：404/405 `RoutePattern()` 固定为 `unmatched`/`method_not_allowed`；`AccessLog/Metrics` 记录映射后最终状态码；`context.Canceled` 返回 499 空响应；Redis 限流改为单 hash 令牌桶；`WhereIn` 上限 5000；慢查询新增 Warn 日志（默认 200ms）；Session 纯读取不再每请求写存储/重发 Cookie；调度同任务执行中跳过后续 tick。
 - **v1.7.3（ADR-028）**：CSRF Bearer 仅对 TokenAuth 已验证主体跳过、JSON 仅接受 `X-Csrf-Token` 头；Session 非 `__Host-` 关闭 Secure 需显式 `AllowInsecure`；SMTP 默认强制 STARTTLS（`RequireTLS` 显式 false 可放宽）；上传默认拒绝可渲染/可执行扩展名与嗅探不符并收紧权限 0600/0700；静态资源使用 `os.Root` 并设置 `Cache-Control`；`SecurityHeaders()` 默认下发 CSP/HSTS/Permissions-Policy；`readyz` 并行检查且响应脱敏。

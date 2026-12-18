@@ -26,3 +26,6 @@
 coverage.txt
 doctest-tmp-*
 cov-int.txt
+
+# Local AI assistant memory
+.workbuddy-ai/

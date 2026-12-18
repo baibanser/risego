@@ -57,10 +57,10 @@ func TestWhereRawPlaceholderCountValidation(t *testing.T) {
 			}
 		})
 	}
-	// 无占位符且无参数仍由 WhereRaw 入口拒绝（既有契约）
-	_, _, err := database.NewQueryBuilder("user").WhereRaw("1=1").SQL()
-	if !errors.Is(err, errs.ErrInvalid) {
-		t.Fatalf("空参数 WhereRaw 应报错: %v", err)
+	// R-13/ADR-043：无占位符的静态 WhereRaw 片段无需“凑参数”，直接允许。
+	sqlStatic, argsStatic, err := database.NewQueryBuilder("user").WhereRaw("1=1").SQL()
+	if err != nil || len(argsStatic) != 0 || !strings.Contains(sqlStatic, "(1=1)") {
+		t.Fatalf("静态 WhereRaw 片段应允许空参数: sql=%s args=%v err=%v", sqlStatic, argsStatic, err)
 	}
 	// JSONB key exists 使用 jsonb_exists 后不再与占位符冲突
 	sql, args, err := database.NewQueryBuilder("doc").

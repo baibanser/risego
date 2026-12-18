@@ -117,6 +117,18 @@ func TestBindValidate422(t *testing.T) {
 	if !ok || len(fields) < 2 {
 		t.Fatalf("data 应携带字段明细: %+v", env.Data)
 	}
+	seen := map[string]bool{}
+	for _, raw := range fields {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("字段明细项应为对象: %+v", raw)
+		}
+		name, _ := item["field"].(string)
+		seen[name] = true
+	}
+	if !seen["username"] || !seen["email"] {
+		t.Fatalf("校验错误 field 应与请求 JSON 字段名一致，实际: %+v", fields)
+	}
 }
 
 func TestPanicRecovered500(t *testing.T) {

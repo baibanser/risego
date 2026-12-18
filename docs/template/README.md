@@ -29,6 +29,8 @@ RiseGo 页面模板：**Go `html/template` 负责转义与执行，RiseGo 负责
 | [migration-thinkphp51.md](migration-thinkphp51.md) | ThinkPHP 5.1 迁移对照 | 已建（M4） |
 | [ai-rules.md](ai-rules.md) | AI 代理模板使用规则 | 已建（M4） |
 | [examples.md](examples.md) | `examples/template/` 可运行示例说明 | 已建（M4） |
+| [i18n.md](i18n.md) | `view/i18n` 最小翻译函数适配（ADR-052） | 已建（v1.7.18） |
+| [components.md](components.md) | 组件模式：include + extend/block 最小边界（ADR-052） | 已建（v1.7.18） |
 
 ## 当前可用的能力（v1.6.0 M1–M4）
 

@@ -11,12 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"weak"
 
 	"github.com/baibanser/risego/cache"
 	"github.com/baibanser/risego/errs"
@@ -32,7 +30,7 @@ type Task struct {
 }
 
 // runnerState 附加状态（cron 注册表、槽位去重存储、测试时钟），
-// 存于包内 weak map 以保持 Runner 既有导出结构布局不变（1.x API 冻结）。
+// 直接挂载于 Runner 未导出状态字段（R-11/ADR-043）。
 type runnerState struct {
 	mu      sync.Mutex
 	cron    map[string]*cronSpec
@@ -71,26 +69,14 @@ func (st *runnerState) setNow(fn func() time.Time) {
 	st.mu.Unlock()
 }
 
-var (
-	runnerStatesMu sync.Mutex
-	runnerStates   = map[weak.Pointer[Runner]]*runnerState{}
-)
-
+// stateOf 返回 Runner 附加状态（首次访问惰性初始化，随 Runner 生命周期回收）。
 func stateOf(r *Runner) *runnerState {
-	wp := weak.Make(r)
-	runnerStatesMu.Lock()
-	defer runnerStatesMu.Unlock()
-	st := runnerStates[wp]
-	if st == nil {
-		st = &runnerState{cron: map[string]*cronSpec{}}
-		runnerStates[wp] = st
-		runtime.AddCleanup(r, func(p weak.Pointer[Runner]) {
-			runnerStatesMu.Lock()
-			delete(runnerStates, p)
-			runnerStatesMu.Unlock()
-		}, wp)
-	}
-	return st
+	r.stateOnce.Do(func() {
+		if r.state == nil {
+			r.state = &runnerState{cron: map[string]*cronSpec{}}
+		}
+	})
+	return r.state
 }
 
 // Recorder 执行记录接口（MUST 记录开始/结束/结果/耗时，总纲 §9.3）。
@@ -137,6 +123,9 @@ type Runner struct {
 
 	taskMu       sync.Mutex
 	runningTasks map[string]bool // 同实例内任务执行中标记（防长任务重入，v1.7.4 P-06）
+
+	stateOnce sync.Once
+	state     *runnerState
 }
 
 // New 构造调度器。

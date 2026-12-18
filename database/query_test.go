@@ -150,10 +150,13 @@ func TestWhereBetweenReversed(t *testing.T) {
 	}
 }
 
-func TestWhereRawRequiresArgs(t *testing.T) {
-	_, _, err := database.NewQueryBuilder("user").WhereRaw("age > 18").Build()
-	if err == nil {
-		t.Fatal("WhereRaw 无绑定值应报错")
+func TestWhereRawStaticFragmentAllowed(t *testing.T) {
+	sql, args, err := database.NewQueryBuilder("user").WhereRaw("age > 18").Build()
+	if err != nil {
+		t.Fatalf("WhereRaw 静态片段应允许无绑定参数: %v", err)
+	}
+	if len(args) != 0 || !strings.Contains(sql, "(age > 18)") {
+		t.Fatalf("WhereRaw 静态片段输出不符: sql=%s args=%v", sql, args)
 	}
 }
 

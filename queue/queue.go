@@ -103,7 +103,7 @@ func EnsureTables(ctx context.Context, db *database.DB) error {
 }
 
 // Dispatch 投递任务（payload JSON + JobName 还原，总纲 §9.2）。
-func Dispatch(ctx context.Context, backend Backend, job Job, opts ...DispatchOption) error {
+func Dispatch(ctx context.Context, backend Backend, job Job, opts ...DispatchOption) (retErr error) {
 	if backend == nil {
 		return errs.NewError("invalid_argument", "queue: Dispatch backend 不能为 nil")
 	}
@@ -113,6 +113,13 @@ func Dispatch(ctx context.Context, backend Backend, job Job, opts ...DispatchOpt
 	o := dispatchOpts{maxAttempt: 5}
 	for _, f := range opts {
 		f(&o)
+	}
+	ctx, span := startQueuePublishSpan(ctx, job.Name())
+	defer func() { endQueueSpan(span, retErr) }()
+	if o.traceID == "" {
+		if sc := span.SpanContext(); sc.IsValid() {
+			o.traceID = sc.TraceID().String()
+		}
 	}
 	payload, err := json.Marshal(job)
 	if err != nil {
@@ -144,7 +151,7 @@ func DispatchDB(ctx context.Context, db *database.DB, job Job, opts ...DispatchO
 // 的 pending 行。显式传 tx（docs/04 §7 第 9 条，
 // 与 ADR-003 event.DispatchAfterCommit 同风格，不经 ctx 探测）。
 // 幂等消费责任边界见 docs/queue-contract.md。
-func DispatchTx(ctx context.Context, tx *database.Tx, job Job, opts ...DispatchOption) error {
+func DispatchTx(ctx context.Context, tx *database.Tx, job Job, opts ...DispatchOption) (retErr error) {
 	if tx == nil {
 		return errs.NewError("invalid_argument", "queue: DispatchTx tx 不能为 nil")
 	}
@@ -154,6 +161,13 @@ func DispatchTx(ctx context.Context, tx *database.Tx, job Job, opts ...DispatchO
 	o := dispatchOpts{maxAttempt: 5}
 	for _, f := range opts {
 		f(&o)
+	}
+	ctx, span := startQueuePublishSpan(ctx, job.Name())
+	defer func() { endQueueSpan(span, retErr) }()
+	if o.traceID == "" {
+		if sc := span.SpanContext(); sc.IsValid() {
+			o.traceID = sc.TraceID().String()
+		}
 	}
 	payload, err := json.Marshal(job)
 	if err != nil {

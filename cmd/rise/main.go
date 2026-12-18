@@ -18,7 +18,7 @@ import (
 
 // Version CLI 版本（唯一版本来源；模板版本与之绑定，发布可用
 // `-ldflags "-X main.Version=vX.Y.Z"` 注入，见 .goreleaser.yaml）。
-var Version = "v1.7.17"
+var Version = "v1.7.18"
 
 func main() {
 	root := &cobra.Command{
@@ -147,9 +147,10 @@ func makeCommands() []*cobra.Command {
 		},
 	}
 	cmds = append(cmds, mig)
-	cmds = append(cmds, &cobra.Command{
+	var crudFields []string
+	crudCmd := &cobra.Command{
 		Use:   "make:crud",
-		Short: "一次生成 controller/service/model/validate/migration/测试",
+		Short: "一次生成 controller/service/model/validate/migration/测试（支持 --field 字段规格）",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			root, err := findRoot()
@@ -157,9 +158,12 @@ func makeCommands() []*cobra.Command {
 				return err
 			}
 			resolveModule(root)
-			return scaffold.MakeCRUD(root, moduleFlag, moduleDirFlag, args[0])
+			return scaffold.MakeCRUD(root, moduleFlag, moduleDirFlag, args[0], crudFields...)
 		},
-	})
+	}
+	crudCmd.Flags().StringArrayVar(&crudFields, "field", nil,
+		"字段规格：name:type[:size][:min=N][:default=V][:unique]（type: string/text/int/bigint/bool），可重复或用逗号分隔")
+	cmds = append(cmds, crudCmd)
 	return cmds
 }
 

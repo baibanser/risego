@@ -8,9 +8,15 @@ import (
 )
 
 type modelOpts[T any] struct {
-	meta       metaOptions
-	hooks      *Hooks[T]
-	preloaders map[string]Preloader[T]
+	meta          metaOptions
+	hooks         *Hooks[T]
+	preloaders    map[string]Preloader[T]
+	autoPreload   bool
+	relationSpecs []relationPreparer[T]
+	tenantCol     string
+	tenantSet     bool
+	versionCol    string
+	versionSet    bool
 }
 
 // RepositoryOption 仓储选项（ADR-004 列名覆盖、钩子注册）。
@@ -33,7 +39,7 @@ func WithHooks[T any](h *Hooks[T]) RepositoryOption[T] {
 
 // WithUUIDPK 声明模型主键为 UUID 字符串（ADR-011，v1.1.2）：
 // 模型须内嵌 orm.UUIDModel（ID string）；DB 端 DEFAULT gen_random_uuid() 生成。
-// CursorPaginate 与关联加载暂不支持（见 ADR-011）。
+// CursorPaginate 与关联加载需使用 UUID/string 键语义（见 ADR-011/ADR-046）。
 func WithUUIDPK[T any]() RepositoryOption[T] {
 	return func(o *modelOpts[T]) { o.meta.uuidPK = true }
 }
@@ -46,9 +52,17 @@ var (
 
 // Repository 泛型仓储（文档 04 §5）：绑定 Executor，传 tx 即走事务（D10）。
 type Repository[T any] struct {
-	exec  database.Executor
-	meta  *metaData
-	hooks *Hooks[T]
+	exec           database.Executor
+	meta           *metaData
+	hooks          *Hooks[T]
+	preloaders     map[string]Preloader[T]
+	autoPreload    bool
+	relations      []*relation[T]
+	relationByName map[string]*relation[T]
+	tenantCol      string
+	tenantIdx      []int
+	versionCol     string
+	versionIdx     []int
 }
 
 // New 构造仓储。模型元数据首次解析并缓存（D06：反射仅此处）。
@@ -71,9 +85,38 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 			panic(errs.NewError("invalid_argument", "orm: WithPreloader 需要非空名称与非 nil 函数"))
 		}
 	}
-	repo := &Repository[T]{exec: exec, meta: meta, hooks: hooks}
-	if len(o.preloaders) > 0 {
-		attachPreloaders(repo, o.preloaders)
+	var tenantIdx []int
+	if o.tenantSet {
+		idx, terr := resolveTenantColumn(meta, o.tenantCol)
+		if terr != nil {
+			panic(terr)
+		}
+		tenantIdx = idx
+	}
+	var versionIdx []int
+	if o.versionSet {
+		idx, verr := resolveVersionColumn(meta, o.versionCol, o.tenantCol)
+		if verr != nil {
+			panic(verr)
+		}
+		versionIdx = idx
+	}
+	repo := &Repository[T]{
+		exec: exec, meta: meta, hooks: hooks, preloaders: o.preloaders,
+		autoPreload: o.autoPreload, relationByName: map[string]*relation[T]{},
+		tenantCol: o.tenantCol, tenantIdx: tenantIdx,
+		versionCol: o.versionCol, versionIdx: versionIdx,
+	}
+	for _, prep := range o.relationSpecs {
+		rel, rerr := prep(repo)
+		if rerr != nil {
+			panic(rerr)
+		}
+		if _, dup := repo.relationByName[rel.field]; dup {
+			panic(errs.NewError("invalid_argument", "orm: 关系字段重复注册: "+rel.field))
+		}
+		repo.relations = append(repo.relations, rel)
+		repo.relationByName[rel.field] = rel
 	}
 	return repo
 }
@@ -87,6 +130,8 @@ func (r *Repository[T]) Hooks() *Hooks[T] {
 }
 
 // qIdent 标识符引号（PostgreSQL 双引号）。
+// 说明（ADR-052）：模型/选项标识符在 orm.New 构造期已完成白名单校验，
+// 此处的 panic 仅属于绕过构造校验的不可达程序员错误边界，不改为运行时 error。
 func (r *Repository[T]) qIdent(name string) string {
 	q, err := database.QuoteIdent(name)
 	if err != nil {
@@ -104,10 +149,34 @@ func (r *Repository[T]) ph(n int) string {
 // queryRows / execSQL 统一执行入口（v1.7.5）：对实现 database.ObservedExecutor
 // 的 *database.DB/*database.Tx 走观测路径（DB 指标 + 慢 SQL 日志），否则回退通用 Executor。
 func (r *Repository[T]) queryRows(ctx context.Context, sqlStr string, args ...any) (database.Rows, error) {
+	if t := nplusOneFromContext(ctx); t != nil {
+		t.recordQuery(r.meta.table, sqlStr, len(args))
+	}
 	if oe, ok := r.exec.(database.ObservedExecutor); ok {
 		return oe.QueryObserved(ctx, r.meta.table, sqlStr, args...)
 	}
 	return r.exec.Query(ctx, sqlStr, args...)
+}
+
+// queryNoAuto 内部批量加载用：绕过子仓储自动关系预加载，避免递归/级联。
+func (r *Repository[T]) queryNoAuto(ctx context.Context) *Builder[T] {
+	b := r.Query(ctx)
+	b.autoMode = autoPreloadOff
+	return b
+}
+
+// withExecDisabledAuto 为关系加载复制子仓储并重绑到父执行器（同一 tx/DB），
+// 同时禁用其自动关系与已声明关系以避免递归加载。
+func (r *Repository[T]) withExecDisabledAuto(exec database.Executor) *Repository[T] {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	cp.exec = exec
+	cp.autoPreload = false
+	cp.relations = nil
+	cp.relationByName = nil
+	return &cp
 }
 
 func (r *Repository[T]) execSQL(ctx context.Context, sqlStr string, args ...any) (database.Result, error) {

@@ -1,6 +1,6 @@
 # Routing & Groups
 
-RiseGo uses Go 1.22+ `ServeMux` patterns (`{id}` syntax; `:id` is normalized).
+RiseGo uses Go `ServeMux` patterns (`{id}` syntax; `:id` is normalized; this pattern feature requires Go 1.22+, while the supported toolchain minimum is Go 1.27).
 Route conflicts panic at registration time.
 
 ```text

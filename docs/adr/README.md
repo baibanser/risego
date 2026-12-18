@@ -43,6 +43,19 @@
 | ADR-039 | v1.7.15 第二轮复审整改（Upsert 钩子回退、Flash 并发/CAS、ORM NULL/映射、调度 Cron/键/游标、队列认领/once、SMTP 重试阶段、Starter 配置/Skills/OpenAPI/文档/存储/pgrecorder/CI S3） | 已采纳（v1.7.15） | 2026-12-18 | CHANGELOG、README、docs/02-04、coverage、observability、security-checklist、audit-2026-12-18、.agents/skills、storage/s3、ci.yml、api-surface |
 | ADR-040 | 路由复审整改与分组 API 增补（尾斜杠重定向安全/308、严格尾斜杠与多段通配 405 判定、分组前缀规范化与 Group Head/Options/Group/Static、构建后只读守卫、命名通配 URL、ParamInt64 文档） | 已采纳（v1.7.15 之后未发布） | 2026-12-18 | CHANGELOG、README、docs/03、api-surface、AD-040 |
 
+| ADR-041 | v1.7.18 P0 治理：ORM 整数映射与指针模型构造拒绝、默认错误日志 cause/分级、校验字段名与文档状态头（R-08 误报撤回） | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/01–06、03、04、06、observability、cmd/rise、api-surface（无变更） |
+| ADR-042 | v1.7.18 第二阶段治理：ORM `default` 标签与默认值回填、`make:crud --field` 字段规格、OnCommit 队列满降级、严格输入读取器、Recover 错误回传 | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/03、04、06、observability、orm、database、middleware、validate、cmd/rise、api-surface |
+| ADR-043 | v1.7.18 第三阶段治理：API 面未导出字段规则、weak map 旁路清理与有界 quoteCache、QueryBuilder 核心子集与类型化 Scan | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/03、04、05、observability、internal/apisurface、api-surface、orm、queue、schedule、session/memory、database |
+| ADR-044 | v1.7.18 第三阶段续：Schema Builder 索引/外键/CHECK/注释与 DB/Queue OTel span | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/04、observability、schema、database、queue、api-surface |
+| ADR-045 | v1.7.18 第四阶段治理：QueryBuilder 子查询/CTE/UNION/窗口表达式与 ORM 透传 | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/04、database、orm、api-surface |
+| ADR-046 | v1.7.18 第五阶段治理：ORM 声明式关系、自动预加载与 N+1 检测 | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/04、05、observability、orm、api-surface |
+| ADR-047 | v1.7.18 第六阶段治理：可选幂等键包、plugin 注册状态内聚与窗口固定 frame | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/02、04、05、idempotency、coverage、observability、idempotency 包、plugin、app、database、api-surface |
+| ADR-048 | v1.7.18 第七阶段治理：多租户行级自动隔离（tenant 包/中间件/ORM 全路径/受保护 ScopeWhere/Join 边界/关联加载） | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/02、03、04、05、idempotency、security-checklist、tenant、context、middleware、database、orm、api-surface |
+| ADR-049 | v1.7.18 第八阶段治理：ORM 变更列、乐观锁与类型化写路径 | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/04、05、orm、api-surface |
+| ADR-050 | v1.7.18 第九阶段治理：OnCommit 溢出策略、失败观测与事件错误处理 | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/04、observability、queue-contract、idempotency、database、event、api-surface |
+| ADR-051 | v1.7.18 第十阶段治理：PostgreSQL 高级能力评估与配方（COPY/LISTEN/NOTIFY/全文检索/pgvector） | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/pg-advanced.md、docs/04、05、db-dialects、release-checklist |
+| ADR-052 | v1.7.18 治理收尾：Go 1.27 支持策略、v2 清退路线、采用证据与 view 最小适配 | 已采纳（v1.7.18） | 2026-12-18 | CHANGELOG、README、docs/01、02、04、05、release-checklist、security-checklist、adopters、template、view/i18n、api-surface |
+
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 
 规则：任何公开 API 或分层规则变更 MUST 新增一条 ADR（背景/选项/结论/影响），编号递增，不回收。

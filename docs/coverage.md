@@ -105,8 +105,8 @@ v1.7.13（2026-12-17）替代发布（ADR-037）：补齐 `schedule` 确定性�
 
 ## 结论
 
-顶层公开包全部纳入分项棘轮（`docs/coverage-baseline.txt` 共 26 个基线包）；2026-12-18 质量口径
-total **82.7%**（阈值 61%），27 个包中 26 个登记包全部 ≥ 基线，数据层 quality 口径
+顶层公开包全部纳入分项棘轮（`docs/coverage-baseline.txt` 共 28 个基线包，含 v1.7.18 新增顶层 `idempotency` 与 `tenant` 包）；2026-12-18 质量口径
+total **82.7%**（阈值 61%），各登记包全部 ≥ 基线，数据层 quality 口径
 （database 88.48%、migrate 85.90%、orm 89.89%、queue 87.20%）均已达到 ≥85% 目标；
 integration 口径 total **88.8%**（六包基线 cache/database/migrate/orm/queue/session 均通过）。
 继续按「补测 → 上调基线」推进，禁止下调。

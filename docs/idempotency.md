@@ -7,8 +7,9 @@
 ## 1. 框架边界
 
 - 框架**不保证 exactly-once**：队列为 at-least-once，租约过期、重试、人工重放都会导致同一任务多次执行；分布式事务/外部回调天然可能重复。
-- 框架**不内置幂等中间件/表**（1.x API 冻结）：幂等键存储在业务库，由业务层在事务内完成状态机；这是责任边界而不是缺口。
-- 幂等处理必须与**业务写在同一事务**：幂等记录、业务状态、Outbox 任务三者要么一起提交，要么一起回滚。
+- 框架**不默认启用幂等中间件/表**；提供可选顶层包 `idempotency`（ADR-047，仅依赖 `database`/`errs`），由业务显式调用并放在同一事务中。旧 1.x 责任边界不变：默认不使用不会产生任何表或中间件副作用。
+- 幂等处理必须与**业务写在同一事务**：幂等记录、业务状态、Outbox 任务三者要么一起提交，要么一起回滚。`idempotency` 包不提供隐式包裹 HTTP 的中间件（无法劫持业务服务内部事务）；控制器读取 `Idempotency-Key` 后使用 `HashRequest` + `Run/RunTx`。
+- 可选包表结构（`EnsureTable` 或迁移）：`(scope TEXT NOT NULL, key TEXT NOT NULL, request_hash TEXT NOT NULL, state VARCHAR(16) NOT NULL, response_status INTEGER NOT NULL DEFAULT 0, response_body BYTEA NOT NULL DEFAULT ''::bytea, created_at/updated_at TIMESTAMPTZ, PRIMARY KEY (scope, key))`；`WithScope(scope)` 实现租户/用户/业务域隔离（默认 `""`），避免同 key 跨租户重放。
 
 ## 2. 模式一：HTTP 幂等键（`Idempotency-Key`）
 
@@ -19,29 +20,43 @@ POST /api/v1/payments
 Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000
 
 表 idempotency_keys(
-  key TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,               -- 租户/用户/业务域（默认 ""），复合唯一键第一段
+  key TEXT NOT NULL,
   request_hash TEXT NOT NULL,
   state VARCHAR(16) NOT NULL,        -- processing / completed
   response_status INTEGER NOT NULL DEFAULT 0,
-  response_body TEXT NOT NULL DEFAULT '',
+  response_body BYTEA NOT NULL DEFAULT ''::bytea,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (scope, key)
 )
 ```
 
 事务内流程：
 
-1. 计算请求载荷哈希 `request_hash`（key 建议拼接租户/用户维度，防跨用户撞键）。
-2. 在 `DB.Transaction` 内执行 `INSERT ... ON CONFLICT (key) DO NOTHING`，状态 `processing`。
+1. 计算请求载荷哈希 `request_hash`（key 建议拼接租户/用户维度或使用 `WithScope`，防跨用户撞键）。
+2. 在 `DB.Transaction` 内执行 `INSERT ... ON CONFLICT (scope, key) DO NOTHING`，状态 `processing`。
 3. `RowsAffected() == 1`：执行业务写（同一 tx），保存响应快照并置 `completed`，提交事务后返回响应。
 4. 冲突：读取已有记录——
-   - `request_hash` 不同 → 返回冲突（如 409/422），**不得执行**；
+   - `request_hash` 不同 → 返回冲突（`ErrPayloadMismatch`/`conflict` 409），**不得执行**；
    - `state == completed` → 重放已保存的状态码与响应体；
-   - `state == processing` 且记录已提交（异常残留/并发的两阶段实现）→ 返回 409 请稍后重试，并配置过期清理策略。
+   - `state == processing` 且记录已提交（异常残留/并发的两阶段实现）→ 返回 `ErrProcessing`/`conflict` 409 请稍后重试，并配置过期清理策略。
 5. 处理中失败：业务错误/panic 使事务回滚，幂等记录与业务写一并撤销，客户端可安全重试。
 6. 清理：按业务窗口归档/删除过期幂等记录（例如 24h–7d），避免表无限增长。
 
 可直接参考的完整可运行示例：`examples/idempotency/`（含重放、冲突、回滚重试、并发同 key 测试）。
+
+### 2.1 可选 `idempotency` 包（ADR-047，推荐用于新代码）
+
+- `EnsureTable(ctx, db, opts...)`：创建默认表 `rise_idempotency_keys`（生产建议放入迁移；`WithTable(name)` 可覆盖表名）。
+- `HashRequest(parts ...[]byte) string`：长度前缀 SHA-256 hex，避免参数拼接歧义。
+- `Run(ctx, db, key, requestHash, fn, opts...) (Result, error)`：打开 `db.Transaction`，在事务内执行幂等状态机与 `fn(ctx, tx)`；`Result{Status, Body, Replayed}`，回调失败/panic 自动回滚，允许重试。
+- `RunTx(ctx, tx, key, requestHash, fn, opts...)`：在调用方已有事务内使用（与业务写、`queue.DispatchTx` 同事务）；调用方 MUST 将返回错误返回给 `database.Transaction`，否则可能留下 `processing` 记录。
+- `WithScope(scope)`：以 `(scope, key)` 作为幂等键，实现租户/用户/业务域隔离；`WithTable` 覆盖表名；多租户场景用 `tenant.Scope(tid, "order")`（`tenant.ID` 来自 `tenant.Require(ctx)`）生成 scope，`tenant.UniqueKey(tid, key)` 可用于缓存/队列键命名空间。
+- `Cleanup(ctx, db, olderThan, opts...)`：按 `updated_at` 清理过期记录（默认所有 scope，`WithScope` 限定单 scope，单次最多 1000 行，调用方可循环）。
+- 错误哨兵：`ErrPayloadMismatch`（同 key 不同载荷）与 `ErrProcessing`（未完成记录），错误码均为 `conflict`/HTTP 409。
+- 控制器用法（`text` 示意）：校验 `Idempotency-Key` → `hash := idempotency.HashRequest(method, path, body)` → `res, err := idempotency.Run(ctx, db, key, hash, func(ctx, tx) (Result, error) { ... 业务写 + queue.DispatchTx ... }, idempotency.WithScope(userScope))` → 若 `res.Replayed` 直接写回保存的 `res.Status`/`res.Body`，否则按业务响应写回。
+- 限制：包不 import 根包 `risego`，不提供全局 HTTP 中间件；`Cleanup` 仅按单次最多 1000 行删除；`processing` 仅应来自异常残留（正常失败随事务回滚）。
 
 ## 3. 模式二：消费端幂等（队列 Handler / 事件消费者）
 

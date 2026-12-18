@@ -149,6 +149,27 @@ func TestMetaTimestampColumnTypePanics(t *testing.T) {
 	}
 }
 
+type pointerModel struct {
+	orm.Model
+	Username string `db:"username"`
+}
+
+// R-02：指针模型类型必须在构造期拒绝并提示 orm.New[T]，而不是读取行时 panic。
+func TestMetaPointerModelPanics(t *testing.T) {
+	for _, fn := range []func(){
+		func() { _ = orm.New[*pointerModel](&fakeExec{}) },
+		func() { _ = orm.New[**pointerModel](&fakeExec{}) },
+	} {
+		msg := metaPanicMsg(t, fn)
+		if !strings.Contains(msg, "必须为结构体") || !strings.Contains(msg, "orm.New[T]") {
+			t.Fatalf("指针模型类型应在构造期被拒绝并提示 orm.New[T]: %q", msg)
+		}
+	}
+	if msg := metaPanicMsg(t, func() { _ = orm.New[pointerModel](&fakeExec{}) }); msg != "" {
+		t.Fatalf("正常结构体模型不应受影响: %s", msg)
+	}
+}
+
 // softDeleteWrongTypeModel 软删除列非 *time.Time：构造期报错。
 type softDeleteWrongTypeModel struct {
 	ID        int64     `db:"id"`

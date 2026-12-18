@@ -82,6 +82,20 @@ func TestNewCmdAndMakeCommandsGenerate(t *testing.T) {
 			t.Fatalf("%s 应生成 %s: %v", tc.name, tc.file, err)
 		}
 	}
+	// --field 字段规格生成动态 CRUD。
+	for _, c := range makeCommands() {
+		if c.Name() == "make:crud" {
+			c.SetArgs([]string{"Order", "--field", "title:string:64,status:int:default=1"})
+			if err := c.Execute(); err != nil {
+				t.Fatalf("make:crud --field: %v", err)
+			}
+			break
+		}
+	}
+	orderModel, err := os.ReadFile(filepath.Join(root, "app", "api", "model", "order.go"))
+	if err != nil || !strings.Contains(string(orderModel), `db:"title" json:"title"`) {
+		t.Fatalf("make:crud --field 应生成 Order 字段: %v %s", err, string(orderModel))
+	}
 	// 嵌套模块路径读取 + 非法名称错误分支。
 	bad := makeCommands()[0]
 	for _, c := range makeCommands() {

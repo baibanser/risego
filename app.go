@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -177,6 +178,18 @@ type App struct {
 	shutdownErr   error
 	notifySignals func(chan<- os.Signal, ...os.Signal) // 测试可注入，默认 signal.Notify
 	stopSignals   func(chan<- os.Signal)               // 测试可注入，默认 signal.Stop
+
+	pluginRegistrationClaimed atomic.Bool // plugin.Register 单次占位（ADR-047）
+}
+
+// ClaimPluginRegistration 由 plugin.Register 在入参校验后抢占单次注册名额
+// （ADR-047）：首次调用返回 true，后续调用或 nil 接收者返回 false。
+// 这是框架内部桥接，应用代码不应直接调用。
+func (a *App) ClaimPluginRegistration() bool {
+	if a == nil {
+		return false
+	}
+	return a.pluginRegistrationClaimed.CompareAndSwap(false, true)
 }
 
 // Option 应用选项。

@@ -72,20 +72,22 @@ func TestBuilderJSONPathSQL(t *testing.T) {
 	}
 }
 
-func TestBuilderWhereRawRequiresArgs(t *testing.T) {
+func TestBuilderWhereRawStaticAndBound(t *testing.T) {
 	fe := &fakeExec{}
 	repo := orm.New[User](fe)
-	// S01：WhereRaw 空参数报错
-	_, err := repo.Query(context.Background()).WhereRaw("1=1").Get(context.Background())
-	if err == nil {
-		t.Fatal("WhereRaw 空参数应报错")
+	// R-13/ADR-043：WhereRaw 无占位符静态片段允许空参数
+	if _, err := repo.Query(context.Background()).WhereRaw("1=1").Get(context.Background()); err != nil {
+		t.Fatalf("WhereRaw 静态片段应允许空参数: %v", err)
 	}
-	// 绑定参数正常（首个 WhereRaw 在 SQL 构建期报错、未执行，故本查询为 querySQL[0]）
+	if !contains(fe.querySQL[0], "(1=1)") {
+		t.Fatalf("WhereRaw 静态片段 SQL 缺失: %s", fe.querySQL[0])
+	}
+	// 绑定参数正常
 	if _, err := repo.Query(context.Background()).WhereRaw("age > ?", 18).Get(context.Background()); err != nil {
 		t.Fatalf("WhereRaw 绑定参数: %v", err)
 	}
-	if !contains(fe.querySQL[0], "age > ") {
-		t.Fatalf("WhereRaw SQL 缺失: %s", fe.querySQL[0])
+	if !contains(fe.querySQL[1], "age > ") {
+		t.Fatalf("WhereRaw SQL 缺失: %s", fe.querySQL[1])
 	}
 }
 

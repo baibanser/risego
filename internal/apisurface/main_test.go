@@ -145,3 +145,31 @@ func (s *S) Method(x int) int { return x }
 		t.Fatalf("函数类型签名不规范: %q", ps.Signatures["func:Foo"])
 	}
 }
+
+// R-11：导出结构体签名忽略未导出字段；旧基线含未导出字段时不应误报签名变更。
+func TestAPISurfaceIgnoresUnexportedStructFields(t *testing.T) {
+	oldSig := "S struct {\n\tA int\n\tpriv string\n\tB []byte `json:\"b\"`\n}"
+	newSig := "S struct {\n\tA int\n\tB []byte `json:\"b\"`\n}"
+	base := []packageSurface{{
+		Package: "pkg",
+		Types:   []string{"S"},
+		Signatures: map[string]string{
+			"type:S": oldSig,
+		},
+	}}
+	cur := []packageSurface{{
+		Package: "pkg",
+		Types:   []string{"S"},
+		Signatures: map[string]string{
+			"type:S": newSig,
+		},
+	}}
+	if res := diffSurfaces(cur, base); len(res.changed) != 0 || len(res.removed) != 0 || len(res.added) != 0 {
+		t.Fatalf("未导出字段差异不应判定为变更: %+v", res)
+	}
+	changedSig := "S struct {\n\tA string\n\tB []byte `json:\"b\"`\n}"
+	cur[0].Signatures["type:S"] = changedSig
+	if res := diffSurfaces(cur, base); len(res.changed) != 1 {
+		t.Fatalf("导出字段类型变更应判定为签名变更: %+v", res)
+	}
+}

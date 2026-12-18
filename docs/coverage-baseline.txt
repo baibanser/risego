@@ -28,3 +28,5 @@ mail	86.8
 queue	86.0
 audit	88.2
 openapi	87.8
+idempotency	87.9
+tenant	97.0

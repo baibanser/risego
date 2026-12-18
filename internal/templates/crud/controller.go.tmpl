@@ -3,20 +3,25 @@
 package controller
 
 import (
+	"strconv"
+
 	"github.com/baibanser/risego"
+	"{{.Module}}/app/{{.ModuleDir}}/model"
 	"{{.Module}}/app/{{.ModuleDir}}/service"
 	"{{.Module}}/app/{{.ModuleDir}}/validate"
 )
 
 // {{.Name}}Response 响应 DTO（禁止直接编码 Model，总纲 §7.3）。
 type {{.Name}}Response struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
-	Email    string `json:"email"`
-}
+	ID int64 `json:"id"`
+{{range .Fields}}	{{.Name}} {{.GoType}} `json:"{{.Column}}"`
+{{end}}}
 
-func to{{.Name}}Response(id int64, username, email string) {{.Name}}Response {
-	return {{.Name}}Response{ID: id, Username: username, Email: email}
+func to{{.Name}}Response(m *model.{{.Name}}) {{.Name}}Response {
+	return {{.Name}}Response{
+		ID: m.ID,
+{{range .Fields}}		{{.Name}}: m.{{.Name}},
+{{end}}	}
 }
 
 // {{.Name}}Controller 解析输入、调用 Service、组织响应；不写 SQL（总纲 §7.2）。
@@ -47,8 +52,8 @@ func (c *{{.Name}}Controller) Index(ctx *risego.Context) error {
 		return err
 	}
 	items := make([]{{.Name}}Response, 0, len(result.Items))
-	for _, m := range result.Items {
-		items = append(items, to{{.Name}}Response(m.ID, m.Username, m.Email))
+	for i := range result.Items {
+		items = append(items, to{{.Name}}Response(&result.Items[i]))
 	}
 	return ctx.Success("操作成功", map[string]any{
 		"items": items, "total": result.Total, "page": result.Page, "per_page": result.PerPage,
@@ -57,11 +62,15 @@ func (c *{{.Name}}Controller) Index(ctx *risego.Context) error {
 
 // Show GET /{{.Table}}/{id}
 func (c *{{.Name}}Controller) Show(ctx *risego.Context) error {
-	m, err := c.svc.Find(ctx, ctx.ParamInt64("id"))
+	id, err := ctx.ParamInt64E("id")
+	if err != nil {
+		return err // invalid_argument → 422
+	}
+	m, err := c.svc.Find(ctx, id)
 	if err != nil {
 		return err // errs.ErrNotFound → 404 包络
 	}
-	return ctx.Success("操作成功", to{{.Name}}Response(m.ID, m.Username, m.Email))
+	return ctx.Success("操作成功", to{{.Name}}Response(m))
 }
 
 // Create POST /{{.Table}}
@@ -70,32 +79,24 @@ func (c *{{.Name}}Controller) Create(ctx *risego.Context) error {
 	if err := ctx.Bind(&req); err != nil {
 		return err // *validate.Errors → 422
 	}
-	m, err := c.svc.Create(ctx, service.Create{{.Name}}Input{Username: req.Username, Email: req.Email})
+	m, err := c.svc.Create(ctx, service.Create{{.Name}}Input{
+{{range .Fields}}		{{.Name}}: req.{{.Name}},
+{{end}}	})
 	if err != nil {
 		return err
 	}
-	ctx.Response().Header().Set("Location", "/{{.Table}}/"+itoa(m.ID))
-	return ctx.Created("创建成功", to{{.Name}}Response(m.ID, m.Username, m.Email))
+	ctx.Response().Header().Set("Location", "/{{.Table}}/"+strconv.FormatInt(m.ID, 10))
+	return ctx.Created("创建成功", to{{.Name}}Response(m))
 }
 
 // Destroy DELETE /{{.Table}}/{id}
 func (c *{{.Name}}Controller) Destroy(ctx *risego.Context) error {
-	if err := c.svc.Delete(ctx, ctx.ParamInt64("id")); err != nil {
+	id, err := ctx.ParamInt64E("id")
+	if err != nil {
+		return err // invalid_argument → 422
+	}
+	if err := c.svc.Delete(ctx, id); err != nil {
 		return err
 	}
 	return ctx.NoContent()
-}
-
-func itoa(n int64) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }
