@@ -163,12 +163,12 @@ func TestScanErrorsAndEmbeddedSnakeCase(t *testing.T) {
 }
 
 type scanExtraTypes struct {
-	hidden string
-	F      float32 `db:"f"`
-	U16    uint16  `db:"u16"`
-	U32    uint32  `db:"u32"`
-	U64    uint64  `db:"u64"`
-	I8     int8    `db:"i8"`
+	_   string
+	F   float32 `db:"f"`
+	U16 uint16  `db:"u16"`
+	U32 uint32  `db:"u32"`
+	U64 uint64  `db:"u64"`
+	I8  int8    `db:"i8"`
 }
 
 func TestScanFloatUnsignedAndUnexportedField(t *testing.T) {

@@ -163,7 +163,7 @@ func TestNPlusOneNilAndOptionBranches(t *testing.T) {
 	if r := nilTracker.Report(); r.QueryCount != 0 || len(r.Groups) != 0 {
 		t.Fatalf("nil tracker Report 应为空: %+v", r)
 	}
-	ctx, tracker := orm.TrackNPlusOne(nil, nil)
+	ctx, tracker := orm.TrackNPlusOne(context.TODO(), nil)
 	if ctx == nil || tracker == nil {
 		t.Fatal("TrackNPlusOne(nil, nil) 应返回有效 ctx/tracker")
 	}

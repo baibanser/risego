@@ -192,7 +192,7 @@ func setScanValue(fv reflect.Value, v any) error {
 	}
 	if sc, ok := fv.Addr().Interface().(sql.Scanner); ok {
 		if err := sc.Scan(v); err != nil {
-			return fmt.Errorf("Scanner 装载失败: %w", err)
+			return fmt.Errorf("scanner 装载失败: %w", err)
 		}
 		return nil
 	}

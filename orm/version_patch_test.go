@@ -324,6 +324,12 @@ func TestPatchAndFieldsTypedUpdates(t *testing.T) {
 	if v, ok := orm.Some(2).Get(); !ok || v != 2 {
 		t.Fatal("Optional Some Get 错误")
 	}
+	if _, ok := orm.None[int]().Get(); ok {
+		t.Fatal("Optional None Get 应返回 false")
+	}
+	if _, ok := orm.Null[int]().Get(); ok {
+		t.Fatal("Optional Null Get 应返回 false")
+	}
 
 	// UpdateFields 掩码只写选中列。
 	type mask struct {
@@ -370,8 +376,8 @@ func TestPatchAndFieldsTypedUpdates(t *testing.T) {
 	})
 	h.AfterUpdate(func(context.Context, *PatchDoc) error { sawAfter = true; return nil })
 	repoH := orm.New[PatchDoc](e2, orm.WithHooks(h))
-	if _, err := repoH.UpdatePatch(ctx, 7, orm.PatchOf[PatchDoc](&patch{Title: orm.Some("x"), Body: orm.Null[string]()}), orm.ExpectVersion(1)); err == nil {
-		// 非版本化仓储传 ExpectVersion 应拒绝，验证后重建正常调用
+	if _, err := repoH.UpdatePatch(ctx, 7, orm.PatchOf[PatchDoc](&patch{Title: orm.Some("x"), Body: orm.Null[string]()}), orm.ExpectVersion(1)); tnCode(err) != "invalid_argument" {
+		t.Fatalf("非版本化仓储传 ExpectVersion 应拒绝: %v", err)
 	}
 	if _, err := repoH.UpdatePatch(ctx, 7, orm.PatchOf[PatchDoc](&patch{Title: orm.Some("x"), Body: orm.Null[string]()})); err != nil {
 		t.Fatalf("非版本化 Patch hooks: %v", err)

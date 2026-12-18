@@ -46,9 +46,15 @@ func TestValidateAndContext(t *testing.T) {
 	if got, err := tenant.Require(ctx); err != nil || got != "tenant-a" {
 		t.Fatalf("Require 失败: %q %v", got, err)
 	}
-	// 非法值即使直接写入私有 key 路径也不可达；FromContext nil ctx 安全
-	if _, ok := tenant.FromContext(nil); ok {
+	// 非法值即使直接写入私有 key 路径也不可达；nil context 安全（用变量避免 lint SA1012）
+	var nilCtx context.Context
+	if _, ok := tenant.FromContext(nilCtx); ok {
 		t.Fatal("nil ctx 应返回 false")
+	}
+	if got := tenant.WithID(nilCtx, "tenant-nil"); got == nil {
+		t.Fatal("WithID(nil ctx) 应返回有效 context")
+	} else if id, ok := tenant.FromContext(got); !ok || id != "tenant-nil" {
+		t.Fatalf("WithID(nil ctx) 结果不符: %q %v", id, ok)
 	}
 }
 

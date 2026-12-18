@@ -91,7 +91,6 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 	if r.tenantScoped() {
 		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(nextPh)
 		args = append(args, tid)
-		nextPh++
 	}
 	tag, err := r.execSQL(ctx, sql, args...)
 	if err != nil {

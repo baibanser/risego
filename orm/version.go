@@ -151,14 +151,12 @@ func (r *Repository[T]) versionConflictErr() error {
 // 该分类是失败后的补充查询（存在竞态），仅用于错误语义，不作为写条件。
 func (r *Repository[T]) classifyVersionMiss(ctx context.Context, id any, tid string) error {
 	args := []any{id}
-	ph := 2
 	sql := "SELECT 1 FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(1)
 	if r.meta.deleted != "" {
 		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
 	}
 	if r.tenantScoped() {
-		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(ph)
-		ph++
+		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(2)
 		args = append(args, tid)
 	}
 	sql += " LIMIT 1"

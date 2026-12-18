@@ -281,14 +281,13 @@ func TestTenantCreateAndCreateAll(t *testing.T) {
 		t.Fatal("跨租户 Create 不得执行 SQL")
 	}
 	// 钩子能看到已填充租户；若钩子篡改租户则拒绝。
-	repoHook := orm.New[TenantOrder](e, orm.WithTenantColumn[TenantOrder]("tenant_id"))
 	h := &orm.Hooks[TenantOrder]{}
 	h.BeforeCreate(func(_ context.Context, m *TenantOrder) error {
 		hookSaw = m.TenantID
 		m.TenantID = "tenant-b"
 		return nil
 	})
-	repoHook = orm.New[TenantOrder](e, orm.WithTenantColumn[TenantOrder]("tenant_id"), orm.WithHooks(h))
+	repoHook := orm.New[TenantOrder](e, orm.WithTenantColumn[TenantOrder]("tenant_id"), orm.WithHooks(h))
 	before = len(e.queries)
 	if err := repoHook.Create(ctxA, &TenantOrder{Title: "x"}); tnCode(err) != "forbidden" {
 		t.Fatalf("钩子篡改租户应 forbidden: %v", err)
