@@ -94,13 +94,18 @@ jobs:
           go test ./... -count=1
       - name: 真实 S3/MinIO 集成（storage/s3）
         run: |
-          # 官方下载路径 /server/minio 已返回 410，改用仍可用的 /aistor/minio 二进制。
-          curl -fsSL --retry 3 --retry-delay 2 https://dl.min.io/aistor/minio/release/linux-amd64/minio -o /tmp/minio
+          # dl.min.io/server/minio/... 全站 410；/aistor/minio 是商业 AIStor 构建，
+          # 无 license 时健康检查仍 200，但所有 S3 操作被拒绝，不能用于集成测试。
+          # 改用社区 AGPL 服务端镜像，固定版本并校验 sha256。
+          curl -fsSL --retry 3 --retry-delay 2 https://dl.minio.org.cn/server/minio/release/linux-amd64/minio.sha256sum -o /tmp/minio.sha256sum
+          curl -fsSL --retry 3 --retry-delay 2 https://dl.minio.org.cn/server/minio/release/linux-amd64/minio -o /tmp/minio
+          echo "$(cut -d' ' -f1 /tmp/minio.sha256sum)  /tmp/minio" | sha256sum -c -
           chmod +x /tmp/minio
+          /tmp/minio --version
           MINIO_ROOT_USER=minioadmin MINIO_ROOT_PASSWORD=minioadmin /tmp/minio server /tmp/minio-data --address 127.0.0.1:9000 > /tmp/minio.log 2>&1 &
           ready=0
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1; then ready=1; break; fi
+            if curl -fsS http://127.0.0.1:9000/minio/health/ready >/dev/null 2>&1; then ready=1; break; fi
             sleep 1
           done
           if [[ "$ready" -ne 1 ]]; then
@@ -113,7 +118,12 @@ jobs:
           RISEGO_TEST_S3_BUCKET=risego-test \
           RISEGO_TEST_S3_REGION=us-east-1 \
           AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin \
-          go test -tags integration -run TestS3RealEndpoint ./... -count=1
+          AWS_EC2_METADATA_DISABLED=true \
+          go test -tags integration -run TestS3RealEndpoint ./... -count=1 || {
+            echo "S3 集成测试失败，MinIO 日志：" >&2
+            cat /tmp/minio.log >&2 || true
+            exit 1
+          }
 
   integration:
     runs-on: ubuntu-latest

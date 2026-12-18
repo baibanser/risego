@@ -20,22 +20,27 @@ func OpenAPI() *openapi.Document {
 	listResp := map[int]openapi.ResponseSpec{200: {Description: "OK"}}
 	ops := []struct {
 		method, path, id string
+		public           bool
 	}{
-		{"GET", "/api/v1/users", "listUsers"},
-		{"GET", "/api/v1/users/{id}", "getUser"},
-		{"POST", "/api/v1/users", "createUser"},
-		{"GET", "/api/v1/posts", "listPosts"},
-		{"GET", "/api/v1/posts/{id}", "getPost"},
-		{"POST", "/api/v1/posts", "createPost"},
-		{"PUT", "/api/v1/posts/{id}", "updatePost"},
-		{"DELETE", "/api/v1/posts/{id}", "deletePost"},
+		{"GET", "/api/v1/users", "listUsers", false},
+		{"GET", "/api/v1/users/{id}", "getUser", false},
+		{"POST", "/api/v1/users", "createUser", false},
+		{"GET", "/api/v1/posts", "listPosts", true},
+		{"GET", "/api/v1/posts/{id}", "getPost", true},
+		{"POST", "/api/v1/posts", "createPost", false},
+		{"PUT", "/api/v1/posts/{id}", "updatePost", false},
+		{"DELETE", "/api/v1/posts/{id}", "deletePost", false},
 	}
 	for _, op := range ops {
-		_ = reg.Add(op.method, op.path, openapi.OperationSpec{
+		ospec := openapi.OperationSpec{
 			OperationID: op.id,
 			Tags:        []string{"blog"},
 			Responses:   listResp,
-		})
+		}
+		if op.public {
+			ospec.Security = [][]string{} // 显式空 security：覆盖全局 bearerAuth，公开只读
+		}
+		_ = reg.Add(op.method, op.path, ospec)
 	}
 	return reg
 }

@@ -233,3 +233,52 @@ func TestSchemaValidateParsingAndDocumentRefs(t *testing.T) {
 		t.Fatal("悬空响应引用应报错")
 	}
 }
+
+func TestDocumentSecurityShapeAndPublicOverride(t *testing.T) {
+	doc := openapi.NewDocument(openapi.Info{Title: "sec"})
+	doc.AddSecurityScheme("bearerAuth", openapi.SecurityScheme{Type: "http", Scheme: "bearer"})
+	doc.SetSecurity([]string{"bearerAuth"})
+	if err := doc.Add("GET", "/private", openapi.OperationSpec{OperationID: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := doc.Add("GET", "/public", openapi.OperationSpec{OperationID: "public", Security: [][]string{}}); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Security []map[string]any `json:"security"`
+		Paths    struct {
+			Private struct {
+				Get struct {
+					Security any `json:"security"`
+				} `json:"get"`
+			} `json:"/private"`
+			Public struct {
+				Get struct {
+					Security any `json:"security"`
+				} `json:"get"`
+			} `json:"/public"`
+		} `json:"paths"`
+	}
+	b, err := doc.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	// 全局 security 应为 OpenAPI 对象数组：[{"bearerAuth":[]}]
+	if len(got.Security) != 1 {
+		t.Fatalf("全局 security 应含 1 个对象要求: %#v", got.Security)
+	}
+	secs, ok := got.Security[0]["bearerAuth"].([]any)
+	if !ok || len(secs) != 0 {
+		t.Fatalf("bearerAuth 方案值应为空数组: %#v", got.Security)
+	}
+	// 公开操作 security 为显式空数组，私有操作省略（继承全局）
+	if list, ok := got.Paths.Public.Get.Security.([]any); !ok || len(list) != 0 {
+		t.Fatalf("公开操作 security 应为 []: %#v", got.Paths.Public.Get.Security)
+	}
+	if got.Paths.Private.Get.Security != nil {
+		t.Fatalf("私有操作应省略 security 以继承全局: %#v", got.Paths.Private.Get.Security)
+	}
+}

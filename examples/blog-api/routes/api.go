@@ -16,9 +16,14 @@ func Register(r *risego.Router, authMW risego.Middleware, users *controller.User
 		c.ServeHTTP(spec.Handler())
 		return nil
 	})
+	// 公开只读：博客首页文章列表与详情页，不校验 Bearer JWT（与 Web 首页/详情页一致）。
 	r.Group("/api/v1", func(g *risego.Group) {
-		// rbac.Middleware 替代 TokenAuth：Token → 自动查表装配 Permissions（ADR-013）。
-		// 仅作用于 API 分组，Web 页面无需 Bearer Token。
+		g.Get("/posts", posts.Index)
+		g.Get("/posts/{id}", posts.Show)
+	})
+
+	// 其余 /api/v1/* 路由：整体 Bearer JWT 认证（rbac.Middleware 自动查表装配 Permissions）。
+	r.Group("/api/v1", func(g *risego.Group) {
 		g.Use(authMW)
 
 		// API 分组根路径返回接口索引 JSON（未带 Bearer Token 时由 authMW 返回 401 JSON，
@@ -29,9 +34,9 @@ func Register(r *risego.Router, authMW risego.Middleware, users *controller.User
 				"version": "v1",
 				"base":    "/api/v1",
 				"endpoints": []string{
+					"GET /api/v1/posts", "GET /api/v1/posts/{id}（公开只读）",
 					"GET /api/v1/users", "GET /api/v1/users/{id}", "POST /api/v1/users",
-					"GET /api/v1/posts", "GET /api/v1/posts/{id}", "POST /api/v1/posts",
-					"PUT /api/v1/posts/{id}", "DELETE /api/v1/posts/{id}",
+					"POST /api/v1/posts", "PUT /api/v1/posts/{id}", "DELETE /api/v1/posts/{id}",
 				},
 			})
 		})
@@ -40,8 +45,6 @@ func Register(r *risego.Router, authMW risego.Middleware, users *controller.User
 		g.Get("/users/{id}", users.Show)
 		g.Post("/users", users.Create)
 
-		g.Get("/posts", posts.Index)
-		g.Get("/posts/{id}", posts.Show)
 		g.Post("/posts", middleware.RequirePermission("post.create")(posts.Create))
 		g.Put("/posts/{id}", middleware.RequirePermission("post.update")(posts.Update))
 		g.Delete("/posts/{id}", posts.Destroy)

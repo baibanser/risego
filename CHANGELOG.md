@@ -2,7 +2,9 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [Unreleased]
+## [v1.7.16] — CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明
+
+> 发布版本 v1.7.16：CI 真实 S3 集成改用社区 AGPL MinIO 构建并校验 sha256；blog-api 开放博客列表/详情只读接口；OpenAPI `security` 输出改为标准对象数组并支持操作级显式关闭。无 API 移除或签名变更。
 
 ### Fixed
 
@@ -10,7 +12,7 @@
 
 ### Changed
 
-- **blog-api 示例**：`/api/v1` 分组根路径新增接口索引 JSON（受 RBAC 中间件保护，未带 Token 返回 401 JSON）；README 同步说明。
+- **blog-api 示例**：`/api/v1` 分组根路径新增接口索引 JSON（受 RBAC 中间件保护，未带 Token 返回 401 JSON）；`GET /api/v1/posts`（首页列表）与 `GET /api/v1/posts/{id}`（详情）改为公开只读不校验 Bearer JWT，其余 API 仍需认证；README/OpenAPI 同步（公开操作 `security: []`）。
 
 ### 路由复审整改（ADR-040）
 
@@ -20,7 +22,7 @@
 
 ### Fixed（CI）
 
-- **MinIO 下载源**：`dl.min.io/server/minio/...` 已返回 410，CI 真实 S3 集成改用仍可用的 `dl.min.io/aistor/minio/release/linux-amd64/minio`（带重试与健康检查失败日志）。
+- **MinIO 下载源**：`dl.min.io/server/minio/...` 全站 410；`dl.min.io/aistor/minio/...` 是商业 AIStor 构建，无 license 时健康检查仍返回 200 但所有 S3 操作被拒（`Put` 报 `写入失败`）。CI 真实 S3 集成改用社区 AGPL 服务端镜像 `dl.minio.org.cn/server/minio/release/linux-amd64/minio`（固定版本 + sha256 校验），就绪检查改用 `/minio/health/ready`，失败时输出服务端日志；集成测试不再吞掉 `CreateBucket` 错误并展示底层错误链。
 - **性能基准门禁**：`scripts/bench-check.sh` 在 CI 使用同一 runner 的配对基线（`BENCH_BASE_REF`：PR base / push before；release workflow_call 回退 `HEAD^`），本地无配对基线回退静态 `docs/perf-baseline.txt`，避免跨机器噪声误报；回归阈值统一为 15%（与脚本既有容差一致）。
 
 ## [v1.7.15] — 能力缺口整改与第二轮复审修复（ADR-038/ADR-039）

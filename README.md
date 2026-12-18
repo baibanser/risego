@@ -7,7 +7,8 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.15（能力缺口整改与第二轮复审修复，ADR-038/ADR-039）**：Starter 日志/Otel 装配、队列指标语义与 `RunOnce --once`、调度 Cron/槽位游标/去重与 pgrecorder、ORM 批量钩子/预加载/多对多/decimal、Session Flash、Cache 抖动与观测、OpenAPI Document、插件依赖排序、存储上限/权限、邮件重试策略、Skills 扩至 16 个；复审修复 Flash 并发/CAS、ORM NULL/Valuer、Cron 边界与任务名、队列认领/RunOnce、SMTP 阶段重试、Starter auth 配置、OpenAPI 校验、memory Session 性能与文档漂移；
+- 当前版本：**v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）**：CI 真实 S3 集成改用社区 AGPL MinIO 构建并校验 sha256；blog-api 开放博客列表/详情只读接口，OpenAPI `security` 输出改为标准对象数组并支持操作级显式关闭；
+  v1.7.15（能力缺口整改与第二轮复审修复，ADR-038/ADR-039）：Starter 日志/Otel 装配、队列指标语义与 `RunOnce --once`、调度 Cron/槽位游标/去重与 pgrecorder、ORM 批量钩子/预加载/多对多/decimal、Session Flash、Cache 抖动与观测、OpenAPI Document、插件依赖排序、存储上限/权限、邮件重试策略、Skills 扩至 16 个；复审修复 Flash 并发/CAS、ORM NULL/Valuer、Cron 边界与任务名、队列认领/RunOnce、SMTP 阶段重试、Starter auth 配置、OpenAPI 校验、memory Session 性能与文档漂移；
   v1.7.10（PostgreSQL 单库收口，ADR-035，历史兼容例外）：移除 MySQL/SQLite 适配器与 `database.Dialect`/`Dialecter` 等方言抽象，依赖移除 `go-sql-driver/mysql`/`modernc.org/sqlite`；测试改为隔离 schema 的本地 PostgreSQL（`-short` 跳过），CI 移除 MySQL service；修复 ORM PostgreSQL `uuid` 列映射与 `session/database.SaveVersion` 参数编号；文档改为 PostgreSQL 单库契约；
   v1.7.9（评审整改与安全加固，ADR-034）：修复校验消息、`readyz`/停机 hook 稳定性、内存锁、Argon2 边界、Redis 队列 trace 与 `cache/database Set(Forever)`；数据层默认连接池 20/2/30m、显式查询超时/启动重试；迁移 checksum/预构建/锁超时；OIDC HTTPS/JWKS 冷缺/state 辅助；API 语义签名门禁；Release 依赖 `verify`+`security`；ORM 分页上限 100；脚手架共享 `requireAuth` 与文档一致性；
   v1.7.8（CI 修复：Cosign bundle 签名与 GolangCI 告警清零）：修复 Release 签名配置与 lint 告警，行为/API 同 v1.7.7；
@@ -30,7 +31,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.15
+go install github.com/baibanser/risego/cmd/rise@v1.7.16
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -463,7 +464,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.15**，见 ADR-038/039/CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.16**，见 ADR-038/039/040 与 CHANGELOG）。完整路线图见文档 01 §4。
 
 ## v1.7.15 增量（ADR-038/ADR-039）
 

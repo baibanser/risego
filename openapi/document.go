@@ -205,8 +205,9 @@ func (d *Document) Spec() map[string]any {
 					}},
 				}
 			}
-			if len(op.Security) > 0 {
-				obj["security"] = op.Security
+			if op.Security != nil {
+				// nil = 继承全局 security；非 nil 空切片 = 显式关闭认证（公开操作）。
+				obj["security"] = securityRequirements(op.Security)
 			}
 			resp := map[string]any{}
 			if len(op.Responses) == 0 {
@@ -245,7 +246,7 @@ func (d *Document) Spec() map[string]any {
 		doc["servers"] = d.servers
 	}
 	if len(d.security) > 0 {
-		doc["security"] = d.security
+		doc["security"] = securityRequirements(d.security)
 	}
 	if len(d.securitySchemes) > 0 || len(d.schemas) > 0 {
 		components := map[string]any{}
@@ -258,6 +259,20 @@ func (d *Document) Spec() map[string]any {
 		doc["components"] = components
 	}
 	return doc
+}
+
+// securityRequirements 将 [][]string（每个元素为方案名列表）转换为 OpenAPI 要求的
+// 安全要求对象数组（[]map[string][]string），例如 [["bearerAuth"]] → [{"bearerAuth":[]}]。
+func securityRequirements(reqs [][]string) []map[string][]string {
+	out := make([]map[string][]string, 0, len(reqs))
+	for _, names := range reqs {
+		req := make(map[string][]string, len(names))
+		for _, n := range names {
+			req[n] = []string{}
+		}
+		out = append(out, req)
+	}
+	return out
 }
 
 // JSON 返回格式化 JSON；输出前校验所有组件引用均已经 DefineSchema 注册。
