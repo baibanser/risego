@@ -97,7 +97,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 
 ## 3. 历史发布记录
 
-> v1.7.14–v1.7.17 已发布记录的完整说明见 `CHANGELOG.md` 与 `README.md` 版本摘要；v1.7.18 于 2026-12-19 正式发布（ADR-041–052）。
+> v1.7.14–v1.7.17 已发布记录的完整说明见 `CHANGELOG.md` 与 `README.md` 版本摘要；v1.7.18 于 2026-12-19 因 CI lint/mkdocs 门禁失败未完成发布（标签保留不移动），由 v1.7.19 替代发布。
 
 | 版本 | 日期 | 主题 | API 兼容判定 |
 | --- | --- | --- | --- |
@@ -127,7 +127,8 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.11 | 2026-12-17 | 企业级审查整改与 1.x API 冻结（ADR-036：数据库超时/取消映射 504/499、Remember panic 隔离、队列停机 drain（WithShutdownTimeout）、指标 method 归一、异步审计排空与 panic 隔离、OIDC 状态清理、Starter 安全默认、状态码/边界校验、gosec）；数据层覆盖率四包 ≥85%、示例烟雾测试 | 无兼容变更；新增 queue.WithShutdownTimeout；记录 v1.7.10 为历史例外并恢复 tag API 门禁；分项覆盖率基线上调（database 87.5/migrate 85.0/orm 89.0/queue 86.0） |
 | v1.7.12（未完成发布） | 2026-12-17 | 框架侧 P0 治理（ADR-037：PostgreSQL 16/18 支持矩阵与 Doctor 最低版本校验、嵌套事务 broken/清理/序列化语义、ORM After Hook 失败契约锁定、Transactional Outbox 标准与 blog-api 示例、幂等规范与 `examples/idempotency`） | 无导出 API 变更（surface 无 diff）；Release/CI 因质量口径覆盖率门禁 `schedule 91.45% < 92.9%` 失败；标签保留不移动；替代版本 v1.7.13 |
 | v1.7.13 | 2026-12-17 | 替代发布：同 v1.7.12 + `schedule` 确定性覆盖率用例（ADR-037） | 无导出 API 变更；本地 PG18 集成/竞态/覆盖率、质量口径覆盖率（schedule 100%，total 82.9%）、doctest、mkdocs strict、lint、版本一致性通过；嵌套事务行为变化见 CHANGELOG 升级说明 |
-| v1.7.18 | 2026-12-19 | 评审整改与治理收尾（ADR-041–052）：ORM 映射/默认值/乐观锁/类型化写、多租户行级隔离、QueryBuilder 高级查询与 Schema 扩展、ORM 声明式关系/N+1、可选 `idempotency`、DB/Queue OTel、OnCommit 溢出策略与失败观测、PG 高级能力配方、Go 1.27 策略、v2 清退路线、`view/i18n` 最小适配、文档/采用台账治理 | 无移除/0 签名变更，新增 159 导出符号（1.x 兼容）；行为变化见 CHANGELOG 升级说明；本地质量/集成/覆盖率/文档门禁通过 |
+| v1.7.18（未完成发布） | 2026-12-19 | 评审整改与治理收尾（ADR-041–052）；Release 因 `golangci-lint` 与 `mkdocs build --strict` 门禁失败 | 标签保留不移动；替代版本 v1.7.19 |
+| v1.7.19 | 2026-12-19 | 替代发布：同 v1.7.18 + CI lint 修复（ineffassign/staticcheck/unused）与 mkdocs 严格链接修复（docs/01 adopters 链接） | 无移除/0 签名变更，新增 159 导出符号（1.x 兼容）；本地全量单测/race/集成/覆盖率/基准/doctest/golangci-lint/mkdocs strict/API 门禁通过 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

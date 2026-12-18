@@ -182,7 +182,7 @@ func TestGoVersionPolicyConsistency(t *testing.T) {
 	}
 }
 
-// ADR-052：正式发布 v1.7.18 时，版本头/CHANGELOG/ADR 索引一致。
+// ADR-052：正式发布 v1.7.19（替代 v1.7.18）时，版本头/CHANGELOG/ADR 索引一致。
 func TestVersionCandidateStatusConsistency(t *testing.T) {
 	root := filepath.Join("..", "..")
 	versionNum := strings.TrimPrefix(Version, "v")
@@ -225,15 +225,15 @@ func TestVersionCandidateStatusConsistency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(adr52), "- 状态：已采纳（v1.7.18）") || strings.Contains(string(adr52), "v1.7.18 候选，未发布") {
-		t.Fatal("ADR-052 应为 v1.7.18 正式发布状态")
+	if !strings.Contains(string(adr52), "- 状态：已采纳（v1.7.19）") || strings.Contains(string(adr52), "v1.7.18 候选，未发布") {
+		t.Fatal("ADR-052 应为 v1.7.19 正式发布状态")
 	}
 	releaseChecklist, err := os.ReadFile(filepath.Join(root, "docs", "release-checklist.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(releaseChecklist), "| v1.7.18 | 2026-12-19 |") || strings.Contains(string(releaseChecklist), "候选整改版本") {
-		t.Fatal("docs/release-checklist.md 缺少 v1.7.18 正式发布记录")
+	if !strings.Contains(string(releaseChecklist), "| v1.7.19 | 2026-12-19 |") || !strings.Contains(string(releaseChecklist), "| v1.7.18（未完成发布） |") || strings.Contains(string(releaseChecklist), "候选整改版本") {
+		t.Fatal("docs/release-checklist.md 缺少 v1.7.19 替代发布记录")
 	}
 }
 

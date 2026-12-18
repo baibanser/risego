@@ -2,7 +2,22 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.19] — 替代发布：v1.7.18 评审整改与治理收尾（CI lint/mkdocs 修复）
+
+> 本版本替代 v1.7.18（v1.7.18 标签因 CI `golangci-lint` 与 `mkdocs build --strict` 门禁失败未完成 Release；标签保留不移动）。内容包含 v1.7.18 全部变更与 CI 修复。
+
+### Fixed
+
+- **CI lint 修复**：修复 `ineffassign`（`orm/tenant_test.go`、`orm/update.go`、`orm/version.go`）、`staticcheck`（`database/scan.go` 错误文案首字母、`orm/nplusone_test.go`/`tenant/tenant_test.go` 传入 nil Context、`orm/version_patch_test.go` 空分支）与 `unused`（`database/scan_test.go` 未使用字段）；本地 `golangci-lint run` 0 issues。
+- **mkdocs 严格链接修复**：`docs/01-产品需求与总体规划.md` 采用台账链接由 `../adopters.md` 改为同目录 `adopters.md`，`mkdocs build --strict` 通过。
+
+### 升级说明（v1.7.19）
+
+- 与 v1.7.18 相同（见下方 v1.7.18 段落）；本补丁仅修复 CI lint 与文档链接，无运行时代码/API 行为变化；`api-surface.json` 相对 v1.7.17 基线仍为 0 移除/0 签名变更/159 新增。
+
 ## [v1.7.18] — 评审整改与治理收尾（ADR-041–052）
+
+> 说明：v1.7.18 发布因 CI lint 与 mkdocs 严格链接门禁失败未完成发布，标签保留不移动；由 v1.7.19 替代发布。
 
 > 发布版本 v1.7.18（2026-12-19）：完成 RiseGo Framework 定位契合度评审报告（`docs/review-2026-12-18.md`）的缺陷整改与能力缺口治理——ORM 映射/默认值/乐观锁/类型化写路径、多租户行级隔离、QueryBuilder 高级查询与 Schema Builder 扩展、ORM 声明式关系/N+1、可选 `idempotency` 包、DB/Queue OTel span、OnCommit 溢出策略/失败观测、PostgreSQL 高级能力配方、v2 清退路线、Go 最低 1.27 策略、`view/i18n` 最小适配与文档/采用台账治理；`api-surface.json` 相对 v1.7.17 基线 0 移除/0 签名变更/159 新增，1.x 兼容。
 
@@ -41,7 +56,7 @@
 
 ### Changed
 
-- **文档状态（R-09）**：`docs/01–06` 状态头更新为现行维护（版本同步 v1.7.18），清理 M0/M1 前置表述；`cmd/rise` 新增文档状态一致性守卫。
+- **文档状态（R-09）**：`docs/01–06` 状态头更新为现行维护（版本同步 v1.7.19），清理 M0/M1 前置表述；`cmd/rise` 新增文档状态一致性守卫。
 - **评审 R-08 撤回**：`Argon2id` 为标准拼写且字节级核对无误，不修改文档/快照，评审报告标注误报撤回。
 - **治理范围（ADR-042）**：完成评审报告 P1/P2 中的 R-05/R-06/R-07/R-10/R-12；同步 docs/03、04、06、observability、README 与生成器用法。
 - **第三阶段治理范围（ADR-043）**：完成 R-11（API 面规则、weak map 旁路清理、有界 quoteCache）与 R-13 查询能力核心子集（QueryBuilder 扩展与类型化 Scan）；R-13 其余能力（ORM 声明式关系与 N+1 检测、内置幂等键、多租户自动隔离）及 `pluginApps` 跨包弱引用登记保留后续规划。
