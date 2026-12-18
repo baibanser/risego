@@ -7,7 +7,7 @@
 - 模块路径：`github.com/baibanser/risego`
 - 最低 Go 版本：1.27（v1.3.3 起统一，原 D15 已废止）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
 - 许可证：MIT
-- 当前版本：**v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）**：CI 真实 S3 集成改用社区 AGPL MinIO 构建并校验 sha256；blog-api 开放博客列表/详情只读接口，OpenAPI `security` 输出改为标准对象数组并支持操作级显式关闭；
+- 当前版本：**v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）**：CI 真实 S3 集成改用固定版本的 AGPL MinIO 源码安装；blog-api 开放博客列表/详情只读接口，OpenAPI `security` 输出改为标准对象数组并支持操作级显式关闭；
   v1.7.15（能力缺口整改与第二轮复审修复，ADR-038/ADR-039）：Starter 日志/Otel 装配、队列指标语义与 `RunOnce --once`、调度 Cron/槽位游标/去重与 pgrecorder、ORM 批量钩子/预加载/多对多/decimal、Session Flash、Cache 抖动与观测、OpenAPI Document、插件依赖排序、存储上限/权限、邮件重试策略、Skills 扩至 16 个；复审修复 Flash 并发/CAS、ORM NULL/Valuer、Cron 边界与任务名、队列认领/RunOnce、SMTP 阶段重试、Starter auth 配置、OpenAPI 校验、memory Session 性能与文档漂移；
   v1.7.10（PostgreSQL 单库收口，ADR-035，历史兼容例外）：移除 MySQL/SQLite 适配器与 `database.Dialect`/`Dialecter` 等方言抽象，依赖移除 `go-sql-driver/mysql`/`modernc.org/sqlite`；测试改为隔离 schema 的本地 PostgreSQL（`-short` 跳过），CI 移除 MySQL service；修复 ORM PostgreSQL `uuid` 列映射与 `session/database.SaveVersion` 参数编号；文档改为 PostgreSQL 单库契约；
   v1.7.9（评审整改与安全加固，ADR-034）：修复校验消息、`readyz`/停机 hook 稳定性、内存锁、Argon2 边界、Redis 队列 trace 与 `cache/database Set(Forever)`；数据层默认连接池 20/2/30m、显式查询超时/启动重试；迁移 checksum/预构建/锁超时；OIDC HTTPS/JWKS 冷缺/state 辅助；API 语义签名门禁；Release 依赖 `verify`+`security`；ORM 分页上限 100；脚手架共享 `requireAuth` 与文档一致性；

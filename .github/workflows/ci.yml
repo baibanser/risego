@@ -94,15 +94,12 @@ jobs:
           go test ./... -count=1
       - name: 真实 S3/MinIO 集成（storage/s3）
         run: |
-          # dl.min.io/server/minio/... 全站 410；/aistor/minio 是商业 AIStor 构建，
-          # 无 license 时健康检查仍 200，但所有 S3 操作被拒绝，不能用于集成测试。
-          # 改用社区 AGPL 服务端镜像，固定版本并校验 sha256。
-          curl -fsSL --retry 3 --retry-delay 2 https://dl.minio.org.cn/server/minio/release/linux-amd64/minio.sha256sum -o /tmp/minio.sha256sum
-          curl -fsSL --retry 3 --retry-delay 2 https://dl.minio.org.cn/server/minio/release/linux-amd64/minio -o /tmp/minio
-          echo "$(cut -d' ' -f1 /tmp/minio.sha256sum)  /tmp/minio" | sha256sum -c -
-          chmod +x /tmp/minio
-          /tmp/minio --version
-          MINIO_ROOT_USER=minioadmin MINIO_ROOT_PASSWORD=minioadmin /tmp/minio server /tmp/minio-data --address 127.0.0.1:9000 > /tmp/minio.log 2>&1 &
+          # MinIO 社区版已停止预编译二进制与 Docker 镜像：dl.min.io/server 全站 410，
+          # /aistor/minio 是需 license 的商业构建，第三方镜像对 CI IP 返回 403。
+          # 按官方推荐从源码安装，固定归档前最后一个社区版提交避免 @latest 漂移。
+          GOBIN=/tmp/minio-bin go install github.com/minio/minio@v0.0.0-20260212201848-7aac2a2c5b7c
+          /tmp/minio-bin/minio --version
+          MINIO_ROOT_USER=minioadmin MINIO_ROOT_PASSWORD=minioadmin /tmp/minio-bin/minio server /tmp/minio-data --address 127.0.0.1:9000 > /tmp/minio.log 2>&1 &
           ready=0
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:9000/minio/health/ready >/dev/null 2>&1; then ready=1; break; fi
