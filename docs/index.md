@@ -25,7 +25,9 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
+当前：v1.7.17（CI MinIO 源码安装修复，修复第三方镜像返回 403）。
+
+历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 
 历史：v1.7.15（能力缺口整改与第二轮复审修复，ADR-038/ADR-039：Starter 日志/Otel、队列指标与 once、Cron/游标去重、ORM 钩子/预加载/decimal、Session Flash、Cache 抖动/观测、OpenAPI Document、插件依赖排序、存储/邮件可靠性、Skills 16 个；修复 Flash 并发/CAS、ORM NULL、Cron 边界、队列认领、SMTP 阶段重试与文档漂移；api-surface 0 移除/0 签名变更、新增 62）。
 文档随 `v*` tag 构建发布（`docs.yml`）；历史门禁基线快照见 `docs/snapshots/`

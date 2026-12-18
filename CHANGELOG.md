@@ -2,6 +2,14 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.17] — CI MinIO 源码安装修复
+
+> 发布版本 v1.7.17：修复 v1.7.16 中第三方 MinIO 镜像对 CI runner 返回 403 的问题，改用官方推荐的固定版本 AGPL 源码安装。无 API 变更。
+
+### Fixed（CI）
+
+- **MinIO 安装源**：`dl.min.io/server/minio/...` 全站 410、`/aistor/minio/...` 需商业 license、第三方镜像对 GitHub Actions IP 返回 403；CI 改为 `GOBIN=/tmp/minio-bin go install github.com/minio/minio@v0.0.0-20260212201848-7aac2a2c5b7c`，固定归档前最后一个社区版提交，实测 `TestS3RealEndpoint` 通过。
+
 ## [v1.7.16] — CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明
 
 > 发布版本 v1.7.16：CI 真实 S3 集成改用固定版本的 AGPL MinIO 源码安装；blog-api 开放博客列表/详情只读接口；OpenAPI `security` 输出改为标准对象数组并支持操作级显式关闭。无 API 移除或签名变更。
