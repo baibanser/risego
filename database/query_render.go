@@ -32,8 +32,16 @@ func (b *QueryBuilder) buildSelect(generic bool) (string, []any, error) {
 	if b.err != nil {
 		return "", nil, b.err
 	}
-	r := newRenderCtx(generic)
-	if err := b.renderSelect(r, false); err != nil {
+	// 复用旧实现的容量预留：外层 SQL 初始 256B、参数切片按顶层条件数预分配，
+	// 避免热路径 strings.Builder/args 多次扩容（基准门禁）。嵌套渲染共享同一上下文。
+	var r renderCtx
+	var ph phState
+	ph.generic = generic
+	r.ph = &ph
+	r.sb.Grow(256)
+	capHint := len(b.conds)*2 + len(b.scopes)
+	r.args = make([]any, 0, capHint)
+	if err := b.renderSelect(&r, false); err != nil {
 		return "", nil, err
 	}
 	return r.sb.String(), r.args, nil
@@ -68,7 +76,12 @@ func (b *QueryBuilder) renderSelect(r *renderCtx, embedded bool) error {
 	if b.distinct {
 		if len(b.distinctOn) > 0 {
 			r.sb.WriteString("DISTINCT ON (")
-			r.sb.WriteString(strings.Join(b.distinctOn, ", "))
+			for i, c := range b.distinctOn {
+				if i > 0 {
+					r.sb.WriteString(", ")
+				}
+				r.sb.WriteString(c)
+			}
 			r.sb.WriteString(") ")
 		} else {
 			r.sb.WriteString("DISTINCT ")
@@ -106,7 +119,12 @@ func (b *QueryBuilder) renderSelect(r *renderCtx, embedded bool) error {
 	}
 	if len(b.groups) > 0 {
 		r.sb.WriteString(" GROUP BY ")
-		r.sb.WriteString(strings.Join(b.groups, ", "))
+		for i, g := range b.groups {
+			if i > 0 {
+				r.sb.WriteString(", ")
+			}
+			r.sb.WriteString(g)
+		}
 	}
 	if len(b.havings) > 0 {
 		r.sb.WriteString(" HAVING ")
@@ -116,13 +134,22 @@ func (b *QueryBuilder) renderSelect(r *renderCtx, embedded bool) error {
 	}
 	if len(b.orders) > 0 {
 		r.sb.WriteString(" ORDER BY ")
-		r.sb.WriteString(strings.Join(b.orders, ", "))
+		for i, o := range b.orders {
+			if i > 0 {
+				r.sb.WriteString(", ")
+			}
+			r.sb.WriteString(o)
+		}
 	}
 	switch {
 	case b.page > 0:
-		r.sb.WriteString(" LIMIT " + strconv.Itoa(b.perPage) + " OFFSET " + strconv.Itoa((b.page-1)*b.perPage))
+		r.sb.WriteString(" LIMIT ")
+		r.sb.WriteString(strconv.Itoa(b.perPage))
+		r.sb.WriteString(" OFFSET ")
+		r.sb.WriteString(strconv.Itoa((b.page - 1) * b.perPage))
 	case b.hasLimit && b.limit > 0:
-		r.sb.WriteString(" LIMIT " + strconv.Itoa(b.limit))
+		r.sb.WriteString(" LIMIT ")
+		r.sb.WriteString(strconv.Itoa(b.limit))
 	case b.noLimit:
 		// 无 LIMIT 子句
 	default:
@@ -156,18 +183,32 @@ func (b *QueryBuilder) renderConds(r *renderCtx, conds []cond) error {
 func (b *QueryBuilder) renderCond(r *renderCtx, c cond) error {
 	switch c.kind {
 	case condCmp:
-		r.sb.WriteString("(" + c.col + " " + c.op + " " + r.bind(c.val) + ")")
+		r.sb.WriteByte('(')
+		r.sb.WriteString(c.col)
+		r.sb.WriteByte(' ')
+		r.sb.WriteString(c.op)
+		r.sb.WriteByte(' ')
+		r.sb.WriteString(r.bind(c.val))
+		r.sb.WriteByte(')')
 	case condNull:
-		r.sb.WriteString("(" + c.col + " " + c.op + ")")
+		r.sb.WriteByte('(')
+		r.sb.WriteString(c.col)
+		r.sb.WriteByte(' ')
+		r.sb.WriteString(c.op)
+		r.sb.WriteByte(')')
 	case condIn:
+		r.sb.WriteByte('(')
+		r.sb.WriteString(c.col)
+		r.sb.WriteByte(' ')
+		r.sb.WriteString(c.op)
 		if c.nph == 0 {
-			r.sb.WriteString("(" + c.col + " " + c.op + " ())")
+			r.sb.WriteString(" ())")
 			return nil
 		}
-		r.sb.WriteString("(" + c.col + " " + c.op + " (")
+		r.sb.WriteString(" (")
 		for i := 0; i < c.nph; i++ {
 			if i > 0 {
-				r.sb.WriteString(",")
+				r.sb.WriteByte(',')
 			}
 			if i >= len(c.vals) {
 				return errs.NewError("internal_error", "database: IN 条件参数数量不足")
@@ -176,12 +217,22 @@ func (b *QueryBuilder) renderCond(r *renderCtx, c cond) error {
 		}
 		r.sb.WriteString("))")
 	case condLike:
-		r.sb.WriteString("(" + c.col + " LIKE " + r.bind(c.val) + ")")
+		r.sb.WriteByte('(')
+		r.sb.WriteString(c.col)
+		r.sb.WriteString(" LIKE ")
+		r.sb.WriteString(r.bind(c.val))
+		r.sb.WriteByte(')')
 	case condBetween:
 		if len(c.vals) < 2 {
 			return errs.NewError("internal_error", "database: BETWEEN 条件参数数量不足")
 		}
-		r.sb.WriteString("(" + c.col + " BETWEEN " + r.bind(c.vals[0]) + " AND " + r.bind(c.vals[1]) + ")")
+		r.sb.WriteByte('(')
+		r.sb.WriteString(c.col)
+		r.sb.WriteString(" BETWEEN ")
+		r.sb.WriteString(r.bind(c.vals[0]))
+		r.sb.WriteString(" AND ")
+		r.sb.WriteString(r.bind(c.vals[1]))
+		r.sb.WriteByte(')')
 	case condGroup:
 		r.sb.WriteString("(")
 		if err := b.renderConds(r, c.group); err != nil {
@@ -192,7 +243,11 @@ func (b *QueryBuilder) renderCond(r *renderCtx, c cond) error {
 		if c.sub == nil {
 			return errs.NewError("internal_error", "database: IN 子查询条件缺少子查询")
 		}
-		r.sb.WriteString("(" + c.col + " " + c.op + " (")
+		r.sb.WriteByte('(')
+		r.sb.WriteString(c.col)
+		r.sb.WriteByte(' ')
+		r.sb.WriteString(c.op)
+		r.sb.WriteString(" (")
 		if err := c.sub.renderSelect(r, true); err != nil {
 			return err
 		}
@@ -201,13 +256,21 @@ func (b *QueryBuilder) renderCond(r *renderCtx, c cond) error {
 		if c.sub == nil {
 			return errs.NewError("internal_error", "database: EXISTS 条件缺少子查询")
 		}
-		r.sb.WriteString("(" + c.op + " (")
+		r.sb.WriteByte('(')
+		r.sb.WriteString(c.op)
+		r.sb.WriteString(" (")
 		if err := c.sub.renderSelect(r, true); err != nil {
 			return err
 		}
 		r.sb.WriteString("))")
 	case condCmpCol:
-		r.sb.WriteString("(" + c.col + " " + c.op + " " + c.col2 + ")")
+		r.sb.WriteByte('(')
+		r.sb.WriteString(c.col)
+		r.sb.WriteByte(' ')
+		r.sb.WriteString(c.op)
+		r.sb.WriteByte(' ')
+		r.sb.WriteString(c.col2)
+		r.sb.WriteByte(')')
 	case condRaw:
 		r.sb.WriteString("(")
 		if err := renderRawPlaceholders(r, c.raw, c.vals); err != nil {
@@ -335,6 +398,7 @@ func (b *QueryBuilder) buildWherePh(ph *phState) (string, []any, bool, error) {
 		return "", nil, false, nil
 	}
 	r := &renderCtx{ph: ph}
+	r.sb.Grow(128)
 	r.sb.WriteString(" WHERE ")
 	if err := b.renderWhere(r); err != nil {
 		return "", nil, false, err
