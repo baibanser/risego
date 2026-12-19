@@ -160,3 +160,20 @@ func TestArgon2VerifyRejectsWeakParams(t *testing.T) {
 		t.Fatal("极弱参数哈希 VerifyOrDummy 应返回 false")
 	}
 }
+
+// 回归：PHC 各段解析/解码失败分支均显式拒绝（非法版本/参数/盐/哈希）。
+func TestArgon2VerifyMalformedPHC(t *testing.T) {
+	h := crypt.NewHasher(crypt.TestParams())
+	validSalt := "c2FsdHNhbHQ"
+	validHash := "aGFzaGhhc2hoYXNoaGFzaA"
+	for _, hash := range []string{
+		"$argon2id$badversion$m=1024,t=1,p=1$" + validSalt + "$" + validHash,
+		"$argon2id$v=19$badparams$" + validSalt + "$" + validHash,
+		"$argon2id$v=19$m=1024,t=1,p=1$!!!$" + validHash,
+		"$argon2id$v=19$m=1024,t=1,p=1$" + validSalt + "$!!!",
+	} {
+		if ok, err := h.Verify(hash, "pw"); err == nil || ok {
+			t.Fatalf("畸形 PHC 应拒绝: hash=%s ok=%v err=%v", hash, ok, err)
+		}
+	}
+}

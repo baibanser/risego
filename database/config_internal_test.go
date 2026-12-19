@@ -85,6 +85,12 @@ func TestRetryWithBackoff(t *testing.T) {
 type timeoutFakeQ struct{}
 
 func (timeoutFakeQ) Exec(ctx context.Context, sql string, args ...any) (Result, error) {
+	// 显式短超时场景：直接等待派生 ctx 到期，避免 5ms 定时器与 30ms 成功分支
+	// 在调度延迟下同时就绪导致 select 随机选择成功分支（测试确定性）。
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) <= 30*time.Millisecond {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -94,6 +100,10 @@ func (timeoutFakeQ) Exec(ctx context.Context, sql string, args ...any) (Result, 
 }
 
 func (timeoutFakeQ) Query(ctx context.Context, sql string, args ...any) (Rows, error) {
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) <= 30*time.Millisecond {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()

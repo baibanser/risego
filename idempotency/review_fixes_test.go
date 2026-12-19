@@ -7,6 +7,17 @@ import (
 	"github.com/baibanser/risego/idempotency"
 )
 
+// 回归：EnsureTable 空表名报错；nil ctx 归一化为 Background 可正常建表。
+func TestEnsureTableEmptyNameAndNilContext(t *testing.T) {
+	ctx, db := openIdemDB(t)
+	if err := idempotency.EnsureTable(ctx, db, idempotency.WithTable("")); errCode(err) != "invalid_argument" {
+		t.Fatalf("空表名应 invalid_argument: %v", err)
+	}
+	if err := idempotency.EnsureTable(nil, db, idempotency.WithTable("idem_nil_ctx")); err != nil { //nolint:staticcheck // 验证 nil ctx 防御归一化
+		t.Fatalf("nil ctx EnsureTable 应归一化成功: %v", err)
+	}
+}
+
 // 回归 P-12：EnsureTable 为 updated_at 建索引（默认/自定义表、重复调用幂等）。
 func TestEnsureTableCreatesUpdatedAtIndex(t *testing.T) {
 	ctx, db := openIdemDB(t)

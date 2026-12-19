@@ -25,6 +25,7 @@ func TestNewHasherInvalidParamsDoNotPanicOrAllocate(t *testing.T) {
 	cases := []Params{
 		{Memory: maxMemoryKiB + 1},
 		{Memory: 1, Time: maxTime + 1},
+		{Time: maxTime + 1},
 		{Threads: maxThreads + 1},
 		{KeyLen: 1},
 		{SaltLen: 1},
