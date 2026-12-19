@@ -2,6 +2,18 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.23] — 替代发布：v1.7.22 第二轮复审整改与 CRUD 生成器增强（CI 服务镜像源修复）
+
+> 本版本替代 v1.7.22（v1.7.22 标签因 CI 启动 postgres service 容器时拉取 `public.ecr.aws/docker/library/postgres:16-alpine` 返回 `Data limit exceeded` 未完成 Release；标签保留不移动）。内容包含 v1.7.22 全部变更与 CI 修复。
+
+### Fixed
+
+- **CI 服务容器镜像源**：`quality` 与 `integration` 的 PostgreSQL 16/18-alpine 与 Redis 7-alpine service 统一从 `public.ecr.aws/docker/library/*` 切换为 `mirror.gcr.io/library/*`（Docker 官方镜像镜像），避开 ECR Public 数据配额限制与 Docker Hub 直接鉴权/限流；已本地验证三个 tag manifest 均可匿名访问。
+
+### 升级说明（v1.7.23）
+
+- 与 v1.7.22 相同（见下方 `[v1.7.22]` 段落）；本补丁仅修复 CI 服务容器镜像源，无运行时代码/API/测试行为变化；`api-surface.json` 相对 v1.7.19 仍为新增 8 个导出符号、0 移除/0 签名变更。
+
 ## [v1.7.22] — 替代发布：v1.7.21 第二轮复审整改与 CRUD 生成器增强（短测稳定性与覆盖率门禁修复）
 
 > 本版本替代 v1.7.21（v1.7.21 标签因 quality `go test ./... -short` 中查询超时测试偶发失败与分项覆盖率棘轮（crypt/orm/migrate/idempotency 低于基线）未完成 Release；标签保留不移动）。内容包含 v1.7.21 全部变更与修复。
