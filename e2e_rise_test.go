@@ -84,7 +84,9 @@ func TestScaffoldEndToEnd(t *testing.T) {
 	runCmd(t, project, "go", "mod", "edit",
 		"-replace", "github.com/baibanser/risego="+repo)
 	runCmd(t, project, bin, "make:crud", "User")
-	runCmd(t, project, bin, "make:crud", "Order", "--field", "title:string:64,amount:bigint:default=0,active:bool,price:decimal:12:2:default=0.00,trace_uuid:uuid,occurred_at:time,payload:jsonb,code:string:32:unique,user_id:bigint:ref=user.id:belongs=User")
+	runCmd(t, project, bin, "make:crud", "Order", "--field", "summary:string:64:nullable,title:string:64,amount:bigint:default=0,active:bool,price:decimal:12:2:default=0.00,trace_uuid:uuid,occurred_at:time,payload:jsonb,code:string:32:unique,user_id:bigint:ref=user.id:belongs=User")
+	runCmd(t, project, bin, "make:module", "billing")
+	runCmd(t, project, bin, "make:crud", "Invoice", "--dir", "billing")
 
 	// DEV-003：显式依赖准备阶段——go mod tidy（允许网络/模块缓存）生成
 	// go.sum 并预热缓存，后续构建在 GOPROXY=off 下验证可独立构建。
@@ -105,6 +107,12 @@ func TestScaffoldEndToEnd(t *testing.T) {
 	if out, err := valTest.CombinedOutput(); err != nil {
 		t.Fatalf("生成物 Validate 测试失败: %v\n%s", err, out)
 	}
+	billingTest := exec.Command("go", "test", "./app/billing/routes", "./app/billing/validate", "-count=1")
+	billingTest.Dir = project
+	billingTest.Env = env
+	if out, err := billingTest.CombinedOutput(); err != nil {
+		t.Fatalf("多模块骨架测试失败: %v\n%s", err, out)
+	}
 	runCmd(t, project, bin, "make:migration", "add_phone_to_user")
 
 	elapsed := time.Since(start)
@@ -120,15 +128,19 @@ func TestScaffoldEndToEnd(t *testing.T) {
 		"app/api/controller/order.go",
 		"app/api/validate/order.go",
 		"app/api/validate/order_test.go",
-		"routes/order.go",
+		"app/api/routes/order.go",
+		"app/billing/routes/doc.go",
+		"app/billing/routes/routes_test.go",
+		"app/billing/routes/invoice.go",
+		"app/billing/README.md",
 		"app/api/service/user.go",
 		"app/api/controller/user.go",
 		"app/api/validate/user.go",
 		"app/api/validate/user_test.go",
-		"routes/user.go",
+		"app/api/routes/user.go",
 		"database/migrations/0001_create_user.go",
 		"database/migrations/0002_create_order.go",
-		"database/migrations/0003_add_phone_to_user.go",
+		"database/migrations/0004_add_phone_to_user.go",
 		"bootstrap/app.go",
 		"main.go",
 		".risego-version",
@@ -165,6 +177,16 @@ func TestScaffoldEndToEnd(t *testing.T) {
 	ctrl, _ := os.ReadFile(filepath.Join(project, "app/api/controller/user.go"))
 	if !contains(string(ctrl), "return ctx.NoContent()") {
 		t.Fatal("生成 CRUD Destroy 成功应返回 204 NoContent（P2-09）")
+	}
+	if !contains(string(ctrl), "func (c *UserController) Update") {
+		t.Fatal("生成 CRUD 应包含 PUT Update 控制器方法")
+	}
+	if !contains(string(ctrl), "func (c *UserController) Patch") {
+		t.Fatal("生成 CRUD 应包含 PATCH Patch 控制器方法")
+	}
+	routesRaw, _ := os.ReadFile(filepath.Join(project, "app/api/routes/user.go"))
+	if !contains(string(routesRaw), `g.Put("/user/{id}"`) || !contains(string(routesRaw), `g.Patch("/user/{id}"`) || !contains(string(routesRaw), "auth func(risego.Handler) risego.Handler") {
+		t.Fatalf("生成模块路由应注册 PUT/PATCH 并显式注入认证包装:\n%s", routesRaw)
 	}
 }
 

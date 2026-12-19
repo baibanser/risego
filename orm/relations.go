@@ -62,15 +62,42 @@ func WithBelongsTo[T, C any](field, parentFKField, relatedKeyCol string, related
 	}
 }
 
+// manyToManyConfig 收集多对多关系的显式中间表租户策略。
+type manyToManyConfig struct {
+	joinTenantCol string
+	joinTenantSet bool
+	globalJoin    bool
+}
+
+func registerManyToMany[T, C any](field, parentKeyField, joinTable, joinParentCol, joinChildCol string, child *Repository[C], cfg manyToManyConfig) RepositoryOption[T] {
+	return func(o *modelOpts[T]) {
+		o.relationSpecs = append(o.relationSpecs, func(repo *Repository[T]) (*relation[T], error) {
+			return prepareManyToMany[T, C](repo, field, parentKeyField, joinTable, joinParentCol, joinChildCol, child, cfg)
+		})
+	}
+}
+
 // WithManyToMany 声明 ManyToMany 关系（经中间表批量加载，按子表主键查询并去重）。
 // field 精确类型 []C；parentKeyField 为父模型键字段；joinTable/joinParentCol/joinChildCol
 // 为中间表及列名；child 为子仓储（主键列作为子键）。
+// 父仓储启用租户时必须改用 WithTenantManyToMany（声明中间表租户列）或
+// WithGlobalManyToMany（显式全局关联表），否则构造期 fail-closed，见 ADR-059。
 func WithManyToMany[T, C any](field, parentKeyField, joinTable, joinParentCol, joinChildCol string, child *Repository[C]) RepositoryOption[T] {
-	return func(o *modelOpts[T]) {
-		o.relationSpecs = append(o.relationSpecs, func(repo *Repository[T]) (*relation[T], error) {
-			return prepareManyToMany[T, C](repo, field, parentKeyField, joinTable, joinParentCol, joinChildCol, child)
-		})
-	}
+	return registerManyToMany[T, C](field, parentKeyField, joinTable, joinParentCol, joinChildCol, child, manyToManyConfig{})
+}
+
+// WithTenantManyToMany 声明带中间表租户过滤的 ManyToMany 关系（ADR-059）：
+// joinTenantCol 为中间表租户列，加载时按当前租户过滤关联链接；其余参数同 WithManyToMany。
+func WithTenantManyToMany[T, C any](field, parentKeyField, joinTable, joinParentCol, joinChildCol, joinTenantCol string, child *Repository[C]) RepositoryOption[T] {
+	return registerManyToMany[T, C](field, parentKeyField, joinTable, joinParentCol, joinChildCol, child,
+		manyToManyConfig{joinTenantCol: joinTenantCol, joinTenantSet: true})
+}
+
+// WithGlobalManyToMany 声明中间表为跨租户全局关联表的 ManyToMany 关系（ADR-059）；
+// 仅在业务确认中间表不含租户边界时显式使用，其余参数同 WithManyToMany。
+func WithGlobalManyToMany[T, C any](field, parentKeyField, joinTable, joinParentCol, joinChildCol string, child *Repository[C]) RepositoryOption[T] {
+	return registerManyToMany[T, C](field, parentKeyField, joinTable, joinParentCol, joinChildCol, child,
+		manyToManyConfig{globalJoin: true})
 }
 
 // WithAutoPreload 开启仓储级自动关系预加载（默认关闭）；仍可被
@@ -81,6 +108,15 @@ func WithAutoPreload[T any]() RepositoryOption[T] {
 
 func relationErr(field, msg string) error {
 	return errs.NewError("invalid_argument", fmt.Sprintf("orm: 关系字段 %q %s", field, msg))
+}
+
+// validateRelationTenant 构造期 fail-closed：父仓储启用租户列时，子仓储必须显式启用
+// 租户列或声明 WithTenantExempt 全局表例外，避免关系加载静默绕过租户边界（ADR-059）。
+func validateRelationTenant[T, C any](repo *Repository[T], field string, child *Repository[C]) error {
+	if !repo.tenantScoped() || child.tenantScoped() || child.tenantExempt {
+		return nil
+	}
+	return relationErr(field, "父仓储已启用租户列，子仓储必须使用 WithTenantColumn 或显式 WithTenantExempt")
 }
 
 func validateRelationModel[T, C any](repo *Repository[T], field string, child *Repository[C], parentKey string, many bool) (idx []int, useString bool, err error) {
@@ -155,6 +191,9 @@ func prepareHasMany[T, C any](repo *Repository[T], field, parentKey, childFK str
 	if err != nil {
 		return nil, err
 	}
+	if err := validateRelationTenant(repo, field, child); err != nil {
+		return nil, err
+	}
 	if err := validateChildColumn(child, childFK, "外键"); err != nil {
 		return nil, err
 	}
@@ -216,6 +255,9 @@ func prepareHasMany[T, C any](repo *Repository[T], field, parentKey, childFK str
 func preparePointerRelation[T, C any](repo *Repository[T], kind relationKind, field, parentFK, relatedKey string, child *Repository[C]) (*relation[T], error) {
 	idx, useString, err := validateRelationModel[T, C](repo, field, child, parentFK, false)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateRelationTenant(repo, field, child); err != nil {
 		return nil, err
 	}
 	if err := validateChildColumn(child, relatedKey, "关联键"); err != nil {
@@ -280,9 +322,12 @@ func preparePointerRelation[T, C any](repo *Repository[T], kind relationKind, fi
 	return &relation[T]{field: field, fieldIdx: idx, load: load}, nil
 }
 
-func prepareManyToMany[T, C any](repo *Repository[T], field, parentKey, joinTable, joinParentCol, joinChildCol string, child *Repository[C]) (*relation[T], error) {
+func prepareManyToMany[T, C any](repo *Repository[T], field, parentKey, joinTable, joinParentCol, joinChildCol string, child *Repository[C], cfg manyToManyConfig) (*relation[T], error) {
 	idx, useString, err := validateRelationModel[T, C](repo, field, child, parentKey, true)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateRelationTenant(repo, field, child); err != nil {
 		return nil, err
 	}
 	if child.meta.pkCol == "" {
@@ -296,13 +341,44 @@ func prepareManyToMany[T, C any](repo *Repository[T], field, parentKey, joinTabl
 			return nil, relationErr(field, fmt.Sprintf("中间表/列名 %q 非法: %v", ident, err))
 		}
 	}
+	if cfg.joinTenantSet && cfg.globalJoin {
+		return nil, relationErr(field, "不能同时声明中间表租户列与全局关联表")
+	}
+	if cfg.joinTenantSet {
+		if cfg.joinTenantCol == "" {
+			return nil, relationErr(field, "WithJoinTenantColumn 租户列名不能为空")
+		}
+		if _, err := database.QuoteIdent(cfg.joinTenantCol); err != nil {
+			return nil, relationErr(field, fmt.Sprintf("中间表租户列 %q 非法: %v", cfg.joinTenantCol, err))
+		}
+		if !repo.tenantScoped() && !child.tenantScoped() {
+			return nil, relationErr(field, "声明中间表租户列需要父或子仓储启用租户列")
+		}
+	}
+	if repo.tenantScoped() && !cfg.joinTenantSet && !cfg.globalJoin {
+		return nil, relationErr(field, "父仓储已启用租户列，ManyToMany 必须声明 WithJoinTenantColumn 或显式 WithGlobalJoinTable")
+	}
 	load := func(ctx context.Context, parents []T) error {
 		if len(parents) == 0 {
 			return nil
 		}
+		var joinScope *m2mJoinScope
+		if cfg.joinTenantSet {
+			var tid string
+			var terr error
+			if repo.tenantScoped() {
+				tid, terr = repo.requireTenant(ctx)
+			} else {
+				tid, terr = child.requireTenant(ctx)
+			}
+			if terr != nil {
+				return terr
+			}
+			joinScope = &m2mJoinScope{tenantCol: cfg.joinTenantCol, tenantID: tid}
+		}
 		cc := child.withExecDisabledAuto(repo.exec)
 		if useString {
-			many, err := LoadManyToManyStr[T, C](ctx, cc, parents, joinTable, joinParentCol, joinChildCol, parentKey)
+			many, err := loadManyToMany[T, C, string](ctx, cc, parents, joinTable, joinParentCol, joinChildCol, parentKey, joinScope)
 			if err != nil {
 				return err
 			}
@@ -325,7 +401,7 @@ func prepareManyToMany[T, C any](repo *Repository[T], field, parentKey, joinTabl
 			}
 			return nil
 		}
-		many, err := LoadManyToMany[T, C](ctx, cc, parents, joinTable, joinParentCol, joinChildCol, parentKey)
+		many, err := loadManyToMany[T, C, int64](ctx, cc, parents, joinTable, joinParentCol, joinChildCol, parentKey, joinScope)
 		if err != nil {
 			return err
 		}

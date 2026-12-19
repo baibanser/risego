@@ -18,7 +18,7 @@ import (
 
 // Version CLI 版本（唯一版本来源；模板版本与之绑定，发布可用
 // `-ldflags "-X main.Version=vX.Y.Z"` 注入，见 .goreleaser.yaml）。
-var Version = "v1.7.23"
+var Version = "v1.7.24"
 
 func main() {
 	root := &cobra.Command{
@@ -27,9 +27,6 @@ func main() {
 	}
 	root.AddCommand(versionCmd(), newCmd(), doctorCmd(), docsCmd())
 	for _, c := range makeCommands() {
-		// make:* 通用旗标
-		c.Flags().StringVar(&moduleFlag, "module", "", "Go 模块路径（默认读 go.mod）")
-		c.Flags().StringVar(&moduleDirFlag, "dir", "api", "模块目录（app/<dir>）")
 		root.AddCommand(c)
 	}
 	if err := root.Execute(); err != nil {
@@ -162,8 +159,29 @@ func makeCommands() []*cobra.Command {
 		},
 	}
 	crudCmd.Flags().StringArrayVar(&crudFields, "field", nil,
-		"字段规格：name:type[:size][:min=N][:default=V][:unique][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]（type: string/text/int/bigint/bool/decimal/uuid/time/jsonb；decimal 可用 name:decimal[:precision[:scale]]，默认 20,2；action 可选 cascade/restrict/set_null/set_default/no_action），可重复或用逗号分隔")
+		"字段规格：name:type[:size][:min=N][:default=V][:unique][:nullable][:updatable|no-update][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]（type: string/text/int/bigint/bool/decimal/uuid/time/jsonb；decimal 可用 name:decimal[:precision[:scale]]，默认 20,2；action 可选 cascade/restrict/set_null/set_default/no_action；nullable 生成可空列并允许 PATCH 显式 null；敏感列默认不进入 PUT/PATCH 更新，可显式 updatable/no-update 覆盖），可重复或用逗号分隔")
 	cmds = append(cmds, crudCmd)
+	moduleCmd := &cobra.Command{
+		Use:   "make:module <module>",
+		Short: "创建标准模块骨架（controller/service/model/validate/routes）且不修改 bootstrap",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root, err := findRoot()
+			if err != nil {
+				return err
+			}
+			return scaffold.MakeModule(root, args[0])
+		},
+	}
+	cmds = append(cmds, moduleCmd)
+	for _, c := range cmds {
+		if c.Name() == "make:module" {
+			continue // 模块标识符由位置参数指定，不注册 --module/--dir，避免默认 api 冲突
+		}
+		// make:* 通用旗标
+		c.Flags().StringVar(&moduleFlag, "module", "", "Go 模块路径（默认读 go.mod）")
+		c.Flags().StringVar(&moduleDirFlag, "dir", "api", "模块标识符（落到 app/<dir>；小写字母开头，仅 a-z0-9_）")
+	}
 	return cmds
 }
 

@@ -284,4 +284,143 @@ func TestMakeCRUDFieldSpecErrors(t *testing.T) {
 			t.Fatalf("case %d spec=%v 应返回 invalid_argument，实际 %v", i, spec, err)
 		}
 	}
+	// 更新策略标记冲突应报错。
+	root := gen(t, "")
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "Order", "title:string:updatable:no-update"); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("冲突更新策略标记应 invalid_argument: %v", err)
+	}
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "Order", "title:string:nullable:nullable"); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("重复 nullable 标记应 invalid_argument: %v", err)
+	}
+}
+
+func TestMakeCRUDUpdateFieldPolicy(t *testing.T) {
+	root := gen(t, "")
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "Profile",
+		"title:string:64:no-update,display_name:string:32,password:string:64,status:int:default=1,amount:bigint:default=0,role_id:bigint:updatable,notes:text:no-update"); err != nil {
+		t.Fatalf("MakeCRUD Profile: %v", err)
+	}
+	val := readFile(t, filepath.Join(root, "app", "api", "validate", "profile.go"))
+	idx := strings.Index(val, "type UpdateProfileRequest struct")
+	if idx < 0 {
+		t.Fatalf("缺少 UpdateProfileRequest:\n%s", val)
+	}
+	updateDTO := val[idx:]
+	for _, want := range []string{"DisplayName string", "RoleID int64"} {
+		if !strings.Contains(updateDTO, want) {
+			t.Fatalf("UpdateRequest 应包含显式可更新字段 %q:\n%s", want, updateDTO)
+		}
+	}
+	for _, notWant := range []string{"Title string", "Password string", "Status int", "Amount int64", "Notes string"} {
+		if strings.Contains(updateDTO, notWant) {
+			t.Fatalf("UpdateRequest 不应包含敏感/禁止更新字段 %q:\n%s", notWant, updateDTO)
+		}
+	}
+	svc := readFile(t, filepath.Join(root, "app", "api", "service", "profile.go"))
+	start := strings.Index(svc, "type UpdateProfileInput struct")
+	end := strings.Index(svc, "// Delete")
+	if start < 0 || end < start {
+		t.Fatalf("缺少 UpdateProfileInput/Update 方法:\n%s", svc)
+	}
+	updateSvc := svc[start:end]
+	for _, want := range []string{"DisplayName string", "RoleID int64", "UpdateFields(ctx, id, m, orm.FieldsOf[model.Profile](mask))"} {
+		if !strings.Contains(updateSvc, want) {
+			t.Fatalf("Update Service 缺少 %q:\n%s", want, updateSvc)
+		}
+	}
+	for _, notWant := range []string{"Password", "Status", "Amount", "Title:", "Notes"} {
+		if strings.Contains(updateSvc, notWant) {
+			t.Fatalf("Update Service 不应包含禁止更新字段 %q:\n%s", notWant, updateSvc)
+		}
+	}
+	valTest := readFile(t, filepath.Join(root, "app", "api", "validate", "profile_test.go"))
+	if !strings.Contains(valTest, "TestUpdateProfileRequestRules") {
+		t.Fatalf("应生成 Update 请求验证测试:\n%s", valTest)
+	}
+
+	patchIdx := strings.Index(val, "type PatchProfileRequest struct")
+	if patchIdx < 0 {
+		t.Fatalf("缺少 PatchProfileRequest:\n%s", val)
+	}
+	patchDTO := val[patchIdx:]
+	for _, want := range []string{"DisplayName orm.Optional[string]", "RoleID orm.Optional[int64]", "func (r PatchProfileRequest) Validate() error"} {
+		if !strings.Contains(patchDTO, want) {
+			t.Fatalf("PatchRequest 缺少 %q:\n%s", want, patchDTO)
+		}
+	}
+	for _, notWant := range []string{"Password", "Status", "Amount", "Title", "Notes"} {
+		if strings.Contains(patchDTO, notWant) {
+			t.Fatalf("PatchRequest 不应包含禁止更新字段 %q:\n%s", notWant, patchDTO)
+		}
+	}
+	for _, want := range []string{"type PatchProfileInput struct", "func (s *ProfileService) Patch", "orm.PatchOf[model.Profile](&in)", "s.repo.Find(ctx, id)"} {
+		if !strings.Contains(svc, want) {
+			t.Fatalf("Patch Service 缺少 %q:\n%s", want, svc)
+		}
+	}
+	ctrl := readFile(t, filepath.Join(root, "app", "api", "controller", "profile.go"))
+	if !strings.Contains(ctrl, "func (c *ProfileController) Patch") || !strings.Contains(ctrl, "req.Validate()") {
+		t.Fatalf("Patch Controller 未生成或未调用 Validate:\n%s", ctrl)
+	}
+}
+
+func TestMakeCRUDPatchNullableFieldSpec(t *testing.T) {
+	root := gen(t, "")
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "Draft",
+		"summary:string:64:nullable,note:text:nullable:no-update,title:string:64"); err != nil {
+		t.Fatalf("MakeCRUD Draft: %v", err)
+	}
+	mig := readFile(t, filepath.Join(root, "database", "migrations", "0001_create_draft.go"))
+	for _, want := range []string{`t.String("summary", 64).Nullable()`, `t.Text("note").Nullable()`} {
+		if !strings.Contains(mig, want) {
+			t.Fatalf("nullable 迁移缺少 %q:\n%s", want, mig)
+		}
+	}
+	val := readFile(t, filepath.Join(root, "app", "api", "validate", "draft.go"))
+	// nullable 无默认字段创建校验应放宽为 omitempty。
+	if !strings.Contains(val, `Summary string `+"`"+`json:"summary" form:"summary" validate:"omitempty,max=64"`+"`") {
+		t.Fatalf("nullable 字段 Create 校验应为 omitempty:\n%s", val)
+	}
+	patchIdx := strings.Index(val, "type PatchDraftRequest struct")
+	if patchIdx < 0 {
+		t.Fatalf("缺少 PatchDraftRequest:\n%s", val)
+	}
+	patchDTO := val[patchIdx:]
+	if !strings.Contains(patchDTO, "Summary orm.Optional[string]") || !strings.Contains(patchDTO, "Title orm.Optional[string]") {
+		t.Fatalf("PatchRequest 字段错误:\n%s", patchDTO)
+	}
+	if strings.Contains(patchDTO, "Note orm.Optional") {
+		t.Fatalf("no-update 字段不应进入 PatchRequest:\n%s", patchDTO)
+	}
+	if strings.Contains(patchDTO, "字段 summary 不允许显式 null") {
+		t.Fatalf("nullable 字段不应生成非空 null 拒绝分支:\n%s", patchDTO)
+	}
+	if !strings.Contains(patchDTO, "字段 title 不允许显式 null") {
+		t.Fatalf("非 nullable 字段应生成 null 拒绝分支:\n%s", patchDTO)
+	}
+	valTest := readFile(t, filepath.Join(root, "app", "api", "validate", "draft_test.go"))
+	if !strings.Contains(valTest, "TestPatchDraftRequestThreeStateAndValidate") || !strings.Contains(valTest, "orm.Null[string]()") {
+		t.Fatalf("缺少 PATCH 三态生成测试:\n%s", valTest)
+	}
+}
+
+func TestMakeCRUDAllSensitiveUpdateFields(t *testing.T) {
+	root := gen(t, "")
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "Secret", "password:string:64,status:int:default=1,amount:bigint:default=0"); err != nil {
+		t.Fatalf("MakeCRUD Secret: %v", err)
+	}
+	val := readFile(t, filepath.Join(root, "app", "api", "validate", "secret.go"))
+	idx := strings.Index(val, "type UpdateSecretRequest struct")
+	if idx < 0 || strings.Contains(val[idx:], "Password") || strings.Contains(val[idx:], "Status") || strings.Contains(val[idx:], "Amount") {
+		t.Fatalf("全部敏感字段不应进入 Update DTO:\n%s", val)
+	}
+	svc := readFile(t, filepath.Join(root, "app", "api", "service", "secret.go"))
+	if !strings.Contains(svc, `"github.com/baibanser/risego/errs"`) || !strings.Contains(svc, "无可更新字段") ||
+		!strings.Contains(svc, "func (s *SecretService) Patch") {
+		t.Fatalf("无可更新字段时应生成安全失败实现:\n%s", svc)
+	}
+	if idx := strings.Index(val, "type PatchSecretRequest struct"); idx < 0 ||
+		strings.Contains(val[idx:], "Password") || !strings.Contains(val[idx:], "Secret 无可更新字段") {
+		t.Fatalf("无可更新字段的 Patch 请求应安全失败:\n%s", val)
+	}
 }

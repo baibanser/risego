@@ -37,6 +37,9 @@ const maxPageSize = 100
 func (r *Repository[T]) Query(ctx context.Context) *Builder[T] {
 	database.CheckGuard(ctx, r.exec)
 	qb := r.exec.Table(r.meta.table)
+	if r.requireQueryLimit {
+		qb.RequireQueryLimit()
+	}
 	if r.meta.deleted != "" {
 		qb.Where(r.meta.deleted, nil) // 首个条件：软删除过滤
 	}

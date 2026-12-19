@@ -91,6 +91,47 @@ func (c *{{.Name}}Controller) Create(ctx *risego.Context) error {
 	return ctx.Created("创建成功", to{{.Name}}Response(m))
 }
 
+// Update PUT /{{.Table}}/{id}（完整更新语义；未提交的可更新字段按零值写入）
+func (c *{{.Name}}Controller) Update(ctx *risego.Context) error {
+	id, err := ctx.ParamInt64E("id")
+	if err != nil {
+		return err // invalid_argument → 422
+	}
+	var req validate.Update{{.Name}}Request
+	if err := ctx.Bind(&req); err != nil {
+		return err // *validate.Errors → 422
+	}
+	m, err := c.svc.Update(ctx, id, service.Update{{.Name}}Input{
+{{range .Fields}}{{if .Updatable}}		{{.Name}}: req.{{.Name}},
+{{end}}{{end}}	})
+	if err != nil {
+		return err
+	}
+	return ctx.Success("更新成功", to{{.Name}}Response(m))
+}
+
+// Patch PATCH /{{.Table}}/{id}（仅更新已提交字段；缺键不更新，null 按 nullable 规则）
+func (c *{{.Name}}Controller) Patch(ctx *risego.Context) error {
+	id, err := ctx.ParamInt64E("id")
+	if err != nil {
+		return err // invalid_argument → 422
+	}
+	var req validate.Patch{{.Name}}Request
+	if err := ctx.Bind(&req); err != nil {
+		return err // *validate.Errors → 422
+	}
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	m, err := c.svc.Patch(ctx, id, service.Patch{{.Name}}Input{
+{{range .Fields}}{{if .Updatable}}		{{.Name}}: req.{{.Name}},
+{{end}}{{end}}	})
+	if err != nil {
+		return err
+	}
+	return ctx.Success("更新成功", to{{.Name}}Response(m))
+}
+
 // Destroy DELETE /{{.Table}}/{id}
 func (c *{{.Name}}Controller) Destroy(ctx *risego.Context) error {
 	id, err := ctx.ParamInt64E("id")

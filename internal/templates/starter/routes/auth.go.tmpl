@@ -3,8 +3,9 @@ package routes
 
 import "github.com/baibanser/risego"
 
-// requireAuth 要求 c.User() 非空；需在 bootstrap 装配 TokenAuth 或 Session+RBAC 等认证中间件。
-func requireAuth(next risego.Handler) risego.Handler {
+// RequireAuth 要求 c.User() 非空；需在 bootstrap 装配 TokenAuth 或 Session+RBAC 等认证中间件。
+// 生成的模块 CRUD 路由通过显式参数注入该认证包装（不跨包依赖私有 helper）。
+func RequireAuth(next risego.Handler) risego.Handler {
 	return func(c *risego.Context) error {
 		if c.User() == nil {
 			return risego.ErrUnauthorized

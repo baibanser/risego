@@ -176,3 +176,71 @@ func TestBuildSelectFull(t *testing.T) {
 		t.Fatalf("args=%v", args)
 	}
 }
+
+func TestRequireQueryLimitStrictMode(t *testing.T) {
+	dbStrict := database.New(nil, database.WithRequireQueryLimit())
+	if _, _, err := dbStrict.Table("user").Build(); !errors.Is(err, errs.ErrInvalid) ||
+		!strings.Contains(err.Error(), "严格范围模式") {
+		t.Fatalf("严格模式下未声明范围应 invalid_argument(limit_required): %v", err)
+	}
+	if _, _, err := dbStrict.Table("user").Where("status", 1).SQL(); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("严格模式下 SQL() 也应构建期失败: %v", err)
+	}
+	if _, _, err := dbStrict.Table("user").Limit(10).Build(); err != nil {
+		t.Fatalf("Limit 应放行: %v", err)
+	}
+	if _, _, err := dbStrict.Table("user").Page(1, 10).Build(); err != nil {
+		t.Fatalf("Page 应放行: %v", err)
+	}
+	if _, _, err := dbStrict.Table("user").NoLimit().Build(); err != nil {
+		t.Fatalf("显式 NoLimit 应放行: %v", err)
+	}
+	// Builder 级开关与默认行为保持兼容。
+	if _, _, err := database.NewQueryBuilder("user").RequireQueryLimit().Build(); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("Builder RequireQueryLimit 应拒绝缺失范围: %v", err)
+	}
+	sql, _, err := database.NewQueryBuilder("user").Build()
+	if err != nil || !strings.Contains(sql, "LIMIT 0") {
+		t.Fatalf("默认模式应保持既有 LIMIT 0 契约: %v %s", err, sql)
+	}
+}
+
+func TestRangeStateLastCallWins(t *testing.T) {
+	cases := []struct {
+		name string
+		b    *database.QueryBuilder
+		want string
+		not  string
+	}{
+		{"page_then_limit", database.NewQueryBuilder("user").Page(2, 10).Limit(5), "LIMIT 5", "OFFSET"},
+		{"limit_then_page", database.NewQueryBuilder("user").Limit(5).Page(2, 10), "LIMIT 10 OFFSET 10", "LIMIT 5"},
+		{"nolimit_then_page", database.NewQueryBuilder("user").NoLimit().Page(2, 10), "LIMIT 10 OFFSET 10", ""},
+		{"page_then_nolimit", database.NewQueryBuilder("user").Page(2, 10).NoLimit(), `FROM "user"`, "LIMIT"},
+		{"nolimit_then_limit", database.NewQueryBuilder("user").NoLimit().Limit(5), "LIMIT 5", ""},
+	}
+	for _, tc := range cases {
+		sql, _, err := tc.b.Build()
+		if err != nil {
+			t.Fatalf("%s Build: %v", tc.name, err)
+		}
+		if !strings.Contains(sql, tc.want) || (tc.not != "" && strings.Contains(sql, tc.not)) {
+			t.Fatalf("%s 期望包含 %q 且不含 %q，实际: %s", tc.name, tc.want, tc.not, sql)
+		}
+	}
+}
+
+func TestCompoundStrictRangeMode(t *testing.T) {
+	left := database.NewQueryBuilder("user").Where("status", 1).RequireQueryLimit().Limit(1)
+	right := database.NewQueryBuilder("user").Where("status", 2).Limit(1)
+	c := left.UnionAll(right)
+	if _, _, err := c.Build(); !errors.Is(err, errs.ErrInvalid) || !strings.Contains(err.Error(), "严格范围模式") {
+		t.Fatalf("复合查询顶层严格模式应拒绝缺失范围: %v", err)
+	}
+	sql, _, err := c.Limit(5).Build()
+	if err != nil || !strings.Contains(sql, "LIMIT 5") {
+		t.Fatalf("复合查询显式 Limit 应放行: %v %s", err, sql)
+	}
+	if _, _, err := c.NoLimit().Build(); err != nil {
+		t.Fatalf("复合查询显式 NoLimit 应放行: %v", err)
+	}
+}

@@ -94,8 +94,8 @@ func TestNewProjectAPITemplate(t *testing.T) {
 		t.Fatal("api 模板不应注册静态资源")
 	}
 	auth := readFile(t, filepath.Join(root, "routes", "auth.go"))
-	if !strings.Contains(auth, "func requireAuth") {
-		t.Fatal("starter 应生成共享 routes/auth.go requireAuth")
+	if !strings.Contains(auth, "func RequireAuth") {
+		t.Fatal("starter 应生成共享 routes/auth.go RequireAuth")
 	}
 	env := readFile(t, filepath.Join(root, ".env.example"))
 	if !strings.Contains(env, "RISEGO_APP_ADDR=:8080") {
@@ -148,8 +148,8 @@ func TestNewProjectAdminTemplate(t *testing.T) {
 	if !strings.Contains(web, `r.Group("/admin"`) || !strings.Contains(web, `c.View("admin/index"`) {
 		t.Fatal("admin 路由缺少 /admin 页面")
 	}
-	if !strings.Contains(web, "requireAuth(func(c *risego.Context) error") {
-		t.Fatal("admin 路由应默认经 requireAuth 保护")
+	if !strings.Contains(web, "RequireAuth(func(c *risego.Context) error") {
+		t.Fatal("admin 路由应默认经 RequireAuth 保护")
 	}
 	adminHTML := readFile(t, filepath.Join(root, "view", "admin", "index.html"))
 	if !strings.Contains(adminHTML, "401") {
@@ -184,31 +184,44 @@ func TestMakeCRUDSecureDefaults(t *testing.T) {
 	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "User"); err != nil {
 		t.Fatalf("MakeCRUD: %v", err)
 	}
-	routes := readFile(t, filepath.Join(root, "routes", "user.go"))
-	for _, want := range []string{"requireAuth(ctrl.Index)", "requireAuth(ctrl.Show)", "requireAuth(ctrl.Create)", "requireAuth(ctrl.Destroy)"} {
+	routes := readFile(t, filepath.Join(root, "app", "api", "routes", "user.go"))
+	for _, want := range []string{
+		"RegisterUserRoutes", "auth func(risego.Handler) risego.Handler",
+		"auth(ctrl.Index)", "auth(ctrl.Show)", "auth(ctrl.Create)", "auth(ctrl.Update)", "auth(ctrl.Patch)", "auth(ctrl.Destroy)",
+		`g.Put("/user/{id}"`, `g.Patch("/user/{id}"`, "if auth == nil",
+	} {
 		if !strings.Contains(routes, want) {
-			t.Fatalf("生成路由缺少默认鉴权 %q:\n%s", want, routes)
+			t.Fatalf("生成模块路由缺少 %q:\n%s", want, routes)
 		}
 	}
-	if strings.Contains(routes, "func requireAuth") {
-		t.Fatal("生成 CRUD 路由不应重复定义 requireAuth（使用 routes/auth.go 共享 helper）")
+	if strings.Contains(routes, "func requireAuth") || strings.Contains(routes, "requireAuth(") {
+		t.Fatal("生成 CRUD 路由不应引用或重复定义根 routes.requireAuth")
 	}
-	if !strings.Contains(readFile(t, filepath.Join(root, "routes", "auth.go")), "func requireAuth") {
-		t.Fatal("starter routes/auth.go 应定义共享 requireAuth")
+	if !strings.Contains(readFile(t, filepath.Join(root, "routes", "auth.go")), "func RequireAuth") {
+		t.Fatal("starter routes/auth.go 应定义共享 RequireAuth 供装配层注入")
 	}
 	ctrl := readFile(t, filepath.Join(root, "app", "api", "controller", "user.go"))
-	for _, want := range []string{"if page < 1", `ctx.QueryInt("per_page", 15)`, "if perPage > 100"} {
+	for _, want := range []string{"if page < 1", `ctx.QueryInt("per_page", 15)`, "if perPage > 100", "func (c *UserController) Update", "func (c *UserController) Patch"} {
 		if !strings.Contains(ctrl, want) {
-			t.Fatalf("生成 Controller 缺少分页边界 %q:\n%s", want, ctrl)
+			t.Fatalf("生成 Controller 缺少 %q:\n%s", want, ctrl)
 		}
 	}
-	// 多 CRUD 生成时共享 helper 不得冲突。
+	svc := readFile(t, filepath.Join(root, "app", "api", "service", "user.go"))
+	for _, want := range []string{"func (s *UserService) Update", "UpdateUserInput", "func (s *UserService) Patch", "PatchUserInput", "UpdatePatch"} {
+		if !strings.Contains(svc, want) {
+			t.Fatalf("生成 Service 缺少 %q:\n%s", want, svc)
+		}
+	}
+	if !strings.Contains(svc, "UpdateFields(ctx, id, m, orm.FieldsOf[model.User](mask))") {
+		t.Fatalf("生成 Service Update 应使用类型化 UpdateFields:\n%s", svc)
+	}
+	// 多 CRUD 生成时各自模块路由文件独立，不冲突。
 	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "Post"); err != nil {
 		t.Fatalf("生成第二个 CRUD: %v", err)
 	}
-	postRoutes := readFile(t, filepath.Join(root, "routes", "post.go"))
-	if strings.Contains(postRoutes, "func requireAuth") || !strings.Contains(postRoutes, "requireAuth(ctrl.Index)") {
-		t.Fatal("第二个 CRUD 路由应复用共享 requireAuth 而非重复定义")
+	postRoutes := readFile(t, filepath.Join(root, "app", "api", "routes", "post.go"))
+	if strings.Contains(postRoutes, "func requireAuth") || !strings.Contains(postRoutes, "auth(ctrl.Index)") {
+		t.Fatal("第二个 CRUD 路由应显式使用注入认证包装")
 	}
 	// 重复生成应冲突，不覆盖已有文件。
 	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "User"); !errors.Is(err, errs.ErrConflict) {
@@ -263,5 +276,163 @@ func TestMakeMigrationAndSimple(t *testing.T) {
 	}
 	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "bad"); err == nil {
 		t.Fatal("MakeCRUD 非法名称应报错")
+	}
+}
+
+func TestModuleDirValidationAndMakeSimplePaths(t *testing.T) {
+	root := gen(t, "")
+	badDirs := []string{"../evil", "/abs", "a/b", "Admin", "api-1", `a\b`, ".."}
+	for _, bad := range badDirs {
+		if err := scaffold.MakeCRUD(root, "example.com/app", bad, "User"); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("MakeCRUD --dir=%q 应返回 invalid_argument，实际 %v", bad, err)
+		}
+		if err := scaffold.MakeSimple(root, "example.com/app", bad, "User", "crud/model.go.tmpl"); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("MakeSimple --dir=%q 应返回 invalid_argument，实际 %v", bad, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(root), "evil")); !os.IsNotExist(err) {
+		t.Fatalf("非法 --dir 不应在项目外创建目录: %v", err)
+	}
+	if err := scaffold.MakeSimple(root, "example.com/app", "admin", "User", "crud/controller.go.tmpl"); err != nil {
+		t.Fatalf("MakeSimple --dir admin: %v", err)
+	}
+	ctrl := readFile(t, filepath.Join(root, "app", "admin", "controller", "user.go"))
+	if !strings.Contains(ctrl, `"example.com/app/app/admin/model"`) ||
+		!strings.Contains(ctrl, `"example.com/app/app/admin/service"`) ||
+		!strings.Contains(ctrl, `"example.com/app/app/admin/validate"`) {
+		t.Fatalf("make:controller --dir admin 导入路径应与落盘位置一致:\n%s", ctrl)
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "api", "controller", "user.go")); !os.IsNotExist(err) {
+		t.Fatalf("--dir admin 不应落盘到 app/api: %v", err)
+	}
+}
+
+func TestMakeCRUDRoutesAreModuleScoped(t *testing.T) {
+	root := gen(t, "")
+	if err := scaffold.MakeCRUD(root, "example.com/app", "admin", "User"); err != nil {
+		t.Fatalf("MakeCRUD admin User: %v", err)
+	}
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "User"); err != nil {
+		t.Fatalf("MakeCRUD api User: %v", err)
+	}
+	adminRoute := readFile(t, filepath.Join(root, "app", "admin", "routes", "user.go"))
+	apiRoute := readFile(t, filepath.Join(root, "app", "api", "routes", "user.go"))
+	if strings.Contains(adminRoute, "/app/api/") || strings.Contains(apiRoute, "/app/admin/") {
+		t.Fatalf("不同模块同名资源的模块路由导入互不应串扰:\nadmin=%s\napi=%s", adminRoute, apiRoute)
+	}
+	if !strings.Contains(adminRoute, "example.com/app/app/admin/controller") ||
+		!strings.Contains(apiRoute, "example.com/app/app/api/controller") {
+		t.Fatalf("模块路由应导入各自模块 controller:\nadmin=%s\napi=%s", adminRoute, apiRoute)
+	}
+	if _, err := os.Stat(filepath.Join(root, "routes", "user.go")); !os.IsNotExist(err) {
+		t.Fatalf("新生成路由不应写入根 routes 目录: %v", err)
+	}
+}
+
+func TestMakeCRUDConflictLeavesNoPartialFiles(t *testing.T) {
+	root := gen(t, "")
+	routesDir := filepath.Join(root, "app", "api", "routes")
+	if err := os.MkdirAll(routesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	conflictPath := filepath.Join(routesDir, "order.go")
+	if err := os.WriteFile(conflictPath, []byte("// user file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := scaffold.MakeCRUD(root, "example.com/app", "api", "Order")
+	if !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("已存在路由文件应返回 conflict，实际 %v", err)
+	}
+	if got := readFile(t, conflictPath); got != "// user file\n" {
+		t.Fatalf("冲突文件不得被覆盖: %q", got)
+	}
+	for _, rel := range []string{
+		"app/api/model/order.go",
+		"app/api/validate/order.go",
+		"app/api/validate/order_test.go",
+		"app/api/service/order.go",
+		"app/api/controller/order.go",
+		"database/migrations/0001_create_order.go",
+	} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Fatalf("冲突失败后不应留下半成品 %s: %v", rel, err)
+		}
+	}
+}
+
+func TestMakeModuleSkeleton(t *testing.T) {
+	root := gen(t, "")
+	if err := scaffold.MakeModule(root, "billing"); err != nil {
+		t.Fatalf("MakeModule billing: %v", err)
+	}
+	for _, rel := range []string{
+		"app/billing/controller/.gitkeep",
+		"app/billing/service/.gitkeep",
+		"app/billing/model/.gitkeep",
+		"app/billing/validate/.gitkeep",
+		"app/billing/routes/.gitkeep",
+	} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("缺少模块占位 %s: %v", rel, err)
+		}
+	}
+	doc := readFile(t, filepath.Join(root, "app", "billing", "routes", "doc.go"))
+	if !strings.Contains(doc, "package routes") || !strings.Contains(doc, `moduleDir = "billing"`) {
+		t.Fatalf("routes/doc.go 内容错误:\n%s", doc)
+	}
+	docTest := readFile(t, filepath.Join(root, "app", "billing", "routes", "routes_test.go"))
+	if !strings.Contains(docTest, "TestModuleSkeleton") {
+		t.Fatalf("routes_test.go 内容错误:\n%s", docTest)
+	}
+	readme := readFile(t, filepath.Join(root, "app", "billing", "README.md"))
+	if !strings.Contains(readme, "make:crud <Name> --dir billing") || !strings.Contains(readme, "RequireAuth") {
+		t.Fatalf("模块 README 缺少接线/边界说明:\n%s", readme)
+	}
+	// 重复生成应冲突且不覆盖用户代码。
+	if err := scaffold.MakeModule(root, "billing"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("重复 MakeModule 应 conflict: %v", err)
+	}
+	// starter 已有 api 占位目录：幂等补齐 routes 骨架成功，再次调用冲突。
+	if err := scaffold.MakeModule(root, "api"); err != nil {
+		t.Fatalf("MakeModule api 应允许在 starter 占位目录上补齐: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "api", "routes", "doc.go")); err != nil {
+		t.Fatalf("api routes/doc.go 未生成: %v", err)
+	}
+	if err := scaffold.MakeModule(root, "api"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("重复 MakeModule api 应 conflict: %v", err)
+	}
+	// 非法/保留模块名拒绝且不落盘。
+	for _, bad := range []string{"", "../evil", "/abs", "a/b", "Admin", "api-1", `a\b`, "common"} {
+		err := scaffold.MakeModule(root, bad)
+		if !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("MakeModule %q 应 invalid_argument，实际 %v", bad, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "common", "routes")); !os.IsNotExist(err) {
+		t.Fatalf("common 保留名不应生成 routes 骨架: %v", err)
+	}
+}
+
+func TestMakeModuleExistingUserFileNoPartial(t *testing.T) {
+	root := gen(t, "")
+	if err := os.MkdirAll(filepath.Join(root, "app", "billing"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	userREADME := filepath.Join(root, "app", "billing", "README.md")
+	if err := os.WriteFile(userREADME, []byte("# user module\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := scaffold.MakeModule(root, "billing")
+	if !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("已有 README 冲突应返回 conflict: %v", err)
+	}
+	if got := readFile(t, userREADME); got != "# user module\n" {
+		t.Fatalf("用户 README 不得被覆盖: %q", got)
+	}
+	for _, rel := range []string{"app/billing/routes/doc.go", "app/billing/routes/routes_test.go", "app/billing/controller/.gitkeep"} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Fatalf("冲突失败不应留下半成品 %s: %v", rel, err)
+		}
 	}
 }

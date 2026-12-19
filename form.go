@@ -1,6 +1,7 @@
 package risego
 
 import (
+	"encoding"
 	"fmt"
 	"math"
 	"reflect"
@@ -115,6 +116,19 @@ func fillStruct(src map[string][]string, rv reflect.Value, prefix string) error 
 		fv := rv.Field(i)
 		if !fv.CanSet() {
 			continue
+		}
+		// 自定义文本反序列化类型（如 orm.Optional[T]）：键缺失保持零值/None，键存在才调用 UnmarshalText。
+		if f.Type != timeType && f.Type != timePtrType && f.Type.Kind() != reflect.Pointer && fv.CanAddr() {
+			if tu, ok := fv.Addr().Interface().(encoding.TextUnmarshaler); ok {
+				vs, exists := src[key]
+				if !exists || len(vs) == 0 {
+					continue
+				}
+				if err := tu.UnmarshalText([]byte(vs[0])); err != nil {
+					return bindInvalid("字段 %s 文本解析失败: %v", path, err)
+				}
+				continue
+			}
 		}
 		// 嵌套结构体：展平递归（time.Time 除外）
 		if fv.Kind() == reflect.Struct && f.Type != timeType {

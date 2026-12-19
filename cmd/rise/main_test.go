@@ -62,7 +62,7 @@ func TestNewCmdAndMakeCommandsGenerate(t *testing.T) {
 	for _, tc := range []struct{ name, arg, file string }{
 		{"make:model", "Post", "app/api/model/post.go"},
 		{"make:migration", "add_title", "database/migrations/0001_add_title.go"},
-		{"make:crud", "Article", "routes/article.go"},
+		{"make:crud", "Article", "app/api/routes/article.go"},
 	} {
 		var target string
 		for _, c := range makeCommands() {
@@ -103,6 +103,14 @@ func TestNewCmdAndMakeCommandsGenerate(t *testing.T) {
 	if err != nil || !strings.Contains(string(orderService), `orm.WithBelongsTo[model.Order, model.User]("User", "UserID", "id"`) {
 		t.Fatalf("make:crud --field 应生成 BelongsTo 关联: %v %s", err, string(orderService))
 	}
+	orderRoute, err := os.ReadFile(filepath.Join(root, "app", "api", "routes", "order.go"))
+	if err != nil || !strings.Contains(string(orderRoute), `g.Patch("/order/{id}"`) {
+		t.Fatalf("make:crud --field 应生成 PATCH 路由: %v %s", err, string(orderRoute))
+	}
+	orderValidate, err := os.ReadFile(filepath.Join(root, "app", "api", "validate", "order.go"))
+	if err != nil || !strings.Contains(string(orderValidate), "type PatchOrderRequest struct") {
+		t.Fatalf("make:crud --field 应生成 PatchOrderRequest: %v %s", err, string(orderValidate))
+	}
 	// 嵌套模块路径读取 + 非法名称错误分支。
 	bad := makeCommands()[0]
 	for _, c := range makeCommands() {
@@ -113,5 +121,59 @@ func TestNewCmdAndMakeCommandsGenerate(t *testing.T) {
 	bad.SetArgs([]string{"bad-name"})
 	if err := bad.Execute(); err == nil {
 		t.Fatal("非法名称 make:model 应报错")
+	}
+	// --dir 指定模块：单项生成落到 app/<dir> 而不是固定 app/api。
+	for _, c := range makeCommands() {
+		if c.Name() == "make:controller" {
+			c.SetArgs([]string{"Widget", "--dir", "admin"})
+			if err := c.Execute(); err != nil {
+				t.Fatalf("make:controller --dir admin: %v", err)
+			}
+			break
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "admin", "controller", "widget.go")); err != nil {
+		t.Fatalf("make:controller --dir admin 应生成到 app/admin: %v", err)
+	}
+	// 非法 --dir 由生成器拒绝，不创建目标目录。
+	for _, c := range makeCommands() {
+		if c.Name() == "make:crud" {
+			c.SetArgs([]string{"BadDir", "--dir", "../evil"})
+			if err := c.Execute(); err == nil {
+				t.Fatal("非法 --dir 应报错")
+			}
+			break
+		}
+	}
+	if _, err := os.Stat(filepath.Join(work, "evil")); !os.IsNotExist(err) {
+		t.Fatalf("非法 --dir 不应在项目外创建目录: %v", err)
+	}
+	// make:module 由位置参数指定模块，不注册 --module/--dir 通用旗标。
+	for _, c := range makeCommands() {
+		if c.Name() == "make:module" {
+			if c.Flags().Lookup("dir") != nil || c.Flags().Lookup("module") != nil {
+				t.Fatal("make:module 不应注册 --module/--dir 旗标")
+			}
+			c.SetArgs([]string{"billing"})
+			if err := c.Execute(); err != nil {
+				t.Fatalf("make:module billing: %v", err)
+			}
+		}
+	}
+	for _, rel := range []string{"app/billing/routes/doc.go", "app/billing/routes/routes_test.go", "app/billing/README.md", "app/billing/controller/.gitkeep"} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("make:module 应生成 %s: %v", rel, err)
+		}
+	}
+	for _, c := range makeCommands() {
+		if c.Name() == "make:module" {
+			c.SetArgs([]string{"common"})
+			if err := c.Execute(); err == nil {
+				t.Fatal("make:module common 应被拒绝")
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "common", "README.md")); !os.IsNotExist(err) {
+		t.Fatalf("common 保留名不应生成模块 README: %v", err)
 	}
 }

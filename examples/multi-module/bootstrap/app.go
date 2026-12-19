@@ -1,0 +1,45 @@
+// Package bootstrap 是示例应用的唯一显式装配点：
+// 构造各模块 Service/Controller，注册路由并显式传入认证包装。
+package bootstrap
+
+import (
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/examples/multi-module/app/catalog/controller"
+	catalogroutes "github.com/baibanser/risego/examples/multi-module/app/catalog/routes"
+	catalogservice "github.com/baibanser/risego/examples/multi-module/app/catalog/service"
+	orderscontroller "github.com/baibanser/risego/examples/multi-module/app/orders/controller"
+	ordersroutes "github.com/baibanser/risego/examples/multi-module/app/orders/routes"
+	ordersservice "github.com/baibanser/risego/examples/multi-module/app/orders/service"
+	"github.com/baibanser/risego/examples/multi-module/routes"
+	"github.com/baibanser/risego/middleware"
+)
+
+// New 构造示例应用（内存仓储，不依赖数据库配置）。
+func New(opts ...risego.Option) *risego.App {
+	return buildApp(nil, opts...)
+}
+
+// buildApp 允许 bootstrap 测试注入测试中间件（不对外导出）。
+func buildApp(extra []risego.Middleware, opts ...risego.Option) *risego.App {
+	app := risego.New(opts...)
+	app.Use(middleware.Recover())
+	if len(extra) > 0 {
+		app.Use(extra...)
+	}
+
+	catalogSvc := catalogservice.NewProductService()
+	orderSvc := ordersservice.NewOrderService(catalogSvc) // 跨模块协作：接口注入 catalog 实现
+	catalogCtrl := controller.NewProductController(catalogSvc)
+	orderCtrl := orderscontroller.NewOrderController(orderSvc)
+
+	app.Routes(func(r *risego.Router) {
+		r.Get("/healthz", func(c *risego.Context) error {
+			return c.Success("ok", map[string]any{"status": "up"})
+		})
+		r.Group("/api/v1", func(g *risego.Group) {
+			catalogroutes.RegisterProductRoutes(g, catalogCtrl, routes.RequireAuth)
+			ordersroutes.RegisterOrderRoutes(g, orderCtrl, routes.RequireAuth)
+		})
+	})
+	return app
+}

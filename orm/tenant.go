@@ -26,6 +26,12 @@ func WithTenant[T any](cols ...string) RepositoryOption[T] {
 	return WithTenantColumn[T](col)
 }
 
+// WithTenantExempt 显式声明模型为全局/共享表（无租户隔离）；仅用于父仓储启用租户时
+// 允许关系显式指向全局子表，不能与 WithTenantColumn 同时声明。
+func WithTenantExempt[T any]() RepositoryOption[T] {
+	return func(o *modelOpts[T]) { o.tenantExempt = true }
+}
+
 func resolveTenantColumn(m *metaData, col string) ([]int, error) {
 	if col == "" {
 		return nil, errs.NewError("invalid_argument", "orm: 租户列名不能为空")

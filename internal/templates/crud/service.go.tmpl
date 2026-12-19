@@ -7,7 +7,8 @@ import (
 {{if .NeedTime}}	"time"
 {{end}}
 	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/orm"
+{{if not .HasUpdatable}}	"github.com/baibanser/risego/errs"
+{{end}}	"github.com/baibanser/risego/orm"
 	"github.com/baibanser/risego/paginate"
 {{if .NeedDecimal}}	"github.com/shopspring/decimal"
 {{end}}	"{{.Module}}/app/{{.ModuleDir}}/model"
@@ -54,6 +55,58 @@ func (s *{{.Name}}Service) Create(ctx context.Context, in Create{{.Name}}Input) 
 	}
 	return m, nil
 }
+
+// Update{{.Name}}Input PUT 完整更新输入（仅包含可更新字段；未提交字段按零值写入）。
+type Update{{.Name}}Input struct {
+{{range .Fields}}{{if .Updatable}}	{{.Name}} {{.GoType}}
+{{end}}{{end}}}
+
+{{if .HasUpdatable}}
+type update{{.Name}}Mask struct {
+{{range .Fields}}{{if .Updatable}}	{{.Name}} bool `db:"{{.Column}}"`
+{{end}}{{end}}}
+
+// Update 按 PUT 完整更新语义写入可更新字段；未命中返回 errs.ErrNotFound。
+func (s *{{.Name}}Service) Update(ctx context.Context, id int64, in Update{{.Name}}Input) (*model.{{.Name}}, error) {
+	m, err := s.repo.Find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+{{range .Fields}}{{if .Updatable}}	m.{{.Name}} = in.{{.Name}}
+{{end}}{{end}}	mask := &update{{.Name}}Mask{
+{{range .Fields}}{{if .Updatable}}		{{.Name}}: true,
+{{end}}{{end}}	}
+	if _, err := s.repo.UpdateFields(ctx, id, m, orm.FieldsOf[model.{{.Name}}](mask)); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+{{else}}
+// Update 当前模型没有可更新字段（均被标记 no-update/敏感字段），安全失败。
+func (s *{{.Name}}Service) Update(ctx context.Context, id int64, in Update{{.Name}}Input) (*model.{{.Name}}, error) {
+	return nil, errs.NewError("invalid_argument", "{{.Name}} 无可更新字段")
+}
+{{end}}
+
+// Patch{{.Name}}Input PATCH 部分更新输入（三态：缺键=None，null=Null，提交值=Some）。
+type Patch{{.Name}}Input struct {
+{{range .Fields}}{{if .Updatable}}	{{.Name}} orm.Optional[{{.GoType}}] `db:"{{.Column}}"`
+{{end}}{{end}}}
+
+{{if .HasUpdatable}}
+// Patch 按 PATCH 三态仅更新已提交字段；空补丁由校验层/ORM 拒绝。
+func (s *{{.Name}}Service) Patch(ctx context.Context, id int64, in Patch{{.Name}}Input) (*model.{{.Name}}, error) {
+	if _, err := s.repo.UpdatePatch(ctx, id, orm.PatchOf[model.{{.Name}}](&in)); err != nil {
+		return nil, err
+	}
+	return s.repo.Find(ctx, id)
+}
+{{else}}
+// Patch 当前模型没有可更新字段（均被标记 no-update/敏感字段），安全失败。
+func (s *{{.Name}}Service) Patch(ctx context.Context, id int64, in Patch{{.Name}}Input) (*model.{{.Name}}, error) {
+	return nil, errs.NewError("invalid_argument", "{{.Name}} 无可更新字段")
+}
+{{end}}
 
 // Delete 删除（软删除）。
 func (s *{{.Name}}Service) Delete(ctx context.Context, id int64) error {

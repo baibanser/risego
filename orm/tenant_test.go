@@ -558,3 +558,158 @@ func TestTenantFieldCodeHelpers(t *testing.T) {
 		t.Fatal("unexpected")
 	}
 }
+
+type tenantRelChild struct {
+	orm.Model
+	TenantID string `db:"tenant_id"`
+	ParentID int64  `db:"parent_id"`
+	Name     string `db:"name"`
+}
+
+func (tenantRelChild) TableName() string { return "tenant_rel_child" }
+
+type tenantRelParent struct {
+	orm.Model
+	TenantID string           `db:"tenant_id"`
+	ParentID int64            `db:"parent_id"`
+	Title    string           `db:"title"`
+	Children []tenantRelChild `db:"-"`
+	Profile  *tenantRelChild  `db:"-"`
+	Tags     []tenantRelChild `db:"-"`
+}
+
+func (tenantRelParent) TableName() string { return "tenant_rel_parent" }
+
+func TestTenantRelationConstructionFailClosed(t *testing.T) {
+	e := &tnExec{}
+	unscopedChild := orm.New[tenantRelChild](e)
+	scopedChild := orm.New[tenantRelChild](e, orm.WithTenantColumn[tenantRelChild]("tenant_id"))
+	exemptChild := orm.New[tenantRelChild](e, orm.WithTenantExempt[tenantRelChild]())
+
+	panicCases := map[string]func(){
+		"hasMany-unscoped": func() {
+			orm.New[tenantRelParent](e,
+				orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+				orm.WithHasMany[tenantRelParent, tenantRelChild]("Children", "ID", "parent_id", unscopedChild))
+		},
+		"hasOne-unscoped": func() {
+			orm.New[tenantRelParent](e,
+				orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+				orm.WithHasOne[tenantRelParent, tenantRelChild]("Profile", "ID", "parent_id", unscopedChild))
+		},
+		"belongsTo-unscoped": func() {
+			orm.New[tenantRelParent](e,
+				orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+				orm.WithBelongsTo[tenantRelParent, tenantRelChild]("Profile", "ParentID", "id", unscopedChild))
+		},
+		"manyToMany-unscoped-child": func() {
+			orm.New[tenantRelParent](e,
+				orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+				orm.WithGlobalManyToMany[tenantRelParent, tenantRelChild]("Tags", "ID", "tenant_rel_parent_tag", "parent_id", "child_id", unscopedChild))
+		},
+		"manyToMany-missing-join-strategy": func() {
+			orm.New[tenantRelParent](e,
+				orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+				orm.WithManyToMany[tenantRelParent, tenantRelChild]("Tags", "ID", "tenant_rel_parent_tag", "parent_id", "child_id", scopedChild))
+		},
+		"manyToMany-invalid-join-column": func() {
+			orm.New[tenantRelParent](e,
+				orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+				orm.WithTenantManyToMany[tenantRelParent, tenantRelChild]("Tags", "ID", "tenant_rel_parent_tag", "parent_id", "child_id", "bad-col", scopedChild))
+		},
+		"tenant-and-exempt-conflict": func() {
+			orm.New[tenantRelChild](e,
+				orm.WithTenantColumn[tenantRelChild]("tenant_id"),
+				orm.WithTenantExempt[tenantRelChild]())
+		},
+	}
+	for name, fn := range panicCases {
+		t.Run(name, func(t *testing.T) {
+			func() {
+				defer func() {
+					if recover() == nil {
+						t.Fatal("非法租户关系配置应在构造期 panic")
+					}
+				}()
+				fn()
+			}()
+		})
+	}
+
+	// 显式子租户或全局例外 + 显式中间表策略应构造成功。
+	_ = orm.New[tenantRelParent](e,
+		orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+		orm.WithHasMany[tenantRelParent, tenantRelChild]("Children", "ID", "parent_id", scopedChild))
+	_ = orm.New[tenantRelParent](e,
+		orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+		orm.WithHasMany[tenantRelParent, tenantRelChild]("Children", "ID", "parent_id", exemptChild))
+	_ = orm.New[tenantRelParent](e,
+		orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+		orm.WithTenantManyToMany[tenantRelParent, tenantRelChild]("Tags", "ID", "tenant_rel_parent_tag", "parent_id", "child_id", "tenant_id", scopedChild))
+	_ = orm.New[tenantRelParent](e,
+		orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+		orm.WithGlobalManyToMany[tenantRelParent, tenantRelChild]("Tags", "ID", "tenant_rel_parent_tag", "parent_id", "child_id", scopedChild))
+}
+
+func TestTenantManyToManyJoinIsolation(t *testing.T) {
+	e := &tnExec{}
+	childRepo := orm.New[tenantRelChild](e, orm.WithTenantColumn[tenantRelChild]("tenant_id"))
+	var parent tenantRelParent
+	parent.ID = 1
+	if _, err := orm.LoadManyToMany[tenantRelParent, tenantRelChild](context.Background(), childRepo,
+		[]tenantRelParent{parent}, "tenant_rel_parent_tag", "parent_id", "child_id", "ID"); tnCode(err) != "unauthorized" {
+		t.Fatalf("直接 LoadManyToMany 缺租户应 unauthorized: %v", err)
+	}
+	if len(e.queries) != 0 {
+		t.Fatalf("缺租户不得查询中间表: %v", e.queries)
+	}
+
+	repo := orm.New[tenantRelParent](e,
+		orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+		orm.WithTenantManyToMany[tenantRelParent, tenantRelChild]("Tags", "ID", "tenant_rel_parent_tag", "parent_id", "child_id", "tenant_id", childRepo))
+	ctxA := ctxForTenant("tenant-a")
+	e.queryRows = func(sqlStr string, args []any) (database.Rows, error) {
+		switch {
+		case strings.Contains(sqlStr, `FROM "tenant_rel_parent_tag"`):
+			return rowsOf([]string{"__p", "__c"}, [][]any{{int64(1), int64(10)}}), nil
+		case strings.Contains(sqlStr, `FROM "tenant_rel_child"`):
+			return rowsOf([]string{"id", "tenant_id", "parent_id", "name"}, [][]any{{int64(10), "tenant-a", int64(1), "tag"}}), nil
+		default:
+			return rowsOf([]string{"id", "tenant_id", "parent_id", "title"}, [][]any{{int64(1), "tenant-a", int64(0), "p"}}), nil
+		}
+	}
+	items, err := repo.Query(ctxA).Preload("Tags").NoLimit().Get(ctxA)
+	if err != nil || len(items) != 1 || len(items[0].Tags) != 1 || items[0].Tags[0].Name != "tag" {
+		t.Fatalf("ManyToMany Preload 结果错误: err=%v items=%+v", err, items)
+	}
+	var joinQuery, childQuery *tnCall
+	for i := range e.queries {
+		q := &e.queries[i]
+		if strings.Contains(q.sql, `FROM "tenant_rel_parent_tag"`) {
+			joinQuery = q
+		}
+		if strings.Contains(q.sql, `FROM "tenant_rel_child"`) {
+			childQuery = q
+		}
+	}
+	if joinQuery == nil || !strings.Contains(joinQuery.sql, `"tenant_id" = $2`) || !containsArg(joinQuery.args, "tenant-a") {
+		t.Fatalf("中间表查询应带租户条件与参数: %+v", joinQuery)
+	}
+	if childQuery == nil || !strings.Contains(childQuery.sql, `"tenant_id" = $`) || !containsArg(childQuery.args, "tenant-a") {
+		t.Fatalf("子表查询应带租户条件与参数: %+v", childQuery)
+	}
+}
+
+func TestTenantManyToManyMissingTenantPreventsAllSQL(t *testing.T) {
+	e := &tnExec{}
+	childRepo := orm.New[tenantRelChild](e, orm.WithTenantColumn[tenantRelChild]("tenant_id"))
+	repo := orm.New[tenantRelParent](e,
+		orm.WithTenantColumn[tenantRelParent]("tenant_id"),
+		orm.WithTenantManyToMany[tenantRelParent, tenantRelChild]("Tags", "ID", "tenant_rel_parent_tag", "parent_id", "child_id", "tenant_id", childRepo))
+	if _, err := repo.Query(context.Background()).Preload("Tags").NoLimit().Get(context.Background()); tnCode(err) != "unauthorized" {
+		t.Fatalf("缺租户 Preload 应 unauthorized: %v", err)
+	}
+	if len(e.queries) != 0 {
+		t.Fatalf("缺租户不得执行任何 SQL: %v", e.queries)
+	}
+}

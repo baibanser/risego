@@ -253,3 +253,13 @@ func TestInsertEmptyDataRejected(t *testing.T) {
 		_ = fn
 	}
 }
+
+func TestStrictQueryLimitPropagatesToTxTable(t *testing.T) {
+	tx := &Tx{requireQueryLimit: true}
+	if _, _, err := tx.Table("user").Build(); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("Tx.Table 应继承严格范围模式: %v", err)
+	}
+	if _, _, err := tx.Table("user").Limit(1).Build(); err != nil {
+		t.Fatalf("Tx 显式 Limit 应放行: %v", err)
+	}
+}

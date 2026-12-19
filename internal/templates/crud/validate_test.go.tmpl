@@ -3,8 +3,10 @@
 package validate
 
 import (
-	"github.com/baibanser/risego/validate"
-{{if .NeedDecimal}}	"github.com/shopspring/decimal"
+{{if .HasUpdatable}}	"encoding/json"
+{{end}}	"github.com/baibanser/risego/validate"
+{{if .HasUpdatable}}	"github.com/baibanser/risego/orm"
+{{end}}{{if .NeedDecimal}}	"github.com/shopspring/decimal"
 {{end}}	"testing"
 {{if .NeedTime}}	"time"
 {{end}})
@@ -26,3 +28,70 @@ func TestCreate{{.Name}}RequestRules(t *testing.T) {
 		t.Fatal("错误消息不得为空")
 	}
 {{end}}}
+{{if .HasUpdatable}}
+func TestUpdate{{.Name}}RequestRules(t *testing.T) {
+	valid := validate.Struct(Update{{.Name}}Request{
+{{range .Fields}}{{if .Updatable}}		{{.Name}}: {{.ValidSample}},
+{{end}}{{end}}	})
+	if valid != nil {
+		t.Fatalf("合法更新输入不应报错: %v", valid)
+	}
+{{$invalid := .UpdateInvalidField}}{{if $invalid}}	bad := validate.Struct(Update{{.Name}}Request{
+{{range .Fields}}{{if .Updatable}}		{{.Name}}: {{if eq .Column $invalid.Column}}{{.UpdateInvalidSample}}{{else}}{{.ValidSample}}{{end}},
+{{end}}{{end}}	})
+	if bad == nil {
+		t.Fatal("非法更新输入应报错")
+	}
+	if bad.Error() == "" {
+		t.Fatal("错误消息不得为空")
+	}
+{{end}}}
+{{end}}{{if .FirstUpdatableField}}
+{{$f := .FirstUpdatableField}}
+{{$invalid := .UpdateInvalidField}}
+func TestPatch{{.Name}}RequestThreeStateAndValidate(t *testing.T) {
+	var req Patch{{.Name}}Request
+	if err := req.Validate(); err == nil {
+		t.Fatal("空 PATCH 应报错")
+	}
+	if err := json.Unmarshal([]byte(`{}`), &req); err != nil {
+		t.Fatalf("空对象绑定失败: %v", err)
+	}
+	if req.{{$f.Name}}.IsSet() {
+		t.Fatal("缺键字段应保持 None")
+	}
+	payload, err := json.Marshal(map[string]any{"{{$f.Column}}": {{$f.ValidSample}}})
+	if err != nil {
+		t.Fatalf("构造 JSON 失败: %v", err)
+	}
+	if err := json.Unmarshal(payload, &req); err != nil {
+		t.Fatalf("PATCH JSON 绑定失败: %v", err)
+	}
+	if !req.{{$f.Name}}.IsSet() || req.{{$f.Name}}.IsNull() {
+		t.Fatalf("提交值应为 Some: %+v", req.{{$f.Name}})
+	}
+	if err := req.Validate(); err != nil {
+		t.Fatalf("合法 PATCH 校验失败: %v", err)
+	}
+	if err := json.Unmarshal([]byte(`{"{{$f.Column}}":null}`), &req); err != nil {
+		t.Fatalf("PATCH null 绑定失败: %v", err)
+	}
+	if !req.{{$f.Name}}.IsNull() {
+		t.Fatal("显式 null 应为 Null")
+	}
+{{range .Fields}}{{if .Updatable}}	{
+		nullReq := Patch{{$.Name}}Request{ {{.Name}}: orm.Null[{{.GoType}}]() }
+		err := nullReq.Validate()
+{{if .Nullable}}		if err != nil {
+			t.Fatalf("nullable 字段 {{.Column}} 显式 null 应通过: %v", err)
+		}
+{{else}}		if err == nil {
+			t.Fatal("非 nullable 字段 {{.Column}} 显式 null 应被拒绝")
+		}
+{{end}}	}
+{{end}}{{end}}{{if $invalid}}	bad := Patch{{.Name}}Request{ {{$invalid.Name}}: orm.Some({{$invalid.UpdateInvalidSample}}) }
+	if err := bad.Validate(); err == nil {
+		t.Fatal("非法 PATCH 值应被校验拒绝")
+	}
+{{end}}}
+{{end}}

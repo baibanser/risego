@@ -47,6 +47,11 @@ func (b *QueryBuilder) buildSelect(generic bool) (string, []any, error) {
 	return r.sb.String(), r.args, nil
 }
 
+func queryLimitRequiredErr() error {
+	return errs.NewError("invalid_argument",
+		"database: 读查询必须显式声明 Limit/Page/NoLimit（严格范围模式；显式不限制请调用 NoLimit()）")
+}
+
 // renderSelect 渲染一条 SELECT（可带 CTE）到共享上下文。
 // embedded=true 表示嵌入子查询/CTE/UNION 分支：必须显式声明行数范围，不注入默认 LIMIT 0。
 func (b *QueryBuilder) renderSelect(r *renderCtx, embedded bool) error {
@@ -156,6 +161,9 @@ func (b *QueryBuilder) renderSelect(r *renderCtx, embedded bool) error {
 		if embedded {
 			return errs.NewError("invalid_argument",
 				"database: 嵌入子查询必须显式声明 Limit/Page/NoLimit（避免默认 LIMIT 0 静默空集）")
+		}
+		if b.requireQueryLimit {
+			return queryLimitRequiredErr()
 		}
 		r.sb.WriteString(" LIMIT 0") // 未声明 Limit/Page/NoLimit 的顶层读查询默认安全空集
 	}

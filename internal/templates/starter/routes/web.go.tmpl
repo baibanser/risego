@@ -14,7 +14,7 @@ func RegisterWeb(r *risego.Router) {
 	})
 {{- if .IsAdmin}}
 	r.Group("/admin", func(g *risego.Group) {
-		g.Get("", requireAuth(func(c *risego.Context) error {
+		g.Get("", RequireAuth(func(c *risego.Context) error {
 			return c.View("admin/index", nil)
 		}))
 	})

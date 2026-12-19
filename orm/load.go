@@ -244,26 +244,53 @@ func loadMany[P any, C any, K comparable](ctx context.Context, childRepo *Reposi
 	return out, nil
 }
 
+// m2mJoinScope 多对多中间表显式租户过滤（ADR-059）。
+type m2mJoinScope struct {
+	tenantCol string
+	tenantID  string
+}
+
 // LoadManyToMany 批量加载多对多关联（v1.7.15）：
 // parents 经 parentField 取父键 → 查中间表 joinTable(joinParentCol, joinChildCol) →
 // 批量查 childRepo 主键 = joinChildCol 值的子行 → 按父键分组返回。
 // 键均为 int64（string/UUID 键用 LoadManyToManyStr）；子行查询遵循 childRepo 软删除过滤。
+// 直接调用本函数不包含中间表租户过滤；父仓储启用租户时应通过 WithManyToMany +
+// WithJoinTenantColumn 声明式关系加载（ADR-059）。
 func LoadManyToMany[P, C any](ctx context.Context, childRepo *Repository[C], parents []P,
 	joinTable, joinParentCol, joinChildCol, parentField string) (map[int64][]C, error) {
-	return loadManyToMany[P, C, int64](ctx, childRepo, parents, joinTable, joinParentCol, joinChildCol, parentField)
+	return loadManyToMany[P, C, int64](ctx, childRepo, parents, joinTable, joinParentCol, joinChildCol, parentField, nil)
 }
 
 // LoadManyToManyStr 多对多关联的 string（UUID）键变体。
 func LoadManyToManyStr[P, C any](ctx context.Context, childRepo *Repository[C], parents []P,
 	joinTable, joinParentCol, joinChildCol, parentField string) (map[string][]C, error) {
-	return loadManyToMany[P, C, string](ctx, childRepo, parents, joinTable, joinParentCol, joinChildCol, parentField)
+	return loadManyToMany[P, C, string](ctx, childRepo, parents, joinTable, joinParentCol, joinChildCol, parentField, nil)
 }
 
 func loadManyToMany[P, C any, K comparable](ctx context.Context, childRepo *Repository[C], parents []P,
-	joinTable, joinParentCol, joinChildCol, parentField string) (map[K][]C, error) {
+	joinTable, joinParentCol, joinChildCol, parentField string, joinScope *m2mJoinScope) (map[K][]C, error) {
 	out := make(map[K][]C)
+	if childRepo == nil || childRepo.meta == nil {
+		return nil, errs.NewError("invalid_argument", "orm: 多对多子仓储不能为 nil")
+	}
 	if len(parents) == 0 {
 		return out, nil
+	}
+	if childRepo.tenantScoped() {
+		if _, err := childRepo.requireTenant(ctx); err != nil {
+			return nil, err
+		}
+	}
+	var qJoinTenant string
+	if joinScope != nil {
+		if joinScope.tenantCol == "" || joinScope.tenantID == "" {
+			return nil, errs.NewError("invalid_argument", "orm: 多对多中间表租户作用域不完整")
+		}
+		q, err := database.QuoteIdent(joinScope.tenantCol)
+		if err != nil {
+			return nil, errs.NewError("invalid_argument", fmt.Sprintf("orm: 多对多中间表租户列 %q 非法: %v", joinScope.tenantCol, err))
+		}
+		qJoinTenant = q
 	}
 	parentIdx, pErr := parentKeyIndex[P](parentField, "多对多父")
 	if pErr != nil {
@@ -315,13 +342,17 @@ func loadManyToMany[P, C any, K comparable](ctx context.Context, childRepo *Repo
 	for start := 0; start < len(keys); start += 500 {
 		end := min(start+500, len(keys))
 		ph := make([]string, 0, end-start)
-		args := make([]any, 0, end-start)
+		args := make([]any, 0, end-start+1)
 		for i, k := range keys[start:end] {
 			ph = append(ph, "$"+itoa(i+1))
 			args = append(args, k)
 		}
-		sqlStr := "SELECT " + qParent + " AS __p, " + qChild + " AS __c FROM " + qTable +
-			" WHERE " + qParent + " IN (" + strings.Join(ph, ", ") + ")"
+		where := qParent + " IN (" + strings.Join(ph, ", ") + ")"
+		if qJoinTenant != "" {
+			where += " AND " + qJoinTenant + " = $" + itoa(len(args)+1)
+			args = append(args, joinScope.tenantID)
+		}
+		sqlStr := "SELECT " + qParent + " AS __p, " + qChild + " AS __c FROM " + qTable + " WHERE " + where
 		rows, qerr := childRepo.queryRows(ctx, sqlStr, args...)
 		if qerr != nil {
 			return nil, wrapDB(qerr)

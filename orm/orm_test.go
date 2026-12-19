@@ -474,3 +474,34 @@ func TestHooksConcurrentRegistrationAndExecution(t *testing.T) {
 		t.Fatalf("回调内再注册应无死锁: %v", err)
 	}
 }
+
+func TestORMRequireQueryLimitStrictMode(t *testing.T) {
+	fe := &fakeExec{queryFn: func(sqlStr string, args []any) (database.Rows, error) {
+		if contains(sqlStr, "COUNT(") {
+			return rowsOf([]string{"count"}, [][]any{{int64(1)}}), nil
+		}
+		return rowsOf([]string{"id", "username"}, [][]any{{int64(1), "tom"}}), nil
+	}}
+	repo := orm.New[User](fe, orm.WithRequireQueryLimit[User]())
+	ctx := context.Background()
+
+	if _, err := repo.Query(ctx).Where("status", 1).Get(ctx); !errors.Is(err, errs.ErrInvalid) ||
+		!contains(err.Error(), "严格范围模式") {
+		t.Fatalf("严格模式未声明范围应 invalid_argument: %v", err)
+	}
+	if len(fe.querySQL) != 0 {
+		t.Fatalf("严格模式范围缺失不应执行 SQL: %v", fe.querySQL)
+	}
+	if items, err := repo.Query(ctx).Where("status", 1).Limit(1).Get(ctx); err != nil || len(items) != 1 {
+		t.Fatalf("Limit 应放行: %v items=%d", err, len(items))
+	}
+	if items, err := repo.Query(ctx).Where("status", 1).NoLimit().Get(ctx); err != nil || len(items) != 1 {
+		t.Fatalf("NoLimit 应放行: %v items=%d", err, len(items))
+	}
+	if u, err := repo.Find(ctx, 1); err != nil || u.Username != "tom" {
+		t.Fatalf("Find/First 应显式 LIMIT 1 放行: %v %v", err, u)
+	}
+	if result, err := repo.Query(ctx).Where("status", 1).Paginate(ctx, 1, 10); err != nil || len(result.Items) != 1 || result.Total != 1 {
+		t.Fatalf("Paginate 应放行并正常执行 Count/Page: %v %+v", err, result)
+	}
+}

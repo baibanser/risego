@@ -8,7 +8,8 @@
 - 最低 Go 版本：**1.27**（坚持 1.27，不承诺更低版本；CI 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，版本调整仅在 minor 评审显式决策）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
 - 许可证：MIT
 - 采用与验证：真实用户测试/项目采用记录见 [docs/adopters.md](docs/adopters.md)（当前 0 条，待验证；不将目标表述为已达成）
-- 当前版本：**v1.7.23（替代发布 v1.7.22：第二轮复审整改与 CRUD 生成器增强 + CI lint/mkdocs/测试稳定性/覆盖率门禁/服务镜像源修复，ADR-053–057）**：复核/复审整改涵盖行锁与分页顺序、Count 子查询、游标选列校验、调度优雅排空、热路径与性能治理、多租户/ORM 写路径边界、Schema 索引默认命名与 63 字节截断、`ScopeWhere` 写路径守卫、空分组报错、Queue OTel 快路径与 4xx 默认错误日志 Info；`make:crud --field` 扩展 decimal/uuid/time/jsonb、软删除部分唯一索引、外键 `ref=table.col` 与 `belongs=Struct`（BelongsTo）生成；`api-surface.json` 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更；
+- 当前版本：**v1.7.24（多模块与 ORM 开发体验专项整改，阶段一至三，ADR-058–061）**：模块路由生成到模块内 `app/<module>/routes/` 并显式注入认证包装；`--dir` 校验/单项生成落盘/生成器冲突回滚；新增 `rise make:module` 标准模块骨架与 `examples/multi-module`；CRUD 补齐 PUT 完整更新与 PATCH 三态（`Optional` JSON/Text、`:nullable`、`Validate()` 投影校验）；查询严格范围模式（opt-in）、`Limit`/`Page`/`NoLimit` 后调用覆盖、租户关系 fail-closed 与 ManyToMany 中间表租户过滤；`api-surface.json` 相对 v1.7.23 新增 8 个符号、0 移除/0 签名变更；
+  v1.7.23（替代发布 v1.7.22：第二轮复审整改与 CRUD 生成器增强 + CI lint/mkdocs/测试稳定性/覆盖率门禁/服务镜像源修复，ADR-053–057）：复核/复审整改涵盖行锁与分页顺序、Count 子查询、游标选列校验、调度优雅排空、热路径与性能治理、多租户/ORM 写路径边界、Schema 索引默认命名与 63 字节截断、`ScopeWhere` 写路径守卫、空分组报错、Queue OTel 快路径与 4xx 默认错误日志 Info；`make:crud --field` 扩展 decimal/uuid/time/jsonb、软删除部分唯一索引、外键 `ref=table.col` 与 `belongs=Struct`（BelongsTo）生成；`api-surface.json` 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更；
   v1.7.22（未完成发布，标签保留不移动）：CI 服务容器拉取 `public.ecr.aws` postgres/redis 镜像触发 `Data limit exceeded`，已由 v1.7.23 替代；
   v1.7.21（未完成发布，标签保留不移动）：CI `--short` 查询超时测试偶发失败与分项覆盖率门禁（crypt/orm/migrate/idempotency 低于基线）失败，已由 v1.7.22 替代；
   v1.7.20（未完成发布，标签保留不移动）：CI `golangci-lint`（staticcheck SA1019）、`mkdocs build --strict`（docs/04 内联代码解析）与 OIDC 测试样本偶发失败，已由 v1.7.21 替代；
@@ -39,7 +40,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.23
+go install github.com/baibanser/risego/cmd/rise@v1.7.24
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -57,11 +58,15 @@ curl http://localhost:8080/api/v1/healthz   # {"code":"ok","data":{"status":"up"
 生成 CRUD 七件套（controller/service/model/validate/migration/routes/测试）：
 
 ```bash
+rise make:module billing   # 可选：先创建标准模块骨架 app/billing/{controller,service,model,validate,routes}
 rise make:crud User        # e2e_rise_test.go 断言生成到构建 ≤3 分钟（本地测试口径）
 rise make:crud Order --field "title:string:64,price:decimal:12:2:default=0.00,payload:jsonb,user_id:bigint:ref=user.id:belongs=User,active:bool"  # 自定义字段规格（支持 decimal/uuid/time/jsonb；:ref/:belongs 生成外键与 BelongsTo；:unique 生成软删除部分唯一索引）
+rise make:crud Invoice --dir billing   # 生成到 app/billing/...（含 app/billing/routes/invoice.go）
 go run . migrate           # 建表（advisory lock 互斥）
 go run . route:list        # 查看路由表
 ```
+
+`make:module` 仅创建模块目录占位、`routes/doc.go`、基础测试与模块 README，不修改 `bootstrap/app.go`/根 `routes`；模块路由需在装配层显式调用并传入认证包装（starter 为 `routes.RequireAuth`）。模块依赖边界见 `docs/02-总体架构设计规范.md` §8 与 `examples/multi-module` 示例。
 
 Starter 模板：`api`（默认，纯 JSON API）/ `web`（`view` 子目录页面模板 +
 `public/assets` + `view` 包渲染）/ `admin`（web + `/admin` 页面骨架；登录与鉴权按业务接入
@@ -207,7 +212,8 @@ users, err := db.Table("user").
 - 值全参数化；标识符白名单 + 引号包裹（保留字 `"user"` 可用）。
 - 边界：`Where(col, nil)`→`IS NULL`；`WhereIn` 空→恒假 `1=0`；
   `Limit(0)` 报错（无限制用 `NoLimit()`）；写操作空条件 panic（逃生口
-  `AllowFullTable()`）。
+  `AllowFullTable()`）；`Limit`/`Page`/`NoLimit` 混用后调用者覆盖（ADR-058）；
+  可选严格范围模式 `database.WithRequireQueryLimit()` / `orm.WithRequireQueryLimit[T]()` 下未声明范围的读查询构建期返回 `invalid_argument`。
 - 写：`Insert` / `InsertGetID`（`RETURNING id`）/ `InsertAll`（分块）/
   `Upsert` / `Increment` / `Decrement` / `Update` / `Delete`。
 - 聚合：`database.Sum[int64](ctx, b, "amount")` 等（空集返回零值）。
@@ -247,6 +253,9 @@ _ = repo.UpdateByID(ctx, 100, map[string]any{"status": 2})
 _ = repo.Delete(ctx, 100)        // 软删除（deleted_at），Unscoped() 关闭过滤
 page, _ := repo.Query(ctx).Where("status", 1).Paginate(ctx, 1, 15)
 ```
+
+- **更新怎么选**（完整示例见 `docs/04-数据库与ORM设计规范.md` §5.9）：部分更新/显式 NULL 用 `orm.Optional[T]` + `orm.PatchOf` + `UpdatePatch`；按字段掩码完整更新用 `UpdateFields`；读改写差异列用 `UpdateChanged`；白名单过滤后的动态列用 `UpdateByID`（版本化仓储需在 map 中带 `data["version"]`）；批量/性能路径用 `UpdateByIDs` 或底层 QueryBuilder。`UpdateByID(ctx, id, map)` 仅代表动态列入口，不建议接收未过滤的请求 map。
+- **关联关系示例**：HasMany/HasOne/BelongsTo/ManyToMany 的完整最小示例与租户约束见 `docs/04-数据库与ORM设计规范.md` §5.7；关系加载使用 `Preload`/`WithAutoPreload`，单次批量 `IN` 加载不会产生 N+1。
 
 模型事件：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/
 AfterUpdate/BeforeDelete/AfterDelete`；Before 钩子错误中止 SQL，After 钩子错误**不会自动回滚**已执行写入（需原子性请在显式事务内调用并透传错误，文档 04 §5.1）；模型任意 `float32/float64` 字段在构造期报错（D18；金额须用 decimal/pgtype.Numeric）。
@@ -303,7 +312,7 @@ key := cache.MustKey("user", "100")        // 模块:实体:标识
 _ = cache.Set(ctx, store, key, user, time.Minute)  // TTL 必须显式
 
 v, err := cache.Remember[[]model.User](ctx, store, key, time.Minute, func(ctx context.Context) ([]model.User, error) {
-	return repo.Query(ctx).Get(ctx) // singleflight 防击穿
+	return repo.Query(ctx).NoLimit().Get(ctx) // singleflight 防击穿；显式全量读取
 })
 
 release, err := cache.Lock(ctx, store, key, 30*time.Second) // 分布式锁
@@ -429,6 +438,7 @@ risego/
 ├── queue/ schedule/ event/ storage/ mail/ metrics/ cli/ view/
 ├── internal/{templates,scaffold,doctest,apisurface}/
 ├── examples/blog-api/   # 可运行示例（完整 MVC 页面 + /api/v1 API）
+├── examples/multi-module/ # 多模块示例（catalog/orders 显式装配与导入边界测试）
 ├── docs/                # 01–06 设计文档 + 模板系统 + ADR + en/ + 快照
 └── .agents/skills/      # AI 代理技能（16 个）
 ```
@@ -465,7 +475,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…057 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…061 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 | — | [队列契约](docs/queue-contract.md)（Outbox 标准） / [幂等处理规范](docs/idempotency.md) | 异步可靠性与幂等示例（`examples/blog-api`、`examples/idempotency`） |
 | — | [PostgreSQL 高级能力配方](docs/pg-advanced.md) / [采用与验证台账](docs/adopters.md) | COPY/LISTEN/NOTIFY/全文检索/pgvector 边界；真实采用记录（当前 0 条待验证） |
@@ -474,7 +484,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.23**；见 ADR-041–057 与 CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.24**；见 ADR-058–061 与 CHANGELOG）。完整路线图见文档 01 §4。
 
 ## v1.7.15 增量（ADR-038/ADR-039）
 
@@ -499,8 +509,10 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - 框架仅支持 PostgreSQL（ADR-035：MySQL/SQLite 适配器与 `Dialect` 抽象已移除）。
   `WhereJSONPath`/`OrJSONPath` 使用 PostgreSQL JSONB 语法（`#>>` 参数化）；
   `WhereJSONContains`/`WhereJSONKeyExists` 使用 `@>` / `jsonb_exists`。
-- 读查询未声明 `Limit`/`Page`/`NoLimit` 默认返回空集（`LIMIT 0`）——安全策略，
-  必须显式声明读取范围（见文档 04 §4.2 与 ADR-005）。
+- 读查询未声明 `Limit`/`Page`/`NoLimit` 默认返回空集（`LIMIT 0`）——兼容安全策略，
+  必须显式声明读取范围（见文档 04 §4.2 与 ADR-005）；可通过 `database.WithRequireQueryLimit()`、
+  `(*QueryBuilder).RequireQueryLimit()` 或 `orm.WithRequireQueryLimit[T]()` 开启严格模式，
+  缺失范围在构建期返回 `invalid_argument` 且不执行 SQL（ADR-058）。
 - 本地 HTTP 开发使用 Session 时须显式改用非 `__Host-` Cookie 名、关闭
   `Secure` 并设置 `AllowInsecure: true`（v1.7.3 起未显式声明会在启动配置校验拒绝；
   `__Host-` 前缀强制 Secure/Path=/、无 Domain，非法配置启动即报错）。
@@ -550,7 +562,7 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - JWT `jti` 吊销仅经 `auth.WithRevocationCheck` 回调判断，不内置共享吊销存储；多实例需业务接入共享吊销源（如 Redis/数据库）。
 - MFA 不生成恢复码/备用码；`auth/mfa.MemoryReplayGuard` 仅单实例内存实现，多实例须提供共享 `ReplayGuard`。
 - ORM `Paginate` 的 `perPage` 与 `CursorPaginate` 的 `limit` 上限 100（超限返回 `invalid_argument`）；生成 Controller 对 HTTP `per_page` clamp 到 1..100。
-- 脚手架生成的 CRUD 与 `/admin` 默认经共享 `routes/auth.go requireAuth` 拒绝未认证访问（401），需自行装配 TokenAuth 或 Session+RBAC；`/admin` 不生成登录页/密钥。
+- 脚手架生成的 CRUD 与 `/admin` 默认要求已认证并拒绝未认证访问（401）：根 `routes/auth.go` 导出 `RequireAuth`，生成的模块路由位于 `app/<module>/routes/<table>.go` 并通过显式 `auth` 参数注入该认证包装；需自行装配 TokenAuth 或 Session+RBAC；`/admin` 不生成登录页/密钥。阶段一/二 `make:crud` 生成包含 PUT 完整更新与 PATCH 三态（`Optional`）的 Controller/Service/Validate/路由链路；`--dir` 仅接受合法模块标识符且单项 `make:*` 与 `make:crud` 一致落到 `app/<module>/...`，冲突/非法参数在写入前拒绝且不遗留半套文件。阶段三新增 `rise make:module <module>` 标准模块骨架（拒绝 `common`/非法参数、不修改 bootstrap、不覆盖用户文件）；完整多模块示例见 `examples/multi-module`，模块依赖边界见 `docs/02-总体架构设计规范.md` §8。
 
 ## 安全与支持
 

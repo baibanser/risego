@@ -103,6 +103,8 @@ v1.7.12（2026-12-17）框架侧 P0 治理（ADR-037）：新增 PostgreSQL 18 �
 
 v1.7.13（2026-12-17）替代发布（ADR-037）：补齐 `schedule` 确定性覆盖率用例（默认 slogRecorder skipped/error、EveryMinute/Add 校验、每日任务 due 分支、锁获取错误），修复 CI quality 覆盖率门禁 `schedule 91.45% < 92.9%`；本地实测 `schedule 100.0%`、质量口径全仓 total **82.9%**（阈值 61%），28 包全部 ≥ 现有基线。
 
+v1.7.24（2026-12-19）多模块与 ORM 开发体验专项整改（ADR-058–061）：新增多模块路由/生成器骨架与 `examples/multi-module`、CRUD PUT/PATCH 三态与 `:nullable`、ORM 严格范围模式/租户关联隔离/文档示例 doctest 测试。本地 `release-check --full` quality 口径 `go test -coverpkg=./... -coverprofile=... ./...` 实测全仓 total **84.6%**（阈值 61%），28 个现有基线包全部 ≥ 基线（orm 89.62%、database 89.46%、migrate 85.53%、queue 87.40%、risego 85.97%、tenant 100.00%、idempotency 89.57% 等）；分项基线维持不变（棘轮只升不降，本轮无回归）；integration 口径由 CI integration job 真实 PG/Redis 复测。
+
 ## 结论
 
 顶层公开包全部纳入分项棘轮（`docs/coverage-baseline.txt` 共 28 个基线包，含 v1.7.18 新增顶层 `idempotency` 与 `tenant` 包）；2026-12-18 质量口径

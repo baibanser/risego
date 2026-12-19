@@ -74,7 +74,7 @@ func TestDocumentationConsistencyGuards(t *testing.T) {
 		{"README.md", "", "恢复码"},
 		{"internal/templates/starter/.env.example.tmpl", "", "RISEGO_APP_ADDR=:8080"},
 		{"docs/04-数据库与ORM设计规范.md", "", "1..100"},
-		{"README.md", "", "ADR-001…057"},
+		{"README.md", "", "ADR-001…061"},
 		{"README.md", "队列满丢弃", "docs/adopters.md"},
 		{"README.md", "队列满时丢弃", "docs/pg-advanced.md"},
 		{"README.md", "实测全流程 ≤3 分钟", "最低 Go 版本：**1.27**"},
@@ -99,6 +99,19 @@ func TestDocumentationConsistencyGuards(t *testing.T) {
 		{"docs/security-checklist.md", "", "多租户"},
 		{"docs/idempotency.md", "", "tenant.Scope"},
 		{"docs/02-总体架构设计规范.md", "", "tenant"},
+		{"docs/02-总体架构设计规范.md", "", "make:module"},
+		{"docs/04-数据库与ORM设计规范.md", "", "WithRequireQueryLimit"},
+		{"docs/04-数据库与ORM设计规范.md", "", "WithTenantExempt"},
+		{"docs/04-数据库与ORM设计规范.md", "", "WithTenantManyToMany"},
+		{"docs/04-数据库与ORM设计规范.md", "", "WithGlobalManyToMany"},
+		{"docs/04-数据库与ORM设计规范.md", "", "UpdatePatch"},
+		{"docs/04-数据库与ORM设计规范.md", "", "UpdateFields"},
+		{"docs/04-数据库与ORM设计规范.md", "", "UpdateByID"},
+		{"docs/04-数据库与ORM设计规范.md", "", "TrackNPlusOne"},
+		{"docs/04-数据库与ORM设计规范.md", "", "package ormwrite"},
+		{"docs/04-数据库与ORM设计规范.md", "", "package ormtenant"},
+		{"docs/observability.md", "", "TrackNPlusOne"},
+		{"docs/observability.md", "", "package obsdoc"},
 	}
 	for _, c := range checks {
 		text := read(c.rel)

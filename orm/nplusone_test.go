@@ -171,3 +171,35 @@ func TestNPlusOneNilAndOptionBranches(t *testing.T) {
 		t.Fatalf("空 tracker 报告不符: %+v", r)
 	}
 }
+
+func TestNPlusOneLoopGetPreloadDetected(t *testing.T) {
+	fe := &fakeExec{queryFn: func(sqlStr string, args []any) (database.Rows, error) {
+		switch {
+		case strings.Contains(sqlStr, `FROM "rel_post"`):
+			return rowsOf([]string{"id", "user_id", "title"}, [][]any{{int64(10), int64(1), "p1"}}), nil
+		default:
+			return rowsOf([]string{"id", "username"}, [][]any{{int64(1), "alice"}}), nil
+		}
+	}}
+	postRepo := orm.New[RelPost](fe)
+	parentRepo := orm.New[RelUser](fe, orm.WithHasMany[RelUser, RelPost]("Posts", "ID", "user_id", postRepo))
+	ctx, tracker := orm.TrackNPlusOne(context.Background(),
+		orm.WithNPlusOneThreshold(3), orm.WithNPlusOneMaxArgs(2))
+	for i := 0; i < 4; i++ {
+		if _, err := parentRepo.Query(ctx).Preload("Posts").Where("id", i+1).Limit(1).Get(ctx); err != nil {
+			t.Fatalf("第 %d 次 Get+Preload: %v", i, err)
+		}
+	}
+	report := tracker.Report()
+	if report.QueryCount != 8 || len(report.Groups) != 2 {
+		t.Fatalf("循环 Get+Preload 应记录父/子两组查询: %+v", report)
+	}
+	for _, g := range report.Groups {
+		if g.Executions != 4 || g.MaxArgs > 2 || !g.Suspicious {
+			t.Fatalf("循环 Get+Preload 两表形态均应标记 Suspicious: %+v", g)
+		}
+		if strings.Contains(g.Fingerprint, "$") {
+			t.Fatalf("指纹不应包含参数占位符: %q", g.Fingerprint)
+		}
+	}
+}

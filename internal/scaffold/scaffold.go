@@ -21,21 +21,24 @@ import (
 
 // Field CRUD 生成字段（模板渲染用；内部包不纳入 api-surface）。
 type Field struct {
-	Name              string // Go 字段名（CamelCase）
-	Column            string // DB/JSON/Form 字段名
-	GoType            string // string / int / int64 / bool / decimal.Decimal / time.Time / map[string]any
-	ModelTag          string // `db:"..." json:"..." [default:"..."]`
-	MigrationDef      string // schema 迁移链式调用
-	CreateValidateTag string
-	UpdateValidateTag string
-	ValidSample       string // 生成测试的合法 Go 字面量
-	InvalidSample     string // 生成测试的非法 Go 字面量
-	Unique            bool   // 表级软删除部分唯一索引（deleted_at IS NULL）
-	RefTable          string // 外键引用表名（ref=table.column）
-	RefColumn         string // 外键引用列名
-	BelongsTo         string // BelongsTo 关联字段/目标模型名（belongs=User）
-	OnDelete          string // ON DELETE 动作（已归一化）
-	OnUpdate          string // ON UPDATE 动作（已归一化）
+	Name                string // Go 字段名（CamelCase）
+	Column              string // DB/JSON/Form 字段名
+	GoType              string // string / int / int64 / bool / decimal.Decimal / time.Time / map[string]any
+	ModelTag            string // `db:"..." json:"..." [default:"..."]`
+	MigrationDef        string // schema 迁移链式调用
+	CreateValidateTag   string
+	UpdateValidateTag   string
+	ValidSample         string // 生成测试的合法 Go 字面量
+	InvalidSample       string // 生成测试的非法 Go 字面量
+	UpdateInvalidSample string // 生成 Update 请求测试的非法 Go 字面量（omitempty 下确实触发规则）
+	Unique              bool   // 表级软删除部分唯一索引（deleted_at IS NULL）
+	RefTable            string // 外键引用表名（ref=table.column）
+	RefColumn           string // 外键引用列名
+	BelongsTo           string // BelongsTo 关联字段/目标模型名（belongs=User）
+	OnDelete            string // ON DELETE 动作（已归一化）
+	OnUpdate            string // ON UPDATE 动作（已归一化）
+	Updatable           bool   // 是否允许进入 CRUD PUT/PATCH 更新 DTO/字段白名单
+	Nullable            bool   // 列是否可空（:nullable；仅影响迁移 .Nullable() 与 PATCH null 策略）
 }
 
 // Relation 生成器的 BelongsTo 关联声明（模型字段 + Service 仓储选项）。
@@ -79,6 +82,36 @@ func (d Data) NeedDecimal() bool { return d.hasGoType("decimal.Decimal") }
 // NeedTime 模板按需引入 time 包。
 func (d Data) NeedTime() bool { return d.hasGoType("time.Time") }
 
+// HasUpdatable 是否存在可进入 PUT 更新的字段。
+func (d Data) HasUpdatable() bool {
+	for _, f := range d.Fields {
+		if f.Updatable {
+			return true
+		}
+	}
+	return false
+}
+
+// UpdateInvalidField 返回首个可构造非法 Update 请求的可更新字段，供生成 Update 请求验证测试。
+func (d Data) UpdateInvalidField() *Field {
+	for i := range d.Fields {
+		if d.Fields[i].Updatable && d.Fields[i].UpdateInvalidSample != "" {
+			return &d.Fields[i]
+		}
+	}
+	return nil
+}
+
+// FirstUpdatableField 返回首个可更新字段，供生成 PATCH 三态测试使用。
+func (d Data) FirstUpdatableField() *Field {
+	for i := range d.Fields {
+		if d.Fields[i].Updatable {
+			return &d.Fields[i]
+		}
+	}
+	return nil
+}
+
 // Starter 模板名（rise new --template；默认 api）。
 const (
 	TemplateAPI   = "api"
@@ -108,6 +141,128 @@ func validateStructName(name string) error {
 	if !identRe.MatchString(name) {
 		return errs.NewError("invalid_argument",
 			fmt.Sprintf("名称 %q 必须为驼峰式大写开头（如 User、UserGroup）", name))
+	}
+	return nil
+}
+
+var moduleDirRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// normalizeModuleDir 校验 --dir 模块标识符；空值沿用默认 api。
+func normalizeModuleDir(dir string) (string, error) {
+	if dir == "" {
+		dir = "api"
+	}
+	if !moduleDirRe.MatchString(dir) {
+		return "", errs.NewError("invalid_argument",
+			fmt.Sprintf("--dir 模块目录 %q 非法：需以小写字母开头，仅允许 a-z、0-9 和下划线（如 api、admin、actor）", dir))
+	}
+	return dir, nil
+}
+
+// safeProjectPath 将项目内相对路径安全解析为目标绝对路径，拒绝越出项目根目录。
+func safeProjectPath(root, rel string) (string, error) {
+	cleanRel := filepath.ToSlash(filepath.Clean(rel))
+	if cleanRel == "." || cleanRel == "" || filepath.IsAbs(rel) || strings.HasPrefix(cleanRel, "../") || cleanRel == ".." {
+		return "", errs.NewError("invalid_argument", "rise: 生成目标路径非法: "+rel)
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", errs.Wrap(err, "internal_error", "rise: 解析项目根目录失败")
+	}
+	target := filepath.Join(absRoot, filepath.FromSlash(cleanRel))
+	relToRoot, err := filepath.Rel(absRoot, target)
+	if err != nil || relToRoot == ".." || strings.HasPrefix(relToRoot, ".."+string(filepath.Separator)) {
+		return "", errs.NewError("invalid_argument", "rise: 生成目标越出项目根目录: "+rel)
+	}
+	return target, nil
+}
+
+// genFile 是一次生成事务中的单个目标文件。
+type genFile struct {
+	rel string
+	out []byte
+}
+
+// writeGeneratedFiles 先完成全部目标路径冲突预检，再独占创建写入；任一步失败回滚本次已写入文件。
+func writeGeneratedFiles(root string, files []genFile) error {
+	if len(files) == 0 {
+		return errs.NewError("invalid_argument", "rise: 没有可生成的模板目标")
+	}
+	type prepared struct {
+		rel    string
+		target string
+		out    []byte
+	}
+	plan := make([]prepared, 0, len(files))
+	seen := make(map[string]bool, len(files))
+	for _, f := range files {
+		target, err := safeProjectPath(root, f.rel)
+		if err != nil {
+			return err
+		}
+		cleanRel := filepath.ToSlash(filepath.Clean(f.rel))
+		if seen[cleanRel] {
+			return errs.NewError("invalid_argument", "rise: 生成目标重复: "+cleanRel)
+		}
+		seen[cleanRel] = true
+		if _, err := os.Stat(target); err == nil {
+			return errs.NewError("conflict", "rise: 文件已存在，拒绝覆盖: "+cleanRel)
+		} else if !os.IsNotExist(err) {
+			return errs.Wrap(err, "internal_error", "rise: 检查目标文件失败: "+cleanRel)
+		}
+		plan = append(plan, prepared{rel: cleanRel, target: target, out: f.out})
+	}
+	var createdDirs []string
+	var written []string
+	rollback := func() {
+		for i := len(written) - 1; i >= 0; i-- {
+			_ = os.Remove(written[i])
+		}
+		for i := len(createdDirs) - 1; i >= 0; i-- {
+			_ = os.Remove(createdDirs[i])
+		}
+	}
+	for _, p := range plan {
+		dir := filepath.Dir(p.target)
+		var missing []string
+		for cur := dir; ; cur = filepath.Dir(cur) {
+			if _, err := os.Stat(cur); err == nil {
+				break
+			} else if !os.IsNotExist(err) {
+				rollback()
+				return errs.Wrap(err, "internal_error", "rise: 检查目标目录失败")
+			}
+			missing = append(missing, cur)
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // 生成用户项目源码目录需常规 0755 权限
+			rollback()
+			return errs.Wrap(err, "internal_error", "rise: 创建目录失败")
+		}
+		for i := len(missing) - 1; i >= 0; i-- {
+			createdDirs = append(createdDirs, missing[i])
+		}
+		f, err := os.OpenFile(p.target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // 生成用户项目源码文件需常规 0644 权限
+		if err != nil {
+			rollback()
+			if os.IsExist(err) {
+				return errs.NewError("conflict", "rise: 文件已存在，拒绝覆盖: "+p.rel)
+			}
+			return errs.Wrap(err, "internal_error", "rise: 写入失败: "+p.rel)
+		}
+		_, werr := f.Write(p.out)
+		cerr := f.Close()
+		if werr != nil || cerr != nil {
+			rollback()
+			if werr != nil {
+				return errs.Wrap(werr, "internal_error", "rise: 写入失败: "+p.rel)
+			}
+			return errs.Wrap(cerr, "internal_error", "rise: 写入失败: "+p.rel)
+		}
+		written = append(written, p.target)
 	}
 	return nil
 }
@@ -331,7 +486,62 @@ func parseFields(specs []string) ([]Field, error) {
 	return fields, nil
 }
 
-// parseFieldSpec 解析单字段：name:type[:size][:min=N][:default=V][:unique][:ref=table.col][:belongs=Struct][:ondelete=Action][:onupdate=Action]。
+// sensitiveUpdateColumn 返回默认不应进入 PUT 更新链路的敏感/安全边界列名；
+// 开发者可通过 --field 显式 `updatable` / `no-update` 标记覆盖默认策略。
+func sensitiveUpdateColumn(col string) bool {
+	switch col {
+	case "password", "passwd", "pwd", "password_hash", "secret", "token", "api_key", "private_key",
+		"credential", "credentials", "amount", "balance", "points", "integral",
+		"status", "state", "role", "role_id", "permission", "permissions",
+		"tenant_id", "user_id", "owner_id", "org_id", "organization_id", "dept_id", "department_id",
+		"created_by", "updated_by", "created_at", "updated_at", "deleted_at", "is_admin":
+		return true
+	}
+	for _, suffix := range []string{
+		"_password", "_passwd", "_secret", "_token", "_api_key", "_private_key",
+		"_credential", "_credentials", "_status", "_amount", "_balance", "_points",
+	} {
+		if strings.HasSuffix(col, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasConcreteUpdateRule(tag string) bool {
+	for _, rule := range strings.Split(tag, ",") {
+		rule = strings.TrimSpace(rule)
+		if rule != "" && rule != "omitempty" {
+			return true
+		}
+	}
+	return false
+}
+
+func updateInvalidSample(col, typ string, size, minLen int, tag string) string {
+	if !hasConcreteUpdateRule(tag) {
+		return ""
+	}
+	switch typ {
+	case "string":
+		if col == "email" {
+			return `"not-an-email"`
+		}
+		if minLen > 1 {
+			return strconv.Quote(strings.Repeat("a", minLen-1))
+		}
+		return strconv.Quote(strings.Repeat("a", size+1))
+	case "text":
+		if minLen > 1 {
+			return strconv.Quote(strings.Repeat("a", minLen-1))
+		}
+	case "uuid":
+		return `"not-a-uuid"`
+	}
+	return ""
+}
+
+// parseFieldSpec 解析单字段：name:type[:size][:min=N][:default=V][:unique][:updatable|no-update][:ref=table.col][:belongs=Struct][:ondelete=Action][:onupdate=Action]。
 func parseFieldSpec(spec string) (Field, error) {
 	parts := strings.Split(spec, ":")
 	if len(parts) < 2 {
@@ -358,6 +568,8 @@ func parseFieldSpec(spec string) (Field, error) {
 	hasDefault, unique := false, false
 	refTable, refColumn, belongs, onDelete, onUpdate := "", "", "", "", ""
 	refSet, belongsSet, onDeleteSet, onUpdateSet := false, false, false, false
+	updatable, updateSet := true, false
+	nullable, nullableSet := false, false
 	for _, raw := range parts[2:] {
 		p := strings.TrimSpace(raw)
 		if p == "" {
@@ -366,6 +578,18 @@ func parseFieldSpec(spec string) (Field, error) {
 		switch {
 		case p == "unique":
 			unique = true
+		case p == "nullable":
+			if nullableSet {
+				return Field{}, fieldErr("--field 字段 %q 重复声明 nullable", col)
+			}
+			nullable = true
+			nullableSet = true
+		case p == "updatable" || p == "no-update":
+			if updateSet {
+				return Field{}, fieldErr("--field 字段 %q 重复声明更新策略", col)
+			}
+			updatable = p == "updatable"
+			updateSet = true
 		case strings.HasPrefix(p, "min="):
 			if typ != "string" && typ != "text" {
 				return Field{}, fieldErr("--field 字段 %q 类型 %s 不支持 min", col, typ)
@@ -478,13 +702,16 @@ func parseFieldSpec(spec string) (Field, error) {
 		}
 	}
 
+	if !updateSet && sensitiveUpdateColumn(col) {
+		updatable = false
+	}
 	chain := func(base string) string {
 		if hasDefault {
 			base += fmt.Sprintf(".Default(%q)", defaultVal)
 		}
 		return base
 	}
-	f := Field{Column: col, Name: name}
+	f := Field{Column: col, Name: name, Updatable: updatable}
 	switch typ {
 	case "string":
 		if size == 0 {
@@ -643,11 +870,42 @@ func parseFieldSpec(spec string) (Field, error) {
 	f.BelongsTo = belongs
 	f.OnDelete = onDelete
 	f.OnUpdate = onUpdate
+	f.Nullable = nullable
+	if nullable {
+		f.MigrationDef += ".Nullable()"
+		if !hasDefault {
+			f.CreateValidateTag = nullableCreateTag(f.CreateValidateTag)
+		}
+	}
 	f.ModelTag = fmt.Sprintf(`db:"%s" json:"%s"`, col, col)
 	if hasDefault {
 		f.ModelTag += fmt.Sprintf(` default:"%s"`, defaultVal)
 	}
+	f.UpdateInvalidSample = updateInvalidSample(col, typ, size, minLen, f.UpdateValidateTag)
 	return f, nil
+}
+
+// nullableCreateTag 将可空字段创建校验的 required 放宽为 omitempty（保留其余规则）。
+func nullableCreateTag(tag string) string {
+	if tag == "" {
+		return ""
+	}
+	parts := strings.Split(tag, ",")
+	out := make([]string, 0, len(parts))
+	replaced := false
+	for _, p := range parts {
+		if p == "required" {
+			if !replaced {
+				out = append(out, "omitempty")
+				replaced = true
+			}
+			continue
+		}
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 // buildRelations 为带 belongs 的外键字段生成 BelongsTo 关联声明并校验命名冲突。
@@ -686,6 +944,11 @@ func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error 
 	if err := validateStructName(name); err != nil {
 		return err
 	}
+	dir, err := normalizeModuleDir(moduleDir)
+	if err != nil {
+		return err
+	}
+	moduleDir = dir
 	fields, err := parseFields(fieldSpecs)
 	if err != nil {
 		return err
@@ -693,9 +956,6 @@ func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error 
 	relations, err := buildRelations(fields)
 	if err != nil {
 		return err
-	}
-	if moduleDir == "" {
-		moduleDir = "api"
 	}
 	data := Data{
 		Module:    module,
@@ -725,8 +985,9 @@ func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error 
 		{"crud/service.go.tmpl", fmt.Sprintf("app/%s/service/%s.go", moduleDir, data.Table)},
 		{"crud/controller.go.tmpl", fmt.Sprintf("app/%s/controller/%s.go", moduleDir, data.Table)},
 		{"crud/migration.go.tmpl", fmt.Sprintf("database/migrations/%s_create_%s.go", num, data.Table)},
-		{"crud/routes.go.tmpl", fmt.Sprintf("routes/%s.go", data.Table)},
+		{"crud/routes.go.tmpl", fmt.Sprintf("app/%s/routes/%s.go", moduleDir, data.Table)},
 	}
+	files := make([]genFile, 0, len(targets))
 	for _, t := range targets {
 		content, err := templatesRead(t.tmpl)
 		if err != nil {
@@ -736,19 +997,13 @@ func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error 
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(root, t.rel)
-		if _, err := os.Stat(target); err == nil {
-			return errs.NewError("conflict", "rise: 文件已存在，拒绝覆盖: "+t.rel)
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // 生成用户项目源码目录需常规 0755 权限
-			return errs.Wrap(err, "internal_error", "rise: 创建目录失败")
-		}
-		if err := os.WriteFile(target, out, 0o644); err != nil { //nolint:gosec // 生成用户项目源码文件需常规 0644 权限
-			return errs.Wrap(err, "internal_error", "rise: 写入失败")
-		}
+		files = append(files, genFile{rel: t.rel, out: out})
 	}
-	fmt.Printf("已生成 %s CRUD（migration %s_create_%s）；在 bootstrap 中接线 routes.Register%sRoutes\n",
-		name, num, data.Table, name)
+	if err := writeGeneratedFiles(root, files); err != nil {
+		return err
+	}
+	fmt.Printf("已生成 %s CRUD（migration %s_create_%s）；模块路由位于 %s/app/%s/routes/%s.go，请在 bootstrap 中显式接线并传入认证包装（starter 为 routes.RequireAuth）\n",
+		name, num, data.Table, module, moduleDir, data.Table)
 	return nil
 }
 
@@ -789,15 +1044,111 @@ func (Migration{{.Number}}_{{.Name}}) Down(b *schema.Builder) error {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(root, "database", "migrations")
-	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // 生成用户项目 migrations 目录需常规 0755 权限
-		return "", errs.Wrap(err, "internal_error", "rise: 创建目录失败")
+	rel := fmt.Sprintf("database/migrations/%s_%s.go", num, name)
+	if err := writeGeneratedFiles(root, []genFile{{rel: rel, out: out}}); err != nil {
+		return "", err
 	}
-	target := filepath.Join(dir, fmt.Sprintf("%s_%s.go", num, name))
-	if err := os.WriteFile(target, out, 0o644); err != nil { //nolint:gosec // 生成用户项目迁移文件需常规 0644 权限
-		return "", errs.Wrap(err, "internal_error", "rise: 写入失败")
+	target, err := safeProjectPath(root, rel)
+	if err != nil {
+		return "", err
 	}
 	return target, nil
+}
+
+// MakeModule 创建标准模块骨架 app/<module>/...；不修改 bootstrap/根路由，不覆盖已有文件。
+func MakeModule(root, moduleDir string) error {
+	if strings.TrimSpace(moduleDir) == "" {
+		return errs.NewError("invalid_argument", "make:module: 模块标识符不能为空（如 billing）")
+	}
+	dir, err := normalizeModuleDir(moduleDir)
+	if err != nil {
+		return err
+	}
+	moduleDir = dir
+	if moduleDir == "common" {
+		return errs.NewError("invalid_argument", "make:module: common 为共享层保留名，不支持作为业务模块生成")
+	}
+	data := Data{ModuleDir: moduleDir}
+	docOut, err := render(`// Code generated by rise. DO NOT EDIT.
+
+// Package routes 聚合 app/{{.ModuleDir}} 模块的资源路由。
+// 资源路由文件由 rise make:crud <Name> --dir {{.ModuleDir}} 生成到本目录，
+// 由应用装配层在 bootstrap 中显式调用并传入认证包装（starter 为 routes.RequireAuth）。
+package routes
+
+const moduleDir = "{{.ModuleDir}}"
+`, data)
+	if err != nil {
+		return err
+	}
+	testOut, err := render(`// Code generated by rise. DO NOT EDIT.
+
+package routes
+
+import "testing"
+
+func TestModuleSkeleton(t *testing.T) {
+	if moduleDir != "{{.ModuleDir}}" {
+		t.Fatalf("模块标识符 = %q，期望 %q", moduleDir, "{{.ModuleDir}}")
+	}
+}
+`, data)
+	if err != nil {
+		return err
+	}
+	readmeOut, err := render(`# app/{{.ModuleDir}} 模块
+
+本目录由 rise make:module {{.ModuleDir}} 生成标准骨架；生成器不会自动修改 bootstrap/app.go 或根 routes/*.go。
+
+## 目录
+
+- controller/、service/、model/、validate/：模块内业务分层
+- routes/：资源路由包（package routes）；运行 rise make:crud <Name> --dir {{.ModuleDir}} 将资源路由生成到本目录
+
+## 边界
+
+- 模块内依赖方向：controller -> service/validate/model；service -> model；模型不依赖上层。
+- 模块间不要直接 import 其他模块的 controller/service/model/validate；业务协作通过接口抽象 + bootstrap 注入，共享内容放 app/common。
+- 路由注册函数显式接收认证包装参数（starter 根 routes 包导出 RequireAuth），不依赖根 routes 私有 helper。
+
+## 接线示例
+
+~~~text
+svc := service.New<Name>Service(...)
+ctrl := controller.New<Name>Controller(svc)
+r.Group("/api/v1", func(g *risego.Group) {
+    routes.Register<Name>Routes(g, ctrl, rootroutes.RequireAuth)
+})
+~~~
+`, data)
+	if err != nil {
+		return err
+	}
+	targets := make([]genFile, 0, 8)
+	for _, sub := range []string{"controller", "service", "model", "validate", "routes"} {
+		rel := fmt.Sprintf("app/%s/%s/.gitkeep", moduleDir, sub)
+		target, err := safeProjectPath(root, rel)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(target); err == nil {
+			continue // 已有占位目录保持幂等
+		} else if !os.IsNotExist(err) {
+			return errs.Wrap(err, "internal_error", "make:module: 检查占位文件失败")
+		}
+		targets = append(targets, genFile{rel: rel})
+	}
+	targets = append(targets,
+		genFile{rel: fmt.Sprintf("app/%s/routes/doc.go", moduleDir), out: docOut},
+		genFile{rel: fmt.Sprintf("app/%s/routes/routes_test.go", moduleDir), out: testOut},
+		genFile{rel: fmt.Sprintf("app/%s/README.md", moduleDir), out: readmeOut},
+	)
+	if err := writeGeneratedFiles(root, targets); err != nil {
+		return err
+	}
+	fmt.Printf("已创建模块 %s 骨架（app/%s/...）；生成资源：rise make:crud <Name> --dir %s；请在 bootstrap 中显式接线并传入认证包装（routes.RequireAuth）\n",
+		moduleDir, moduleDir, moduleDir)
+	return nil
 }
 
 // MakeSimple 生成单项骨架（make:model/service/controller/validate 复用 crud 模板）。
@@ -805,9 +1156,11 @@ func MakeSimple(root, module, moduleDir, name, tmpl string) error {
 	if err := validateStructName(name); err != nil {
 		return err
 	}
-	if moduleDir == "" {
-		moduleDir = "api"
+	dir, err := normalizeModuleDir(moduleDir)
+	if err != nil {
+		return err
 	}
+	moduleDir = dir
 	fields, err := parseFields(nil)
 	if err != nil {
 		return err
@@ -822,36 +1175,36 @@ func MakeSimple(root, module, moduleDir, name, tmpl string) error {
 	if err != nil {
 		return err
 	}
-	rel := tmplRelPath(tmpl, data.Table)
-	target := filepath.Join(root, rel)
-	if _, err := os.Stat(target); err == nil {
-		return errs.NewError("conflict", "rise: 文件已存在，拒绝覆盖: "+rel)
-	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // 生成用户项目源码目录需常规 0755 权限
-		return errs.Wrap(err, "internal_error", "rise: 创建目录失败")
+	rel := tmplRelPath(tmpl, moduleDir, data.Table)
+	if rel == "" {
+		return errs.NewError("invalid_argument", "rise: 不支持单项生成模板 "+tmpl)
 	}
 	out, err := render(content, data)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(target, out, 0o644); err != nil { //nolint:gosec // 生成用户项目源码文件需常规 0644 权限
-		return errs.Wrap(err, "internal_error", "rise: 写入失败")
+	if err := writeGeneratedFiles(root, []genFile{{rel: rel, out: out}}); err != nil {
+		return err
+	}
+	target, err := safeProjectPath(root, rel)
+	if err != nil {
+		return err
 	}
 	fmt.Println("已生成", target)
 	return nil
 }
 
-// tmplRelPath 模板 → 项目内相对路径。
-func tmplRelPath(tmpl, table string) string {
+// tmplRelPath 模板 → 项目内相对路径（随 --dir 模块目录生成）。
+func tmplRelPath(tmpl, moduleDir, table string) string {
 	switch tmpl {
 	case "crud/model.go.tmpl":
-		return fmt.Sprintf("app/api/model/%s.go", table)
+		return fmt.Sprintf("app/%s/model/%s.go", moduleDir, table)
 	case "crud/service.go.tmpl":
-		return fmt.Sprintf("app/api/service/%s.go", table)
+		return fmt.Sprintf("app/%s/service/%s.go", moduleDir, table)
 	case "crud/controller.go.tmpl":
-		return fmt.Sprintf("app/api/controller/%s.go", table)
+		return fmt.Sprintf("app/%s/controller/%s.go", moduleDir, table)
 	case "crud/validate.go.tmpl":
-		return fmt.Sprintf("app/api/validate/%s.go", table)
+		return fmt.Sprintf("app/%s/validate/%s.go", moduleDir, table)
 	}
 	return ""
 }

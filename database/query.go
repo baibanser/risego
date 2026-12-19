@@ -70,32 +70,33 @@ type cteDef struct {
 // QueryBuilder 链式查询构造器（ADR-002：选列方法为 Field）。
 // 链式对象 MUST NOT 并发复用；每次查询构造新对象（文档 04 §4.3）。
 type QueryBuilder struct {
-	q             querier // nil = 仅构建模式（Build/测试用）
-	db            *DB     // 来源 DB（Tx 构造的 builder 为 nil）；WithTxGuard 检测用
-	metrics       MetricsHook
-	logger        *slog.Logger
-	slowThreshold time.Duration
-	queryTimeout  time.Duration
-	table         string
-	alias         string
-	joins         []string
-	selects       []selectItem
-	conds         []cond
-	scopes        []cond // 强制条件（ScopeWhere）：在括号外 AND，不受用户 OR 影响
-	ctes          []cteDef
-	groups        []string
-	havings       []cond
-	distinct      bool
-	distinctOn    []string
-	orders        []string
-	lockClause    string
-	limit         int
-	noLimit       bool
-	page          int
-	perPage       int
-	hasLimit      bool
-	fullOK        bool
-	err           error
+	q                 querier // nil = 仅构建模式（Build/测试用）
+	db                *DB     // 来源 DB（Tx 构造的 builder 为 nil）；WithTxGuard 检测用
+	metrics           MetricsHook
+	logger            *slog.Logger
+	slowThreshold     time.Duration
+	queryTimeout      time.Duration
+	table             string
+	alias             string
+	joins             []string
+	selects           []selectItem
+	conds             []cond
+	scopes            []cond // 强制条件（ScopeWhere）：在括号外 AND，不受用户 OR 影响
+	ctes              []cteDef
+	groups            []string
+	havings           []cond
+	distinct          bool
+	distinctOn        []string
+	orders            []string
+	lockClause        string
+	limit             int
+	noLimit           bool
+	page              int
+	perPage           int
+	hasLimit          bool
+	fullOK            bool
+	requireQueryLimit bool
+	err               error
 }
 
 // NewQueryBuilder 构建模式构造器（不绑定 Executor，供 Build 测试与元数据用途）。
@@ -608,12 +609,14 @@ func (b *QueryBuilder) OrderBy(col string, dir Direction) *QueryBuilder {
 	return b
 }
 
-// Limit n<=0 返回 invalid_argument（ADR-005）。
+// Limit n<=0 返回 invalid_argument（ADR-005）；后调用覆盖既有分页/NoLimit 范围状态。
 func (b *QueryBuilder) Limit(n int) *QueryBuilder {
 	if n <= 0 {
 		return b.fail(errs.ErrInvalid.WithMeta("reason", "Limit 参数必须 > 0；无限制读查询用 NoLimit()"))
 	}
 	b.limit, b.hasLimit = n, true
+	b.page, b.perPage = 0, 0
+	b.noLimit = false
 	return b
 }
 
@@ -633,13 +636,22 @@ func (b *QueryBuilder) HasExplicitLimit() bool {
 	return b.page > 0 || (b.hasLimit && b.limit > 0) || b.noLimit
 }
 
-// Page 分页，page/perPage 必须 >= 1。
+// RequireQueryLimit 开启严格范围模式（ADR-058）：未声明 Limit/Page/NoLimit 的读查询
+// 在构建期返回 invalid_argument，不再默认渲染 LIMIT 0。
+func (b *QueryBuilder) RequireQueryLimit() *QueryBuilder {
+	b.requireQueryLimit = true
+	return b
+}
+
+// Page 分页，page/perPage 必须 >= 1；后调用覆盖既有 Limit/NoLimit 范围状态。
 func (b *QueryBuilder) Page(page, perPage int) *QueryBuilder {
 	if page < 1 || perPage < 1 {
 		return b.fail(errs.ErrInvalid.WithMeta("reason", "Page 参数必须 >= 1"))
 	}
 	b.page, b.perPage = page, perPage
 	b.hasLimit = true
+	b.limit = 0
+	b.noLimit = false
 	return b
 }
 

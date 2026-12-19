@@ -8,15 +8,17 @@ import (
 )
 
 type modelOpts[T any] struct {
-	meta          metaOptions
-	hooks         *Hooks[T]
-	preloaders    map[string]Preloader[T]
-	autoPreload   bool
-	relationSpecs []relationPreparer[T]
-	tenantCol     string
-	tenantSet     bool
-	versionCol    string
-	versionSet    bool
+	meta              metaOptions
+	hooks             *Hooks[T]
+	preloaders        map[string]Preloader[T]
+	autoPreload       bool
+	relationSpecs     []relationPreparer[T]
+	tenantCol         string
+	tenantSet         bool
+	tenantExempt      bool
+	versionCol        string
+	versionSet        bool
+	requireQueryLimit bool
 }
 
 // RepositoryOption 仓储选项（ADR-004 列名覆盖、钩子注册）。
@@ -44,6 +46,12 @@ func WithUUIDPK[T any]() RepositoryOption[T] {
 	return func(o *modelOpts[T]) { o.meta.uuidPK = true }
 }
 
+// WithRequireQueryLimit 开启仓储查询严格范围模式（ADR-058）：未显式声明
+// Limit/Page/NoLimit 的读查询在 SQL 构建期返回 invalid_argument，不再默认 LIMIT 0。
+func WithRequireQueryLimit[T any]() RepositoryOption[T] {
+	return func(o *modelOpts[T]) { o.requireQueryLimit = true }
+}
+
 // Asc/Desc 排序方向（委托 database 枚举，禁止字符串拼接）。
 var (
 	Asc  = database.Asc
@@ -52,17 +60,19 @@ var (
 
 // Repository 泛型仓储（文档 04 §5）：绑定 Executor，传 tx 即走事务（D10）。
 type Repository[T any] struct {
-	exec           database.Executor
-	meta           *metaData
-	hooks          *Hooks[T]
-	preloaders     map[string]Preloader[T]
-	autoPreload    bool
-	relations      []*relation[T]
-	relationByName map[string]*relation[T]
-	tenantCol      string
-	tenantIdx      []int
-	versionCol     string
-	versionIdx     []int
+	exec              database.Executor
+	meta              *metaData
+	hooks             *Hooks[T]
+	preloaders        map[string]Preloader[T]
+	autoPreload       bool
+	relations         []*relation[T]
+	relationByName    map[string]*relation[T]
+	tenantCol         string
+	tenantIdx         []int
+	tenantExempt      bool
+	versionCol        string
+	versionIdx        []int
+	requireQueryLimit bool
 }
 
 // New 构造仓储。模型元数据首次解析并缓存（D06：反射仅此处）。
@@ -85,6 +95,9 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 			panic(errs.NewError("invalid_argument", "orm: WithPreloader 需要非空名称与非 nil 函数"))
 		}
 	}
+	if o.tenantSet && o.tenantExempt {
+		panic(errs.NewError("invalid_argument", "orm: WithTenantColumn 与 WithTenantExempt 不能同时声明"))
+	}
 	var tenantIdx []int
 	if o.tenantSet {
 		idx, terr := resolveTenantColumn(meta, o.tenantCol)
@@ -104,8 +117,9 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 	repo := &Repository[T]{
 		exec: exec, meta: meta, hooks: hooks, preloaders: o.preloaders,
 		autoPreload: o.autoPreload, relationByName: map[string]*relation[T]{},
-		tenantCol: o.tenantCol, tenantIdx: tenantIdx,
+		tenantCol: o.tenantCol, tenantIdx: tenantIdx, tenantExempt: o.tenantExempt,
 		versionCol: o.versionCol, versionIdx: versionIdx,
+		requireQueryLimit: o.requireQueryLimit,
 	}
 	for _, prep := range o.relationSpecs {
 		rel, rerr := prep(repo)

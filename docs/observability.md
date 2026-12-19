@@ -107,6 +107,80 @@ DB 查询/执行 span（v1.7.18，ADR-044）：`DB`/`Tx` 的 `Query/Exec/Raw/Que
 
 `ctx, tracker := orm.TrackNPlusOne(ctx, orm.WithNPlusOneThreshold(5), orm.WithNPlusOneMaxArgs(2))` 将只读 tracker 绑定到请求上下文；`tracker.Report()` 返回 `QueryCount` 与按表+归一化 SQL 形态聚合的 `Groups`（`Fingerprint` 不含参数值；`Executions`、`MaxArgs`、`Suspicious`）。仅采集 `orm.Repository.queryRows` 读路径（Get/First/Paginate/Cursor/Find/Load*/关系与预加载），写操作、`Count`、原生 `database.DB.Query/Raw` 不纳入；tracker 线程安全、最多 256 组指纹，只报告不阻断、不改变查询结果。
 
+```go
+package obsdoc
+
+import (
+	"context"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/orm"
+)
+
+type User struct {
+	orm.Model
+	Posts []Post `db:"-"`
+}
+
+func (User) TableName() string { return "doc_user" }
+
+type Post struct {
+	orm.Model
+	UserID int64  `db:"user_id"`
+	Title  string `db:"title"`
+}
+
+func (Post) TableName() string { return "doc_post" }
+
+// SafeBatch：一次父查询 + 一次关系 IN 批量查询，不应标记 Suspicious。
+func SafeBatch(ctx context.Context, db *database.DB) error {
+	postRepo := orm.New[Post](db)
+	repo := orm.New[User](db,
+		orm.WithHasMany[User, Post]("Posts", "ID", "user_id", postRepo),
+		orm.WithAutoPreload[User](),
+	)
+	tracked, tracker := orm.TrackNPlusOne(ctx,
+		orm.WithNPlusOneThreshold(5), orm.WithNPlusOneMaxArgs(2))
+	users, err := repo.Query(tracked).Preload("Posts").NoLimit().Get(tracked)
+	if err != nil {
+		return err
+	}
+	_, _ = users, tracker.Report()
+	return nil
+}
+
+// AntiPatternLoop：循环中逐父行 Get + Preload（父/子 SQL 形态重复 N 次，会被标记）。
+func AntiPatternLoop(ctx context.Context, repo *orm.Repository[User], ids []int64) error {
+	tracked, _ := orm.TrackNPlusOne(ctx, orm.WithNPlusOneThreshold(5))
+	for _, id := range ids {
+		if _, err := repo.Query(tracked).Where("id", id).Preload("Posts").Limit(1).Get(tracked); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AntiPatternPreloader：WithPreloader 回调内逐父行查询子表（必须使用传入的 tracked ctx）。
+func AntiPatternPreloader(ctx context.Context, db *database.DB) error {
+	postRepo := orm.New[Post](db)
+	repo := orm.New[User](db,
+		orm.WithPreloader[User]("load_posts", func(ctx context.Context, _ *orm.Repository[User], parents []User) error {
+			for i := range parents {
+				posts, err := postRepo.Query(ctx).Where("user_id", parents[i].ID).NoLimit().Get(ctx)
+				if err != nil {
+					return err
+				}
+				parents[i].Posts = posts
+			}
+			return nil
+		}),
+	)
+	tracked, _ := orm.TrackNPlusOne(ctx, orm.WithNPlusOneThreshold(5))
+	_, err := repo.Query(tracked).With("load_posts").NoLimit().Get(tracked)
+	return err
+}
+```
+
 ## 4. 健康检查
 
 - `healthz`：静态 up（进程存活）；仅注册了 healthChecks 才存在。

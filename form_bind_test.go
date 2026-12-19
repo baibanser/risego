@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/orm"
 )
 
 // ---- fillForm 直测（v1.4.0 A1 类型矩阵）----
@@ -303,5 +304,46 @@ func TestFillFormNarrowIntegerOverflow(t *testing.T) {
 	}
 	if ok.I8 != -128 || ok.I16 != 32767 || ok.U8 != 255 || ok.F32 != 3.5 {
 		t.Fatalf("合法边界绑定不符: %+v", ok)
+	}
+}
+
+type bindOptional struct {
+	Name orm.Optional[string]    `form:"name"`
+	Age  orm.Optional[int]       `form:"age"`
+	At   orm.Optional[time.Time] `form:"at"`
+}
+
+func TestFillFormOptionalTextUnmarshaler(t *testing.T) {
+	var dst bindOptional
+	if err := fillForm(url.Values{
+		"name": {"alice"},
+		"age":  {"18"},
+		"at":   {"2026-12-19T10:00:00Z"},
+	}, &dst); err != nil {
+		t.Fatalf("Optional 表单绑定: %v", err)
+	}
+	name, ok := dst.Name.Get()
+	if !ok || name != "alice" {
+		t.Fatalf("name Optional 错误: %+v", dst.Name)
+	}
+	age, ok := dst.Age.Get()
+	if !ok || age != 18 {
+		t.Fatalf("age Optional 错误: %+v", dst.Age)
+	}
+	at, ok := dst.At.Get()
+	if !ok || at.IsZero() {
+		t.Fatalf("at Optional 错误: %+v", dst.At)
+	}
+
+	var missing bindOptional
+	if err := fillForm(url.Values{"name": {"bob"}}, &missing); err != nil {
+		t.Fatalf("缺键 PATCH 表单: %v", err)
+	}
+	if !missing.Name.IsSet() || missing.Age.IsSet() || missing.At.IsSet() {
+		t.Fatalf("缺键 Optional 应保持 None: %+v", missing)
+	}
+	var bad bindOptional
+	if err := fillForm(url.Values{"age": {"bad"}}, &bad); err == nil || !strings.Contains(err.Error(), "文本解析失败") {
+		t.Fatalf("非法 Optional 文本应报错: %v", err)
 	}
 }

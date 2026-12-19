@@ -1,7 +1,9 @@
 package orm
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"sort"
@@ -49,6 +51,49 @@ func (o Optional[T]) Get() (T, bool) {
 		return zero, false
 	}
 	return o.value, true
+}
+
+// UnmarshalJSON 实现 PATCH DTO 的 JSON 三态：字段缺省时不调用（保持 None），
+// null 解码为 Null，其他 JSON 值解码为 Some。解码失败时保持原状态不变。
+func (o *Optional[T]) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		var zero T
+		o.kind = optionalNull
+		o.value = zero
+		return nil
+	}
+	var v T
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return err
+	}
+	o.kind = optionalSome
+	o.value = v
+	return nil
+}
+
+// UnmarshalText 实现表单/query 的 Optional 绑定：出现即视为 Some，按 JSON 值或字符串解码。
+// 表单无法表达显式 NULL（PATCH JSON body 才可表达 Null）。
+func (o *Optional[T]) UnmarshalText(text []byte) error {
+	trimmed := bytes.TrimSpace(text)
+	var v T
+	if len(trimmed) > 0 {
+		if err := json.Unmarshal(trimmed, &v); err == nil {
+			o.kind = optionalSome
+			o.value = v
+			return nil
+		}
+	}
+	quoted, qerr := json.Marshal(string(text))
+	if qerr != nil {
+		return qerr
+	}
+	if err := json.Unmarshal(quoted, &v); err != nil {
+		return err
+	}
+	o.kind = optionalSome
+	o.value = v
+	return nil
 }
 
 type optionalAccessor interface {

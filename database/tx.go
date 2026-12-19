@@ -70,7 +70,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if err != nil {
 		return wrapDBMessage(err, "database: 开启事务失败")
 	}
-	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, onCommitExec: db.onCommitExec}
+	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, requireQueryLimit: db.requireQueryLimit, onCommitExec: db.onCommitExec}
 	state := &txState{}
 	runCtx := context.WithValue(ctx, txStateKey{}, state)
 	if err := t.run(runCtx, fn); err != nil {
@@ -187,14 +187,15 @@ func (tx *Tx) reportOnCommitFailure(f OnCommitFailure) {
 
 // Tx 事务句柄。闭包内所有操作 MUST 使用 tx（文档 04 §7）。
 type Tx struct {
-	q             querier
-	pt            pgx.Tx
-	depth         int // SAVEPOINT 嵌套深度
-	logger        *slog.Logger
-	metrics       MetricsHook
-	slowThreshold time.Duration
-	queryTimeout  time.Duration
-	onCommit      []func() error
+	q                 querier
+	pt                pgx.Tx
+	depth             int // SAVEPOINT 嵌套深度
+	logger            *slog.Logger
+	metrics           MetricsHook
+	slowThreshold     time.Duration
+	queryTimeout      time.Duration
+	onCommit          []func() error
+	requireQueryLimit bool
 
 	onCommitExec *onCommitExecutor // 可选有界执行器（ADR-025；嵌套 tx 继承）
 }
@@ -237,6 +238,7 @@ func (tx *Tx) Table(name string) *QueryBuilder {
 	b.metrics = tx.metrics
 	b.logger = tx.logger
 	b.queryTimeout = tx.queryTimeout
+	b.requireQueryLimit = tx.requireQueryLimit
 	if tx.slowThreshold > 0 {
 		b.slowThreshold = tx.slowThreshold
 	}
@@ -362,7 +364,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 		state.markBroken(werr)
 		return werr
 	}
-	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, queryTimeout: tx.queryTimeout, onCommitExec: tx.onCommitExec}
+	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, queryTimeout: tx.queryTimeout, requireQueryLimit: tx.requireQueryLimit, onCommitExec: tx.onCommitExec}
 	runCtx := context.WithValue(ctx, txStateKey{}, state)
 	// v1.7.7 P1-02：内层闭包 panic 时 inner.run 只对 depth>1 做空 abort 后重抛；
 	// 此处必须回滚到本层 SAVEPOINT 并丢弃本层回调，否则外层 recover 吞掉 panic

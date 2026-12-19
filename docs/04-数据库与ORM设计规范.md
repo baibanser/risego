@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 04 |
-| 版本 | 1.7.23（现行，随框架版本更新） |
+| 版本 | 1.7.24（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 总纲 §8、附录 B；D05/D07/D10/D18/D19/D20；ADR-002/004/005 |
 | 关联文档 | 03（Executor 与 Service 契约）、06（`errs` 错误哨兵） |
@@ -116,7 +116,7 @@ users, err := db.Table("user").
 | 条件 | `Where` / `WhereOr` / `WhereIn` / `WhereNotIn` / `WhereNull` / `WhereNotNull` / `WhereBetween` / `WhereLike` / `WhereRaw` / `WhereGroup(fn)` / `WhereOrGroup(fn)` | 全部参数化；`WhereRaw` 静态片段可无参数，含 `?` 时必须与绑定参数数量一致；`WhereGroup`/`WhereOrGroup` 生成括号分组，空分组（回调未添加任何条件）返回 `invalid_argument`（ADR-043/ADR-055） | 已定 |
 | 子查询条件 | `WhereInSubquery(col, sub)` / `WhereNotInSubquery(col, sub)` / `WhereExists(sub)` / `WhereNotExists(sub)` / `WhereColumn(col, op, otherCol)` | 子查询冻结并要求显式 `Limit`/`Page`/`NoLimit`；`WhereColumn` 运算符复用 Join 白名单；OR 组合使用 `WhereOrGroup`（ADR-045） | 已定 |
 | CTE | `With(name, sub)`（ORM 透传 `WithCTE`） | 非递归；名称白名单/去重；参数与主查询共享连续占位符；写路径与聚合拒绝（ADR-045） | 已定 |
-| 复合查询 | `Union(other)` / `UnionAll(other)` 返回 `CompoundQuery`（`OrderBy`/`Limit`/`Page`/`NoLimit`/`Build`/`SQL`/`Query`/`Get`） | 分支冻结并括号包裹；分支需显式行数范围；顶层默认 `LIMIT 0`；不接受行锁；执行配置取首个分支（ADR-045） | 已定 |
+| 复合查询 | `Union(other)` / `UnionAll(other)` 返回 `CompoundQuery`（`OrderBy`/`Limit`/`Page`/`NoLimit`/`Build`/`SQL`/`Query`/`Get`） | 分支冻结并括号包裹；分支需显式行数范围；顶层默认 `LIMIT 0`，严格模式构建期报错（ADR-045/058）；不接受行锁；执行配置取首个分支 | 已定 |
 | 窗口 | `WindowFunc` 枚举 + `NewWindow(fn, col)`（`.Offset/.PartitionBy/.OrderBy/.As/.RowsBetween/.RangeBetween`）+ `SelectWindow(expr)` | 仅允许 SELECT 列表；函数白名单；别名必填；列/偏移校验；`ROWS/RANGE BETWEEN` 固定 frame 边界校验（起终点顺序、非负偏移；RANGE 带偏移要求恰一个 ORDER BY）；`Count`/聚合遇窗口或 CTE 返回 `invalid_argument`（ADR-045/ADR-047） | 已定 |
 | 分组/锁 | `Distinct(cols...)` / `GroupBy(cols...)` / `Having(col, val)` / `HavingRaw(sql, args...)` / `ForUpdate()` / `ForShare()` | `Distinct(cols...)` 生成 `DISTINCT ON`；`Having` 支持比较/NULL，聚合表达式用 `HavingRaw`；行锁须在事务内使用（ADR-043） | 已定 |
 | 连接 | `Join` / `LeftJoin` / `RightJoin` | 表名列名走标识符校验 | 已定 |
@@ -138,8 +138,8 @@ users, err := db.Table("user").
 | `Where(cond, args...)` 双参形式 | 仅白名单运算符 | 禁止用户输入进 `cond` |
 | `WhereIn(col, vals...)` | 空切片 → 恒假 `1=0` | **TP5.1 实际生成 `IN ('')`**，行为不同，迁移对照表标注 |
 | `WhereBetween(col, a, b)` | `a > b` → `errs.ErrInvalid` | |
-| `Limit(n)` | `n <= 0` → `errs.ErrInvalid`（ADR-005：总纲「Limit(0) 不限制」废止——与 SQL `LIMIT 0` 空集语义及 TP 行为冲突，且是防全表检查的漏洞） | 无限制读查询用显式 `NoLimit()` |
-| 读查询未声明 `Limit`/`Page`/`NoLimit` | 默认生成 `LIMIT 0`，返回**安全空集**（v1.3.3 CORE-004 契约明确化） | 这是框架主动的安全策略：调用方必须显式选择读取范围（单条 `First`/`Find`、分页 `Page`/`Paginate`、全量 `NoLimit`）；框架内部所有读取路径均已显式声明 |
+| `Limit(n)` | `n <= 0` → `errs.ErrInvalid`（ADR-005：总纲「Limit(0) 不限制」废止——与 SQL `LIMIT 0` 空集语义及 TP 行为冲突，且是防全表检查的漏洞）；设置后清除既有 `Page`/`NoLimit` 状态 | 无限制读查询用显式 `NoLimit()`；`Limit`/`Page`/`NoLimit` 混用为后调用者覆盖（ADR-058） |
+| 读查询未声明 `Limit`/`Page`/`NoLimit` | 默认生成 `LIMIT 0`，返回**安全空集**（v1.3.3 CORE-004 契约明确化）；可选严格模式（`database.WithRequireQueryLimit()` / `(*QueryBuilder).RequireQueryLimit()` / `orm.WithRequireQueryLimit[T]()`）下改为构建期 `invalid_argument`（提示严格范围模式），不执行 SQL（ADR-058） | 默认保持兼容；严格模式为 opt-in，`First`/`Value`/`Count`/`Paginate` 与显式 `NoLimit()` 放行；调用方应显式选择读取范围 |
 | `Value`/`Get`/`QueryRaw` 返回类型（CORE-003） | 文本类列（VARCHAR/CHAR/TEXT 等）返回 `string`（pgx 原生），JSON/JSONB 与数值类型按 pgx 驱动值返回；ORM UUID 主键列映射为字符串 | BINARY/BYTEA 保持 `[]byte`；NULL → `nil`；未命中记录返回错误 |
 | `Update/Delete` 无条件 | panic（防全表误操作；与 TP5.1 抛异常同构，TP 需显式传 `true`） | 逃生口 `AllowFullTable()` |
 | 子查询/CTE/UNION 分支未显式声明行数 | 构建期 `invalid_argument`（避免默认 `LIMIT 0` 静默空集） | 调用 `Limit`/`Page`/`NoLimit`；顶层查询仍默认 `LIMIT 0`（ADR-045） |
@@ -169,7 +169,7 @@ list, err := repo.Query(ctx).
 	Where("status", 1).
 	OrderBy("id", orm.Desc).
 	Limit(10).
-	Get()                                     // []model.User
+	Get(ctx)                                  // []model.User（示例显式 Limit；勿省略读取范围）
 
 created, err := repo.Create(ctx, &model.User{Username: "tom"})
 err = repo.Save(ctx, u)                       // 主键为零值→插入，否则更新（文档必须写明）
@@ -197,30 +197,178 @@ err = repo.Delete(ctx, 100)
 
 ### 5.7 关联加载、多对多与预加载（v1.7.15）
 
-- `orm.LoadManyToMany[P,C](ctx, childRepo, parents, joinTable, joinParentCol, joinChildCol, parentField)`：中间表 IN 批量查询（500 分块）+ 子表主键 IN 批量查询，按父键分组去重；`LoadManyToManyStr` 为 string/UUID 键变体；子查询遵循 `childRepo` 软删除过滤。
+- `orm.LoadManyToMany[P,C](ctx, childRepo, parents, joinTable, joinParentCol, joinChildCol, parentField)`：中间表 IN 批量查询（500 分块）+ 子表主键 IN 批量查询，按父键分组去重；`LoadManyToManyStr` 为 string/UUID 键变体；子查询遵循 `childRepo` 软删除过滤；直接调用不包含中间表租户过滤（子仓储启用租户时缺租户仍在任何 SQL 前返回 `unauthorized`），父仓储启用租户应使用声明式 `WithTenantManyToMany`（ADR-059）。
 - 命名预加载：`WithPreloader[T](name, fn Preloader[T])` 注册到 `Repository`；查询时 `repo.Query(ctx).With("name").Get(ctx)` / `.First(ctx)` / `.Paginate(ctx, page, perPage)` 在映射完成后按 `With` 声明顺序（重复名称只执行一次）调用 `fn(ctx, repo, parents)`；未注册名称在空结果同样返回 `invalid_argument`，全部名称先校验再执行，错误直接传播。
 - `decimal.Decimal` 字段：读路径先经 `driver.Valuer`（如 pgtype.Numeric → 文本）再走 `sql.Scanner`，写路径由 decimal 的 Valuer 支持；无需额外 codec 即可读写 `NUMERIC`。
-- 声明式关系（v1.7.18，ADR-046）：`WithHasMany[T,C](field, parentKeyField, childFKCol, childRepo)`、`WithHasOne[T,C](field, parentFKField, relatedKeyCol, childRepo)`、`WithBelongsTo[T,C](field, parentFKField, relatedKeyCol, childRepo)`、`WithManyToMany[T,C](field, parentKeyField, joinTable, joinParentCol, joinChildCol, childRepo)` 在 `New` 构造期校验并保存字段索引/加载闭包（不进入 `metaCache`）；关系字段必须导出且带 `db:"-"`，HasMany/M2M 类型精确为 `[]C`、HasOne/BelongsTo 为 `*C`；父键仅支持有符号整数或 string；子列/中间表/重复字段非法在构造期 panic（`invalid_argument`）。
+- 声明式关系（v1.7.18，ADR-046；阶段一租户加固 ADR-059）：`WithHasMany[T,C](field, parentKeyField, childFKCol, childRepo)`、`WithHasOne[T,C](field, parentFKField, relatedKeyCol, childRepo)`、`WithBelongsTo[T,C](field, parentFKField, relatedKeyCol, childRepo)`、`WithManyToMany[T,C](field, parentKeyField, joinTable, joinParentCol, joinChildCol, childRepo)`（原签名保留，父启用租户时 fail-closed）与 `WithTenantManyToMany[T,C](..., joinTenantCol, childRepo)`（中间表租户过滤）、`WithGlobalManyToMany[T,C](...)`（显式全局中间表）在 `New` 构造期校验并保存字段索引/加载闭包（不进入 `metaCache`）；关系字段必须导出且带 `db:"-"`，HasMany/M2M 类型精确为 `[]C`、HasOne/BelongsTo 为 `*C`；父键仅支持有符号整数或 string；子列/中间表/重复字段非法在构造期 panic（`invalid_argument`）。父仓储启用租户时子仓储必须启用租户列或显式 `WithTenantExempt[T]()`，ManyToMany 必须声明中间表租户列或全局例外，否则构造期 fail-closed。
 - 自动/显式预加载：`WithAutoPreload[T]()` 开启仓储默认自动加载（默认关闭）；`Builder.Preload(fields...)` 显式选择、`WithAutoPreload()`/`WithoutAutoPreload()` 覆盖仓储默认。`Get`/`First`/`Paginate`/`CursorPaginate` 统一加载计划：自动关系（声明序）→ 显式 `Preload`（调用序去重）→ `With` 命名预加载器；全部名称先校验（未声明/未注册返回 `invalid_argument`），空结果只校验不执行；`First` 无行先校验名称再返回 `ErrNotFound`。
 - 加载执行：关系加载复用现有 `Load*`（string/UUID 键走 `*Str`），加载时把子仓储执行器重绑到父 `Repository.exec`（同一 tx/DB），并禁用子仓储自动关系/已声明关系（仅加载直接关系一层，避免递归）；HasMany/M2M 无匹配字段为空非 nil 切片，HasOne/BelongsTo 无匹配为 nil。加载错误直接返回；已执行加载器的内存修改不回滚。
 - 投影与事务约束：使用 `Field`/`Distinct`/`GroupBy`/`Having`/`HavingRaw`/`Join` 等自定义投影同时请求关系加载时返回 `invalid_argument`（防止父键未选中/非完整模型）；`Count`/Upsert/写操作不加载关系；事务内关系查询继承父执行器。
 - N+1 观测（`orm/nplusone.go`）：`TrackNPlusOne(ctx, opts...)` 写入请求级 tracker；`Report()` 返回 `QueryCount` 与按表+归一化 SQL 形态聚合的 `Groups`（`Fingerprint` 不含参数值，`MaxArgs`、`Executions`、`Suspicious`），默认阈值 5、最大参数数 2、最多 256 个指纹组；只采集 `Repository.queryRows` 读路径（Get/First/Paginate/Cursor/Find/Load*/预加载），不采集写操作、`Count` 与原生 `DB.Query/Raw`；只报告不阻断、线程安全。
 - 键边界修复：`keyAt` 无符号整数安全转换/溢出返回 `invalid_argument`；所有 `Load*` 及声明式关系统一跳过零值父键（不发 SQL）；子外键列缺失在加载校验阶段（含空父集合）报错。
 
+#### 四类关系最小示例（可编译）
+
+```go
+package ormrel
+
+import (
+	"context"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/orm"
+)
+
+type User struct {
+	orm.Model
+	Posts   []Post   `db:"-"`
+	Profile *Profile `db:"-"`
+	Tags    []Tag    `db:"-"`
+}
+
+func (User) TableName() string { return "user" }
+
+type Post struct {
+	orm.Model
+	UserID int64 `db:"user_id"`
+	User   *User `db:"-"`
+}
+
+func (Post) TableName() string { return "post" }
+
+type Profile struct {
+	orm.Model
+	UserID int64  `db:"user_id"`
+	Bio    string `db:"bio"`
+}
+
+func (Profile) TableName() string { return "profile" }
+
+type Tag struct {
+	orm.Model
+	Name string `db:"name"`
+}
+
+func (Tag) TableName() string { return "tag" }
+
+func BuildRelationRepos(db *database.DB) (*orm.Repository[User], *orm.Repository[Post]) {
+	postRepo := orm.New[Post](db)
+	profileRepo := orm.New[Profile](db)
+	tagRepo := orm.New[Tag](db)
+	userRepo := orm.New[User](db,
+		orm.WithHasMany[User, Post]("Posts", "ID", "user_id", postRepo),
+		orm.WithHasOne[User, Profile]("Profile", "ID", "user_id", profileRepo),
+		orm.WithManyToMany[User, Tag]("Tags", "ID", "user_tag", "user_id", "tag_id", tagRepo),
+	)
+	postWithUser := orm.New[Post](db,
+		orm.WithBelongsTo[Post, User]("User", "UserID", "id", userRepo),
+	)
+	return userRepo, postWithUser
+}
+
+func LoadRelationExamples(ctx context.Context, userRepo *orm.Repository[User], postRepo *orm.Repository[Post]) error {
+	users, err := userRepo.Query(ctx).Preload("Posts", "Profile", "Tags").NoLimit().Get(ctx)
+	if err != nil {
+		return err
+	}
+	posts, err := postRepo.Query(ctx).Preload("User").NoLimit().Get(ctx)
+	if err != nil {
+		return err
+	}
+	_, _ = users, posts
+	return nil
+}
+```
+
+- 关系字段必须导出且带 `db:"-"`；HasMany/ManyToMany 类型精确为 `[]C`，HasOne/BelongsTo 为 `*C`；HasOne 的“一对一”由子表唯一约束保证，ORM 仅取首条。
+- 加载入口：显式查询使用 `Builder.Preload("关系字段")`；仓储级默认开启使用 `WithAutoPreload[T]()` 并用 `WithAutoPreload()/WithoutAutoPreload()` 覆盖。批量关系加载是 `IN` 查询，不会产生 N+1。
+- 租户场景：父仓储启用 `WithTenantColumn` 时，子仓储必须启用租户列或显式 `WithTenantExempt`；多对多必须改用 `WithTenantManyToMany(..., joinTenantCol, childRepo)` 或显式 `WithGlobalManyToMany(...)`，不能直接用旧 `WithManyToMany`（构造期 fail-closed，ADR-059）。
+
 ### 5.8 多租户行级自动隔离（v1.7.18，ADR-048）
 
 启用方式：仓储构造时显式声明租户列（列对应字段须为 `string` 或 `tenant.ID`，构造期校验；主键/软删除/时间戳列不可作为租户列）：
 
-```text
-repo := orm.New[Order](db, orm.WithTenantColumn[Order]("tenant_id"))
-ctx  = tenant.WithID(ctx, "tenant-a")   // 来自 middleware.TenantFromClaim / RequireTenant / 自定义认证
-orders, err := repo.Query(ctx).Where("status", 1).Get(ctx)
+```go
+package ormtenant
+
+import (
+	"context"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/tenant"
+)
+
+type Parent struct {
+	orm.Model
+	TenantID string       `db:"tenant_id"`
+	Name     string       `db:"name"`
+	Children []Child      `db:"-"`
+	Tags     []Tag        `db:"-"`
+	Dict     *GlobalDict  `db:"-"`
+}
+
+func (Parent) TableName() string { return "doc_tenant_parent" }
+
+type Child struct {
+	orm.Model
+	TenantID string `db:"tenant_id"`
+	ParentID int64  `db:"parent_id"`
+	Name     string `db:"name"`
+}
+
+func (Child) TableName() string { return "doc_tenant_child" }
+
+type Tag struct {
+	orm.Model
+	TenantID string `db:"tenant_id"`
+	Name     string `db:"name"`
+}
+
+func (Tag) TableName() string { return "doc_tenant_tag" }
+
+// GlobalDict 是显式声明的跨租户全局字典表（无 tenant_id 列）。
+type GlobalDict struct {
+	orm.Model
+	Code string `db:"code"`
+}
+
+func (GlobalDict) TableName() string { return "doc_global_dict" }
+
+func BuildTenantRepos(db *database.DB) {
+	childRepo := orm.New[Child](db, orm.WithTenantColumn[Child]("tenant_id"))
+	tagRepo := orm.New[Tag](db, orm.WithTenantColumn[Tag]("tenant_id"))
+	dictRepo := orm.New[GlobalDict](db, orm.WithTenantExempt[GlobalDict]())
+
+	// 父仓储启用租户时，子仓储必须显式启用租户或声明 WithTenantExempt；
+	// ManyToMany 必须声明中间表租户列（WithTenantManyToMany）或全局例外（WithGlobalManyToMany）。
+	_ = orm.New[Parent](db,
+		orm.WithTenantColumn[Parent]("tenant_id"),
+		orm.WithHasMany[Parent, Child]("Children", "ID", "parent_id", childRepo),
+		orm.WithHasOne[Parent, GlobalDict]("Dict", "ID", "id", dictRepo),
+		orm.WithTenantManyToMany[Parent, Tag]("Tags", "ID", "doc_tenant_parent_tag", "parent_id", "tag_id", "tenant_id", tagRepo),
+	)
+	_ = orm.New[Parent](db,
+		orm.WithTenantColumn[Parent]("tenant_id"),
+		orm.WithGlobalManyToMany[Parent, Tag]("Tags", "ID", "doc_tenant_parent_tag_global", "parent_id", "tag_id", tagRepo),
+	)
+	// 严格读范围模式：未声明 Limit/Page/NoLimit 的读查询构建期返回 invalid_argument。
+	_ = orm.New[Parent](db,
+		orm.WithTenantColumn[Parent]("tenant_id"),
+		orm.WithRequireQueryLimit[Parent](),
+	)
+}
+
+func QueryWithTenantAndLimit(ctx context.Context, repo *orm.Repository[Parent]) ([]Parent, error) {
+	ctx = tenant.WithID(ctx, "tenant-a")
+	return repo.Query(ctx).Where("name", "demo").Limit(100).Get(ctx)
+}
 ```
 
 - fail-closed：租户仓储所有读写路径先 `tenant.Require(ctx)`；缺失/非法租户返回 `unauthorized`（401）且不执行 SQL，不回退默认租户；构造查询 ctx 与终结调用 ctx 租户不一致返回 `invalid_argument`。
 - 读隔离：`Repository.Query(ctx)` 自动注入主表租户 `ScopeWhere`，条件包裹在全部用户条件之外以 AND 渲染，`WhereOr`/`WhereOrGroup` 无法绕过；`Unscoped()` 只移除软删除过滤，不移除租户条件；`Find`/`Count`/`Paginate`/`CursorPaginate`/聚合与关联子查询全部继承。
 - 写隔离：`Create`/`CreateAll` 自动填充零值租户字段并写入模型（Before/AfterCreate 钩子可见，钩子篡改租户返回 `forbidden`；显式非空不一致返回 `forbidden` 403）；`Save` 从 SET 排除租户列并追加租户 WHERE；`UpdateByID(s)` 禁止更新租户列并追加租户条件（跨租户 0 行 → `ErrNotFound`）；`Delete`/`DeleteByIDs`/`Restore` 追加租户条件；`Upsert` 要求 `conflictCols` 包含租户列、`updateCols` 不含租户列、数据租户一致/自动填充；`Increment`/`Decrement` 禁止租户列。
-- 关联加载：`Load*`/声明式关系/命名预加载使用子仓储自身的租户配置；子仓储缺失租户同样失败关闭，事务内重绑父执行器时保留租户绑定。
+- 关联加载（ADR-059）：`Load*`/命名预加载使用子仓储自身的租户配置，子仓储缺失租户同样失败关闭；声明式关系在父仓储启用租户时构造期要求子仓储启用租户或显式 `WithTenantExempt`；ManyToMany 使用 `WithTenantManyToMany` 时中间表查询追加租户列参数化条件，`WithGlobalManyToMany` 显式声明全局中间表，旧 `WithManyToMany` 在父启用租户时构造期 fail-closed；缺租户在任何 SQL 前返回 `unauthorized`；事务内重绑父执行器时保留租户绑定；`WithPreloader` 回调内部查询由调用方负责租户边界。
 - Join 边界：主表自动隔离；`Join`/`LeftJoin`/`RightJoin` 不猜测被连接表列名，须用 `Builder.ScopeWhere("别名/表.tenant_id", tenantID)` 或 `database.QueryBuilder.ScopeWhere` 给连接表加受保护条件。
 - 数据层：`(*database.QueryBuilder).ScopeWhere(col, val)` 提供通用受保护 AND 条件；`Clone` 深拷贝作用域条件；写操作空条件 panic 契约保持不变（作用域条件不替代显式业务条件）。无 WHERE 的 `Insert`/`InsertGetID`/`InsertAll` 携带 `ScopeWhere` 返回 `invalid_argument`；`Upsert` 要求每个 `ScopeWhere` 列同时出现在 `data` 与 `conflictCols` 且值匹配（否则 `invalid_argument`，防止冲突键绕过作用域；N-02/ADR-055）。
 - 跨层边界：缓存/队列/幂等键通过 `tenant.Scope(tid, parts...)`（`idempotency.WithScope`）与 `tenant.UniqueKey(tid, key)` 做租户命名空间；框架不对任意 key 隐式改写；原生 `DB.Query/Raw/Exec` 与中间表关联须调用方显式保证租户条件；后台任务/CLI 使用租户仓储时须在任务 ctx 携带租户。
@@ -246,6 +394,105 @@ orders, err := repo.Query(ctx).Where("status", 1).Get(ctx)
 
 推荐顺序：常规类型化更新优先 `UpdateChanged`/`UpdatePatch`/`UpdateFields`；需要按列 map 动态改写时用 `UpdateByID`，后台批量任务用 `UpdateByIDs`；`Increment/Decrement`、`Builder.Upsert` 仅作为无钩子/非版本化显式性能路径；底层 `database.QueryBuilder` 须显式接受无钩子/无版本/无自动租户边界。
 
+#### 更新 API 选型配方
+
+```go
+package ormwrite
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/orm"
+)
+
+// Order 是文档示例模型；实际项目中通常由 make:crud 生成。
+type Order struct {
+	orm.Model
+	Title   string `db:"title"`
+	Note    string `db:"note"`
+	Version int64  `db:"version"`
+}
+
+func (Order) TableName() string { return "doc_order" }
+
+// PatchOrderRequest 展示 PATCH JSON 三态：缺键=None、null=Null、值=Some。
+type PatchOrderRequest struct {
+	Title orm.Optional[string] `json:"title"`
+	Note  orm.Optional[string] `json:"note"`
+}
+
+func DecodePatch(data []byte) (PatchOrderRequest, error) {
+	var req PatchOrderRequest
+	if err := json.Unmarshal(data, &req); err != nil {
+		return req, err
+	}
+	return req, nil
+}
+
+type PatchOrderInput struct {
+	Title orm.Optional[string] `db:"title"`
+	Note  orm.Optional[string] `db:"note"`
+}
+
+type UpdateOrderMask struct {
+	Title bool `db:"title"`
+	Note  bool `db:"note"`
+}
+
+// UpdateExamples 展示按场景选择更新 API（仅编译示例，不连接真实数据库）。
+func UpdateExamples(ctx context.Context, db *database.DB, current *Order) error {
+	repo := orm.New[Order](db)
+
+	// 1. PATCH 局部更新：未提交字段不更新、Some 写值、Null 写 SQL NULL。
+	patch := PatchOrderInput{Title: orm.Some("new title"), Note: orm.Null[string]()}
+	if _, err := repo.UpdatePatch(ctx, current.ID, orm.PatchOf[Order](&patch)); err != nil {
+		return err
+	}
+
+	// 2. PUT/字段掩码完整更新：true 的字段按模型值写入。
+	mask := &UpdateOrderMask{Title: true, Note: true}
+	current.Title = "new title"
+	if _, err := repo.UpdateFields(ctx, current.ID, current, orm.FieldsOf[Order](mask)); err != nil {
+		return err
+	}
+
+	// 3. 读改写只落差异列：before/after 在真实业务中应来自独立快照（避免共享 slice/map/指针）。
+	before := *current
+	after := *current
+	after.Title = "changed"
+	if _, err := repo.UpdateChanged(ctx, current.ID, &before, &after); err != nil {
+		return err
+	}
+
+	// 4. 运行时动态列：仅白名单过滤后的 map 可交给 UpdateByID（禁止直接传请求 map）。
+	if err := repo.UpdateByID(ctx, current.ID, map[string]any{"title": "map title"}); err != nil {
+		return err
+	}
+	// 5. 批量更新：UpdateByIDs 版本化仓储会拒绝，非版本化按命中行返回数量。
+	if _, err := repo.UpdateByIDs(ctx, []any{current.ID, current.ID + 1}, map[string]any{"title": "batch"}); err != nil {
+		return err
+	}
+
+	// 版本化仓储：新类型化 API 必须显式传 ExpectVersion。
+	versioned := orm.New[Order](db, orm.WithVersionColumn[Order]("version"))
+	vpatch := PatchOrderInput{Title: orm.Some("versioned")}
+	if _, err := versioned.UpdatePatch(ctx, current.ID, orm.PatchOf[Order](&vpatch), orm.ExpectVersion(1)); err != nil {
+		return err
+	}
+	vm := &Order{Model: orm.Model{ID: current.ID}, Title: "versioned", Version: 1}
+	if _, err := versioned.UpdateFields(ctx, current.ID, vm, orm.FieldsOf[Order](&UpdateOrderMask{Title: true}), orm.ExpectVersion(1)); err != nil {
+		return err
+	}
+	return nil
+}
+```
+
+- `Optional[T]` JSON/表单/校验三态契约见 `docs/adr/ADR-060-阶段二治理-PATCH三态DTO与nullable字段.md`；`None` 不更新、`Some` 更新为值、`Null` 写 SQL NULL（仅 `:nullable` 生成列允许，非可空列在生成 PATCH 校验层以 422 拒绝）。
+- 生成器 PATCH 请求的 `Validate()` 对 `Some` 值执行原 `UpdateValidateTag` 规则，空补丁返回 `invalid_argument`；Service 在 `UpdatePatch` 后重新 `Find` 返回最新模型。
+- `WithVersionColumn` 仓储使用 `UpdatePatch`/`UpdateChanged`/`UpdateFields` 必须显式传 `ExpectVersion`；版本化 `UpdateByIDs`、`Upsert`、`Increment/Decrement` 返回 `invalid_argument`。
+
 - **乐观锁版本列（显式启用）**：`orm.New[T](exec, orm.WithVersionColumn[T]("version"))`；列字段须为整型且不能是主键/软删除/时间戳/租户列（构造期 panic）。未配置时所有既有写方法 SQL/行为保持不变。
   - `Save` 更新以模型当前版本字段为期望版本；版本列不入 SET，SQL 追加 `version = version + 1` 与 `AND version = expected`，成功后经 `RETURNING version` 回填模型实际版本（先回填版本再执行 `AfterUpdate`）。
   - `UpdateByID` 在版本化仓储要求 `data["version"]` 作为期望版本（不入 SET；缺失/非整型/负数 `invalid_argument`）；`UpdateByIDs`、Builder `Upsert`/`Increment`/`Decrement` 返回 `invalid_argument`（避免绕过版本递增）。
@@ -259,9 +506,15 @@ orders, err := repo.Query(ctx).Where("status", 1).Get(ctx)
 - **标识符 panic 边界（ADR-052）**：模型/选项标识符已在 `orm.New` 构造期白名单校验；`qIdent`/`joinQuotedCols` 的 panic 仅属绕过构造校验的不可达程序员错误边界，不改为运行时错误。
 - 测试：`orm/version_patch_test.go`、`orm/version_integration_test.go`（真实 PostgreSQL 并发/回滚/软删除/租户/UUID 组合）。
 
-### 5.10 CRUD 生成器字段规格、外键与 BelongsTo 关联（v1.7.19，ADR-056/057）
+### 5.10 CRUD 生成器字段规格、外键、PATCH 与模块路由（v1.7.19–阶段二，ADR-056/057/060）
 
-- `rise make:crud <Name> --field "name:type[:size][:min=N][:default=V][:unique][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]"`（可重复或逗号分隔）；类型：`string/text/int/bigint/bool/decimal/uuid/time/jsonb`。
+- `rise make:crud <Name> --field "name:type[:size][:min=N][:default=V][:unique][:nullable][:updatable|no-update][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]"`（可重复或逗号分隔）；类型：`string/text/int/bigint/bool/decimal/uuid/time/jsonb`。`:nullable` 在迁移生成 `.Nullable()`（无默认值时 Create 校验 `required` 放宽为 `omitempty`）并允许 PATCH `null`；`updatable`/`no-update` 显式覆盖字段更新策略；凭证、金额/余额/积分、状态/权限、租户/归属等敏感列默认不进入 PUT/PATCH 更新，仅显式 `updatable` 才开放。
+- PUT/PATCH 更新链路：
+  - PUT（阶段一）：`Update<Name>Request`/`Update<Name>Input`/Controller/Service/PUT 路由一致生成；PUT 为完整更新，缺失可更新字段按 Go 零值写入；Service 使用 `repo.Find` + `repo.UpdateFields(ctx, id, model, orm.FieldsOf[model.X](mask))` 按字段白名单更新。
+  - PATCH（阶段二）：`Patch<Name>Request` 仅含可更新字段，类型 `orm.Optional[T]`（JSON 缺键=None、null=Null、值=Some；`Validate()` 对 Some 投影执行 `UpdateValidateTag`，空补丁/非 nullable null 返回 `invalid_argument`）；`Patch<Name>Input` 带 `db` 标签；Service 使用 `UpdatePatch(ctx, id, orm.PatchOf[model.X](&in))` 后 `Find` 返回最新模型；Controller 先 `ctx.Bind` 再 `req.Validate()`；路由注册 `PATCH /<table>/{id}`；敏感/禁改字段仍不进入更新。无可更新字段时 PUT/PATCH 均返回 `invalid_argument`。
+  - 当前生成模型字段为值类型，SQL `NULL` 读回按 ORM 现有映射归零；`nullable` 仅影响列可空性与 PATCH null 校验，响应 DTO 的可空表示另立项。
+- 关联生成边界（O07）：当前仅 `belongs=Struct` 生成 BelongsTo 声明；HasMany/HasOne/ManyToMany 及 UUID 主键目标模型仍需按 §5.7 手工声明（含租户策略）。未通过 `--field` 扩展反向关系/中间表生成，因为单模型列规格无法可靠推断目标主键、外键列、中间表与租户模式；需要时另立显式 `make:relation` 设计。
+- 模块路由与目录参数：`--dir <module>` 仅接受小写字母开头、`a-z0-9_` 组成的模块标识符；`make:crud` 与单项 `make:model/service/controller/validate` 均生成到 `app/<module>/...`。路由生成到 `app/<module>/routes/<table>.go`（`package routes`，导出 `Register<Name>Routes(g, ctrl, auth)`，认证包装由装配层显式传入，starter 导出 `routes.RequireAuth`），不再写入根 `routes`；生成器先预检全部目标冲突并独占创建，失败回滚且不留下半套文件，已有文件不覆盖。可选先用 `rise make:module <module>` 创建标准模块骨架（拒绝 `common`/非法标识符、不修改 bootstrap/根 routes，详见 docs/02 §8/ADR-061）。
   - `decimal`：Go `decimal.Decimal`，迁移 `t.Decimal(col, precision, scale)`；可写 `amount:decimal[:precision[:scale]]`（默认 `20,2`，precision 1..1000、scale 0..precision），校验 `required`/`omitempty`；合法样本 `decimal.RequireFromString("12.34")`。
   - `uuid`：Go `string` + `t.UUID(col)`，校验 `required,uuid`/`omitempty,uuid`；合法样本标准 UUID 字符串。
   - `time`：Go `time.Time` + `t.TimestampTZ(col)`，校验 `required`/`omitempty`；合法样本 `time.Date(...)`。

@@ -7,17 +7,23 @@ import (
 	"{{.Module}}/app/{{.ModuleDir}}/controller"
 )
 
-// Register{{.Name}}Routes 在 bootstrap 中接线（示例）：
+// Register{{.Name}}Routes 注册模块内 {{.Table}} 路由；需由应用装配层显式调用并传入认证包装：
 //   svc := service.New{{.Name}}Service(db)
 //   ctrl := controller.New{{.Name}}Controller(svc)
-//   r.Group("/api/v1", func(g *risego.Group) { Register{{.Name}}Routes(g, ctrl) })
+//   r.Group("/api/v1", func(g *risego.Group) {
+//       routes.Register{{.Name}}Routes(g, ctrl, routes.RequireAuth)
+//   })
 //
-// 生成路由默认要求已认证（requireAuth，定义于 routes/auth.go）：
-// bootstrap 需装配 middleware.TokenAuth 或 rbac.Middleware 等认证中间件；
+// 认证包装由 starter 的 routes.RequireAuth 或等价鉴权中间件提供；
 // 未认证请求返回 401，避免直接上线裸奔。
-func Register{{.Name}}Routes(g *risego.Group, ctrl *controller.{{.Name}}Controller) {
-	g.Get("/{{.Table}}", requireAuth(ctrl.Index))
-	g.Get("/{{.Table}}/{id}", requireAuth(ctrl.Show))
-	g.Post("/{{.Table}}", requireAuth(ctrl.Create))
-	g.Delete("/{{.Table}}/{id}", requireAuth(ctrl.Destroy))
+func Register{{.Name}}Routes(g *risego.Group, ctrl *controller.{{.Name}}Controller, auth func(risego.Handler) risego.Handler) {
+	if auth == nil {
+		panic("routes.Register{{.Name}}Routes: 认证包装 auth 不能为空")
+	}
+	g.Get("/{{.Table}}", auth(ctrl.Index))
+	g.Get("/{{.Table}}/{id}", auth(ctrl.Show))
+	g.Post("/{{.Table}}", auth(ctrl.Create))
+	g.Put("/{{.Table}}/{id}", auth(ctrl.Update))
+	g.Patch("/{{.Table}}/{id}", auth(ctrl.Patch))
+	g.Delete("/{{.Table}}/{id}", auth(ctrl.Destroy))
 }

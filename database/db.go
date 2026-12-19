@@ -93,6 +93,7 @@ type DB struct {
 	metrics            MetricsHook
 	slowQueryThreshold time.Duration
 	queryTimeout       time.Duration // 显式查询超时（WithQueryTimeout；0 = 不强制）
+	requireQueryLimit  bool          // 严格范围模式（WithRequireQueryLimit；默认 false 保持 LIMIT 0 兼容契约）
 
 	onCommitExec           *onCommitExecutor // 可选有界 OnCommit 执行器（ADR-025）
 	onCommitOverflow       OnCommitOverflow
@@ -123,6 +124,13 @@ func WithMetrics(h MetricsHook) DBOption { return func(d *DB) { d.metrics = h } 
 // Rows 在 Close 时释放派生 ctx，不修改调用方原 ctx。
 func WithQueryTimeout(d time.Duration) DBOption {
 	return func(db *DB) { db.queryTimeout = d }
+}
+
+// WithRequireQueryLimit 开启严格读范围模式（ADR-058）：
+// 未声明 Limit/Page/NoLimit 的顶层读查询在构建期返回 invalid_argument（limit_required），
+// 不再默认渲染 LIMIT 0；默认关闭以兼容既有契约。First/Value/Count 不受影响，NoLimit() 显式放行。
+func WithRequireQueryLimit() DBOption {
+	return func(db *DB) { db.requireQueryLimit = true }
 }
 
 // buildPoolConfig 解析 DSN 并应用文档约定的连接池默认值（20/2/30m）。
@@ -241,6 +249,7 @@ func (db *DB) Table(name string) *QueryBuilder {
 	b.metrics = db.metrics
 	b.logger = db.logger
 	b.queryTimeout = db.queryTimeout
+	b.requireQueryLimit = db.requireQueryLimit
 	if db.slowQueryThreshold > 0 {
 		b.slowThreshold = db.slowQueryThreshold
 	}

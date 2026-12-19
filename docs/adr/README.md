@@ -60,6 +60,10 @@
 | ADR-055 | v1.7.19 复审整改：Schema 索引命名与 63 字节截断、ScopeWhere 无 WHERE 写路径 fail-fast、空 WhereGroup 报错、Queue OTel 非 recording 快路径、4xx 错误日志级别 Info、docs/04 写路径决策矩阵与评审报告引用修正 | 已采纳（v1.7.23） | 2026-12-19 | CHANGELOG、README、docs/adr/README、docs/04、docs/06、docs/observability、docs/security-checklist、schema、database、queue、methods、error_log_test |
 | ADR-056 | v1.7.19 复审整改（N-08 工程部分）：make:crud 扩展 decimal/uuid/time/jsonb 字段类型、按需模板 import、`:unique` 生成软删除部分唯一索引与 validate uuid 消息 | 已采纳（v1.7.23） | 2026-12-19 | CHANGELOG、README、docs/adr/README、docs/03、docs/04、cmd/rise、internal/scaffold、internal/templates/crud、validate |
 | ADR-057 | v1.7.19 复审整改（N-08 续）：make:crud 外键 `ref=table.col` 与 BelongsTo `belongs=Struct` 生成（FK 约束、模型关系字段、Service WithBelongsTo） | 已采纳（v1.7.23） | 2026-12-19 | CHANGELOG、README、docs/adr/README、docs/04、cmd/rise、internal/scaffold、internal/templates/crud、database |
+| ADR-058 | 阶段一治理：ORM/QueryBuilder 严格读范围模式（opt-in）与 `Limit`/`Page`/`NoLimit` 后调用覆盖契约 | 已采纳（v1.7.24） | 2026-12-19 | CHANGELOG、README、docs/adr/README、docs/03、docs/04、database、orm、api-surface |
+| ADR-059 | 阶段一治理：租户关系加载 fail-closed（WithTenantExempt）与 ManyToMany 中间表显式租户过滤/全局例外 | 已采纳（v1.7.24） | 2026-12-19 | CHANGELOG、README、docs/adr/README、docs/03、docs/04、orm、api-surface |
+| ADR-060 | 阶段二治理：PATCH 三态 DTO（Optional JSON/Text）、生成投影校验、`:nullable` 字段与关联脚手架边界 | 已采纳（v1.7.24） | 2026-12-19 | CHANGELOG、README、docs/adr/README、docs/03、docs/04、orm、form.go、internal/scaffold、internal/templates/crud、api-surface |
+| ADR-061 | 阶段三治理：`make:module` 骨架、模块依赖边界、多模块示例与 ORM 文档示例 doctest 校验 | 已采纳（v1.7.24） | 2026-12-19 | CHANGELOG、README、docs/adr/README、docs/02、docs/04、docs/05、cmd/rise、internal/scaffold、examples/multi-module、docs/observability.md、docs_consistency_test.go |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

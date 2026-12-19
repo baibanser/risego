@@ -2,6 +2,36 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.24] — 多模块与 ORM 开发体验专项整改（阶段一至三，ADR-058～061）
+
+### Added
+
+- **`rise make:module <module>` 标准模块骨架**：校验模块标识符（拒绝 `common`/路径穿越/非法参数），创建 `app/<module>/{controller,service,model,validate,routes}/.gitkeep`、`routes/doc.go`、`routes_test.go` 与模块 `README.md`；不修改 bootstrap/根路由、不覆盖用户文件，已有占位目录幂等跳过。
+- **CRUD PUT/PATCH 全链路**：`make:crud` 生成 PUT 完整更新与 PATCH 三态更新（`Patch<Name>Request`/`Validate()`/`Patch<Name>Input`/Controller/Service/PATCH 路由）；`--field` 支持 `:nullable`、`:updatable`/`:no-update`，凭证/金额/状态/归属等敏感列默认不进入更新。
+- **ORM 严格读范围模式（ADR-058）**：新增 `database.WithRequireQueryLimit()`、`(*database.QueryBuilder).RequireQueryLimit()`、`orm.WithRequireQueryLimit[T]()`；开启后未声明 `Limit`/`Page`/`NoLimit` 的顶层读查询构建期返回 `invalid_argument`，默认仍保持 `LIMIT 0` 兼容契约。
+- **租户关联隔离（ADR-059）**：新增 `orm.WithTenantExempt`、`orm.WithTenantManyToMany`、`orm.WithGlobalManyToMany`；父仓储启用租户时关系子仓储必须启用租户列或显式全局例外，ManyToMany 必须声明中间表租户列或显式全局关联表。
+- **PATCH 三态反序列化（ADR-060）**：`orm.Optional[T]` 新增 `UnmarshalJSON` / `UnmarshalText`，支持缺键=None、显式 `null`=Null、提交值=Some 的 JSON/表单绑定；生成 PATCH 校验对 `Some` 字段投影执行原更新校验规则。
+- **文档与示例（ADR-061）**：新增 `examples/multi-module` 多模块示例（catalog/orders 经接口 + bootstrap 注入协作，含 HTTP 冒烟与 import 边界测试）；`docs/04` 更新选型/租户示例与 `docs/observability` N+1 示例升级为 strict doctest 可编译 Go 包；新增模块依赖规范与文档一致性关键词守卫。
+
+### Changed
+
+- **生成器路由与目录安全**：`make:crud` 路由改生成到 `app/<moduleDir>/routes/<table>.go`（`package routes`，`Register<Name>Routes(g, ctrl, auth)` 显式注入认证包装），不再写入根 `routes/`；`make:crud` 与单项 `make:model/service/controller/validate` 的 `--dir` 统一校验并实际生效；生成器先全量冲突预检再独占创建，失败回滚且不遗留半套文件。
+- **查询范围状态契约**：`Limit`/`Page`/`NoLimit` 混用统一为后调用者覆盖并清理互斥状态，`CompoundQuery` 同步对齐；`Limit(n <= 0)` 继续返回 `invalid_argument`。
+
+### Fixed
+
+- 修复 `make:model/service/controller/validate` 忽略 `--dir` 导致落盘位置与 import 不一致的问题；修复生成器冲突时可能留下部分文件、迁移目标覆盖已有文件的问题。
+- 修复父仓储启用租户而子仓储未启用租户时关联加载静默未隔离的问题；ManyToMany 中间表查询支持租户列过滤并保证缺租户在任何 SQL 前失败关闭。
+
+### 升级说明（v1.7.24）
+
+- 公开 API 仅新增 8 个导出符号（`database.WithRequireQueryLimit`、`(*database.QueryBuilder).RequireQueryLimit`、`orm.WithRequireQueryLimit`、`orm.WithTenantExempt`、`orm.WithTenantManyToMany`、`orm.WithGlobalManyToMany`、`(*orm.Optional[T]).UnmarshalJSON`、`(*orm.Optional[T]).UnmarshalText`），0 移除、0 签名变更。
+- 路由生成路径/函数签名变化：新生成资源路由位于模块内 `app/<module>/routes/`，旧项目根 `routes/*.go` 不自动移动；升级模板后按模块路由与显式认证包装重新接线。
+- 生成器更新策略变化：敏感列默认不再进入 PUT/PATCH 更新，需显式 `:updatable` 才开放；PATCH 显式 `null` 仅对 `:nullable` 字段允许，未声明的非可空字段返回 `invalid_argument`；`PUT` 仍为零值完整替换。当前生成模型为值类型，SQL NULL 读回按 ORM 映射为零值。
+- 租户行为收紧：父仓储启用租户时，关系子仓储未启用租户且未声明 `WithTenantExempt`、或 ManyToMany 未声明 `WithTenantManyToMany`/`WithGlobalManyToMany`，将在构造期 panic（`invalid_argument`）；需按错误提示补齐配置；未启用租户的模型/关系行为不变。
+- 查询默认 `LIMIT 0` 未切换为报错；需要强约束请开启严格范围模式。`Limit`/`Page`/`NoLimit` 混用的查询按后调用者覆盖复核结果。
+- 文档示例 `docs/04`、`docs/observability` 新增可编译示例与关键词守卫；`api-surface.json` 已刷新。
+
 ## [v1.7.23] — 替代发布：v1.7.22 第二轮复审整改与 CRUD 生成器增强（CI 服务镜像源修复）
 
 > 本版本替代 v1.7.22（v1.7.22 标签因 CI 启动 postgres service 容器时拉取 `public.ecr.aws/docker/library/postgres:16-alpine` 返回 `Data limit exceeded` 未完成 Release；标签保留不移动）。内容包含 v1.7.22 全部变更与 CI 修复。

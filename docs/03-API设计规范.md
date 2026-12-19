@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 03 |
-| 版本 | 1.7.23（现行，随框架版本更新） |
+| 版本 | 1.7.24（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 《RiseGo Framework 建设方案》§2（决策 D01–D22）、§4、§5、§6、§7.2 |
 | 关联文档 | 02《总体架构设计规范》、04《数据库与 ORM 设计规范》、06《错误模型与错误码规范》 |
@@ -234,7 +234,7 @@ func Name(s string) GroupOption                // 分组名（v1 用于 route:li
 3. 优先级由 `ServeMux`「更具体者胜」决定，框架不自定义排序（已定）。
 4. 尾部斜杠默认严格匹配（`/a` 与 `/a/` 严格区分，405 判定同样保持）；`WithTrailingSlashRedirect()` 仅在去尾斜杠后的路径存在已注册路由时重定向：GET/HEAD 用 301、其他方法用 308（保留方法语义）；重定向目标拒绝 `//host`、反斜杠与控制字符等站外/畸形形式，否则返回 404 包络（ADR-040）。
 5. 命名路由与 URL 反向生成 v1.1（P1）；`{path...}` 多段通配反向生成保留 `/` 分段、逐段转义并拒绝 `.`/`..`/空段（ADR-040）；路由缓存 v2（P2）。
-6. 资源路由 `r.Resource("/users", ctrl)` v1.1；v1 由 `rise make:crud` 展开为显式路由（已定）。分组支持 `Group.Head/Options/Group/Static`（嵌套 `Group.Group` 继承父前缀与当前父中间件快照，执行顺序 父→子→路由）；分组前缀须 `/` 开头、禁止 `//` 并自动去尾斜杠；`Static` 不允许根/空前缀，`/prefix/` 与 `/prefix` 一致尝试 `index.html`（ADR-040）。
+6. 资源路由 `r.Resource("/users", ctrl)` v1.1；v1 由 `rise make:crud` 展开为显式路由（已定）。生成路由位于 `app/<moduleDir>/routes/<resource>.go`，导出 `Register<Name>Routes(g *risego.Group, ctrl *controller.<Name>Controller, auth func(risego.Handler) risego.Handler)`，显式传入认证包装（starter 为 `routes.RequireAuth`），不依赖根 `routes` 私有 helper；`make:crud` 生成 GET 列表/详情、POST、PUT 完整更新与 DELETE 路由与对应 Controller/Service/Validate 链路；PATCH 三态 DTO（`orm.Optional[T]`：缺键不更新、显式 `null` 仅 `:nullable` 字段允许、提交值更新）及生成 `Validate()` 投影校验已由生成器支持（ADR-060），`ctx.Bind` 的 JSON/表单路径支持 Optional 三态反序列化。分组支持 `Group.Head/Options/Group/Static`（嵌套 `Group.Group` 继承父前缀与当前父中间件快照，执行顺序 父→子→路由）；分组前缀须 `/` 开头、禁止 `//` 并自动去尾斜杠；`Static` 不允许根/空前缀，`/prefix/` 与 `/prefix` 一致尝试 `index.html`（ADR-040）。
 7. `r.Static("/assets", "./public")`：内部 `http.FileServer` 包路径规范化 + 符号链接拒绝（S11）（已定）。
 8. `HEAD` 自动由 `GET` 路由承接并丢弃 body；`Group.Head/Options` 可显式注册；`OPTIONS` 在启用 CORS 中间件时自动响应（已定）。路由级中间件仍不支持（由全局/分组承担，ADR-040）；注册只能在 `App.Routes` 阶段，构建后注册/修改 panic。
 

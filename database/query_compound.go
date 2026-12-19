@@ -23,13 +23,14 @@ type CompoundQuery struct {
 	noLimit  bool
 	err      error
 
-	q             querier
-	db            *DB
-	metrics       MetricsHook
-	logger        *slog.Logger
-	slowThreshold time.Duration
-	queryTimeout  time.Duration
-	table         string
+	q                 querier
+	db                *DB
+	metrics           MetricsHook
+	logger            *slog.Logger
+	slowThreshold     time.Duration
+	queryTimeout      time.Duration
+	requireQueryLimit bool
+	table             string
 }
 
 func newCompound(left, right *QueryBuilder, op string) *CompoundQuery {
@@ -50,6 +51,7 @@ func newCompound(left, right *QueryBuilder, op string) *CompoundQuery {
 	c.ops = []string{"", op}
 	c.q, c.db, c.metrics, c.logger = left.q, left.db, left.metrics, left.logger
 	c.slowThreshold, c.queryTimeout, c.table = left.slowThreshold, left.queryTimeout, left.table
+	c.requireQueryLimit = left.requireQueryLimit
 	return c
 }
 
@@ -122,6 +124,7 @@ func (c *CompoundQuery) Limit(n int) *CompoundQuery {
 	}
 	c.limit, c.hasLimit = n, true
 	c.page, c.perPage = 0, 0
+	c.noLimit = false
 	return c
 }
 
@@ -140,6 +143,7 @@ func (c *CompoundQuery) Page(page, perPage int) *CompoundQuery {
 	c.page, c.perPage = page, perPage
 	c.hasLimit = true
 	c.limit = 0
+	c.noLimit = false
 	return c
 }
 
@@ -196,6 +200,9 @@ func (c *CompoundQuery) buildSelect(generic bool) (string, []any, error) {
 		r.sb.WriteString(" LIMIT " + strconv.Itoa(c.limit))
 	case c.noLimit:
 	default:
+		if c.requireQueryLimit {
+			return "", nil, queryLimitRequiredErr()
+		}
 		r.sb.WriteString(" LIMIT 0")
 	}
 	return r.sb.String(), r.args, nil
