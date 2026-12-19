@@ -1,3 +1,13 @@
-# 页面模板目录（config/view.yaml；env RISEGO_VIEW_DIRECTORY 覆盖优先）。
-# 留空时自动探测 view；从仓库根运行时回退到 examples/blog-api/view。
-# directory: view
+# ── 页面模板配置（config/view.yaml）─────────────────────────────────────
+# 加载方式：bootstrap 通过 config.Load[ViewConfig]("view") 读取后传给 risego.WithViewConfig。
+# 覆盖优先级：环境变量 RISEGO_VIEW_DIRECTORY > 本文件 view.directory > 自动探测（含 BLOG_VIEW_DIR）。
+#
+# 可配置项：
+#   directory  页面模板根目录（包含 layout/base.html 与 post/*.html）；默认 "view"。
+#              未设置时按当前工作目录自动探测 view、examples/blog-api/view、../view。
+#              环境变量 RISEGO_VIEW_DIRECTORY 覆盖本文件；BLOG_VIEW_DIR 作为环境回退（仅在未设置
+#              directory/RISEGO_VIEW_DIRECTORY 且自动探测失败时使用）。
+#
+# 相关环境变量（非 YAML 键）：
+#   BLOG_ASSETS_DIR  静态资源目录（含 style.css；经 /assets 提供），默认自动探测 public/assets。
+directory: "view"

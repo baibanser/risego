@@ -1,3 +1,19 @@
-# 本地 PostgreSQL 演示库（用户名/密码 root，库名 blog）；
-# env RISEGO_DATABASE_DSN 覆盖优先（ADR-007）。
+# ── PostgreSQL 数据库配置（config/database.yaml）─────────────────────────
+# 加载方式：bootstrap 通过 config.Load[DatabaseConfig]("database") 读取后调用 database.Open。
+# 覆盖优先级：环境变量 RISEGO_DATABASE_<字段名大写> > 本文件 > 默认值。
+# 严格模式：未知 YAML 键会启动失败；DSN 必填。
+#
+# 可配置项：
+#   dsn                    必填。PostgreSQL 连接串；环境变量 RISEGO_DATABASE_DSN 覆盖。
+#   max_conns              连接池最大连接数，默认 20；环境变量 RISEGO_DATABASE_MAXCONNS 覆盖。
+#   min_conns              连接池最小连接数，默认 2；环境变量 RISEGO_DATABASE_MINCONNS 覆盖；
+#                          显式值大于 max_conns 时启动/连接失败。
+#   conn_max_lifetime      连接复用最长生命周期，默认 30m；环境变量 RISEGO_DATABASE_CONNMAXLIFETIME 覆盖。
+#   connect_retries        启动期连接失败重试次数，默认 0（快速失败）；环境变量 RISEGO_DATABASE_CONNECTRETRIES 覆盖。
+#   connect_retry_backoff  首次重试等待（指数退避，封顶 2s），默认 100ms；环境变量 RISEGO_DATABASE_CONNECTRETRYBACKOFF 覆盖。
 dsn: "postgres://root:root@localhost:5432/blog?sslmode=disable"
+max_conns: 20
+min_conns: 2
+conn_max_lifetime: 30m
+connect_retries: 0
+connect_retry_backoff: 100ms

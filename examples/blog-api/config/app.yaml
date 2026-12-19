@@ -1,2 +1,9 @@
-# 监听地址；env RISEGO_APP_ADDR 覆盖优先。缺省 :8080。
-# addr: ":8080"
+# ── 应用配置（config/app.yaml）────────────────────────────────────────────
+# 加载方式：bootstrap 通过 config.Load[AppConfig]("app") 读取；严格模式下未知 YAML 键会启动失败。
+# 覆盖优先级：环境变量 RISEGO_APP_ADDR > 本文件 app.addr > 代码默认值 ":8080"。
+# 配置目录可用环境变量 BLOG_CONFIG_DIR 覆盖；未设置时自动探测 examples/blog-api/config、config、../config。
+#
+# 可配置项：
+#   addr  HTTP 服务监听地址，格式 host:port（仅 serve 子命令使用）。
+#         默认 ":8080"（空值也回落 :8080）；示例 addr: "127.0.0.1:8080" 可仅监听本机。
+addr: ":8080"

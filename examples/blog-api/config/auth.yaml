@@ -1,2 +1,11 @@
-# JWT 密钥必填（≥32 字节，S07）：yaml 占位，env RISEGO_AUTH_SECRET 覆盖优先。
-# secret: ""   # 填入 ≥32 字节随机密钥（env RISEGO_AUTH_SECRET 覆盖优先）
+# ── JWT 认证配置（config/auth.yaml）──────────────────────────────────────
+# 加载方式：bootstrap 通过 config.Load[AuthConfig]("auth") 读取，用于 API 的 RBAC Bearer JWT 认证。
+# 覆盖优先级：环境变量 > 本文件 > 默认值。
+#
+# 可配置项：
+#   secret    必填。HS256 签名密钥，至少 32 字节；环境变量 RISEGO_AUTH_SECRET 覆盖本文件。
+#             下方是仅供本地演示的示例值；生产环境请用环境变量注入，勿提交真实密钥。
+#   audience  可选。JWT aud 声明，默认 "blog-api"；环境变量 RISEGO_AUTH_AUDIENCE 覆盖。
+#             签发与验证 Token 必须使用相同 audience。
+secret: "K7mQp2XzL9wR4tYbN8cVfD3gHsJ6kUaE"
+audience: "blog-api"

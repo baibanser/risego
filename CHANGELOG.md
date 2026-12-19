@@ -2,6 +2,23 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.8.2] — 示例配置文档完善（blog-api config 全量注释）
+
+### Added
+
+- `examples/blog-api/config/*.yaml` 全量配置项与中文注释：app/auth/database/view 的 YAML 字段、默认值、环境变量覆盖名与优先级；cache/queue 明确当前固定装配及未接入的调优参考项。
+- `examples/blog-api/bootstrap`：DatabaseConfig 支持 `max_conns`/`min_conns`/`conn_max_lifetime`/`connect_retries`/`connect_retry_backoff`，AuthConfig 支持 `audience`（默认 blog-api）。
+- `examples/blog-api/bootstrap/config_test.go` 严格加载并断言示例配置全字段/默认值。
+
+### Changed
+
+- `examples/blog-api/README.md` 配置目录说明同步为全量注释模板；示例配置按实际 bootstrap 装配真实可读，未接入项在注释中明确标注“修改不生效”。
+
+### 升级说明（v1.8.2）
+
+- 无公开 Go API 变更；`api-surface.json` 无 diff。示例默认 DSN/监听地址/密钥演示值/audience 与原先行为一致；新增可选项均有默认值。
+- `v1.8.0`、`v1.8.1` 历史标签保持不移动。
+
 ## [v1.8.1] — 替代发布：v1.8.0 + DAST 基线模板修复
 
 > 本版本替代 v1.8.0（v1.8.0 标签因 Release/Security 工作流 DAST 基线检查失败保留不移动）。内容包含 v1.8.0 全部变更与下述修复。

@@ -1,7 +1,7 @@
 # 覆盖率基线（文档 05 §1 门禁 #1，Q6 分项棘轮）
 
 - 口径：`go test -coverpkg=./... -coverprofile=coverage.txt ./...`（跨包覆盖）
-- 日期：2026-12-20（v1.8.1 替代发布；v1.8.0 实测同值）
+- 日期：2026-12-20（v1.8.2 示例配置发布；覆盖率继续沿用 v1.8.0 实测同值）
 
 ## 双轨门禁
 
@@ -102,6 +102,8 @@ quality 口径本机（真实 PostgreSQL/Redis）实测 total **82.7%**（阈值
 v1.7.12（2026-12-17）框架侧 P0 治理（ADR-037）：新增 PostgreSQL 18 兼容回归（嵌套事务 40001 整体回滚、Doctor 最低版本校验）、ORM After Hook 语义测试、blog-api Outbox 原子性测试与 `examples/idempotency` 测试；本地 PG18 integration 口径（`-coverpkg=./database/...,./orm/...,./migrate/...,./queue/...,./cache/...,./session/...`）实测 total **88.8%**：cache 85.54%、database 89.61%、migrate 86.56%、orm 89.91%、queue 89.59%、session 87.56%，均高于 `docs/coverage-baseline-int.txt` 现有基线；无导出 API 变更。
 
 v1.7.13（2026-12-17）替代发布（ADR-037）：补齐 `schedule` 确定性覆盖率用例（默认 slogRecorder skipped/error、EveryMinute/Add 校验、每日任务 due 分支、锁获取错误），修复 CI quality 覆盖率门禁 `schedule 91.45% < 92.9%`；本地实测 `schedule 100.0%`、质量口径全仓 total **82.9%**（阈值 61%），28 包全部 ≥ 现有基线。
+
+v1.8.2（2026-12-20）示例配置文档发布：blog-api 配置全量注释与 bootstrap Config 字段完善；新增 bootstrap 配置加载测试，覆盖率口径无下降（沿用 83.9% 实测，28 项基线不调整）。
 
 v1.8.1（2026-12-20）替代发布：同 v1.8.0 治理内容 + DAST 脚本显式使用 `--template api`；本地实测 total **83.9%** 不变，基线无回归。
 

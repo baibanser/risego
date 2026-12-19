@@ -15,7 +15,7 @@ bind/validate → service → orm → 响应/错误包络**，外加 **Web MVC �
 ```text
 main.go                     极薄入口 → bootstrap.Execute()
 bootstrap/app.go            唯一装配点（config.Load + DB + 视图模板 + 中间件 + RBAC + Worker + Routes）
-config/*.yaml               配置占位（env RISEGO_<NAME>_<FIELD> 覆盖优先，ADR-007）
+config/*.yaml               配置模板（每个字段注释作用/默认值/环境变量覆盖；app/auth/database/view 由 bootstrap 读取，cache/queue 说明当前固定装配）
 routes/api.go               /api/v1 接口路由（JWT + RBAC 逐路由权限声明）
 routes/web.go               Web MVC 页面路由（/、/post/new、/post/{id}、POST /post、删除）
 app/api/controller/         接口控制器（解析输入/调用 service/组织 JSON 响应 DTO）

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/baibanser/risego"
 	"github.com/baibanser/risego/auth"
@@ -16,6 +17,7 @@ import (
 	"github.com/baibanser/risego/cli"
 	"github.com/baibanser/risego/config"
 	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/examples/blog-api/app/api/controller"
 	"github.com/baibanser/risego/examples/blog-api/app/api/job"
 	"github.com/baibanser/risego/examples/blog-api/app/api/model"
@@ -30,23 +32,32 @@ import (
 	"github.com/baibanser/risego/view"
 )
 
-// 配置结构（ADR-007）：yaml（config/*.yaml）→ env RISEGO_<NAME>_<FIELD> 覆盖 → required 校验。
-// yaml 缺失视为空配置，纯 env 亦可运行。
+// DatabaseConfig 数据库配置（config/database.yaml）：
+// dsn 必填；其余字段空/零值使用 database.Options 默认值（20/2/30m/0/100ms）。
+// 环境变量覆盖：RISEGO_DATABASE_<FIELD大写>（如 RISEGO_DATABASE_DSN）。
 type DatabaseConfig struct {
-	DSN string `config:"required"`
+	DSN                 string        `yaml:"dsn" config:"required"`
+	MaxConns            int           `yaml:"max_conns"`
+	MinConns            int           `yaml:"min_conns"`
+	ConnMaxLifetime     time.Duration `yaml:"conn_max_lifetime"`
+	ConnectRetries      int           `yaml:"connect_retries"`
+	ConnectRetryBackoff time.Duration `yaml:"connect_retry_backoff"`
 }
 
+// AuthConfig JWT 认证配置（config/auth.yaml）：secret 必填且 ≥32 字节，audience 默认 blog-api。
 type AuthConfig struct {
-	Secret string `config:"required"` // JWT 密钥，≥32 字节（S07）
+	Secret   string `yaml:"secret" config:"required"`
+	Audience string `yaml:"audience"`
 }
 
+// AppConfig 应用配置（config/app.yaml）：addr 为空时默认 ":8080"。
 type AppConfig struct {
-	Addr string // 空 → 默认 :8080
+	Addr string `yaml:"addr"`
 }
 
 // ViewConfig 模板目录（config/view.yaml）；空 → 自动探测 view。
 type ViewConfig struct {
-	Directory string
+	Directory string `yaml:"directory"`
 }
 
 // Execute 装配并进入 CLI 分发（cli.Execute 不返回直至命令结束）。
@@ -71,7 +82,22 @@ func Execute() error {
 		return err
 	}
 
-	pool, err := database.Open(ctx, database.Options{DSN: dbCfg.DSN})
+	maxConns, err := clampConnCount(dbCfg.MaxConns, "max_conns")
+	if err != nil {
+		return err
+	}
+	minConns, err := clampConnCount(dbCfg.MinConns, "min_conns")
+	if err != nil {
+		return err
+	}
+	pool, err := database.Open(ctx, database.Options{
+		DSN:                 dbCfg.DSN,
+		MaxConns:            maxConns,
+		MinConns:            minConns,
+		ConnMaxLifetime:     dbCfg.ConnMaxLifetime,
+		ConnectRetries:      dbCfg.ConnectRetries,
+		ConnectRetryBackoff: dbCfg.ConnectRetryBackoff,
+	})
 	if err != nil {
 		return err
 	}
@@ -119,8 +145,8 @@ func Execute() error {
 	// 装配期无条件运行会导致全新数据库上 `migrate` 失败。
 	postSvc := service.NewPostService(db, postRepo, commentRepo, cacheStore)
 
-	// JWT issuer（S07）：密钥经 env 注入，不落盘
-	issuer, err := auth.NewHS256([]byte(authCfg.Secret), "blog-api")
+	// JWT issuer（S07）：密钥经 env 注入，不落盘；audience 默认 blog-api。
+	issuer, err := auth.NewHS256([]byte(authCfg.Secret), defaultString(authCfg.Audience, "blog-api"))
 	if err != nil {
 		return err
 	}
@@ -250,6 +276,14 @@ func resolveViewDir(configured string) string {
 		return configured
 	}
 	return "view"
+}
+
+// clampConnCount 校验连接数配置在 int32 安全范围（database.Options 使用 int32）。
+func clampConnCount(v int, field string) (int32, error) {
+	if v < -(1<<30) || v > 1<<30 {
+		return 0, errs.NewError("invalid_argument", "blog-api: database."+field+" 超出连接数范围")
+	}
+	return int32(v), nil //nolint:gosec // 已显式限定在 int32 安全范围内
 }
 
 func defaultString(v, def string) string {

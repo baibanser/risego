@@ -1,6 +1,6 @@
 # 项目结构与装配
 
-适用版本：v1.8.1+（risego）
+适用版本：v1.8.2+（risego）
 
 ## 模块用途
 唯一装配点 bootstrap；模块按 docs/02 §8 组织并显式注册路由。包层级与新增抽象准入以 `docs/architecture-boundaries.md` 与 `docs/package-layers.json` 为准（模板只能 import core）；默认 API 路径以 `docs/04-数据库与ORM设计规范.md` §0.1 为准。

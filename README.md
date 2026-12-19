@@ -8,7 +8,7 @@
 - 最低 Go 版本：**1.27**（坚持 1.27，不承诺更低版本；CI 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，版本调整仅在 minor 评审显式决策）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
 - 许可证：MIT
 - 采用与验证：真实用户测试/项目采用记录见 [docs/adopters.md](docs/adopters.md)（当前 0 条，待验证；不将目标表述为已达成）
-- 当前版本：**v1.8.1（替代发布：同 v1.8.0 治理内容 + DAST 脚本显式使用 api 模板）**：模块路由生成到模块内 `app/<module>/routes/` 并显式注入认证包装；`--dir` 校验/单项生成落盘/生成器冲突回滚；新增 `rise make:module` 标准模块骨架与 `examples/multi-module`；CRUD 补齐 PUT 完整更新与 PATCH 三态（`Optional` JSON/Text、`:nullable`、`Validate()` 投影校验）；查询严格范围模式（opt-in）、`Limit`/`Page`/`NoLimit` 后调用覆盖、租户关系 fail-closed 与 ManyToMany 中间表租户过滤；`api-surface.json` 相对 v1.7.23 新增 8 个符号、0 移除/0 签名变更；
+- 当前版本：**v1.8.2（示例配置文档完善：blog-api 配置项全量注释与可配置数据库连接池/认证 audience）**：模块路由生成到模块内 `app/<module>/routes/` 并显式注入认证包装；`--dir` 校验/单项生成落盘/生成器冲突回滚；新增 `rise make:module` 标准模块骨架与 `examples/multi-module`；CRUD 补齐 PUT 完整更新与 PATCH 三态（`Optional` JSON/Text、`:nullable`、`Validate()` 投影校验）；查询严格范围模式（opt-in）、`Limit`/`Page`/`NoLimit` 后调用覆盖、租户关系 fail-closed 与 ManyToMany 中间表租户过滤；`api-surface.json` 相对 v1.7.23 新增 8 个符号、0 移除/0 签名变更；
   v1.7.23（替代发布 v1.7.22：第二轮复审整改与 CRUD 生成器增强 + CI lint/mkdocs/测试稳定性/覆盖率门禁/服务镜像源修复，ADR-053–057）：复核/复审整改涵盖行锁与分页顺序、Count 子查询、游标选列校验、调度优雅排空、热路径与性能治理、多租户/ORM 写路径边界、Schema 索引默认命名与 63 字节截断、`ScopeWhere` 写路径守卫、空分组报错、Queue OTel 快路径与 4xx 默认错误日志 Info；`make:crud --field` 扩展 decimal/uuid/time/jsonb、软删除部分唯一索引、外键 `ref=table.col` 与 `belongs=Struct`（BelongsTo）生成；`api-surface.json` 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更；
   v1.7.22（未完成发布，标签保留不移动）：CI 服务容器拉取 `public.ecr.aws` postgres/redis 镜像触发 `Data limit exceeded`，已由 v1.7.23 替代；
   v1.7.21（未完成发布，标签保留不移动）：CI `--short` 查询超时测试偶发失败与分项覆盖率门禁（crypt/orm/migrate/idempotency 低于基线）失败，已由 v1.7.22 替代；
@@ -40,7 +40,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.8.1
+go install github.com/baibanser/risego/cmd/rise@v1.8.2
 
 # 2. 生成项目（默认 minimal 核心层；--template api 为生产设施，web|admin 含页面）
 rise new myapp --module github.com/you/myapp
@@ -517,7 +517,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.8.1**；见 ADR-062–072 与 CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.8.2**；见 ADR-062–072 与 CHANGELOG）。完整路线图见文档 01 §4。
 
 ## v1.7.15 增量（历史，ADR-038/ADR-039）
 
@@ -530,7 +530,7 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - storage 新增 `WithMaxBytes`，local 文件 0600/子目录 0700，S3 真实端点联调测试（env gated）；mail 新增 `RetryPolicy`/`smtp.NewWithPolicy`。
 - AI Skills 扩至 16 个；详见 `docs/audit-2026-12-18.md` 与 `CHANGELOG.md` Unreleased。
 
-## 已知限制（累计至 v1.8.1）
+## 已知限制（累计至 v1.8.2）
 
 - **v1.7.12 嵌套事务边界（ADR-037）**：内层清理失败或返回序列化冲突/死锁（40001/40P01）会使根事务不可提交，外层捕获错误后仍会回滚并返回错误；序列化冲突重试请用 `database.WithRetry` 包裹整个 `DB.Transaction`。
 - **v1.7.12 After Hook 语义（ADR-037）**：After 钩子在 SQL 执行后运行并原样返回错误，不自动回滚写入；非事务调用下写入已持久化，需要原子回滚时在显式 `DB.Transaction` 内调用并透传错误（1.x 行为不变，文档 04 §5.1）。
