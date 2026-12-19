@@ -2,6 +2,19 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.22] — 替代发布：v1.7.21 第二轮复审整改与 CRUD 生成器增强（短测稳定性与覆盖率门禁修复）
+
+> 本版本替代 v1.7.21（v1.7.21 标签因 quality `go test ./... -short` 中查询超时测试偶发失败与分项覆盖率棘轮（crypt/orm/migrate/idempotency 低于基线）未完成 Release；标签保留不移动）。内容包含 v1.7.21 全部变更与修复。
+
+### Fixed
+
+- **短测稳定性（`database`）**：`TestWithQueryTimeoutExplicitOnly` 的短超时伪实现改为在派生 ctx 有短 deadline 时直接等待 `ctx.Done()`，避免 5ms 超时定时器与 30ms 成功分支在调度延迟下同时就绪导致 `select` 随机命中成功分支。
+- **分项覆盖率棘轮**：补充未覆盖分支用例，恢复各包不低于基线（`crypt` PHC 畸形段解析/时间参数边界、`orm` 驱动整数转换矩阵、`migrate` 关闭连接池错误分支、`idempotency` 索引名派生/长名称截断/空表名/nil ctx）。
+
+### 升级说明（v1.7.22）
+
+- 与 v1.7.21 相同（见下方 `[v1.7.21]` 段落）；本补丁仅修复测试稳定性与覆盖率门禁，无运行时代码/API 行为变化；`api-surface.json` 相对 v1.7.19 仍为新增 8 个导出符号、0 移除/0 签名变更。
+
 ## [v1.7.21] — 替代发布：v1.7.20 第二轮复审整改与 CRUD 生成器增强（CI lint/mkdocs/测试稳定性修复）
 
 > 本版本替代 v1.7.20（v1.7.20 标签因 CI `golangci-lint` staticcheck SA1019、`mkdocs build --strict` 链接解析告警与 OIDC 回调测试签名篡改样本偶发失败未完成 Release；标签保留不移动）。内容包含 v1.7.20 全部变更与 CI 修复。

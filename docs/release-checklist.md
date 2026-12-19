@@ -130,7 +130,8 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.18（未完成发布） | 2026-12-19 | 评审整改与治理收尾（ADR-041–052）；Release 因 `golangci-lint` 与 `mkdocs build --strict` 门禁失败 | 标签保留不移动；替代版本 v1.7.19 |
 | v1.7.19 | 2026-12-19 | 替代发布：同 v1.7.18 + CI lint 修复（ineffassign/staticcheck/unused）与 mkdocs 严格链接修复（docs/01 adopters 链接） | 无移除/0 签名变更，新增 159 导出符号（1.x 兼容）；本地全量单测/race/集成/覆盖率/基准/doctest/golangci-lint/mkdocs strict/API 门禁通过 |
 | v1.7.20（未完成发布） | 2026-12-19 | 第二轮复审整改与 CRUD 生成器增强（ADR-053–057）；Release 因 CI `golangci-lint`（staticcheck SA1019）、`mkdocs build --strict`（docs/04 内联代码链接解析）与 OIDC 测试样本偶发失败 | 标签保留不移动；替代版本 v1.7.21 |
-| v1.7.21 | 2026-12-19 | 替代发布：同 v1.7.20 + CI 修复（queue OTel 测试改用 `trace/noop`、docs/04 内联代码去嵌套反引号、OIDC 签名篡改样本改为翻转中间字符） | 无移除/0 签名变更，新增 8 个导出符号（1.x 兼容）；本地全量单测/race/集成/doctest/mkdocs strict/API 门禁通过 |
+| v1.7.21（未完成发布） | 2026-12-19 | 替代发布 v1.7.20（CI lint/mkdocs/OIDC 修复）；Release 因 quality `--short` 查询超时测试偶发失败与分项覆盖率门禁（crypt 93.02<93.4、orm 88.83<89.0、migrate 84.89<85.0、idempotency 85.28<87.9）失败 | 标签保留不移动；替代版本 v1.7.22 |
+| v1.7.22 | 2026-12-19 | 替代发布：同 v1.7.21 + 测试稳定性与覆盖率修复（查询超时/限流/OIDC 用例去时序敏感、补 crypt/orm/migrate/idempotency 未覆盖分支用例） | 无移除/0 签名变更，新增 8 个导出符号（1.x 兼容）；`go test -short`、全量单测/race、分项覆盖率棘轮、release-check --full（含覆盖率/基准）、mkdocs strict 通过 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 
