@@ -28,7 +28,7 @@ Starter 模板：`rise new myapp --template minimal|api|web|admin`（`minimal` �
 
 ## 版本
 
-当前：v1.8.0（v1.8 治理发布，ADR-062–072）：核心/可选/专业三层边界与默认路径、minimal 默认模板与多模块闭环、CRUD PUT/PATCH/UUID 主键与生成物集成测试/迁移接线、AI 任务集与首轮真实记录、真实组件生命周期联动与持续回归门禁；公开导出 API 兼容（api-surface 仅清理未导出接收者条目，无移除/改名/签名变更）。
+当前：v1.8.1（替代发布：v1.8.0 治理内容 + DAST 脚本显式使用 api 模板；ADR-062–072）：核心/可选/专业三层边界与默认路径、minimal 默认模板与多模块闭环、CRUD PUT/PATCH/UUID 主键与生成物集成测试/迁移接线、AI 任务集与首轮真实记录、真实组件生命周期联动与持续回归门禁；公开导出 API 兼容（api-surface 仅清理未导出接收者条目，无移除/改名/签名变更）。
 
 历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 

@@ -346,7 +346,7 @@ func TestArchitectureBoundariesAndDefaultPaths(t *testing.T) {
 		"mkdocs.yml":                                   {"quickstart.md", "ai-tasks.md", "ai-task-ledger.md", "T05-race-fix.md"},
 		"README.md":                                    {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "minimal", "module_boundary_test.go", "config/<module>.yaml", "ADR-001…072", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "WithShutdownConfig", "WithShutdownTimeout", "StageScheduler", "StageQueue", "严格小于"},
 		"AGENTS.md":                                    {"docs/package-layers.json", "docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "docs/ai-tasks.md", "examples/README.md", "docs/ai-task-ledger.md", "仅依赖标准库与 `errs`", "DispatchTx", "UpdateFields", "ctx.Input", "Load*", "WithTemplates", "UUIDModel", "scripts/ai-task-run.sh", "生命周期与资源关闭", "WithShutdownTimeout", "StageScheduler", "StageQueue", "--uuid", "ADR-071"},
-		"llms.txt":                                     {"docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "v1.8.0", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "UpdateFields", "UpdateChanged", "RISEGO_<MODULE大写>_<Go字段名大写>", "Load*", "ctx.Input", "UUIDModel", "mkdocs build --strict", "Lifecycle", "WithShutdownTimeout", "--uuid", "ADR-071"},
+		"llms.txt":                                     {"docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "v1.8.1", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "UpdateFields", "UpdateChanged", "RISEGO_<MODULE大写>_<Go字段名大写>", "Load*", "ctx.Input", "UUIDModel", "mkdocs build --strict", "Lifecycle", "WithShutdownTimeout", "--uuid", "ADR-071"},
 		"docs/release-checklist.md":                    {"doctest -strict ./docs ./examples ./README.md .agents/skills", "TestLifecycle", "selfcheck --static", "selfcheck --all"},
 		"docs/template/design.md":                      {"doctest -strict ./docs ./examples ./README.md .agents/skills"},
 		".agents/skills/risego-observability/SKILL.md": {"doctest -strict ./docs ./examples ./README.md .agents/skills"},
@@ -654,6 +654,9 @@ func TestDocumentationSnippetsAndWithTemplatesDeprecation(t *testing.T) {
 				t.Fatalf("%s 缺少 %q（示例/弃用守卫）", rel, want)
 			}
 		}
+	}
+	if !strings.Contains(read("scripts/dast-baseline.sh"), "--template api") {
+		t.Fatal("dast-baseline.sh 必须显式使用 api 模板（minimal 不含 /metrics/CSRF）")
 	}
 	for _, rel := range []string{"examples/snippets/request/main.go", "examples/snippets/lifecycle/main.go"} {
 		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {

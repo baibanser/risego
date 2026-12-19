@@ -36,7 +36,7 @@
 | 审计日志 | `audit/audit_test.go`：字段白名单/不记录请求体/sink 失败隔离 |
 | SMTP 头注入 | `mail/mail_test.go`：To/Cc/Subject/From CR/LF 拒绝 |
 | 供应链 | release workflow：Syft SBOM + Cosign keyless 签名；codeql/gitleaks security workflow |
-| DAST 基线 | `scripts/dast-baseline.sh`（安全头、/metrics 401、CSRF 403、404 包络） |
+| DAST 基线 | `scripts/dast-baseline.sh`（显式 `--template api`；安全头、/metrics 401、CSRF 403、404 包络） |
 | 外部渗透测试 | 发布前人工检查项（release-checklist） |
 
 ## v1.7.9 评审整改安全门禁（增量，ADR-034）

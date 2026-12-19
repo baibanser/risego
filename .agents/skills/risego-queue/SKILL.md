@@ -1,6 +1,6 @@
 # 队列
 
-适用版本：v1.8.0+（risego）
+适用版本：v1.8.1+（risego）
 
 ## 模块用途
 PG SKIP LOCKED；失败入 rise_failed_jobs；优雅停机由 ctx 取消驱动，在 WithShutdownTimeout 宽限期内等待在途任务完成，超时取消并显式重排。

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 生成 starter 项目并执行黑盒安全基线检查（DAST smoke，v1.7.7）：
 #   安全响应头、/metrics 令牌鉴权、CSRF 拒绝、404 包络、健康检查。
+# 使用 --template api：minimal 默认仅核心层，不含 /metrics 与 CSRF 中间件。
 # 用法：bash scripts/dast-baseline.sh
 set -euo pipefail
 
@@ -15,7 +16,7 @@ trap cleanup EXIT
 
 cd "$ROOT"
 go build -o "$TMP/rise" ./cmd/rise
-(cd "$TMP" && "$TMP/rise" new app --module dastapp >/dev/null)
+(cd "$TMP" && "$TMP/rise" new app --module dastapp --template api >/dev/null)
 PROJ="$TMP/app"
 cd "$PROJ"
 go mod edit -replace "github.com/baibanser/risego=$ROOT"

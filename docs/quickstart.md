@@ -8,7 +8,7 @@
 适合普通 CRUD/查询/分页/验证/响应与日常业务开发。
 
 ```bash
-go install github.com/baibanser/risego/cmd/rise@v1.8.0
+go install github.com/baibanser/risego/cmd/rise@v1.8.1
 rise new myapp --module github.com/you/myapp   # 默认模板即 minimal（也可显式 --template minimal）
 cd myapp
 cp .env.example .env
