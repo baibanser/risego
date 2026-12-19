@@ -53,7 +53,7 @@ func TestRateLimitKeyCap(t *testing.T) {
 
 // SEC-003：过期 key 能被清理（低频清扫 + 惰性淘汰）。
 func TestRateLimitIdleExpiry(t *testing.T) {
-	s := newTestIP(1000, 100, 5*time.Millisecond)
+	s := newTestIP(1000, 100, 200*time.Millisecond)
 	keys := keysForShard(0, 64)
 	for i := 0; i < 40; i++ {
 		if !s.allow(keys[i]) {
@@ -63,7 +63,7 @@ func TestRateLimitIdleExpiry(t *testing.T) {
 	if len(s.shards[0].store) != 40 {
 		t.Fatalf("未过期前 key 应保留: %d", len(s.shards[0].store))
 	}
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(250 * time.Millisecond)
 	more := keysForShard(0, 100)
 	for i := 40; i < 80; i++ { // 触发本片清扫，旧 key 过期删除
 		_ = s.allow(more[i])
@@ -77,11 +77,11 @@ func TestRateLimitIdleExpiry(t *testing.T) {
 
 // SEC-003：容量紧张时优先清扫过期 key，不足才驱逐最旧。
 func TestRateLimitEvictPrefersExpired(t *testing.T) {
-	s := newTestIP(1000, 2, 5*time.Millisecond)
+	s := newTestIP(1000, 2, 100*time.Millisecond)
 	keys := keysForShard(0, 3)
 	a, b, c := keys[0], keys[1], keys[2]
 	_ = s.allow(a)
-	time.Sleep(10 * time.Millisecond) // a 已过期
+	time.Sleep(150 * time.Millisecond) // a 已过期
 	_ = s.allow(b)
 	_ = s.allow(c) // 超分片容量：先清扫过期的 a，不应驱逐 b/c
 	s.shards[0].mu.Lock()
