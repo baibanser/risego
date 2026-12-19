@@ -11,21 +11,24 @@ TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架。
 
 ```bash
 go install github.com/baibanser/risego/cmd/rise@latest
-rise new myapp --module myapp
+rise new myapp --module myapp   # 默认 minimal（核心层）；--template api|web|admin 为生产/进阶模板
 cd myapp && go mod tidy && go run . serve
 curl http://localhost:8080/api/v1/healthz
 ```
+
+分层入门（基础 minimal / 进阶 api|web|admin / 专业 opt-in）见 [快速开始](quickstart.md)；包级边界见 [架构边界与包层级](architecture-boundaries.md)。
+
+AI 开发与验收：可运行示例矩阵见 [examples/README.md](https://github.com/baibanser/risego/blob/main/examples/README.md)，AI 开发任务集与验收脚本见 [AI 开发任务](ai-tasks.md)，正式结果台账见 [AI 任务结果台账](ai-task-ledger.md)（与真实采用台账 [adopters.md](adopters.md) 分开）。
 
 详细文档见左侧导航（01–06 规范、模板系统、ADR、性能/安全清单）。
 
 模板系统：[总览](template/README.md) · [专项设计](template/design.md)（ADR-022 已采纳；v1.6.0 已交付 M1–M4：语法层、布局继承、过滤器、`Globals`、开发错误页与 `view:check`/`view:list`）。
 
-Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面、
-`view` 与 `public/assets` 静态资源）。
+Starter 模板：`rise new myapp --template minimal|api|web|admin`（`minimal` 默认仅核心层；`api` 含 OTEL/Session/Redis/TokenAuth/CSRF/限流/Metrics；`web`/`admin` 含页面、`view` 与 `public/assets` 静态资源）。
 
 ## 版本
 
-当前：v1.7.24（多模块与 ORM 开发体验专项整改，阶段一至三，ADR-058–061：模块路由/`--dir` 校验/原子生成/`make:module` 骨架/`examples/multi-module` 多模块示例；CRUD PUT 完整更新与 PATCH 三态 `Optional`/`:nullable` 校验链路；ORM 严格范围模式 opt-in、范围状态后调用覆盖、租户关系 fail-closed 与 ManyToMany 中间表租户过滤；四类关系/更新选型/N+1 示例升级为 doctest 可编译 Go 包与文档关键词守卫；api-surface 相对 v1.7.23 新增 8 个符号、0 移除/0 签名变更）。
+当前：v1.8.0（v1.8 治理发布，ADR-062–072）：核心/可选/专业三层边界与默认路径、minimal 默认模板与多模块闭环、CRUD PUT/PATCH/UUID 主键与生成物集成测试/迁移接线、AI 任务集与首轮真实记录、真实组件生命周期联动与持续回归门禁；公开导出 API 兼容（api-surface 仅清理未导出接收者条目，无移除/改名/签名变更）。
 
 历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 

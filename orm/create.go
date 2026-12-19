@@ -82,7 +82,7 @@ func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 		return errs.NewError("internal_error", "orm: INSERT RETURNING 未返回主键")
 	}
 	if err := setValue(fieldByIndex(rv, r.meta.pkIndex), vals[0]); err != nil {
-		return fmt.Errorf("orm: 主键回填失败: %w", err)
+		return errs.Wrap(err, "internal_error", "orm: 主键回填失败")
 	}
 	for i, col := range omittedDefaults {
 		if i+1 >= len(vals) {
@@ -94,7 +94,7 @@ func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 			continue
 		}
 		if err := setValue(fieldByIndex(rv, idx), vals[i+1]); err != nil {
-			return fmt.Errorf("orm: 默认列 %q 回填失败: %w", col, err)
+			return errs.Wrap(err, "internal_error", fmt.Sprintf("orm: 默认列 %q 回填失败", col))
 		}
 	}
 	if r.hooks != nil {

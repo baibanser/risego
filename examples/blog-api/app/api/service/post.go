@@ -42,9 +42,28 @@ func NewPostService(
 	}
 }
 
-// Paginate API 分页列表。
+// PostInclude 列表接口按需预加载的声明式关系白名单。
+type PostInclude struct {
+	Author   bool
+	Comments bool
+}
+
+// Paginate API 分页列表（默认不加载关联）。
 func (s *PostService) Paginate(ctx context.Context, page, perPage int) (*paginate.Result[model.Post], error) {
-	return s.repo.Query(ctx).OrderBy("id", orm.Desc).Paginate(ctx, page, perPage)
+	return s.PaginateWithRelations(ctx, page, perPage, PostInclude{})
+}
+
+// PaginateWithRelations API 分页列表：仅对请求的 include 项显式 Preload，
+// 每个关联一次批量查询（避免 N+1）；未请求时查询与响应保持默认形态。
+func (s *PostService) PaginateWithRelations(ctx context.Context, page, perPage int, include PostInclude) (*paginate.Result[model.Post], error) {
+	q := s.repo.Query(ctx)
+	if include.Author {
+		q = q.Preload("Author")
+	}
+	if include.Comments {
+		q = q.Preload("Comments")
+	}
+	return q.OrderBy("id", orm.Desc).Paginate(ctx, page, perPage)
 }
 
 // Search Web 列表：按标题模糊搜索 + 分页（空 kw 即全量列表）。

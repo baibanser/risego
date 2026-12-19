@@ -18,7 +18,7 @@ import (
 
 // Version CLI 版本（唯一版本来源；模板版本与之绑定，发布可用
 // `-ldflags "-X main.Version=vX.Y.Z"` 注入，见 .goreleaser.yaml）。
-var Version = "v1.7.24"
+var Version = "v1.8.0"
 
 func main() {
 	root := &cobra.Command{
@@ -53,7 +53,7 @@ func newCmd() *cobra.Command {
 	var module, template string
 	cmd := &cobra.Command{
 		Use:   "new <目录>",
-		Short: "生成 Starter 项目（--template api|web|admin）",
+		Short: "生成 Starter 项目（--template minimal|api|web|admin）",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if module == "" {
@@ -63,8 +63,8 @@ func newCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&module, "module", "", "Go 模块路径（如 github.com/you/myapp；默认取目录名）")
-	cmd.Flags().StringVar(&template, "template", scaffold.TemplateAPI,
-		"Starter 模板：api（默认，纯 API）/ web（页面 + 静态资源）/ admin（web + /admin 页面）")
+	cmd.Flags().StringVar(&template, "template", scaffold.TemplateMinimal,
+		"Starter 模板：minimal（默认，核心层入门）/ api（生产设施：OTEL/Session/Redis/TokenAuth/CSRF/限流/Metrics）/ web（api + 页面）/ admin（web + /admin 页面）")
 	return cmd
 }
 
@@ -145,6 +145,7 @@ func makeCommands() []*cobra.Command {
 	}
 	cmds = append(cmds, mig)
 	var crudFields []string
+	var crudUUID bool
 	crudCmd := &cobra.Command{
 		Use:   "make:crud",
 		Short: "一次生成 controller/service/model/validate/migration/测试（支持 --field 字段规格）",
@@ -155,9 +156,10 @@ func makeCommands() []*cobra.Command {
 				return err
 			}
 			resolveModule(root)
-			return scaffold.MakeCRUD(root, moduleFlag, moduleDirFlag, args[0], crudFields...)
+			return scaffold.MakeCRUDWithOptions(root, moduleFlag, moduleDirFlag, args[0], scaffold.CRUDOptions{UUIDPK: crudUUID}, crudFields...)
 		},
 	}
+	crudCmd.Flags().BoolVar(&crudUUID, "uuid", false, "主键使用 UUID（orm.UUIDModel + WithUUIDPK + t.UUID/gen_random_uuid；默认 int64 自增）")
 	crudCmd.Flags().StringArrayVar(&crudFields, "field", nil,
 		"字段规格：name:type[:size][:min=N][:default=V][:unique][:nullable][:updatable|no-update][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]（type: string/text/int/bigint/bool/decimal/uuid/time/jsonb；decimal 可用 name:decimal[:precision[:scale]]，默认 20,2；action 可选 cascade/restrict/set_null/set_default/no_action；nullable 生成可空列并允许 PATCH 显式 null；敏感列默认不进入 PUT/PATCH 更新，可显式 updatable/no-update 覆盖），可重复或用逗号分隔")
 	cmds = append(cmds, crudCmd)

@@ -1,0 +1,30 @@
+# {{.Module}}
+
+RiseGo 最小核心应用（由 `rise new --template {{.Template}}` 生成）：只包含核心层 HTTP、配置、数据库（严格读取范围）与基础中间件。
+
+## 运行
+
+```bash
+cp .env.example .env
+go mod tidy
+go run . serve
+curl http://localhost:8080/api/v1/healthz
+```
+
+## 生成 CRUD 与接线
+
+```bash
+rise make:module billing
+rise make:crud User --dir api
+rise make:crud Invoice --dir billing --field "title:string:64,price:decimal:12:2:default=0.00"
+```
+
+生成的 CRUD 路由位于 `app/<module>/routes/<table>.go`，导出 `Register<Name>Routes(g, ctrl, auth)`；
+必须在 `bootstrap/app.go` 中显式构造 Service/Controller 并传入认证包装（starter 根 `routes.RequireAuth` 默认拒绝未认证请求，返回 401）。生成器不会自动修改 bootstrap 或根 `routes/`。
+
+## 基础与进阶
+
+- 默认 `minimal`：核心层 CRUD / 查询 / 分页 / 验证 / 响应 / 数据库严格范围 / 基础安全中间件。
+- 需要 OTEL、Metrics、Session、Redis Session、TokenAuth、CSRF、限流与 `--template web|admin` 页面时，重新生成或改用：
+  `rise new myapp --template api`（或 `web` / `admin`）。
+- 更多分层说明见 RiseGo 文档 `docs/quickstart.md`、`docs/architecture-boundaries.md` 与 `docs/04-数据库与ORM设计规范.md` §0.1。

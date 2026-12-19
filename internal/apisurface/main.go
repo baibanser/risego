@@ -127,9 +127,28 @@ func symbolSet(p packageSurface) map[string]string {
 		m["const:"+s] = s
 	}
 	for _, s := range p.Methods {
+		if !methodReceiverExported(s) {
+			continue
+		}
 		m["method:"+s] = s
 	}
 	return m
+}
+
+// methodReceiverExported 判断 Methods 条目（如 "*jitterStore.Delete"、"Repo.Find"）的接收者类型是否导出。
+func methodReceiverExported(method string) bool {
+	recv := method
+	if i := strings.LastIndex(recv, "."); i >= 0 {
+		recv = recv[:i]
+	}
+	recv = strings.TrimPrefix(recv, "*")
+	if i := strings.Index(recv, "["); i >= 0 {
+		recv = recv[:i]
+	}
+	if recv == "" {
+		return true
+	}
+	return token.IsExported(recv)
 }
 
 // runDiff 比对当前扫描与基线 JSON：移除/改名或语义签名变更 → ✗ 并 exit 1
@@ -248,6 +267,9 @@ func diffSurfaces(cur, basePkgs []packageSurface) diffResult {
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
+				if strings.HasPrefix(k, "method:") && !methodReceiverExported(strings.TrimPrefix(k, "method:")) {
+					continue // 历史基线中的未导出接收者方法属噪声，不作为公开 API 比较
+				}
 				if _, still := c[k]; !still {
 					continue // 移除已单独报告
 				}
@@ -416,6 +438,10 @@ func scan(dir string) packageSurface {
 						continue
 					}
 					if d.Recv != nil {
+						base := recvBaseName(d.Recv.List[0].Type)
+						if !token.IsExported(base) {
+							continue
+						}
 						recv := typeName(d.Recv.List[0].Type)
 						ps.Methods = append(ps.Methods, recv+"."+d.Name.Name)
 						ps.Signatures["method:"+recv+"."+d.Name.Name] = funcSignature(fset, d)
@@ -596,12 +622,33 @@ func typeName(expr ast.Expr) string {
 	switch t := expr.(type) {
 	case *ast.StarExpr:
 		return "*" + typeName(t.X)
+	case *ast.ParenExpr:
+		return typeName(t.X)
 	case *ast.Ident:
 		return t.Name
 	case *ast.IndexExpr: // 泛型实例化 Repository[T]
 		return typeName(t.X)
+	case *ast.IndexListExpr: // 多类型参数 Pair[A, B]
+		return typeName(t.X)
 	}
 	return "?"
+}
+
+// recvBaseName 返回接收者的基础类型名（剥离指针、括号与泛型参数）。
+func recvBaseName(expr ast.Expr) string {
+	switch t := expr.(type) {
+	case *ast.StarExpr:
+		return recvBaseName(t.X)
+	case *ast.ParenExpr:
+		return recvBaseName(t.X)
+	case *ast.Ident:
+		return t.Name
+	case *ast.IndexExpr:
+		return recvBaseName(t.X)
+	case *ast.IndexListExpr:
+		return recvBaseName(t.X)
+	}
+	return ""
 }
 
 func sortStrings(s []string) { sort.Strings(s) }

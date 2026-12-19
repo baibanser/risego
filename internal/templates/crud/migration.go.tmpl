@@ -11,14 +11,18 @@ func (Migration{{.Name}}Create) Name() string { return "{{.Number}}_create_{{.Ta
 
 func (Migration{{.Name}}Create) Up(b *schema.Builder) error {
 	b.Create("{{.Table}}", func(t *schema.Table) {
-		t.BigIncrements("id")
-{{range .Fields}}		{{.MigrationDef}}
+{{if .UUIDPK}}		t.UUID("id")
+		t.PrimaryKey("id")
+{{else}}		t.BigIncrements("id")
+{{end}}{{range .Fields}}		{{.MigrationDef}}
 {{end}}		t.TimestampsTZ()
 		t.SoftDeletesTZ()
 {{range .Fields}}{{if .RefTable}}		t.ForeignKey("{{.Column}}", "{{.RefTable}}", "{{.RefColumn}}"){{if .OnDelete}}.OnDelete("{{.OnDelete}}"){{end}}{{if .OnUpdate}}.OnUpdate("{{.OnUpdate}}"){{end}}
 {{end}}{{end}}{{range .Fields}}{{if .Unique}}		t.UniqueIndex("{{.Column}}").Where("deleted_at IS NULL")
 {{end}}{{end}}	})
-	return nil
+{{if .UUIDPK}}	// Column.Default 对普通字符串加引号（ADR-070）；UUID 主键默认值用 Raw 显式设置。
+	b.Raw(`ALTER TABLE "{{.Table}}" ALTER COLUMN "id" SET DEFAULT gen_random_uuid()`)
+{{end}}	return nil
 }
 
 func (Migration{{.Name}}Create) Down(b *schema.Builder) error {

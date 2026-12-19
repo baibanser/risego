@@ -75,8 +75,7 @@
       "*TokenIssuer.IssueWithClaims",
       "*TokenIssuer.Parse",
       "Claims.MarshalJSON",
-      "PolicyFunc.Can",
-      "permissionPolicy.Can"
+      "PolicyFunc.Can"
     ],
     "signatures": {
       "const:HS256": "HS256 JWTAlg = \"HS256\"",
@@ -103,7 +102,6 @@
       "method:*TokenIssuer.Parse": "(*TokenIssuer) Parse(string) (*Claims, error)",
       "method:Claims.MarshalJSON": "(Claims) MarshalJSON() ([]byte, error)",
       "method:PolicyFunc.Can": "(PolicyFunc) Can(context.Context, string) (bool)",
-      "method:permissionPolicy.Can": "(permissionPolicy) Can(context.Context, string) (bool)",
       "type:Claims": "Claims struct {\n\tSubject\t\tstring\t\t`json:\"sub\"`\n\tExpiresAt\ttime.Time\t`json:\"exp\"`\n\tIssuedAt\ttime.Time\t`json:\"iat\"`\n\tNotBefore\ttime.Time\t`json:\"nbf,omitempty\"`\n\tID\t\tstring\t\t`json:\"jti,omitempty\"`\n\tAudience\tstring\t\t`json:\"aud,omitempty\"`\n\tExtra\t\tmap[string]any\t`json:\"-\"`\n}",
       "type:JWTAlg": "JWTAlg string",
       "type:Policy": "Policy interface {\n\tCan(ctx context.Context, action string) bool\n}",
@@ -277,18 +275,6 @@
       "Forever"
     ],
     "methods": [
-      "*jitterStore.Delete",
-      "*jitterStore.Exists",
-      "*jitterStore.Expire",
-      "*jitterStore.Get",
-      "*jitterStore.Incr",
-      "*jitterStore.Set",
-      "*observedStore.Delete",
-      "*observedStore.Exists",
-      "*observedStore.Expire",
-      "*observedStore.Get",
-      "*observedStore.Incr",
-      "*observedStore.Set",
       "JSONCodec.Decode",
       "JSONCodec.Encode",
       "ObserverFunc.ObserveCache"
@@ -305,18 +291,6 @@
       "func:WithJitter": "WithJitter(Store, float64, ...JitterOption) (Store, error)",
       "func:WithJitterRand": "WithJitterRand(func() float64) (JitterOption)",
       "func:WithObserver": "WithObserver(Store, Observer) (Store)",
-      "method:*jitterStore.Delete": "(*jitterStore) Delete(context.Context, string) (error)",
-      "method:*jitterStore.Exists": "(*jitterStore) Exists(context.Context, string) (bool, error)",
-      "method:*jitterStore.Expire": "(*jitterStore) Expire(context.Context, string, time.Duration) (bool, error)",
-      "method:*jitterStore.Get": "(*jitterStore) Get(context.Context, string) ([]byte, error)",
-      "method:*jitterStore.Incr": "(*jitterStore) Incr(context.Context, string, int64) (int64, error)",
-      "method:*jitterStore.Set": "(*jitterStore) Set(context.Context, string, []byte, time.Duration) (error)",
-      "method:*observedStore.Delete": "(*observedStore) Delete(context.Context, string) (error)",
-      "method:*observedStore.Exists": "(*observedStore) Exists(context.Context, string) (bool, error)",
-      "method:*observedStore.Expire": "(*observedStore) Expire(context.Context, string, time.Duration) (bool, error)",
-      "method:*observedStore.Get": "(*observedStore) Get(context.Context, string) ([]byte, error)",
-      "method:*observedStore.Incr": "(*observedStore) Incr(context.Context, string, int64) (int64, error)",
-      "method:*observedStore.Set": "(*observedStore) Set(context.Context, string, []byte, time.Duration) (error)",
       "method:JSONCodec.Decode": "(JSONCodec) Decode([]byte, any) (error)",
       "method:JSONCodec.Encode": "(JSONCodec) Encode(any) ([]byte, error)",
       "method:ObserverFunc.ObserveCache": "(ObserverFunc) ObserveCache(string, string, bool, error)",
@@ -704,18 +678,7 @@
       "*WindowExpr.OrderBy",
       "*WindowExpr.PartitionBy",
       "*WindowExpr.RangeBetween",
-      "*WindowExpr.RowsBetween",
-      "*timeoutRows.Close",
-      "aggOp.String",
-      "commandTagResult.RowsAffected",
-      "pgRowsAdapter.Close",
-      "pgRowsAdapter.Columns",
-      "pgRowsAdapter.Err",
-      "pgRowsAdapter.Next",
-      "pgRowsAdapter.Scan",
-      "pgRowsAdapter.Values",
-      "pgxSessionAdapter.Exec",
-      "pgxSessionAdapter.Query"
+      "*WindowExpr.RowsBetween"
     ],
     "signatures": {
       "const:Asc": "Asc Direction = \"ASC\"",
@@ -882,17 +845,6 @@
       "method:*WindowExpr.PartitionBy": "(*WindowExpr) PartitionBy(...string) (*WindowExpr)",
       "method:*WindowExpr.RangeBetween": "(*WindowExpr) RangeBetween(WindowFrameBound, WindowFrameBound) (*WindowExpr)",
       "method:*WindowExpr.RowsBetween": "(*WindowExpr) RowsBetween(WindowFrameBound, WindowFrameBound) (*WindowExpr)",
-      "method:*timeoutRows.Close": "(*timeoutRows) Close()",
-      "method:aggOp.String": "(aggOp) String() (string)",
-      "method:commandTagResult.RowsAffected": "(commandTagResult) RowsAffected() (int64)",
-      "method:pgRowsAdapter.Close": "(pgRowsAdapter) Close()",
-      "method:pgRowsAdapter.Columns": "(pgRowsAdapter) Columns() ([]string)",
-      "method:pgRowsAdapter.Err": "(pgRowsAdapter) Err() (error)",
-      "method:pgRowsAdapter.Next": "(pgRowsAdapter) Next() (bool)",
-      "method:pgRowsAdapter.Scan": "(pgRowsAdapter) Scan(...any) (error)",
-      "method:pgRowsAdapter.Values": "(pgRowsAdapter) Values() ([]any, error)",
-      "method:pgxSessionAdapter.Exec": "(pgxSessionAdapter) Exec(context.Context, string, ...any) (Result, error)",
-      "method:pgxSessionAdapter.Query": "(pgxSessionAdapter) Query(context.Context, string, ...any) (Rows, error)",
       "type:CompoundQuery": "CompoundQuery struct {\n}",
       "type:Conn": "Conn struct{}",
       "type:DB": "DB struct {\n}",
@@ -1176,8 +1128,7 @@
       "*Metrics.ObserveQueueJobDuration",
       "*Metrics.Registry",
       "*Metrics.SetDBPoolConns",
-      "*Metrics.SetQueueLag",
-      "*scheduleRecorder.Record"
+      "*Metrics.SetQueueLag"
     ],
     "signatures": {
       "const:MetricCacheOps": "MetricCacheOps = \"risego_cache_ops_total\"",
@@ -1210,7 +1161,6 @@
       "method:*Metrics.Registry": "(*Metrics) Registry() (*prometheus.Registry)",
       "method:*Metrics.SetDBPoolConns": "(*Metrics) SetDBPoolConns(uint32, uint32, uint32)",
       "method:*Metrics.SetQueueLag": "(*Metrics) SetQueueLag(string, float64)",
-      "method:*scheduleRecorder.Record": "(*scheduleRecorder) Record(context.Context, schedule.RunRecord)",
       "type:Collector": "Collector struct {\n}",
       "type:CollectorConfig": "CollectorConfig struct {\n\tInterval\ttime.Duration\n\n\tDBStats\tfunc() (used, idle, max int)\n\n\tQueueLag\tmap[string]func(ctx context.Context) (float64, error)\n\n\tLogger\t*slog.Logger\n}",
       "type:Metrics": "Metrics struct {\n}"
@@ -1697,17 +1647,9 @@
       "Func",
       "Register"
     ],
-    "methods": [
-      "funcPlugin.Name",
-      "funcPlugin.Register",
-      "funcPlugin.Version"
-    ],
     "signatures": {
       "func:Func": "Func(string, string, func(app *risego.App, deps Deps) error) (Plugin)",
       "func:Register": "Register(*risego.App, Deps, ...Plugin) (error)",
-      "method:funcPlugin.Name": "(funcPlugin) Name() (string)",
-      "method:funcPlugin.Register": "(funcPlugin) Register(*risego.App, Deps) (error)",
-      "method:funcPlugin.Version": "(funcPlugin) Version() (string)",
       "type:Database": "Database interface {\n\tdatabase.Executor\n\tRaw(ctx context.Context, sql string, args ...any) (int64, error)\n\tQueryRaw(ctx context.Context, sql string, args ...any) ([]map[string]any, error)\n\tTransaction(ctx context.Context, fn func(context.Context, *database.Tx) error, opts ...database.TxOption) error\n\tPing(ctx context.Context) error\n\tClose()\n}",
       "type:Dependent": "Dependent interface {\n\tDependencies() []string\n}",
       "type:Deps": "Deps struct {\n\tDB\tDatabase\n\tCache\tcache.Store\n\tQueue\tqueue.Backend\n\tLogger\t*slog.Logger\n}",
@@ -2006,16 +1948,11 @@
       "*UploadedFile.OriginalName",
       "*UploadedFile.Save",
       "*UploadedFile.Size",
-      "*directResponseWriter.Header",
-      "*directResponseWriter.Unwrap",
-      "*directResponseWriter.Write",
-      "*directResponseWriter.WriteHeader",
       "DefaultEncoder.EncodeError",
       "DefaultEncoder.EncodeSuccess",
       "DefaultErrorHandler.Handle",
       "DevErrorHandler.Handle",
-      "ShutdownStage.String",
-      "headWriter.Write"
+      "ShutdownStage.String"
     ],
     "signatures": {
       "const:StageAfterRequests": "StageAfterRequests ShutdownStage = iota",
@@ -2149,16 +2086,11 @@
       "method:*UploadedFile.OriginalName": "(*UploadedFile) OriginalName() (string)",
       "method:*UploadedFile.Save": "(*UploadedFile) Save(string, ...SaveOption) (string, error)",
       "method:*UploadedFile.Size": "(*UploadedFile) Size() (int64)",
-      "method:*directResponseWriter.Header": "(*directResponseWriter) Header() (http.Header)",
-      "method:*directResponseWriter.Unwrap": "(*directResponseWriter) Unwrap() (http.ResponseWriter)",
-      "method:*directResponseWriter.Write": "(*directResponseWriter) Write([]byte) (int, error)",
-      "method:*directResponseWriter.WriteHeader": "(*directResponseWriter) WriteHeader(int)",
       "method:DefaultEncoder.EncodeError": "(DefaultEncoder) EncodeError(*errs.Error) ([]byte, error)",
       "method:DefaultEncoder.EncodeSuccess": "(DefaultEncoder) EncodeSuccess(string, string, any) ([]byte, error)",
       "method:DefaultErrorHandler.Handle": "(DefaultErrorHandler) Handle(*Context, error)",
       "method:DevErrorHandler.Handle": "(DevErrorHandler) Handle(*Context, error)",
       "method:ShutdownStage.String": "(ShutdownStage) String() (string)",
-      "method:headWriter.Write": "(headWriter) Write([]byte) (int, error)",
       "type:App": "App struct {\n}",
       "type:Context": "Context struct {\n\tcontext.Context\n}",
       "type:DatabasePinger": "DatabasePinger interface {\n\tPing(ctx context.Context) error\n}",
@@ -2218,8 +2150,7 @@
       "*Runner.WithLocker",
       "*Runner.WithRecorder",
       "*Runner.WithShutdownTimeout",
-      "*Runner.WithTickInterval",
-      "slogRecorder.Record"
+      "*Runner.WithTickInterval"
     ],
     "signatures": {
       "func:New": "New() (*Runner)",
@@ -2236,7 +2167,6 @@
       "method:*Runner.WithRecorder": "(*Runner) WithRecorder(Recorder) (*Runner)",
       "method:*Runner.WithShutdownTimeout": "(*Runner) WithShutdownTimeout(time.Duration) (*Runner)",
       "method:*Runner.WithTickInterval": "(*Runner) WithTickInterval(time.Duration) (*Runner)",
-      "method:slogRecorder.Record": "(slogRecorder) Record(context.Context, RunRecord)",
       "type:Recorder": "Recorder interface {\n\tRecord(ctx context.Context, r RunRecord)\n}",
       "type:RunRecord": "RunRecord struct {\n\tTask\t\tstring\n\tStartedAt\ttime.Time\n\tDuration\ttime.Duration\n\tErr\t\terror\n\tSkipped\t\tbool\n}",
       "type:Runner": "Runner struct {\n}",
@@ -2551,8 +2481,7 @@
       "*Store.Exists",
       "*Store.Get",
       "*Store.Put",
-      "*Store.URL",
-      "ctxReader.Read"
+      "*Store.URL"
     ],
     "signatures": {
       "func:New": "New(string) (*Store, error)",
@@ -2561,7 +2490,6 @@
       "method:*Store.Get": "(*Store) Get(context.Context, string) (io.ReadCloser, error)",
       "method:*Store.Put": "(*Store) Put(context.Context, string, io.Reader, ...storage.PutOption) (error)",
       "method:*Store.URL": "(*Store) URL(context.Context, string, ...storage.URLOption) (string, error)",
-      "method:ctxReader.Read": "(ctxReader) Read([]byte) (int, error)",
       "type:Store": "Store struct {\n}"
     }
   },

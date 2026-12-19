@@ -33,6 +33,14 @@ func TestDefaultModuleNameAndReadModulePath(t *testing.T) {
 	}
 }
 
+func TestNewCmdDefaultsToMinimal(t *testing.T) {
+	cmd := newCmd()
+	flag := cmd.Flags().Lookup("template")
+	if flag == nil || flag.DefValue != "minimal" {
+		t.Fatalf("rise new 默认模板应为 minimal，实际 %v", flag)
+	}
+}
+
 func TestNewCmdAndMakeCommandsGenerate(t *testing.T) {
 	work := t.TempDir()
 	t.Chdir(work)

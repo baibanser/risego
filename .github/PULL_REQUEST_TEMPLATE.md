@@ -6,9 +6,11 @@
 ## 契约与兼容性
 
 - [ ] 无公开 API 变更；或已新增 ADR（ADR 编号：）并更新 `api-surface.json`
+- [ ] 新增公开包/符号/Option/Config 已归入 `docs/package-layers.json`（或 `symbol_exceptions`），附 ADR，默认行为不变（显式 opt-in），并同步文档/Skills/示例
+- [ ] 未让 `internal/templates/{starter,crud}` 引入 core 以外的包；默认路径变更符合 `docs/04` §0.1
 - [ ] 无 1.x BREAKING；如为 major 变更已说明迁移
 - [ ] 行为变更已写入 `CHANGELOG.md` 升级说明
-- [ ] 文档已同步（相关 `docs/`、`README.md`）
+- [ ] 文档已同步（相关 `docs/`、`README.md`、`AGENTS.md`、`llms.txt`、相关 `.agents/skills`）
 
 ## 验证
 

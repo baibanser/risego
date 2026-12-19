@@ -39,6 +39,7 @@ type Field struct {
 	OnUpdate            string // ON UPDATE 动作（已归一化）
 	Updatable           bool   // 是否允许进入 CRUD PUT/PATCH 更新 DTO/字段白名单
 	Nullable            bool   // 列是否可空（:nullable；仅影响迁移 .Nullable() 与 PATCH null 策略）
+	Sensitive           bool   // 凭据秘密列：不得进入响应 DTO 字段/赋值
 }
 
 // Relation 生成器的 BelongsTo 关联声明（模型字段 + Service 仓储选项）。
@@ -65,6 +66,12 @@ type Data struct {
 	Fields        []Field
 	Relations     []Relation
 	HasValidation bool // 任一字段带校验规则（生成 validate_test 用）
+	UUIDPK        bool // 主键为 UUID（orm.UUIDModel + WithUUIDPK + schema.UUID/gen_random_uuid）
+}
+
+// CRUDOptions 生成器可选行为（不改变默认 int64 主键；--uuid 显式开启 UUID 主键）。
+type CRUDOptions struct {
+	UUIDPK bool
 }
 
 func (d Data) hasGoType(typ string) bool {
@@ -74,6 +81,22 @@ func (d Data) hasGoType(typ string) bool {
 		}
 	}
 	return false
+}
+
+// IDType 主键 Go 类型：UUID 主键为 string，默认 int64。
+func (d Data) IDType() string {
+	if d.UUIDPK {
+		return "string"
+	}
+	return "int64"
+}
+
+// IDLiteral 生成测试用主键示例字面量。
+func (d Data) IDLiteral() string {
+	if d.UUIDPK {
+		return `"00000000-0000-0000-0000-000000000001"`
+	}
+	return "123"
 }
 
 // NeedDecimal 模板按需引入 decimal 包。
@@ -112,11 +135,23 @@ func (d Data) FirstUpdatableField() *Field {
 	return nil
 }
 
-// Starter 模板名（rise new --template；默认 api）。
+// ResponseFields 返回可进入响应 DTO 的字段（排除凭据秘密列）。
+func (d Data) ResponseFields() []Field {
+	out := make([]Field, 0, len(d.Fields))
+	for _, f := range d.Fields {
+		if !f.Sensitive {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// Starter 模板名（rise new --template；默认 minimal）。
 const (
-	TemplateAPI   = "api"
-	TemplateWeb   = "web"
-	TemplateAdmin = "admin"
+	TemplateMinimal = "minimal"
+	TemplateAPI     = "api"
+	TemplateWeb     = "web"
+	TemplateAdmin   = "admin"
 )
 
 var identRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
@@ -281,17 +316,19 @@ func render(tmpl string, data Data) ([]byte, error) {
 }
 
 // NewProject 生成 Starter 项目（总纲 §12.2 rise new）。
-// templateName：api（默认）/ web / admin——web 与 admin 叠加 templates 渲染、
-// 静态资源与首页；admin 额外生成 /admin 页面。
+// templateName：minimal（默认，核心层入门）/ api（生产设施）/ web / admin——
+// web 与 admin 叠加 templates 渲染、静态资源与首页；admin 额外生成 /admin 页面。
 func NewProject(root, module, version, templateName string) error {
 	if module == "" {
 		return errs.NewError("invalid_argument", "rise new: 模块路径不能为空")
 	}
 	if templateName == "" {
-		templateName = TemplateAPI
+		templateName = TemplateMinimal
 	}
 	var overlays []string
 	switch templateName {
+	case TemplateMinimal:
+		overlays = []string{"starter-minimal"}
 	case TemplateAPI:
 	case TemplateWeb:
 		overlays = []string{"starter-web"}
@@ -299,7 +336,7 @@ func NewProject(root, module, version, templateName string) error {
 		overlays = []string{"starter-web", "starter-admin"}
 	default:
 		return errs.NewError("invalid_argument",
-			"rise new: 未知模板 "+templateName+"（可选 api / web / admin）")
+			"rise new: 未知模板 "+templateName+"（可选 minimal / api / web / admin）")
 	}
 	if _, err := os.Stat(root); err == nil {
 		entries, _ := os.ReadDir(root)
@@ -314,7 +351,7 @@ func NewProject(root, module, version, templateName string) error {
 		Module:   module,
 		Version:  version,
 		Template: templateName,
-		IsWeb:    templateName != TemplateAPI,
+		IsWeb:    templateName == TemplateWeb || templateName == TemplateAdmin,
 		IsAdmin:  templateName == TemplateAdmin,
 	}
 	for _, sub := range append([]string{"starter"}, overlays...) {
@@ -484,6 +521,25 @@ func parseFields(specs []string) ([]Field, error) {
 		fields = append(fields, f)
 	}
 	return fields, nil
+}
+
+// sensitiveResponseColumn 返回凭据秘密列：不得进入 CRUD 响应 DTO。
+// 仅覆盖秘密凭据，避免把 status/amount/role_id/tenant_id 等业务安全列误隐藏。
+func sensitiveResponseColumn(col string) bool {
+	switch col {
+	case "password", "passwd", "pwd", "password_hash", "secret", "token", "api_key", "private_key",
+		"credential", "credentials":
+		return true
+	}
+	for _, suffix := range []string{
+		"_password", "_passwd", "_secret", "_token", "_api_key", "_private_key",
+		"_credential", "_credentials",
+	} {
+		if strings.HasSuffix(col, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // sensitiveUpdateColumn 返回默认不应进入 PUT 更新链路的敏感/安全边界列名；
@@ -711,7 +767,7 @@ func parseFieldSpec(spec string) (Field, error) {
 		}
 		return base
 	}
-	f := Field{Column: col, Name: name, Updatable: updatable}
+	f := Field{Column: col, Name: name, Updatable: updatable, Sensitive: sensitiveResponseColumn(col)}
 	switch typ {
 	case "string":
 		if size == 0 {
@@ -941,6 +997,11 @@ func buildRelations(fields []Field) ([]Relation, error) {
 
 // MakeCRUD 一次生成 controller/service/model/validate/migration/测试（总纲 §12.2）。
 func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error {
+	return MakeCRUDWithOptions(root, module, moduleDir, name, CRUDOptions{}, fieldSpecs...)
+}
+
+// MakeCRUDWithOptions 带显式生成选项的 CRUD 生成（当前仅 --uuid 主键；默认行为与 MakeCRUD 一致）。
+func MakeCRUDWithOptions(root, module, moduleDir, name string, opts CRUDOptions, fieldSpecs ...string) error {
 	if err := validateStructName(name); err != nil {
 		return err
 	}
@@ -964,6 +1025,7 @@ func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error 
 		ModuleDir: moduleDir,
 		Fields:    fields,
 		Relations: relations,
+		UUIDPK:    opts.UUIDPK,
 	}
 	for _, f := range fields {
 		if f.CreateValidateTag != "" {
@@ -984,8 +1046,11 @@ func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error 
 		{"crud/validate_test.go.tmpl", fmt.Sprintf("app/%s/validate/%s_test.go", moduleDir, data.Table)},
 		{"crud/service.go.tmpl", fmt.Sprintf("app/%s/service/%s.go", moduleDir, data.Table)},
 		{"crud/controller.go.tmpl", fmt.Sprintf("app/%s/controller/%s.go", moduleDir, data.Table)},
+		{"crud/controller_test.go.tmpl", fmt.Sprintf("app/%s/controller/%s_test.go", moduleDir, data.Table)},
+		{"crud/service_integration_test.go.tmpl", fmt.Sprintf("app/%s/service/%s_integration_test.go", moduleDir, data.Table)},
 		{"crud/migration.go.tmpl", fmt.Sprintf("database/migrations/%s_create_%s.go", num, data.Table)},
 		{"crud/routes.go.tmpl", fmt.Sprintf("app/%s/routes/%s.go", moduleDir, data.Table)},
+		{"crud/routes_test.go.tmpl", fmt.Sprintf("app/%s/routes/%s_test.go", moduleDir, data.Table)},
 	}
 	files := make([]genFile, 0, len(targets))
 	for _, t := range targets {
@@ -999,11 +1064,122 @@ func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error 
 		}
 		files = append(files, genFile{rel: t.rel, out: out})
 	}
+	regMode, regRel, regContent, err := prepareMigrationsRegistry(root, name)
+	if err != nil {
+		return err
+	}
+	if regMode == "create" {
+		files = append(files, genFile{rel: regRel, out: regContent})
+	}
 	if err := writeGeneratedFiles(root, files); err != nil {
 		return err
 	}
-	fmt.Printf("已生成 %s CRUD（migration %s_create_%s）；模块路由位于 %s/app/%s/routes/%s.go，请在 bootstrap 中显式接线并传入认证包装（starter 为 routes.RequireAuth）\n",
-		name, num, data.Table, module, moduleDir, data.Table)
+	if regMode == "update" {
+		target, terr := safeProjectPath(root, regRel)
+		if terr != nil {
+			return terr
+		}
+		if werr := writeFileAtomic(target, regContent); werr != nil {
+			for _, f := range files {
+				if t, e := safeProjectPath(root, f.rel); e == nil {
+					_ = os.Remove(t)
+				}
+			}
+			return werr
+		}
+	}
+	if regMode == "legacy" {
+		fmt.Printf("提示：%s 缺少 rise:generated 标记区，未自动登记 Migration%sCreate；请手工加入 migrations.All()。\n", regRel, name)
+	}
+	fmt.Printf("已生成 %s CRUD（migration %s_create_%s）；模块路由位于 %s/app/%s/routes/%s.go。\n接线（bootstrap/app.go 显式调用，生成器不修改 bootstrap）：svc := service.New%sService(db); ctrl := controller.New%sController(svc); app.Routes -> r.Group(\"/api/v1\") -> see %s/app/%s/routes/%s.go 顶部完整片段（含 routes 包别名与 rootroutes.RequireAuth）\n",
+		name, num, data.Table, module, moduleDir, data.Table, name, name, module, moduleDir, data.Table)
+	return nil
+}
+
+const (
+	migrationsRegistryRel = "database/migrations/migrations.go"
+	migrationsGenBegin    = "// rise:generated:begin"
+	migrationsGenEnd      = "// rise:generated:end"
+)
+
+// prepareMigrationsRegistry 计算 CRUD 迁移注册结果：
+// update=标记区追加；create=旧项目缺文件时创建带标记清单；legacy=无标记旧文件不自动改（保持原行为）。
+func prepareMigrationsRegistry(root, typeName string) (mode, rel string, content []byte, err error) {
+	rel = migrationsRegistryRel
+	target, err := safeProjectPath(root, rel)
+	if err != nil {
+		return "", "", nil, err
+	}
+	raw, err := os.ReadFile(target) //nolint:gosec // target 为 safeProjectPath 校验后的项目迁移清单路径
+	if os.IsNotExist(err) {
+		tmpl, terr := templatesRead("starter/database/migrations/migrations.go.tmpl")
+		if terr != nil {
+			return "", "", nil, terr
+		}
+		updated, ierr := appendGeneratedMigration([]byte(tmpl), typeName)
+		if ierr != nil {
+			return "", "", nil, ierr
+		}
+		return "create", rel, updated, nil
+	}
+	if err != nil {
+		return "", "", nil, errs.Wrap(err, "internal_error", "rise: 读取迁移清单失败: "+rel)
+	}
+	text := string(raw)
+	hasBegin := strings.Contains(text, migrationsGenBegin)
+	hasEnd := strings.Contains(text, migrationsGenEnd)
+	if !hasBegin && !hasEnd {
+		return "legacy", rel, nil, nil
+	}
+	updated, ierr := appendGeneratedMigration(raw, typeName)
+	if ierr != nil {
+		return "", "", nil, ierr
+	}
+	return "update", rel, updated, nil
+}
+
+func appendGeneratedMigration(raw []byte, typeName string) ([]byte, error) {
+	s := string(raw)
+	if strings.Count(s, migrationsGenBegin) != 1 || strings.Count(s, migrationsGenEnd) != 1 {
+		return nil, errs.NewError("invalid_argument", "rise: migrations.go 的 rise:generated 标记必须各出现一次")
+	}
+	beginIdx := strings.Index(s, migrationsGenBegin)
+	endIdx := strings.Index(s, migrationsGenEnd)
+	if endIdx < beginIdx {
+		return nil, errs.NewError("invalid_argument", "rise: migrations.go 的 rise:generated 标记顺序非法")
+	}
+	entryName := fmt.Sprintf("Migration%sCreate{}", typeName)
+	if strings.Contains(s[beginIdx:endIdx], entryName) {
+		return raw, nil
+	}
+	lineStart := strings.LastIndex(s[:endIdx], "\n") + 1
+	indent := s[lineStart:endIdx]
+	entry := indent + entryName + ",\n"
+	return []byte(s[:lineStart] + entry + s[lineStart:]), nil
+}
+
+func writeFileAtomic(target string, content []byte) error {
+	dir := filepath.Dir(target)
+	tmp, err := os.CreateTemp(dir, ".rise-migrations-*")
+	if err != nil {
+		return errs.Wrap(err, "internal_error", "rise: 写迁移清单临时文件失败")
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		return errs.Wrap(err, "internal_error", "rise: 写迁移清单失败")
+	}
+	if err := tmp.Chmod(0o644); err != nil { //nolint:gosec // 生成项目迁移清单为常规 0644 源码文件
+		_ = tmp.Close()
+		return errs.Wrap(err, "internal_error", "rise: 设置迁移清单权限失败")
+	}
+	if err := tmp.Close(); err != nil {
+		return errs.Wrap(err, "internal_error", "rise: 关闭迁移清单失败")
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return errs.Wrap(err, "internal_error", "rise: 替换迁移清单失败")
+	}
 	return nil
 }
 
@@ -1107,17 +1283,30 @@ func TestModuleSkeleton(t *testing.T) {
 
 ## 边界
 
-- 模块内依赖方向：controller -> service/validate/model；service -> model；模型不依赖上层。
+- 模块内依赖方向：controller -> service/validate/model；service -> model/app/common；routes -> controller；validate/model 仅依赖框架/标准库。
 - 模块间不要直接 import 其他模块的 controller/service/model/validate；业务协作通过接口抽象 + bootstrap 注入，共享内容放 app/common。
 - 路由注册函数显式接收认证包装参数（starter 根 routes 包导出 RequireAuth），不依赖根 routes 私有 helper。
+- 模块配置约定：“config/{{.ModuleDir}}.yaml” 由模块自行定义类型并在 bootstrap 显式 “config.Load[...]("{{.ModuleDir}}")”；env 为 “RISEGO_<MODULE大写>_<Go字段名大写>”（如 billing → RISEGO_BILLING_...）；与全局配置不隐式合并。
+- “bootstrap/module_boundary_test.go” 自动校验跨模块与模块内依赖方向；生成资源后运行 “go test ./bootstrap”。
 
 ## 接线示例
 
 ~~~text
-svc := service.New<Name>Service(...)
+// import 别名避免与根 routes 包重名
+import (
+    approutes "example.com/yourmodule/app/{{.ModuleDir}}/routes"
+    "example.com/yourmodule/app/{{.ModuleDir}}/controller"
+    "example.com/yourmodule/app/{{.ModuleDir}}/service"
+    rootroutes "example.com/yourmodule/routes"
+    "github.com/baibanser/risego"
+)
+
+svc := service.New<Name>Service(db)
 ctrl := controller.New<Name>Controller(svc)
-r.Group("/api/v1", func(g *risego.Group) {
-    routes.Register<Name>Routes(g, ctrl, rootroutes.RequireAuth)
+app.Routes(func(r *risego.Router) {
+    r.Group("/api/v1", func(g *risego.Group) {
+        approutes.Register<Name>Routes(g, ctrl, rootroutes.RequireAuth)
+    })
 })
 ~~~
 `, data)

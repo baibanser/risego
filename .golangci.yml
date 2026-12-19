@@ -88,6 +88,57 @@ linters:
           deny:
             - pkg: "github.com/baibanser/risego$"
               desc: "view MUST NOT 依赖根包 risego（ADR-022）"
+        # 可选顶层包 idempotency 仅依赖 errs/database/标准库（docs/02 §2.2.7）
+        idempotency-layering:
+          list-mode: strict
+          files:
+            - "**/risego/idempotency/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/baibanser/risego/errs
+            - github.com/baibanser/risego/database
+          deny:
+            - pkg: "github.com/baibanser/risego$"
+              desc: "idempotency MUST NOT 依赖根包 risego（ADR-047）"
+        # openapi 允许单向依赖根包与 errs（docs/02 §2.2.2）
+        openapi-layering:
+          list-mode: strict
+          files:
+            - "**/risego/openapi/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/baibanser/risego$
+            - github.com/baibanser/risego/errs
+        # plugin 允许单向依赖根包与显式设施依赖（docs/02 §2.2.2）
+        plugin-layering:
+          list-mode: strict
+          files:
+            - "**/risego/plugin/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/baibanser/risego$
+            - github.com/baibanser/risego/cache
+            - github.com/baibanser/risego/database
+            - github.com/baibanser/risego/errs
+            - github.com/baibanser/risego/queue
+        # 根包不得反向依赖可选包：固化当前核心依赖白名单（docs/02 §2.2.2）
+        root-no-optional:
+          list-mode: strict
+          files:
+            - "**/risego/*.go"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/baibanser/risego/errs
+            - github.com/baibanser/risego/internal/upload
+            - github.com/baibanser/risego/lang
+            - github.com/baibanser/risego/session
+            - github.com/baibanser/risego/tenant
+            - github.com/baibanser/risego/validate
+            - github.com/baibanser/risego/view
 
 output:
   show-stats: true

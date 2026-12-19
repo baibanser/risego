@@ -24,6 +24,7 @@ import (
 {{- if .IsWeb}}
 	"github.com/baibanser/risego/view"
 {{- end}}
+	"{{.Module}}/database/migrations"
 	"{{.Module}}/routes"
 	goredis "github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
@@ -164,7 +165,7 @@ func New() (*risego.App, *database.DB, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		db = database.New(pool)
+		db = database.New(pool, database.WithRequireQueryLimit())
 		opts = append(opts, risego.WithDB(db))
 	}
 {{- if .IsWeb}}
@@ -259,7 +260,7 @@ func Execute() {
 		slog.Error("应用装配失败", "msg", err.Error())
 		os.Exit(1)
 	}
-	if err := cli.Execute(cli.Options{App: app, DB: db}); err != nil {
+	if err := cli.Execute(cli.Options{App: app, DB: db, Migrations: migrations.All()}); err != nil {
 		os.Exit(1)
 	}
 }

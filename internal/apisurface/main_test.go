@@ -127,18 +127,28 @@ func TestScanCapturesSignatures(t *testing.T) {
 type I interface { M(x int) error }
 type S struct { A int; b string }
 type G[T any] struct { V T }
+type hidden struct{}
+func (h *hidden) HiddenMethod() {}
+type Multi[A, B any] struct{}
 const Answer = 42
 var Global string
 func Foo(a, b int, c ...string) (string, error) { return "", nil }
 func (s *S) Method(x int) int { return x }
+func (g *G[T]) GenericMethod(v T) {}
+func (m *Multi[A, B]) MultiMethod(a A, b B) {}
 `
 	if err := os.WriteFile(filepath.Join(dir, "demo.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ps := scan(dir)
-	for _, key := range []string{"func:Foo", "method:*S.Method", "type:S", "type:I", "type:G", "const:Answer", "var:Global"} {
+	for _, key := range []string{"func:Foo", "method:*S.Method", "method:*G.GenericMethod", "method:*Multi.MultiMethod", "type:S", "type:I", "type:G", "const:Answer", "var:Global"} {
 		if ps.Signatures[key] == "" {
 			t.Fatalf("缺少签名 %s: %+v", key, ps.Signatures)
+		}
+	}
+	for _, key := range []string{"method:*hidden.HiddenMethod", "method:hidden.HiddenMethod"} {
+		if _, exists := ps.Signatures[key]; exists {
+			t.Fatalf("未导出接收者方法不应进入 API 面: %s", key)
 		}
 	}
 	if !strings.Contains(ps.Signatures["func:Foo"], "Foo(int, int, ...string) (string, error)") {
@@ -171,5 +181,41 @@ func TestAPISurfaceIgnoresUnexportedStructFields(t *testing.T) {
 	cur[0].Signatures["type:S"] = changedSig
 	if res := diffSurfaces(cur, base); len(res.changed) != 1 {
 		t.Fatalf("导出字段类型变更应判定为签名变更: %+v", res)
+	}
+}
+
+// 未导出接收者方法属历史噪声：不录入、基线比较时忽略；真正导出方法变更仍必须失败。
+func TestDiffIgnoresUnexportedReceiverMethods(t *testing.T) {
+	sig := "func (s *S) M()"
+	base := []packageSurface{{
+		Package: "pkg",
+		Types:   []string{"S"},
+		Methods: []string{"*S.M", "*hidden.Old"},
+		Signatures: map[string]string{
+			"method:*S.M":        sig,
+			"method:*hidden.Old": "func (h *hidden) Old()",
+		},
+	}}
+	cur := []packageSurface{{
+		Package: "pkg",
+		Types:   []string{"S"},
+		Methods: []string{"*S.M"},
+		Signatures: map[string]string{
+			"method:*S.M": sig,
+		},
+	}}
+	if res := diffSurfaces(cur, base); len(res.removed) != 0 || len(res.changed) != 0 {
+		t.Fatalf("基线未导出接收者方法不应判为移除/变更: %+v", res)
+	}
+	// 导出方法签名变化仍报 changed
+	cur[0].Signatures["method:*S.M"] = "func (s *S) M(x int)"
+	if res := diffSurfaces(cur, base); len(res.changed) != 1 {
+		t.Fatalf("导出方法签名变更应失败: %+v", res)
+	}
+	// 导出方法被移除仍报 removed
+	cur[0].Methods = nil
+	cur[0].Signatures = nil
+	if res := diffSurfaces(cur, base); len(res.removed) != 1 {
+		t.Fatalf("导出方法移除应失败: %+v", res)
 	}
 }

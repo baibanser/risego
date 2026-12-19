@@ -6,6 +6,8 @@
 //
 //	go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json \
 //	    -version "$(git describe --tags --abbrev=0)"
+//
+// -surface 支持逗号分隔多个清单（如 api-surface.json,storage/s3/api-surface.json）。
 package main
 
 import (
@@ -23,16 +25,20 @@ import (
 
 // packageSurface api-surface.json 的单包条目（字段缺省为空）。
 type packageSurface struct {
-	Package string   `json:"package"`
-	Types   []string `json:"types"`
-	Funcs   []string `json:"funcs"`
-	Consts  []string `json:"consts"`
-	Vars    []string `json:"vars"`
-	Methods []string `json:"methods"`
+	Package    string            `json:"package"`
+	Types      []string          `json:"types"`
+	Funcs      []string          `json:"funcs"`
+	Consts     []string          `json:"consts"`
+	Vars       []string          `json:"vars"`
+	Methods    []string          `json:"methods"`
+	Signatures map[string]string `json:"signatures"`
 }
 
 // tokenRe 包限定符号：pkg.Symbol（Symbol 首字母大写）。
 var tokenRe = regexp.MustCompile(`\b([a-z][a-z0-9]*)\.([A-Z][A-Za-z0-9]*)`)
+
+// qualifiedRe 三段限定引用：pkg.Type.Method。
+var qualifiedRe = regexp.MustCompile(`\b([a-z][a-z0-9]*)\.([A-Z][A-Za-z0-9]*)\.([A-Z][A-Za-z0-9]*)`)
 
 // versionRe 声明的最低适用版本：适用版本：v1.4.0+
 var versionRe = regexp.MustCompile(`适用版本：\s*v(\d+)\.(\d+)\.(\d+)`)
@@ -43,8 +49,122 @@ type surface struct {
 	byPkg map[string]map[string]bool
 	// segToPkgs 包名末段（如 database）→ 完整包名列表。
 	segToPkgs map[string][]string
-	// methodSyms 包末段 → 仅方法名集合（识别 pkg.Method() 误用）。
-	methodSyms map[string]map[string]bool
+	// methodReceivers 包末段 → 方法名 → 接收者类型列表（识别 pkg.Method() 误用与 pkg.Type.Method 引用）。
+	methodReceivers map[string]map[string][]string
+	// signatureSyms 包末段 → 符号名 → 是否在 api-surface 的 signatures 中有条目。
+	signatureSyms map[string]map[string]bool
+	hasSignatures bool
+}
+
+func newSurface() *surface {
+	return &surface{
+		byPkg:           make(map[string]map[string]bool),
+		segToPkgs:       make(map[string][]string),
+		methodReceivers: make(map[string]map[string][]string),
+		signatureSyms:   make(map[string]map[string]bool),
+	}
+}
+
+func (s *surface) add(p packageSurface) {
+	syms := s.byPkg[p.Package]
+	if syms == nil {
+		syms = make(map[string]bool)
+		s.byPkg[p.Package] = syms
+	}
+	for _, list := range [][]string{p.Types, p.Funcs, p.Consts, p.Vars} {
+		for _, sym := range list {
+			syms[sym] = true
+		}
+	}
+	seg := p.Package
+	if i := strings.LastIndex(seg, "/"); i >= 0 {
+		seg = seg[i+1:]
+	}
+	s.segToPkgs[seg] = appendUnique(s.segToPkgs[seg], p.Package)
+	if s.methodReceivers[seg] == nil {
+		s.methodReceivers[seg] = make(map[string][]string)
+	}
+	for _, entry := range p.Methods {
+		recv, method, ok := splitMethod(entry)
+		if !ok {
+			continue
+		}
+		s.methodReceivers[seg][method] = appendUnique(s.methodReceivers[seg][method], recv)
+	}
+	for key := range p.Signatures {
+		s.hasSignatures = true
+		sym := key
+		if i := strings.Index(sym, ":"); i >= 0 {
+			sym = sym[i+1:]
+		}
+		if i := strings.LastIndex(sym, "."); i >= 0 {
+			sym = sym[i+1:]
+		}
+		if sym == "" {
+			continue
+		}
+		if s.signatureSyms[seg] == nil {
+			s.signatureSyms[seg] = make(map[string]bool)
+		}
+		s.signatureSyms[seg][sym] = true
+	}
+}
+
+func appendUnique(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
+}
+
+// splitMethod 把 "*Backend.Enqueue" / "Backend.Enqueue" 拆为接收者与方名。
+func splitMethod(entry string) (recv, method string, ok bool) {
+	i := strings.LastIndex(entry, ".")
+	if i <= 0 || i == len(entry)-1 {
+		return "", "", false
+	}
+	return entry[:i], entry[i+1:], true
+}
+
+func (s *surface) merge(other *surface) {
+	for pkg, syms := range other.byPkg {
+		dst := s.byPkg[pkg]
+		if dst == nil {
+			dst = make(map[string]bool)
+			s.byPkg[pkg] = dst
+		}
+		for sym := range syms {
+			dst[sym] = true
+		}
+	}
+	for seg, pkgs := range other.segToPkgs {
+		for _, pkg := range pkgs {
+			s.segToPkgs[seg] = appendUnique(s.segToPkgs[seg], pkg)
+		}
+	}
+	for seg, methods := range other.methodReceivers {
+		if s.methodReceivers[seg] == nil {
+			s.methodReceivers[seg] = make(map[string][]string)
+		}
+		for method, recvs := range methods {
+			for _, recv := range recvs {
+				s.methodReceivers[seg][method] = appendUnique(s.methodReceivers[seg][method], recv)
+			}
+		}
+	}
+	if other.hasSignatures {
+		s.hasSignatures = true
+	}
+	for seg, syms := range other.signatureSyms {
+		if s.signatureSyms[seg] == nil {
+			s.signatureSyms[seg] = make(map[string]bool)
+		}
+		for sym := range syms {
+			s.signatureSyms[seg][sym] = true
+		}
+	}
 }
 
 func loadSurface(path string) (*surface, error) {
@@ -56,68 +176,79 @@ func loadSurface(path string) (*surface, error) {
 	if err := json.Unmarshal(raw, &pkgs); err != nil {
 		return nil, fmt.Errorf("解析 %s: %w", path, err)
 	}
-	s := &surface{byPkg: make(map[string]map[string]bool), segToPkgs: make(map[string][]string), methodSyms: make(map[string]map[string]bool)}
+	s := newSurface()
 	for _, p := range pkgs {
-		syms := make(map[string]bool)
-		for _, list := range [][]string{p.Types, p.Funcs, p.Consts, p.Vars} {
-			for _, sym := range list {
-				syms[sym] = true
-			}
-		}
-		s.byPkg[p.Package] = syms
-		seg := p.Package
-		if i := strings.LastIndex(seg, "/"); i >= 0 {
-			seg = seg[i+1:]
-		}
-		s.segToPkgs[seg] = append(s.segToPkgs[seg], p.Package)
-		if s.methodSyms[seg] == nil {
-			s.methodSyms[seg] = make(map[string]bool)
-		}
-		for _, sym := range p.Methods {
-			if i := strings.LastIndex(sym, "."); i >= 0 {
-				sym = sym[i+1:]
-			}
-			s.methodSyms[seg][sym] = true
-		}
+		s.add(p)
 	}
 	return s, nil
 }
 
-// has 判断 pkg.Symbol 是否存在（同末段多包时任一命中即可）。
-func (s *surface) hasValueSym(pkg, sym string) bool {
-	anyKnown := false
+// checkValueSym 判断 pkg.Symbol 是否存在；未知前缀（ctx/repo 等变量或标准库）直接放行。
+func (s *surface) checkValueSym(pkg, sym string) (bool, string) {
+	_, known := s.segToPkgs[pkg]
+	if !known {
+		return true, ""
+	}
 	for _, p := range s.segToPkgs[pkg] {
-		anyKnown = true
 		if s.byPkg[p][sym] {
-			return true
+			if s.hasSignatures && !s.signatureSyms[pkg][sym] {
+				return false, "api-surface.json 缺少签名条目"
+			}
+			return true, ""
 		}
 	}
-	return !anyKnown
+	if recvs := s.methodReceivers[pkg][sym]; len(recvs) > 0 {
+		return false, fmt.Sprintf("仅作为方法存在（接收者 %s），需通过实例调用", strings.Join(recvs, "、"))
+	}
+	return false, "api-surface.json 中不存在"
 }
 
-func (s *surface) has(pkg, sym string) bool {
-	pkgs, known := s.segToPkgs[pkg]
+// checkTypeMethod 判断 pkg.Type.Method 是否存在。
+func (s *surface) checkTypeMethod(pkg, typ, method string) (bool, string) {
+	_, known := s.segToPkgs[pkg]
 	if !known {
-		return true // 非框架包前缀（ctx/repo/db 等变量或标准库）不校验
+		return true, ""
 	}
-	if _, isPkg := s.segToPkgs[pkg]; isPkg && !s.hasValueSym(pkg, sym) && s.methodSyms[pkg][sym] {
-		return false // pkg.Symbol()：Symbol 仅存在为类型方法，需实例调用
-	}
-	for _, p := range pkgs {
-		if s.byPkg[p][sym] {
-			return true
+	typeOK := false
+	for _, p := range s.segToPkgs[pkg] {
+		if s.byPkg[p][typ] {
+			typeOK = true
+			break
 		}
 	}
-	return false
+	if !typeOK {
+		return false, "类型在 api-surface.json 中不存在"
+	}
+	for _, recv := range s.methodReceivers[pkg][method] {
+		base := strings.TrimPrefix(recv, "*")
+		if i := strings.Index(base, "["); i >= 0 {
+			base = base[:i]
+		}
+		if base == typ {
+			if s.hasSignatures && !s.signatureSyms[pkg][method] {
+				return false, "api-surface.json 缺少签名条目"
+			}
+			return true, ""
+		}
+	}
+	return false, fmt.Sprintf("方法不存在于类型 %s（接收者 %s）", typ, strings.Join(s.methodReceivers[pkg][method], "、"))
 }
 
 // check 扫描 skillsDir 下全部 SKILL.md，返回问题清单与统计。
 func check(skillsDir, surfacePath, maxVersion string) (issues []string, refs, files int, err error) {
-	s, err := loadSurface(surfacePath)
-	if err != nil {
-		return nil, 0, 0, err
+	s := newSurface()
+	for _, path := range strings.Split(surfacePath, ",") {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		part, loadErr := loadSurface(path)
+		if loadErr != nil {
+			return nil, 0, 0, loadErr
+		}
+		s.merge(part)
 	}
-	maxMajor, maxMinor, hasMax := parseVersion(maxVersion)
+	maxMajor, maxMinor, maxPatch, hasMax := parseVersion(maxVersion)
 
 	err = filepath.WalkDir(skillsDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -139,17 +270,27 @@ func check(skillsDir, surfacePath, maxVersion string) (issues []string, refs, fi
 				if hasMax {
 					major, _ := strconv.Atoi(m[1])
 					minor, _ := strconv.Atoi(m[2])
-					if major < maxMajor || (major == maxMajor && minor < maxMinor) {
-						issues = append(issues, fmt.Sprintf("%s:%d: 声明适用版本 v%s.%s.%s 低于当前发布 v%d.%d",
-							path, i+1, m[1], m[2], m[3], maxMajor, maxMinor))
+					patch, _ := strconv.Atoi(m[3])
+					if versionLess([3]int{major, minor, patch}, [3]int{maxMajor, maxMinor, maxPatch}) {
+						issues = append(issues, fmt.Sprintf("%s:%d: 声明适用版本 v%s.%s.%s 低于当前发布 v%d.%d.%d",
+							path, i+1, m[1], m[2], m[3], maxMajor, maxMinor, maxPatch))
 					}
 				}
 			}
-			for _, m := range tokenRe.FindAllStringSubmatch(line, -1) {
+			sanitized := line
+			for _, q := range qualifiedRe.FindAllStringSubmatch(line, -1) {
+				sanitized = strings.ReplaceAll(sanitized, q[0], "")
 				refs++
-				if !s.has(m[1], m[2]) {
-					issues = append(issues, fmt.Sprintf("%s:%d: 未定义符号 %s.%s（api-surface.json 中不存在）",
-						path, i+1, m[1], m[2]))
+				if ok, reason := s.checkTypeMethod(q[1], q[2], q[3]); !ok {
+					issues = append(issues, fmt.Sprintf("%s:%d: 未定义符号 %s.%s.%s（%s）",
+						path, i+1, q[1], q[2], q[3], reason))
+				}
+			}
+			for _, m := range tokenRe.FindAllStringSubmatch(sanitized, -1) {
+				refs++
+				if ok, reason := s.checkValueSym(m[1], m[2]); !ok {
+					issues = append(issues, fmt.Sprintf("%s:%d: 未定义符号 %s.%s（%s）",
+						path, i+1, m[1], m[2], reason))
 				}
 			}
 		}
@@ -165,27 +306,40 @@ func check(skillsDir, surfacePath, maxVersion string) (issues []string, refs, fi
 	return issues, refs, files, nil
 }
 
-// parseVersion 解析 "v1.4.0"，返回 major/minor 与是否成功。
-func parseVersion(v string) (major, minor int, ok bool) {
-	v = strings.TrimSpace(strings.TrimPrefix(v, "v"))
+func versionLess(a, b [3]int) bool {
+	for i := 0; i < 3; i++ {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
+}
+
+// parseVersion 解析 "v1.4.0"，返回 major/minor/patch 与是否成功。
+func parseVersion(v string) (major, minor, patch int, ok bool) {
+	v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), "v"))
 	parts := strings.Split(v, ".")
 	if len(parts) < 2 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
-	major, err := strconv.Atoi(parts[0])
-	if err != nil {
-		return 0, 0, false
+	var err error
+	if major, err = strconv.Atoi(parts[0]); err != nil {
+		return 0, 0, 0, false
 	}
-	minor, err = strconv.Atoi(parts[1])
-	if err != nil {
-		return 0, 0, false
+	if minor, err = strconv.Atoi(parts[1]); err != nil {
+		return 0, 0, 0, false
 	}
-	return major, minor, true
+	if len(parts) >= 3 {
+		if patch, err = strconv.Atoi(parts[2]); err != nil {
+			return 0, 0, 0, false
+		}
+	}
+	return major, minor, patch, true
 }
 
 func main() {
 	skills := flag.String("skills", ".agents/skills", "Skill 目录")
-	surfacePath := flag.String("surface", "api-surface.json", "API 面清单")
+	surfacePath := flag.String("surface", "api-surface.json", "API 面清单（支持逗号分隔多个）")
 	version := flag.String("version", "", "当前发布版本（如 v1.4.0；空则跳过版本下限校验）")
 	flag.Parse()
 

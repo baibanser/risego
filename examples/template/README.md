@@ -24,3 +24,8 @@ go run ./examples/template view:check --dump  # 输出编译产物（排障）
 
 开发环境可把 `risego.WithErrorHandler(risego.DevErrorHandler{})` 装配到 `New` 中，
 模板错误会返回带文件/行列/片段的 HTML 错误页（生产 MUST 使用默认处理器）。
+
+## 对应 AI 任务
+
+模板展示不直接对应 AI 任务；任务集总入口见 [docs/ai-tasks.md](../../docs/ai-tasks.md)，
+示例矩阵见 [examples/README.md](../README.md)。

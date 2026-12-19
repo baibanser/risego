@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/baibanser/risego/errs"
 )
 
 // Config TOTP 参数；零值使用默认值（SHA1/HMAC、30s、6 位、±1 窗口）。
@@ -84,7 +86,7 @@ func (g *MemoryReplayGuard) Allow(key string, ttl time.Duration) bool {
 func GenerateSecret() (string, error) {
 	var b [20]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("mfa: 生成密钥失败: %w", err)
+		return "", errs.Wrap(err, "internal_error", "mfa: 生成密钥失败")
 	}
 	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:]), nil
 }
@@ -108,7 +110,7 @@ func HOTP(secret string, counter uint64, digits int) (string, error) {
 		digits = 6
 	}
 	if digits > 8 {
-		return "", fmt.Errorf("mfa: digits 超出范围")
+		return "", errs.NewError("invalid_argument", "mfa: digits 超出范围")
 	}
 	key, err := decodeSecret(secret)
 	if err != nil {
@@ -136,7 +138,7 @@ func TOTP(secret string, at time.Time, cfg Config) (string, error) {
 	cfg = cfg.withDefaults()
 	sec := at.Unix() / int64(cfg.Period.Seconds())
 	if sec < 0 {
-		return "", fmt.Errorf("mfa: 时间早于 Unix epoch")
+		return "", errs.NewError("invalid_argument", "mfa: 时间早于 Unix epoch")
 	}
 	counter := uint64(sec) //nolint:gosec // 已校验 sec >= 0，转换安全
 	return HOTP(secret, counter, cfg.Digits)
@@ -180,10 +182,10 @@ func decodeSecret(secret string) ([]byte, error) {
 	enc := base32.StdEncoding.WithPadding(base32.NoPadding)
 	key, err := enc.DecodeString(secret)
 	if err != nil {
-		return nil, fmt.Errorf("mfa: 密钥不是合法 Base32: %w", err)
+		return nil, errs.Wrap(err, "invalid_argument", "mfa: 密钥不是合法 Base32")
 	}
 	if len(key) == 0 {
-		return nil, fmt.Errorf("mfa: 密钥不能为空")
+		return nil, errs.NewError("invalid_argument", "mfa: 密钥不能为空")
 	}
 	return key, nil
 }

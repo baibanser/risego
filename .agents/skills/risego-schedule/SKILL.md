@@ -1,13 +1,13 @@
 # 定时任务与调度
 
-适用版本：v1.7.15+（risego）
+适用版本：v1.8.0+（risego）
 
 ## 模块用途
 schedule.Runner 支持 Interval、每日 At(HH:MM) 与 5 字段 Cron；多实例经 cache.LockStore 互斥并续期；
 WithLastRunStore 持久化槽位去重；pgrecorder 可将记录落库。
 
-## 正确 API（可编译）
-```go
+## 正确 API（示意，符号与接收者由 skillcheck 校验）
+```text
 r := schedule.New().WithTickInterval(time.Second)
 if err := r.Cron("nightly", "0 2 * * *", func(ctx context.Context) error { return nil },
 	schedule.WithTimezone(time.UTC)); err != nil {

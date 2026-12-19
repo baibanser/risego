@@ -1,0 +1,46 @@
+package service
+
+import (
+	"context"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/queue"
+
+	"example.com/risego-ai-t02/job"
+	"example.com/risego-ai-t02/model"
+)
+
+// CreateInput 创建订单输入。
+type CreateInput struct {
+	Item     string
+	Quantity int
+}
+
+// Service 订单业务逻辑。
+type Service struct {
+	db   *database.DB
+	repo *orm.Repository[model.Order]
+}
+
+// New 构造订单服务。
+func New(db *database.DB) *Service {
+	return &Service{db: db, repo: orm.New[model.Order](db)}
+}
+
+// Create 在单一事务内创建订单并经 DispatchTx 投递 order.process 任务：
+// 任一步失败整体回滚，消除「订单已落库但任务未投递」的丢失窗口。
+func (s *Service) Create(ctx context.Context, in CreateInput) (int64, error) {
+	o := model.Order{Item: in.Item, Quantity: in.Quantity, Status: "new"}
+	err := s.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		txRepo := orm.New[model.Order](tx)
+		if err := txRepo.Create(ctx, &o); err != nil {
+			return err
+		}
+		return queue.DispatchTx(ctx, tx, job.NewProcessOrderJob(s.repo, o.ID))
+	})
+	if err != nil {
+		return 0, err
+	}
+	return o.ID, nil
+}

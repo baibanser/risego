@@ -44,7 +44,7 @@ type Model struct {
 
 // UUIDModel UUID 主键模型推荐嵌入结构（ADR-011，v1.1.2）：
 // ID 为 UUID 字符串（DB 端 gen_random_uuid() 生成；Create 回填）。
-// 配合 orm.WithUUIDPK[T]() 使用；CursorPaginate 与关联加载暂不支持（见 ADR-011）。
+// 配合 orm.WithUUIDPK[T]() 使用；CursorPaginate 与关联加载已支持 UUID 主键（见 ADR-011 与相关测试）。
 type UUIDModel struct {
 	ID        string     `db:"id"`
 	CreatedAt time.Time  `db:"created_at"`

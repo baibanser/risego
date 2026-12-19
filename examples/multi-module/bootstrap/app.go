@@ -4,6 +4,7 @@ package bootstrap
 
 import (
 	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/database"
 	"github.com/baibanser/risego/examples/multi-module/app/catalog/controller"
 	catalogroutes "github.com/baibanser/risego/examples/multi-module/app/catalog/routes"
 	catalogservice "github.com/baibanser/risego/examples/multi-module/app/catalog/service"
@@ -19,16 +20,32 @@ func New(opts ...risego.Option) *risego.App {
 	return buildApp(nil, opts...)
 }
 
+// NewWithDB 构造使用 PostgreSQL + ORM 仓储的示例应用；db 生命周期由调用方负责。
+func NewWithDB(db *database.DB, opts ...risego.Option) *risego.App {
+	return buildAppWithDB(db, nil, opts...)
+}
+
 // buildApp 允许 bootstrap 测试注入测试中间件（不对外导出）。
 func buildApp(extra []risego.Middleware, opts ...risego.Option) *risego.App {
+	return buildAppWithDB(nil, extra, opts...)
+}
+
+func buildAppWithDB(db *database.DB, extra []risego.Middleware, opts ...risego.Option) *risego.App {
 	app := risego.New(opts...)
 	app.Use(middleware.Recover())
 	if len(extra) > 0 {
 		app.Use(extra...)
 	}
 
-	catalogSvc := catalogservice.NewProductService()
-	orderSvc := ordersservice.NewOrderService(catalogSvc) // 跨模块协作：接口注入 catalog 实现
+	var catalogSvc *catalogservice.ProductService
+	var orderSvc *ordersservice.OrderService
+	if db != nil {
+		catalogSvc = catalogservice.NewProductServiceWithDB(db)
+		orderSvc = ordersservice.NewOrderServiceWithDB(db, catalogSvc) // 跨模块协作：接口注入 catalog 实现
+	} else {
+		catalogSvc = catalogservice.NewProductService()
+		orderSvc = ordersservice.NewOrderService(catalogSvc)
+	}
 	catalogCtrl := controller.NewProductController(catalogSvc)
 	orderCtrl := orderscontroller.NewOrderController(orderSvc)
 

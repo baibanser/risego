@@ -1,13 +1,14 @@
 # 缓存与会话
 
-适用版本：v1.7.15+（risego）
+适用版本：v1.8.0+（risego）
 
 ## 模块用途
+默认入口以 docs/04 §0.1 为准：HTTP 请求默认 `ctx.Session()`，低层 `session.Load` 仅用于非 HTTP/自定义流程；缓存默认使用 `cache.Remember`/helper，只有需要锁/CAS 等接口能力时才直接使用 `cache.Store`。
 cache 三驱动（memory/redis/database）统一 Codec 与 ErrMiss；WithJitter 抖动 TTL；WithObserver 观测操作；
 session.Session 提供 Flash 一次性数据、安全 Cookie 默认值与版本化并发合并。
 
-## 正确 API（可编译）
-```go
+## 正确 API（示意，符号与接收者由 skillcheck 校验）
+```text
 store, err := cache.WithJitter(baseStore, 0.1)
 if err != nil {
 	return err

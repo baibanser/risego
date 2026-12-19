@@ -3,8 +3,8 @@
 package controller
 
 import (
-	"strconv"
-{{if .NeedTime}}	"time"
+{{if not .UUIDPK}}	"strconv"
+{{end}}{{if .NeedTime}}	"time"
 {{end}}
 	"github.com/baibanser/risego"
 {{if .NeedDecimal}}	"github.com/shopspring/decimal"
@@ -13,16 +13,16 @@ import (
 	"{{.Module}}/app/{{.ModuleDir}}/validate"
 )
 
-// {{.Name}}Response 响应 DTO（禁止直接编码 Model，总纲 §7.3）。
+// {{.Name}}Response 响应 DTO（禁止直接编码 Model，总纲 §7.3；凭据秘密列不进入响应）。
 type {{.Name}}Response struct {
-	ID int64 `json:"id"`
-{{range .Fields}}	{{.Name}} {{.GoType}} `json:"{{.Column}}"`
+	ID {{.IDType}} `json:"id"`
+{{range .ResponseFields}}	{{.Name}} {{.GoType}} `json:"{{.Column}}"`
 {{end}}}
 
 func to{{.Name}}Response(m *model.{{.Name}}) {{.Name}}Response {
 	return {{.Name}}Response{
 		ID: m.ID,
-{{range .Fields}}		{{.Name}}: m.{{.Name}},
+{{range .ResponseFields}}		{{.Name}}: m.{{.Name}},
 {{end}}	}
 }
 
@@ -64,8 +64,9 @@ func (c *{{.Name}}Controller) Index(ctx *risego.Context) error {
 
 // Show GET /{{.Table}}/{id}
 func (c *{{.Name}}Controller) Show(ctx *risego.Context) error {
-	id, err := ctx.ParamInt64E("id")
-	if err != nil {
+{{if .UUIDPK}}	id, err := ctx.ParamUUID("id")
+{{else}}	id, err := ctx.ParamInt64E("id")
+{{end}}	if err != nil {
 		return err // invalid_argument → 422
 	}
 	m, err := c.svc.Find(ctx, id)
@@ -87,14 +88,15 @@ func (c *{{.Name}}Controller) Create(ctx *risego.Context) error {
 	if err != nil {
 		return err
 	}
-	ctx.Response().Header().Set("Location", "/{{.Table}}/"+strconv.FormatInt(m.ID, 10))
+	ctx.Response().Header().Set("Location", "/{{.Table}}/"+{{if .UUIDPK}}m.ID{{else}}strconv.FormatInt(m.ID, 10){{end}})
 	return ctx.Created("创建成功", to{{.Name}}Response(m))
 }
 
 // Update PUT /{{.Table}}/{id}（完整更新语义；未提交的可更新字段按零值写入）
 func (c *{{.Name}}Controller) Update(ctx *risego.Context) error {
-	id, err := ctx.ParamInt64E("id")
-	if err != nil {
+{{if .UUIDPK}}	id, err := ctx.ParamUUID("id")
+{{else}}	id, err := ctx.ParamInt64E("id")
+{{end}}	if err != nil {
 		return err // invalid_argument → 422
 	}
 	var req validate.Update{{.Name}}Request
@@ -112,8 +114,9 @@ func (c *{{.Name}}Controller) Update(ctx *risego.Context) error {
 
 // Patch PATCH /{{.Table}}/{id}（仅更新已提交字段；缺键不更新，null 按 nullable 规则）
 func (c *{{.Name}}Controller) Patch(ctx *risego.Context) error {
-	id, err := ctx.ParamInt64E("id")
-	if err != nil {
+{{if .UUIDPK}}	id, err := ctx.ParamUUID("id")
+{{else}}	id, err := ctx.ParamInt64E("id")
+{{end}}	if err != nil {
 		return err // invalid_argument → 422
 	}
 	var req validate.Patch{{.Name}}Request
@@ -134,8 +137,9 @@ func (c *{{.Name}}Controller) Patch(ctx *risego.Context) error {
 
 // Destroy DELETE /{{.Table}}/{id}
 func (c *{{.Name}}Controller) Destroy(ctx *risego.Context) error {
-	id, err := ctx.ParamInt64E("id")
-	if err != nil {
+{{if .UUIDPK}}	id, err := ctx.ParamUUID("id")
+{{else}}	id, err := ctx.ParamInt64E("id")
+{{end}}	if err != nil {
 		return err // invalid_argument → 422
 	}
 	if err := c.svc.Delete(ctx, id); err != nil {

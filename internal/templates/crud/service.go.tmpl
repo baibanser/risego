@@ -21,23 +21,37 @@ type {{.Name}}Service struct {
 	repo *orm.Repository[model.{{.Name}}]
 }
 
-// New{{.Name}}Service 构造函数注入。
-func New{{.Name}}Service(db *database.DB) *{{.Name}}Service {
-{{if .Relations}}	repo := orm.New[model.{{.Name}}](db,
-{{range .Relations}}		orm.WithBelongsTo[model.{{$.Name}}, model.{{.TargetType}}]("{{.FieldName}}", "{{.FKField}}", "{{.RefColumn}}", orm.New[model.{{.TargetType}}](db)),
+// new{{.Name}}Repo 构造仓储；事务内重建时传入 tx（database.Executor），保证关系/租户/UUID 等选项一致。
+func new{{.Name}}Repo(exec database.Executor) *orm.Repository[model.{{.Name}}] {
+{{if .Relations}}	return orm.New[model.{{.Name}}](exec,
+{{range .Relations}}		orm.WithBelongsTo[model.{{$.Name}}, model.{{.TargetType}}]("{{.FieldName}}", "{{.FKField}}", "{{.RefColumn}}", orm.New[model.{{.TargetType}}](exec)),
+{{end}}{{if .UUIDPK}}		orm.WithUUIDPK[model.{{.Name}}](),
 {{end}}	)
-	return &{{.Name}}Service{db: db, repo: repo}
-{{else}}	return &{{.Name}}Service{db: db, repo: orm.New[model.{{.Name}}](db)}
+{{else if .UUIDPK}}	return orm.New[model.{{.Name}}](exec, orm.WithUUIDPK[model.{{.Name}}]())
+{{else}}	return orm.New[model.{{.Name}}](exec)
 {{end}}}
 
-// Paginate 分页列表。
-func (s *{{.Name}}Service) Paginate(ctx context.Context, page, perPage int) (*paginate.Result[model.{{.Name}}], error) {
-	return s.repo.Query(ctx).OrderBy("id", orm.Desc).Paginate(ctx, page, perPage)
+// New{{.Name}}Service 构造函数注入。
+func New{{.Name}}Service(db *database.DB) *{{.Name}}Service {
+	return &{{.Name}}Service{db: db, repo: new{{.Name}}Repo(db)}
 }
 
+// Paginate 分页列表{{if .Relations}}（显式 Preload 声明式关系）{{end}}。
+func (s *{{.Name}}Service) Paginate(ctx context.Context, page, perPage int) (*paginate.Result[model.{{.Name}}], error) {
+	q := s.repo.Query(ctx)
+{{if .Relations}}	q = q.Preload({{range $i, $r := .Relations}}{{if $i}}, {{end}}"{{$r.FieldName}}"{{end}})
+{{end}}	return q.OrderBy("id", orm.Desc).Paginate(ctx, page, perPage)
+}
+
+// find{{.Name}} 按主键查询并显式预加载声明式关系；未命中返回 errs.ErrNotFound。
+func find{{.Name}}(ctx context.Context, repo *orm.Repository[model.{{.Name}}], id {{.IDType}}) (*model.{{.Name}}, error) {
+{{if .Relations}}	return repo.Query(ctx).Where("id", id).Preload({{range $i, $r := .Relations}}{{if $i}}, {{end}}"{{$r.FieldName}}"{{end}}).First(ctx)
+{{else}}	return repo.Find(ctx, id)
+{{end}}}
+
 // Find 主键查询；未命中返回 errs.ErrNotFound。
-func (s *{{.Name}}Service) Find(ctx context.Context, id int64) (*model.{{.Name}}, error) {
-	return s.repo.Find(ctx, id)
+func (s *{{.Name}}Service) Find(ctx context.Context, id {{.IDType}}) (*model.{{.Name}}, error) {
+	return find{{.Name}}(ctx, s.repo, id)
 }
 
 // CreateInput 创建输入。
@@ -67,23 +81,35 @@ type update{{.Name}}Mask struct {
 {{end}}{{end}}}
 
 // Update 按 PUT 完整更新语义写入可更新字段；未命中返回 errs.ErrNotFound。
-func (s *{{.Name}}Service) Update(ctx context.Context, id int64, in Update{{.Name}}Input) (*model.{{.Name}}, error) {
-	m, err := s.repo.Find(ctx, id)
+// 写入与读取在同一显式事务内完成，使用 tx 重建仓储保证关系/租户等选项一致。
+func (s *{{.Name}}Service) Update(ctx context.Context, id {{.IDType}}, in Update{{.Name}}Input) (*model.{{.Name}}, error) {
+	m := &model.{{.Name}}{
+{{range .Fields}}{{if .Updatable}}		{{.Name}}: in.{{.Name}},
+{{end}}{{end}}	}
+	mask := &update{{.Name}}Mask{
+{{range .Fields}}{{if .Updatable}}		{{.Name}}: true,
+{{end}}{{end}}	}
+	var out *model.{{.Name}}
+	err := s.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		repo := new{{.Name}}Repo(tx)
+		if _, err := repo.UpdateFields(ctx, id, m, orm.FieldsOf[model.{{.Name}}](mask)); err != nil {
+			return err
+		}
+		got, err := find{{.Name}}(ctx, repo, id)
+		if err != nil {
+			return err
+		}
+		out = got
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-{{range .Fields}}{{if .Updatable}}	m.{{.Name}} = in.{{.Name}}
-{{end}}{{end}}	mask := &update{{.Name}}Mask{
-{{range .Fields}}{{if .Updatable}}		{{.Name}}: true,
-{{end}}{{end}}	}
-	if _, err := s.repo.UpdateFields(ctx, id, m, orm.FieldsOf[model.{{.Name}}](mask)); err != nil {
-		return nil, err
-	}
-	return m, nil
+	return out, nil
 }
 {{else}}
 // Update 当前模型没有可更新字段（均被标记 no-update/敏感字段），安全失败。
-func (s *{{.Name}}Service) Update(ctx context.Context, id int64, in Update{{.Name}}Input) (*model.{{.Name}}, error) {
+func (s *{{.Name}}Service) Update(ctx context.Context, id {{.IDType}}, in Update{{.Name}}Input) (*model.{{.Name}}, error) {
 	return nil, errs.NewError("invalid_argument", "{{.Name}} 无可更新字段")
 }
 {{end}}
@@ -95,20 +121,34 @@ type Patch{{.Name}}Input struct {
 
 {{if .HasUpdatable}}
 // Patch 按 PATCH 三态仅更新已提交字段；空补丁由校验层/ORM 拒绝。
-func (s *{{.Name}}Service) Patch(ctx context.Context, id int64, in Patch{{.Name}}Input) (*model.{{.Name}}, error) {
-	if _, err := s.repo.UpdatePatch(ctx, id, orm.PatchOf[model.{{.Name}}](&in)); err != nil {
+// 更新与返回查询在同一显式事务内完成，避免并发修改导致响应与本次写入不一致。
+func (s *{{.Name}}Service) Patch(ctx context.Context, id {{.IDType}}, in Patch{{.Name}}Input) (*model.{{.Name}}, error) {
+	var out *model.{{.Name}}
+	err := s.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		repo := new{{.Name}}Repo(tx)
+		if _, err := repo.UpdatePatch(ctx, id, orm.PatchOf[model.{{.Name}}](&in)); err != nil {
+			return err
+		}
+		got, err := find{{.Name}}(ctx, repo, id)
+		if err != nil {
+			return err
+		}
+		out = got
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	return s.repo.Find(ctx, id)
+	return out, nil
 }
 {{else}}
 // Patch 当前模型没有可更新字段（均被标记 no-update/敏感字段），安全失败。
-func (s *{{.Name}}Service) Patch(ctx context.Context, id int64, in Patch{{.Name}}Input) (*model.{{.Name}}, error) {
+func (s *{{.Name}}Service) Patch(ctx context.Context, id {{.IDType}}, in Patch{{.Name}}Input) (*model.{{.Name}}, error) {
 	return nil, errs.NewError("invalid_argument", "{{.Name}} 无可更新字段")
 }
 {{end}}
 
 // Delete 删除（软删除）。
-func (s *{{.Name}}Service) Delete(ctx context.Context, id int64) error {
+func (s *{{.Name}}Service) Delete(ctx context.Context, id {{.IDType}}) error {
 	return s.repo.Delete(ctx, id)
 }

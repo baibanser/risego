@@ -1,0 +1,124 @@
+package service_test
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"net/url"
+	"os"
+	"testing"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/migrate"
+	"github.com/baibanser/risego/orm"
+
+	"example.com/risego-ai-t03/migrations"
+	"example.com/risego-ai-t03/model"
+	"example.com/risego-ai-t03/service"
+)
+
+func setupAcceptanceDB(t *testing.T) *database.DB {
+	t.Helper()
+	base := os.Getenv("RISEGO_TEST_PG_DSN")
+	if base == "" {
+		t.Fatal("RISEGO_TEST_PG_DSN 未设置")
+	}
+	ctx := context.Background()
+	adminPool, err := database.Open(ctx, database.Options{DSN: base})
+	if err != nil {
+		t.Fatalf("连接测试库失败: %v", err)
+	}
+	admin := database.New(adminPool)
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		t.Fatal(err)
+	}
+	schema := "ai_t03_" + hex.EncodeToString(b[:])
+	if _, err := admin.Raw(ctx, `CREATE SCHEMA "`+schema+`"`); err != nil {
+		admin.Close()
+		t.Fatalf("创建测试 schema 失败: %v", err)
+	}
+	var testDB *database.DB
+	t.Cleanup(func() {
+		if testDB != nil {
+			testDB.Close()
+		}
+		_, _ = admin.Raw(context.Background(), `DROP SCHEMA "`+schema+`" CASCADE`)
+		admin.Close()
+	})
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatalf("解析 DSN 失败: %v", err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	pool, err := database.Open(ctx, database.Options{DSN: u.String()})
+	if err != nil {
+		t.Fatalf("连接隔离 schema 失败: %v", err)
+	}
+	testDB = database.New(pool)
+	if err := migrate.NewRunner(testDB, nil).Migrate(ctx, migrations.All()); err != nil {
+		t.Fatalf("迁移失败: %v", err)
+	}
+	return testDB
+}
+
+func TestAcceptancePostRelationsAndQueryBudget(t *testing.T) {
+	ctx := context.Background()
+	db := setupAcceptanceDB(t)
+	userRepo := orm.New[model.User](db)
+	postRepo := orm.New[model.Post](db)
+	commentRepo := orm.New[model.Comment](db)
+
+	author := model.User{Username: "author"}
+	if err := userRepo.Create(ctx, &author); err != nil {
+		t.Fatalf("创建作者失败: %v", err)
+	}
+	p1 := model.Post{UserID: author.ID, Title: "p1"}
+	p2 := model.Post{UserID: author.ID, Title: "p2"}
+	p3 := model.Post{UserID: 999999, Title: "p3"}
+	for _, p := range []*model.Post{&p1, &p2, &p3} {
+		if err := postRepo.Create(ctx, p); err != nil {
+			t.Fatalf("创建文章失败: %v", err)
+		}
+	}
+	for _, c := range []model.Comment{
+		{PostID: p1.ID, Body: "c1"},
+		{PostID: p1.ID, Body: "c2"},
+		{PostID: p3.ID, Body: "c3"},
+	} {
+		if err := commentRepo.Create(ctx, &c); err != nil {
+			t.Fatalf("创建评论失败: %v", err)
+		}
+	}
+
+	svc := service.New(db)
+	tracked, tracker := orm.TrackNPlusOne(ctx, orm.WithNPlusOneThreshold(3))
+	res, err := svc.List(tracked, 1, 10)
+	if err != nil || res.Total != 3 || len(res.Items) != 3 {
+		t.Fatalf("List: %+v err=%v", res, err)
+	}
+	report := tracker.Report()
+	if report.QueryCount > 3 {
+		t.Fatalf("关联分页查询数应 <= 3（数据+作者+评论），实际 %d: %+v", report.QueryCount, report.Groups)
+	}
+	for _, g := range report.Groups {
+		if g.Suspicious {
+			t.Fatalf("出现 N+1 可疑查询: %+v", g)
+		}
+	}
+	byID := make(map[int64]*model.Post, len(res.Items))
+	for i := range res.Items {
+		byID[res.Items[i].ID] = &res.Items[i]
+	}
+	if got := byID[p1.ID]; got == nil || got.Author == nil || got.Author.Username != "author" || len(got.Comments) != 2 {
+		t.Fatalf("p1 关联结果不符: %+v", got)
+	}
+	if got := byID[p2.ID]; got == nil || got.Author == nil || len(got.Comments) != 0 {
+		t.Fatalf("p2 关联结果不符: %+v", got)
+	}
+	if got := byID[p3.ID]; got == nil || got.Author != nil || len(got.Comments) != 1 {
+		t.Fatalf("p3 缺失作者应为 nil 且不 panic: %+v", got)
+	}
+}

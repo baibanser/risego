@@ -38,11 +38,17 @@ test -z "$(gofmt -l .)" || { echo "release-check: gofmt 未通过"; gofmt -l .; 
 go vet ./...
 go test ./... -count=1
 go test -race ./... -count=1
-go run ./internal/doctest -strict ./docs ./examples
+go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
 TMP_SURF=$(mktemp)
-trap 'rm -f "$TMP_SURF"' EXIT
+TMP_S3_SURF=$(mktemp)
+trap 'rm -f "$TMP_SURF" "$TMP_S3_SURF"' EXIT
 go run ./internal/apisurface . "$TMP_SURF"
 diff -u api-surface.json "$TMP_SURF"
+go run ./internal/apisurface storage/s3 "$TMP_S3_SURF"
+diff -u storage/s3/api-surface.json "$TMP_S3_SURF"
+go run ./internal/skillcheck -skills .agents/skills \
+  -surface api-surface.json,storage/s3/api-surface.json -version "$VER"
+bash scripts/ai-task-run.sh selfcheck --static
 
 if (( FULL == 1 )); then
   go test -coverpkg=./... -coverprofile=/tmp/risego-release-cov.txt ./... >/dev/null

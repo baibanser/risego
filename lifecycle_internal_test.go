@@ -470,3 +470,50 @@ func TestLifecycleShutdownBeforeRunClosesListener(t *testing.T) {
 		t.Fatal("Shutdown 后注入监听器应已关闭")
 	}
 }
+
+type orderWaitDB struct {
+	mu    sync.Mutex
+	order *[]string
+}
+
+func (d *orderWaitDB) Ping(context.Context) error { return nil }
+func (d *orderWaitDB) WaitOnCommit(context.Context) error {
+	d.mu.Lock()
+	*d.order = append(*d.order, "wait-on-commit")
+	d.mu.Unlock()
+	return nil
+}
+
+// v1.8.0（ADR-066）：App.Shutdown 仅执行已完成注册的阶段 hook 顺序；WithDB 的 WaitOnCommit 在 StageFlush hook 前自动执行。
+func TestLifecycleShutdownStageOrderAndWaitOnCommit(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	record := func(name string) func(context.Context) error {
+		return func(context.Context) error {
+			mu.Lock()
+			order = append(order, name)
+			mu.Unlock()
+			return nil
+		}
+	}
+	db := &orderWaitDB{order: &order}
+	app := New(WithDB(db))
+	app.Routes(func(r *Router) {})
+	app.OnShutdown(StageAfterRequests, "after", record("after-requests"))
+	app.OnShutdown(StageScheduler, "scheduler", record("scheduler"))
+	app.OnShutdown(StageQueue, "queue", record("queue"))
+	app.OnShutdown(StageFlush, "flush", record("flush"))
+	app.OnShutdown(StageClose, "close", record("close"))
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	want := []string{"after-requests", "scheduler", "queue", "wait-on-commit", "flush", "close"}
+	if len(order) != len(want) {
+		t.Fatalf("阶段执行顺序 = %v，期望 %v", order, want)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("阶段执行顺序 = %v，期望 %v", order, want)
+		}
+	}
+}

@@ -51,6 +51,11 @@ func TestPublicBlogReadRoutesSkipAuth(t *testing.T) {
 	protected := []struct{ method, path string }{
 		{http.MethodGet, "/api/v1"},
 		{http.MethodGet, "/api/v1/users"},
+		{http.MethodGet, "/api/v1/users/1"},
+		{http.MethodPost, "/api/v1/users"},
+		{http.MethodPut, "/api/v1/users/1"},
+		{http.MethodPatch, "/api/v1/users/1"},
+		{http.MethodDelete, "/api/v1/users/1"},
 		{http.MethodPost, "/api/v1/posts"},
 		{http.MethodPut, "/api/v1/posts/1"},
 		{http.MethodDelete, "/api/v1/posts/1"},

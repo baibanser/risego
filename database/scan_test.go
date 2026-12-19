@@ -83,8 +83,9 @@ type scanSmall struct {
 
 func TestScanTypedRowsValidation(t *testing.T) {
 	rows := &scanFakeRows{cols: []string{"small"}, vals: [][]any{{int32(300)}}}
-	if _, err := database.Scan[scanSmall](rows); err == nil || !strings.Contains(err.Error(), `列 "small" 扫描失败`) {
-		t.Fatalf("溢出列应带列上下文报错: %v", err)
+	var ee *errs.Error
+	if _, err := database.Scan[scanSmall](rows); err == nil || !errors.As(err, &ee) || !errors.Is(err, errs.ErrInternal) || !strings.Contains(err.Error(), `列 "small" 扫描失败`) {
+		t.Fatalf("溢出列应返回带列上下文的 internal_error(*errs.Error): %v", err)
 	}
 	if _, err := database.Scan[scanSmall](nil); err == nil {
 		t.Fatal("nil Rows 应报错")

@@ -12,7 +12,11 @@ the error handler.
 
 ```text
 func (c *UserController) Show(ctx *risego.Context) error {
-	u, err := c.svc.Find(ctx, ctx.ParamInt64("id"))
+	id, err := ctx.ParamInt64E("id")
+	if err != nil {
+		return err // invalid_argument → 422
+	}
+	u, err := c.svc.Find(ctx, id)
 	if err != nil {
 		return err // *errs.Error → mapped envelope (404/409/…)
 	}

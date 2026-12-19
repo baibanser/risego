@@ -1,13 +1,13 @@
 # 插件与云存储
 
-适用版本：v1.7.1+（ risego）
+适用版本：v1.8.0+（risego）
 
 ## 模块用途
 插件 = 普通 Go module + 显式注册（编译期链接，无全局注册表）；契约实验性。
 `storage/s3` 为独立 module（AWS S3 / MinIO / R2），核心 require 不含 AWS SDK。
 
-## 正确 API（可编译）
-```go
+## 正确 API（示意，符号与接收者由 skillcheck 校验）
+```text
 app := risego.New()
 hello := plugin.Func("hello", "v0.1.0", func(app *risego.App, deps plugin.Deps) error {
 	deps.Logger.Info("plugin registered", "name", "hello")
@@ -34,14 +34,14 @@ if err := plugin.Register(app, plugin.Deps{}, hello); err != nil {
 docs/adr/ADR-021-插件机制.md、storage/s3/README.md、CHANGELOG.md。
 
 ## S3 独立 module
-```go
+```text
 store, err := s3.New(ctx, s3.Config{
 	Bucket: "uploads", Region: "us-east-1", Prefix: "media",
 })
 // 用法：Put/Get/Delete/URL/Exists；未命中统一 storage.not_found
 ```
 
-## 交付检查（v1.7.15）
+## 交付检查
 - 修改导出符号时同步生成 `api-surface.json` 并补 ADR/CHANGELOG；本 Skill 的符号引用由 skillcheck 门禁校验。
 - 运行相关测试：`go test ./plugin/... -count=1`；数据层改动补 `-tags integration`（本地 PostgreSQL/Redis）。
 - 错误一律使用 errs 包错误码与 `errors.Is`；禁止字符串比较错误；集成测试未配置环境变量应 skip 而非伪造通过。

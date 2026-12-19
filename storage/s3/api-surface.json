@@ -1,0 +1,29 @@
+[
+  {
+    "package": "s3",
+    "types": [
+      "Config",
+      "Store"
+    ],
+    "funcs": [
+      "New"
+    ],
+    "methods": [
+      "*Store.Delete",
+      "*Store.Exists",
+      "*Store.Get",
+      "*Store.Put",
+      "*Store.URL"
+    ],
+    "signatures": {
+      "func:New": "New(context.Context, Config) (*Store, error)",
+      "method:*Store.Delete": "(*Store) Delete(context.Context, string) (error)",
+      "method:*Store.Exists": "(*Store) Exists(context.Context, string) (bool, error)",
+      "method:*Store.Get": "(*Store) Get(context.Context, string) (io.ReadCloser, error)",
+      "method:*Store.Put": "(*Store) Put(context.Context, string, io.Reader, ...storage.PutOption) (error)",
+      "method:*Store.URL": "(*Store) URL(context.Context, string, ...storage.URLOption) (string, error)",
+      "type:Config": "Config struct {\n\tBucket\t\tstring\n\tRegion\t\tstring\n\tEndpoint\tstring\n\tPathStyle\tbool\n\tPrefix\t\tstring\n\tPublicBaseURL\tstring\n\tURLExpiry\ttime.Duration\n}",
+      "type:Store": "Store struct {\n}"
+    }
+  }
+]

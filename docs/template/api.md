@@ -16,7 +16,7 @@ func (c *risego.Context) View(name string, data any) error
 | --- | --- |
 | `risego.WithViewConfig(view.Config)` | 启用 `view` 模板系统（推荐） |
 | `risego.WithViewFuncs(template.FuncMap)` | 追加模板函数，与 `Config.Funcs` 合并，重名 panic |
-| `risego.WithTemplates(*template.Template)` | 手工装配逃生口，与 `WithViewConfig` 互斥 |
+| `risego.WithTemplates(*template.Template)` | **Deprecated（1.x 保留，v2.0 清退候选）** 手工装配逃生口，与 `WithViewConfig` 互斥；新代码用 `WithViewConfig` |
 | `risego.WithErrorHandler(risego.DevErrorHandler{})` | 开发环境 HTML 模板错误页（生产 MUST 用默认处理器） |
 | `(*risego.App).ViewManager() *view.Manager` | 返回模板管理器（未启用为 nil），供 `view:check`/`view:list` 等诊断 |
 

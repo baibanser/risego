@@ -263,7 +263,7 @@ func (r *Repository[T]) normalizeColumnValue(col string, val any) (any, error) {
 		return nil, errs.NewError("internal_error", "orm: 列 "+col+" 字段不可写")
 	}
 	if err := setValue(f, val); err != nil {
-		return nil, fmt.Errorf("orm: 列 %q 值类型不符: %w", col, err)
+		return nil, errs.Wrap(err, "invalid_argument", fmt.Sprintf("orm: 列 %q 值类型不符", col))
 	}
 	return f.Interface(), nil
 }
@@ -365,7 +365,7 @@ func (r *Repository[T]) applyEntries(rv reflect.Value, entries []writeEntry) (ba
 		f.Set(reflect.Zero(f.Type()))
 		if e.state == optionalSome && e.val != nil {
 			if err := setValue(f, e.val); err != nil {
-				return nil, nil, fmt.Errorf("orm: 列 %q 值类型不符: %w", e.col, err)
+				return nil, nil, errs.Wrap(err, "invalid_argument", fmt.Sprintf("orm: 列 %q 值类型不符", e.col))
 			}
 		}
 		baseline[e.col] = f.Interface()

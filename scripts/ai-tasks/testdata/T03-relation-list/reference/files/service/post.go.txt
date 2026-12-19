@@ -1,0 +1,36 @@
+package service
+
+import (
+	"context"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/paginate"
+
+	"example.com/risego-ai-t03/model"
+)
+
+// Service 文章查询服务。
+type Service struct {
+	db   *database.DB
+	repo *orm.Repository[model.Post]
+}
+
+// New 构造服务：Post 仓储声明 Author/Comments 关系。
+func New(db *database.DB) *Service {
+	userRepo := orm.New[model.User](db)
+	commentRepo := orm.New[model.Comment](db)
+	postRepo := orm.New[model.Post](db,
+		orm.WithBelongsTo[model.Post, model.User]("Author", "UserID", "id", userRepo),
+		orm.WithHasMany[model.Post, model.Comment]("Comments", "ID", "post_id", commentRepo),
+	)
+	return &Service{db: db, repo: postRepo}
+}
+
+// List 分页返回文章，显式 Preload 作者与评论（每个关系一次批量查询，避免 N+1）。
+func (s *Service) List(ctx context.Context, page, perPage int) (*paginate.Result[model.Post], error) {
+	return s.repo.Query(ctx).
+		Preload("Author", "Comments").
+		OrderBy("id", orm.Desc).
+		Paginate(ctx, page, perPage)
+}

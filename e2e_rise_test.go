@@ -2,6 +2,7 @@
 package risego_test
 
 import (
+	"context"
 	"net"
 	"os"
 	"os/exec"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/internal/testpg"
 )
 
 // freeAddr 返回本机空闲回环地址：Go 并行跑包，固定端口会与其它包的
@@ -87,6 +91,7 @@ func TestScaffoldEndToEnd(t *testing.T) {
 	runCmd(t, project, bin, "make:crud", "Order", "--field", "summary:string:64:nullable,title:string:64,amount:bigint:default=0,active:bool,price:decimal:12:2:default=0.00,trace_uuid:uuid,occurred_at:time,payload:jsonb,code:string:32:unique,user_id:bigint:ref=user.id:belongs=User")
 	runCmd(t, project, bin, "make:module", "billing")
 	runCmd(t, project, bin, "make:crud", "Invoice", "--dir", "billing")
+	runCmd(t, project, bin, "make:crud", "Session", "--uuid", "--field", "title:string:64:nullable,secret:string:64")
 
 	// DEV-003：显式依赖准备阶段——go mod tidy（允许网络/模块缓存）生成
 	// go.sum 并预热缓存，后续构建在 GOPROXY=off 下验证可独立构建。
@@ -100,17 +105,68 @@ func TestScaffoldEndToEnd(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("生成物编译失败: %v\n%s", err, out)
 	}
-	// N-08：扩展字段类型的生成 validate 测试应可编译并通过（校验样本/导入正确）。
-	valTest := exec.Command("go", "test", "./app/api/validate", "-count=1")
-	valTest.Dir = project
-	valTest.Env = env
-	if out, err := valTest.CombinedOutput(); err != nil {
-		t.Fatalf("生成物 Validate 测试失败: %v\n%s", err, out)
+	// 生成物测试（validate + controller 响应 DTO + routes 鉴权，全部无 DB）应可编译并通过。
+	appTests := exec.Command("go", "test", "./app/...", "-count=1")
+	appTests.Dir = project
+	appTests.Env = env
+	if out, err := appTests.CombinedOutput(); err != nil {
+		t.Fatalf("生成物 app 测试失败: %v\n%s", err, out)
 	}
-	billingTest := exec.Command("go", "test", "./app/billing/routes", "./app/billing/validate", "-count=1")
-	billingTest.Dir = project
-	billingTest.Env = env
-	if out, err := billingTest.CombinedOutput(); err != nil {
+	// 生成项目迁移接线与生成物 Service 集成测试（真实 PostgreSQL；未配置时跳过 DB 步骤）。
+	if os.Getenv("RISEGO_TEST_PG_DSN") != "" {
+		dsn := testpg.DSN(t)
+		migrateCmd := exec.Command("go", "run", ".", "migrate")
+		migrateCmd.Dir = project
+		migrateCmd.Env = append(os.Environ(), "RISEGO_DATABASE_DSN="+dsn, "GOFLAGS=-mod=readonly", "GOPROXY=off")
+		if out, err := migrateCmd.CombinedOutput(); err != nil {
+			t.Fatalf("生成项目 migrate 失败: %v\n%s", err, out)
+		}
+		ctx := context.Background()
+		pool, err := database.Open(ctx, database.Options{DSN: dsn})
+		if err != nil {
+			t.Fatalf("打开生成项目测试库失败: %v", err)
+		}
+		db := database.New(pool)
+		rows, err := db.QueryRaw(ctx, `SELECT data_type, column_default FROM information_schema.columns
+WHERE table_schema = current_schema() AND table_name = 'session' AND column_name = 'id'`)
+		db.Close()
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("查询 UUID 主键列失败: rows=%v err=%v", rows, err)
+		}
+		defaultVal, _ := rows[0]["column_default"].(string)
+		if rows[0]["data_type"] != "uuid" || !strings.Contains(defaultVal, "gen_random_uuid()") {
+			t.Fatalf("session.id 应为 UUID DEFAULT gen_random_uuid()，实际: %+v", rows[0])
+		}
+		integTests := exec.Command("go", "test", "-tags", "integration", "./app/...", "-count=1")
+		integTests.Dir = project
+		integTests.Env = env
+		if out, err := integTests.CombinedOutput(); err != nil {
+			t.Fatalf("生成物 Service 集成测试失败: %v\n%s", err, out)
+		}
+	}
+	// Starter 生成的 bootstrap 模块边界测试：合法生成物通过；注入跨模块内部 import 必须失败。
+	boundaryOK := exec.Command("go", "test", "./bootstrap", "-count=1")
+	boundaryOK.Dir = project
+	boundaryOK.Env = env
+	if out, err := boundaryOK.CombinedOutput(); err != nil {
+		t.Fatalf("生成物 bootstrap 边界测试失败: %v\n%s", err, out)
+	}
+	badFile := filepath.Join(project, "app", "billing", "controller", "bad_boundary.go")
+	if err := os.WriteFile(badFile, []byte("package controller\n\nimport _ \"github.com/example/myapp/app/api/service\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	boundaryBad := exec.Command("go", "test", "./bootstrap", "-count=1")
+	boundaryBad.Dir = project
+	boundaryBad.Env = env
+	if out, err := boundaryBad.CombinedOutput(); err == nil {
+		t.Fatalf("跨模块 import 应被模块边界测试拒绝: %s", out)
+	}
+	_ = os.Remove(badFile)
+	// 多模块骨架测试
+	modTests := exec.Command("go", "test", "./app/billing/routes", "./app/billing/validate", "-count=1")
+	modTests.Dir = project
+	modTests.Env = env
+	if out, err := modTests.CombinedOutput(); err != nil {
 		t.Fatalf("多模块骨架测试失败: %v\n%s", err, out)
 	}
 	runCmd(t, project, bin, "make:migration", "add_phone_to_user")
@@ -128,20 +184,39 @@ func TestScaffoldEndToEnd(t *testing.T) {
 		"app/api/controller/order.go",
 		"app/api/validate/order.go",
 		"app/api/validate/order_test.go",
+		"app/api/controller/order_test.go",
 		"app/api/routes/order.go",
+		"app/api/routes/order_test.go",
 		"app/billing/routes/doc.go",
 		"app/billing/routes/routes_test.go",
 		"app/billing/routes/invoice.go",
+		"app/billing/routes/invoice_test.go",
+		"app/billing/controller/invoice_test.go",
 		"app/billing/README.md",
 		"app/api/service/user.go",
 		"app/api/controller/user.go",
+		"app/api/controller/user_test.go",
 		"app/api/validate/user.go",
 		"app/api/validate/user_test.go",
 		"app/api/routes/user.go",
+		"app/api/routes/user_test.go",
+		"app/api/model/session.go",
+		"app/api/service/session.go",
+		"app/api/controller/session.go",
+		"app/api/controller/session_test.go",
+		"app/api/validate/session.go",
+		"app/api/validate/session_test.go",
+		"app/api/routes/session.go",
+		"app/api/routes/session_test.go",
 		"database/migrations/0001_create_user.go",
 		"database/migrations/0002_create_order.go",
-		"database/migrations/0004_add_phone_to_user.go",
+		"database/migrations/0004_create_session.go",
+		"database/migrations/0005_add_phone_to_user.go",
+		"database/migrations/migrations.go",
+		"app/api/service/user_integration_test.go",
+		"app/api/service/session_integration_test.go",
 		"bootstrap/app.go",
+		"bootstrap/module_boundary_test.go",
 		"main.go",
 		".risego-version",
 		// 文档 02 §8 约定树（M9 后：生成树 ⊇ 约定树）
@@ -184,6 +259,15 @@ func TestScaffoldEndToEnd(t *testing.T) {
 	if !contains(string(ctrl), "func (c *UserController) Patch") {
 		t.Fatal("生成 CRUD 应包含 PATCH Patch 控制器方法")
 	}
+	orderRoute, _ := os.ReadFile(filepath.Join(project, "app/api/routes/order.go"))
+	for _, want := range []string{"rootroutes.RequireAuth", "app.Routes(func(r *risego.Router)", "service.NewOrderService(db)", "apiroutes.RegisterOrderRoutes"} {
+		if !contains(string(orderRoute), want) {
+			t.Fatalf("生成路由接线片段缺少 %q:\n%s", want, orderRoute)
+		}
+	}
+	if orderSvc, _ := os.ReadFile(filepath.Join(project, "app/api/service/order.go")); !contains(string(orderSvc), `q = q.Preload("User")`) {
+		t.Fatalf("生成 BelongsTo Service 应显式 Preload User:\n%s", orderSvc)
+	}
 	routesRaw, _ := os.ReadFile(filepath.Join(project, "app/api/routes/user.go"))
 	if !contains(string(routesRaw), `g.Put("/user/{id}"`) || !contains(string(routesRaw), `g.Patch("/user/{id}"`) || !contains(string(routesRaw), "auth func(risego.Handler) risego.Handler") {
 		t.Fatalf("生成模块路由应注册 PUT/PATCH 并显式注入认证包装:\n%s", routesRaw)
@@ -202,6 +286,18 @@ func TestScaffoldRunnable(t *testing.T) {
 	runCmd(t, work, bin, "new", project, "--module", "myapp")
 	runCmd(t, project, "go", "mod", "edit", "-replace", "github.com/baibanser/risego="+repo)
 	runCmd(t, project, "go", "mod", "tidy") // DEV-003：依赖准备，见 TestScaffoldEndToEnd
+	bootRaw, _ := os.ReadFile(filepath.Join(project, "bootstrap", "app.go"))
+	bootText := string(bootRaw)
+	for _, want := range []string{"database.WithRequireQueryLimit()", "routes.Register(r)", "middleware.Recover()"} {
+		if !contains(bootText, want) {
+			t.Fatalf("默认 minimal starter 应包含核心装配 %q:\n%s", want, bootText)
+		}
+	}
+	for _, notWant := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "initTracing", "middleware.TokenAuth", "middleware.CSRF", "middleware.Metrics", "middleware.Trace", "sessionredis.New"} {
+		if contains(bootText, notWant) {
+			t.Fatalf("默认 minimal starter 不应包含生产设施 %q:\n%s", notWant, bootText)
+		}
+	}
 
 	env := os.Environ()
 	env = append(env, "GOFLAGS=-mod=readonly", "GOPROXY=off")
@@ -386,7 +482,7 @@ func TestScaffoldStarterConfigAndMetrics(t *testing.T) {
 	repo := repoRoot(t)
 	work := t.TempDir()
 	project := filepath.Join(work, "cfgapp")
-	runCmd(t, work, bin, "new", project, "--module", "cfgapp")
+	runCmd(t, work, bin, "new", project, "--module", "cfgapp", "--template", "api")
 	runCmd(t, project, "go", "mod", "edit", "-replace", "github.com/baibanser/risego="+repo)
 	runCmd(t, project, "go", "mod", "tidy")
 

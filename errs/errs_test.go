@@ -88,3 +88,23 @@ func TestWithStatusRejectsInvalid(t *testing.T) {
 		t.Fatalf("非法状态码不应覆盖已有合法状态，实际 %d", e2.Status)
 	}
 }
+
+// 组件层哨兵语义与文档 06 对齐。
+func TestComponentSentinelStatuses(t *testing.T) {
+	cases := []struct {
+		name   string
+		err    *errs.Error
+		code   string
+		status int
+	}{
+		{"ErrMiss", errs.ErrMiss, "cache.miss", 404},
+		{"ErrUniqueViolation", errs.ErrUniqueViolation, "db.unique_violation", 409},
+		{"ErrDeadlock", errs.ErrDeadlock, "db.deadlock", 409},
+		{"ErrPayloadTooLarge", errs.ErrPayloadTooLarge, "payload_too_large", 413},
+	}
+	for _, c := range cases {
+		if c.err.Code != c.code || c.err.Status != c.status {
+			t.Fatalf("%s = {code:%q status:%d}，期望 {%q %d}", c.name, c.err.Code, c.err.Status, c.code, c.status)
+		}
+	}
+}

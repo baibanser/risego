@@ -12,13 +12,16 @@ type User struct {
 }
 
 // Post 文章；summary 由 post.summarize 异步任务回填（queue:work）。
+// Author/Comments 为声明式关系（ADR-046）：仅在显式 Preload 时加载，不映射数据库列。
 type Post struct {
 	orm.Model
-	UserID  int64  `db:"user_id"  json:"user_id"`
-	Title   string `db:"title"    json:"title"`
-	Body    string `db:"body"     json:"body"`
-	Summary string `db:"summary"  json:"summary"`
-	Status  int    `db:"status"   json:"status"`
+	UserID   int64     `db:"user_id"  json:"user_id"`
+	Title    string    `db:"title"    json:"title"`
+	Body     string    `db:"body"     json:"body"`
+	Summary  string    `db:"summary"  json:"summary"`
+	Status   int       `db:"status"   json:"status"`
+	Author   *User     `db:"-" json:"-"`
+	Comments []Comment `db:"-" json:"-"`
 }
 
 // StatusText 状态文案（模型层简单领域行为，对应参考项目的获取器）。

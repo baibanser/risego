@@ -1,0 +1,13 @@
+// 迁移清单：rise make:crud 在 rise:generated 标记区自动追加生成迁移；
+// 手工迁移（rise make:migration）请在标记区外把对应 Migration 类型加入 All()。
+package migrations
+
+import "github.com/baibanser/risego/migrate"
+
+// All 返回全部迁移，供 cli.Options.Migrations 注入。
+func All() []migrate.Migration {
+	return []migrate.Migration{
+		// rise:generated:begin
+		// rise:generated:end
+	}
+}

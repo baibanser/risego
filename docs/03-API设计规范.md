@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 03 |
-| 版本 | 1.7.24（现行，随框架版本更新） |
+| 版本 | 1.8.0（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 《RiseGo Framework 建设方案》§2（决策 D01–D22）、§4、§5、§6、§7.2 |
 | 关联文档 | 02《总体架构设计规范》、04《数据库与 ORM 设计规范》、06《错误模型与错误码规范》 |
@@ -155,13 +155,13 @@ type Context struct {
 2. 同一 handler 内多次设置响应，最后一次生效。
 3. handler 返回非 nil error 时缓冲响应 MUST 被丢弃；已 commit（流式）时 MUST 只记录日志并断开连接。
 4. `JSON` 与 `Success` 的区别 MUST 在文档显著提示：前者无包络，后者包 `code/message/data`。
-5. 包络结构 MUST 可经 `WithEncoder(encoder response.Encoder)` 配置；编码失败降级为 500 纯文本。
+5. 包络结构 MUST 可经 `WithEncoder(encoder Encoder)` 配置；编码失败降级为 500 纯文本。
 
 ```text
-// 已定
+// 已定（实现见 response.go）
 type Encoder interface {
-	EncodeSuccess(w io.Writer, status int, code, message string, data any) error
-	EncodeError(w io.Writer, status int, e *errs.Error) error
+	EncodeSuccess(code, message string, data any) ([]byte, error)
+	EncodeError(e *errs.Error) ([]byte, error)
 }
 ```
 
@@ -277,7 +277,7 @@ func (c *Context) Bind(dst any) error
 | `Header(key string) string`、`Cookie(key string) string` | 已定 |
 | `File(name string) (*UploadedFile, error)` | 已定（M2 实装） |
 
-`*UploadedFile` 公开面（`Path/Size/OriginalName/ContentType/Extension`）M2 冻结，状态已定。
+`*UploadedFile` 公开面（`OriginalName/Size/ContentType/Extension/Save`）M2 冻结，状态已定。
 
 ### 8.3 上传安全（S10）
 
@@ -300,9 +300,11 @@ func (c *Context) Bind(dst any) error
 
 ```text
 // 已定：权威实现（D08）
-type Errors struct { /* 字段错误集合 */ }
+type Errors struct {
+	Fields []FieldError // 导出字段
+}
 func (e *Errors) Error() string
-func (e *Errors) Fields() []FieldError
+func (e *Errors) Len() int
 
 // 已定
 type FieldError struct {
@@ -320,7 +322,7 @@ func FromRules(rules Rules) RuleSet
 
 1. 权威实现 `go-playground/validator/v10` + struct tag `validate:"..."`；字符串规则经 `FromRules` 翻译为同一套校验，共用 `*validate.Errors`（D08）。
 2. TP 规则映射表（`require→required`、`min/max→字符串长度语义` 等）在 M1 实现时冻结并纳入文档 06 附录（已定）。
-3. 支持规则集：required、长度、数值范围、email、uuid、手机号（可配正则）、url、regexp、confirmed、in、自定义验证器注册、场景（`validate.Only("create")`）、中英消息（已定）。
+3. 支持规则集：required、长度、数值范围、email、uuid、手机号（可配正则）、url、regexp、confirmed、in、自定义验证器注册、中英消息（已定；`validate.Only` 场景 API 尚未实现，需要按场景区分时由调用方组合 `FromRules`/`Struct`）。
 4. 两套写法 MUST NOT 产生两套错误 JSON。
 5. 校验错误字段名（`Field`）与消息前缀解析顺序：`json` 标签名 → `form` 标签名 → Go 字段名（去 tag 选项；空值与 `-` 回退）；`FromRules`/`ValidateMap` 继续使用规则 map 的 key（R-04）。
 
@@ -352,7 +354,7 @@ func (c *Context) ServeHTTP(h http.Handler)    // v1.7.7（ADR-031）：handler 
 > **修订（ADR-031，v1.7.7）**：`WrapHTTP` 与 `Context.ServeHTTP` 均先复制缓冲
 > Header、标记 committed 并同步最终状态码；不再绕过安全头或导致重复写出。
 
-5. v1 内置中间件清单（均已定，M2 实装）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`（v1.7.3 默认含 HSTS/Permissions-Policy/CSP，可覆盖/禁用）、`CORS`（v1.7.3 `AllowHeaders` 白名单与 `ExposeHeaders`）、`RateLimit(n, window)`、`LoginRateLimitDual`（v1.7.3 纯 IP + IP+账号双层）、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5；v1.7.3：仅已验证主体跳过，JSON 仅接受 `X-Csrf-Token` 头）、`Auth`（M5）、`TenantFromClaim(claim)`/`RequireTenant()`（v1.7.18，ADR-048：从已认证主体 Extra 的 string claim 或自定义认证写入的标准 ctx 读取并校验租户，缺失/非法 401；不使用请求头/query 作为租户来源）。
+5. v1 内置中间件清单（均已定，M2 实装）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`（v1.7.3 默认含 HSTS/Permissions-Policy/CSP，可覆盖/禁用）、`CORS`（v1.7.3 `AllowHeaders` 白名单与 `ExposeHeaders`）、`RateLimit(n, window)`/`RateLimitKey`/`RedisRateLimit`、`LoginRateLimitDual`（v1.7.3 纯 IP + IP+账号双层）、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5；v1.7.3：仅已验证主体跳过，JSON 仅接受 `X-Csrf-Token` 头）、`TokenAuth(issuer)`/`TokenAuthWithEnrich`（M5，认证中间件；与 `Session`、`RequirePermissionWithPolicy` 等组合使用）、`TenantFromClaim(claim)`/`RequireTenant()`（v1.7.18，ADR-048：从已认证主体 Extra 的 string claim 或自定义认证写入的标准 ctx 读取并校验租户，缺失/非法 401；不使用请求头/query 作为租户来源）；另含 `Session`、`Compress`、`Trace`、`Metrics`、`Locale` 等，完整清单以 `api-surface.json` 与 `middleware` 包导出为准。
 6. panic 恢复边界：`Recover` MUST 覆盖 handler、中间件、监听器三个位置；Job 内 panic 由 worker 恢复（文档 05 失败矩阵）。
 
 ---
@@ -382,7 +384,7 @@ func (s *User) Create(ctx context.Context, in CreateUserInput) (*model.User, err
 
 ## 12. API 签名状态总表
 
-M0 退出标准核对依据。共 48 个签名/契约项：**已定 48，待定 0**。延迟实装项（M2/M5/M7）均已在标注列注明，签名本身不变。
+M0 退出标准核对依据。共 50 个签名/契约项：**已定 50，待定 0**。延迟实装项（M2/M5/M7）均已在标注列注明，签名本身不变。
 
 | # | 签名/契约 | 状态 | 备注 |
 | --- | --- | --- | --- |
@@ -391,7 +393,7 @@ M0 退出标准核对依据。共 48 个签名/契约项：**已定 48，待定 
 | 3 | `Context` 类型（内嵌 context.Context） | 已定 | §4.1 |
 | 4 | `Request/Response/App/RequestID/Logger/Session/Locale/User/ResponseCommitted` | 已定 | §4.2；User/Session M5 实装 |
 | 5 | 禁止 `ctx.DB()` 等 | 已定 | §4.2 |
-| 6 | Context 池化与 `WithoutCancel` 派生规则 | 已定 | §4.3 |
+| 6 | Context 生命周期（每请求新建，不池化）与 `WithoutCancel` 派生规则 | 已定 | §4.3 |
 | 7–16 | 响应方法 ×10 | 已定 | §5.1；File/SSEWriter M2 实装 |
 | 17 | `Encoder` 接口 + `WithEncoder` | 已定 | §5.2 |
 | 18 | 缓冲/丢弃/commit 规则 | 已定 | §5.2、§5.3 |

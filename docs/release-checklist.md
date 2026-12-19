@@ -26,9 +26,11 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
   integration 口径（`docs/coverage-baseline-int.txt`）。
 - S01–S20（[安全清单](security-checklist.md)）全部有用例。
 - 基准门禁：`scripts/bench-check.sh`（[性能基线](performance.md)）。
-- `go run ./internal/doctest -strict ./docs ./examples`。
+- `go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills`。
 - api-surface 再生成无 diff，且 `-diff` 兼容门禁通过（ADR-015/034：移除/改名导出符号及参数/返回/类型/字段/接口/泛型/常量签名变更均失败）。
 - `mkdocs build --strict`（文档链接与导航完整）。
+- 生命周期联动：`go test -tags integration -run 'TestLifecycle' . -count=1`（真实 PostgreSQL/Redis/Queue/Scheduler）通过。
+- AI 任务夹具：`scripts/release-check.sh` 运行 `selfcheck --static`；CI integration（PostgreSQL 16 矩阵）运行 `selfcheck --all`，仅校准夹具且不写 `docs/ai-task-ledger.md`。
 
 ### 1.3 文档同步
 
@@ -133,6 +135,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.21（未完成发布） | 2026-12-19 | 替代发布 v1.7.20（CI lint/mkdocs/OIDC 修复）；Release 因 quality `--short` 查询超时测试偶发失败与分项覆盖率门禁（crypt 93.02<93.4、orm 88.83<89.0、migrate 84.89<85.0、idempotency 85.28<87.9）失败 | 标签保留不移动；替代版本 v1.7.22 |
 | v1.7.22（未完成发布） | 2026-12-19 | 替代发布 v1.7.21（测试稳定性与覆盖率修复）；Release 因 CI 服务容器拉取 `public.ecr.aws` postgres/redis 镜像触发 `Data limit exceeded` 失败 | 标签保留不移动；替代版本 v1.7.23 |
 | v1.7.23 | 2026-12-19 | 替代发布：同 v1.7.22 + CI service 容器镜像改用 `mirror.gcr.io/library/*`（postgres 16/18-alpine、redis 7-alpine），避开 ECR Public 数据配额与 Docker Hub 鉴权/限流 | 无移除/0 签名变更，新增 8 个导出符号（1.x 兼容）；`release-check --full`、mkdocs strict、镜像 manifest 可达性验证通过 |
+| v1.8.0 | 2026-12-20 | v1.8 治理发布（ADR-062–072）：三层边界/默认路径/依赖门禁、minimal 模板与多模块、CRUD PATCH/UUID/迁移接线/集成测试、AI 任务集与首轮 5 条真实记录、生命周期联动与持续回归、WithTemplates Deprecated | 公开导出 API 兼容（仅清理未导出接收者 surface 条目，0 移除/0 签名变更）；全量/race/集成/doctest/双 surface/lint/mkdocs/selfcheck/release-check --full 通过；详见 CHANGELOG v1.8.0 |
 | v1.7.24 | 2026-12-19 | 多模块与 ORM 开发体验专项整改（阶段一至三，ADR-058–061）：模块路由/`--dir`/原子生成/`make:module`/多模块示例；CRUD PUT/PATCH 三态与 `:nullable`；查询严格范围模式 opt-in、租户关系 fail-closed、ORM 文档示例 doctest 校验 | 无移除/0 签名变更，新增 8 个导出符号（1.x 兼容）；`release-check`、全量/race/集成/doctest/mkdocs strict/API 门禁通过 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）

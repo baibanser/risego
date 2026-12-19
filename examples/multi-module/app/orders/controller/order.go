@@ -2,10 +2,31 @@
 package controller
 
 import (
+	"time"
+
 	"github.com/baibanser/risego"
+	ordersmodel "github.com/baibanser/risego/examples/multi-module/app/orders/model"
 	ordersservice "github.com/baibanser/risego/examples/multi-module/app/orders/service"
 	ordersvalidate "github.com/baibanser/risego/examples/multi-module/app/orders/validate"
 )
+
+type orderResponse struct {
+	ID          int64     `json:"id"`
+	ProductID   int64     `json:"product_id"`
+	ProductName string    `json:"product_name"`
+	Quantity    int       `json:"quantity"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func toOrderResponse(m *ordersmodel.Order) orderResponse {
+	return orderResponse{
+		ID:          m.ID,
+		ProductID:   m.ProductID,
+		ProductName: m.ProductName,
+		Quantity:    m.Quantity,
+		CreatedAt:   m.CreatedAt,
+	}
+}
 
 // OrderController 订单控制器。
 type OrderController struct {
@@ -19,7 +40,15 @@ func NewOrderController(svc *ordersservice.OrderService) *OrderController {
 
 // Index GET /orders
 func (c *OrderController) Index(ctx *risego.Context) error {
-	return ctx.Success("操作成功", map[string]any{"items": c.svc.List(ctx)})
+	items, err := c.svc.List(ctx)
+	if err != nil {
+		return err
+	}
+	out := make([]orderResponse, 0, len(items))
+	for i := range items {
+		out = append(out, toOrderResponse(&items[i]))
+	}
+	return ctx.Success("操作成功", map[string]any{"items": out})
 }
 
 // Show GET /orders/{id}
@@ -32,7 +61,7 @@ func (c *OrderController) Show(ctx *risego.Context) error {
 	if err != nil {
 		return err
 	}
-	return ctx.Success("操作成功", o)
+	return ctx.Success("操作成功", toOrderResponse(o))
 }
 
 // Create POST /orders
@@ -45,5 +74,5 @@ func (c *OrderController) Create(ctx *risego.Context) error {
 	if err != nil {
 		return err
 	}
-	return ctx.Created("创建成功", o)
+	return ctx.Created("创建成功", toOrderResponse(o))
 }

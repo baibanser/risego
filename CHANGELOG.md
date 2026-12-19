@@ -2,6 +2,36 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.8.0] — v1.8 治理发布（ADR-062–072）
+
+### Added
+
+- 三层包边界与默认路径：`docs/package-layers.json`、`docs/architecture-boundaries.md`、默认路径单一入口、新增抽象准入清单、depguard/archcheck 分层门禁（ADR-063–066）。
+- `rise new` 默认 `minimal` 核心层模板；`api`/`web`/`admin` 进阶层保留；多模块配置 `config/<module>.yaml` 与 `bootstrap/module_boundary_test.go` 边界守卫；`examples/multi-module` ORM+PostgreSQL 后端（ADR-067–068）。
+- CRUD 生成器补齐：PATCH 三态 `Optional`/`:nullable` 校验、PUT/PATCH 事务原子、BelongsTo 显式 Preload、响应 DTO 排除凭据列、无 DB controller/routes 测试（ADR-069）。
+- CRUD 生成器 `--uuid` UUID 主键（`orm.UUIDModel`+`WithUUIDPK`+`ParamUUID`+`gen_random_uuid()`）；Starter 生成 `database/migrations/migrations.go` 并注入 `cli.Options.Migrations`；生成项目 Service 集成测试与 e2e 真实迁移/行为覆盖（ADR-071）。
+- AI 友好闭环：`examples/README.md` 示例矩阵、`examples/blog-api` 用户完整 CRUD/缓存详情/关联 include、`docs/ai-tasks.md` + T01–T05 夹具、`scripts/ai-task-run.sh`、`docs/ai-task-ledger.md` 首轮 5 条开卷真实记录（ADR-071 及治理批次）。
+- 生命周期联动：真实 PostgreSQL/Redis/Queue/Scheduler App 阶段顺序与资源关闭集成测试、进程内停机超时标准；`examples/snippets` 可编译示例。
+
+### Changed
+
+- `WithTemplates` 标为 Deprecated（1.x 保留、新代码用 `WithViewConfig`，v2.0 清退候选）；文档示例按“可编译 examples/snippets / `text` 示意片段”分类；skillcheck 增加签名条目校验（ADR-072）。
+- `docs/05`、release-checklist、coverage、Skills/AGENTS/llms 与 CI/release-check 的 v1.8 版本、示例与自检门禁同步；CI 接入 `selfcheck --static` 与 PostgreSQL 16 矩阵 `selfcheck --all`。
+- `api-surface.json` 仅清理 35 个未导出接收者方法条目（ADR-062），公开导出 API 0 移除/0 改名/0 签名变更。
+
+### Fixed
+
+- 修复数据库唯一冲突/死锁错误包装丢失 409 状态；修复 CRUD PATCH 校验错误默认 500。
+- 生成项目 `migrate` 清单接线与 UUID 迁移默认值（`b.Raw ... gen_random_uuid()`）可执行；修复生成项目缺少迁移注入的问题。
+- 修复 T04 隐藏验收夹具辅助类型命名冲突（验收器改用 acceptance 前缀）。
+
+### 升级说明（v1.8.0）
+
+- 兼容性：公开导出 API 保持兼容（surface 仅移除未导出接收者噪声条目）；新增 `--uuid` CLI 能力为显式 opt-in，默认仍 int64。
+- 依赖与安全：继续 PostgreSQL 单库/PostgreSQL 16/18 + Redis 7 CI 矩阵；`WithTemplates` 已标 Deprecated。
+- AI/示例：首轮记录为开卷并行批次，仅证明流程与夹具可区分坏解/参考解，不代表通用通过率或效率结论；真实采用台账仍为 0 条。
+- 已知边界：`:nullable` 响应仍为值类型（NULL 读回零值，可空 DTO 后续独立决策）；UUID 目标 BelongsTo 仓储选项手工配置。
+
 ## [v1.7.24] — 多模块与 ORM 开发体验专项整改（阶段一至三，ADR-058～061）
 
 ### Added

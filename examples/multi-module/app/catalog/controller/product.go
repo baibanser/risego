@@ -3,9 +3,20 @@ package controller
 
 import (
 	"github.com/baibanser/risego"
+	catalogmodel "github.com/baibanser/risego/examples/multi-module/app/catalog/model"
 	catalogservice "github.com/baibanser/risego/examples/multi-module/app/catalog/service"
 	catalogvalidate "github.com/baibanser/risego/examples/multi-module/app/catalog/validate"
 )
+
+type productResponse struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Stock int    `json:"stock"`
+}
+
+func toProductResponse(m *catalogmodel.Product) productResponse {
+	return productResponse{ID: m.ID, Name: m.Name, Stock: m.Stock}
+}
 
 // ProductController 商品控制器。
 type ProductController struct {
@@ -19,7 +30,15 @@ func NewProductController(svc *catalogservice.ProductService) *ProductController
 
 // Index GET /products
 func (c *ProductController) Index(ctx *risego.Context) error {
-	return ctx.Success("操作成功", map[string]any{"items": c.svc.List(ctx)})
+	items, err := c.svc.List(ctx)
+	if err != nil {
+		return err
+	}
+	out := make([]productResponse, 0, len(items))
+	for i := range items {
+		out = append(out, toProductResponse(&items[i]))
+	}
+	return ctx.Success("操作成功", map[string]any{"items": out})
 }
 
 // Show GET /products/{id}
@@ -32,7 +51,7 @@ func (c *ProductController) Show(ctx *risego.Context) error {
 	if err != nil {
 		return err
 	}
-	return ctx.Success("操作成功", p)
+	return ctx.Success("操作成功", toProductResponse(p))
 }
 
 // Create POST /products
@@ -45,5 +64,5 @@ func (c *ProductController) Create(ctx *risego.Context) error {
 	if err != nil {
 		return err
 	}
-	return ctx.Created("创建成功", p)
+	return ctx.Created("创建成功", toProductResponse(p))
 }

@@ -25,13 +25,20 @@ Safety: values always parameterized; identifiers whitelisted and quoted
 repo := orm.New[model.User](db) // pass tx to run inside a transaction
 
 u, err := repo.Find(ctx, 100)   // miss → errs.ErrNotFound
-list, _ := repo.Query(ctx).Where("status", 1).Get(ctx)
+list, _ := repo.Query(ctx).Where("status", 1).Limit(10).Get(ctx) // read scope required: default is LIMIT 0 (safe empty)
 _ = repo.Create(ctx, &model.User{Username: "tom"}) // fills ID + timestamps
 _ = repo.Delete(ctx, 100)       // soft delete via deleted_at
 ```
 
 Soft delete filters are applied automatically; `Unscoped()` removes them.
-Timestamps: `created_at/updated_at` (override with `orm.WithTimestampColumns`).
+Timestamps: default columns `created_at/updated_at/deleted_at`; for ThinkPHP-style legacy columns pass per-repository options
+`orm.WithTimestampColumns[T]("create_time", "update_time")` and `orm.WithDeletedAtColumn[T]("delete_time")` to **every**
+`orm.New` (no global config; also repeat on tx-bound/sub-repos). Schema migrations use `t.TimestampTZNow("create_time")`
+and `t.TimestampTZ("delete_time").Nullable()`; `Column.Default("gen_random_uuid()")` quotes strings, so use `Raw`/dedicated helpers.
+
+Relations: default is declarative `WithBelongsTo/WithHasOne/WithHasMany/WithManyToMany` + explicit `Preload("Field")`
+(`WithAutoPreload` is opt-in off by default); `WithPreloader`/`Builder.With` is a separate named-preloader namespace;
+`Load*` helpers are advanced/escape hatches.
 
 ## Pagination
 

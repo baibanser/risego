@@ -1,0 +1,93 @@
+// Package bootstrap 是应用唯一装配点（文档 02 §6）：显式装配，无全局容器（D03）。
+// minimal 模板仅装配核心层：配置、数据库（严格读取范围）、基础中间件与健康检查；
+// 生产级 Session/Redis/TokenAuth/CSRF/限流/Metrics/OTEL 请使用 --template api|web|admin。
+package bootstrap
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/cli"
+	"github.com/baibanser/risego/config"
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/middleware"
+	"{{.Module}}/database/migrations"
+	"{{.Module}}/routes"
+)
+
+// DatabaseConfig 数据库配置（config/database.yaml；env RISEGO_DATABASE_DSN 覆盖优先，ADR-007）。
+type DatabaseConfig struct {
+	DSN      string `yaml:"dsn"`
+	MaxConns int    `yaml:"max_conns"`
+	MinConns int    `yaml:"min_conns"`
+}
+
+// New 构造应用：仅核心层装配；DSN 非空时连接数据库并开启严格读取范围模式（ADR-064）。
+func New() (*risego.App, *database.DB, error) {
+	dbCfg, err := config.Load[DatabaseConfig]("database")
+	if err != nil {
+		return nil, nil, err
+	}
+	opts := []risego.Option{
+		risego.WithAddr(envOr("RISEGO_APP_ADDR", envOr("APP_ADDR", ":8080"))),
+		risego.WithLogger(slog.Default()),
+	}
+	var db *database.DB
+	if dbCfg.DSN != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		pool, err := database.Open(ctx, database.Options{
+			DSN:      dbCfg.DSN,
+			MaxConns: int32(dbCfg.MaxConns),
+			MinConns: int32(dbCfg.MinConns),
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		db = database.New(pool, database.WithRequireQueryLimit())
+		opts = append(opts, risego.WithDB(db))
+	}
+	app := risego.New(opts...)
+	// 基础中间件：观测/恢复/安全头/请求体上限/CORS。生产限流、认证、Session/CSRF 见 --template api。
+	app.Use(
+		middleware.RequestID(),
+		middleware.AccessLog(slog.Default()),
+		// Recover 位于观测中间件内侧：panic 请求仍写入 AccessLog。
+		middleware.Recover(),
+		middleware.SecurityHeaders(),
+		middleware.BodyLimit(1<<20),
+		middleware.CORS(middleware.CORSOptions{}),
+	)
+	if db != nil {
+		app.OnShutdown(risego.StageClose, "database", func(ctx context.Context) error {
+			db.Close()
+			return nil
+		})
+	}
+	app.Routes(func(r *risego.Router) {
+		routes.Register(r)
+	})
+	return app, db, nil
+}
+
+// Execute 应用二进制内置子命令入口（D14）：serve / migrate / route:list 等。
+func Execute() {
+	app, db, err := New()
+	if err != nil {
+		slog.Error("应用装配失败", "msg", err.Error())
+		os.Exit(1)
+	}
+	if err := cli.Execute(cli.Options{App: app, DB: db, Migrations: migrations.All()}); err != nil {
+		os.Exit(1)
+	}
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}

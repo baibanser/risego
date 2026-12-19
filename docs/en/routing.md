@@ -7,7 +7,7 @@ Route conflicts panic at registration time.
 app.Routes(func(r *risego.Router) {
     r.Get("/healthz", healthz)
     r.Group("/api/v1", func(g *risego.Group) {
-        g.Use(middleware.Auth())
+        g.Use(middleware.TokenAuth(issuer))
         g.Get("/users", ctrl.Index)
         g.Get("/users/{id}", ctrl.Show)
     })
@@ -19,5 +19,5 @@ app.Routes(func(r *risego.Router) {
 - Errors returned by handlers or middleware are mapped to the unified envelope by the innermost
   error handler, so outer observability middleware always sees the final status code.
 - 404 uses route label `unmatched`; 405 uses `method_not_allowed` with `Allow` header.
-- `rise new --template api|web|admin` generates starter projects; `rise make:crud` adds models,
-  services, controllers, validation and migrations.
+- `rise new --template minimal|api|web|admin` generates starter projects (`minimal` is the default core-layer template); `rise make:crud` adds models,
+  services, controllers, validation, migrations and no-DB controller/route tests.

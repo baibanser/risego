@@ -62,3 +62,18 @@ func TestHasherNilSafe(t *testing.T) {
 		t.Fatal("nil Hasher 不得通过")
 	}
 }
+
+// Verify 的输入/哈希非法路径统一返回 *errs.Error（invalid_argument）。
+func TestVerifyInvalidHashReturnsErrsInvalid(t *testing.T) {
+	h := NewHasher(DefaultParams())
+	for _, hash := range []string{"", "plain", "$argon2i$v=19$m=65536,t=3,p=4$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"} {
+		ok, err := h.Verify(hash, "pw")
+		if ok || err == nil || !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("Verify(%q) 应返回 invalid_argument 且 ok=false: ok=%v err=%v", hash, ok, err)
+		}
+		var ee *errs.Error
+		if !errors.As(err, &ee) {
+			t.Fatalf("Verify(%q) 应返回 *errs.Error: %v", hash, err)
+		}
+	}
+}

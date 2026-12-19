@@ -57,3 +57,58 @@ func (h *UserController) Create(c *risego.Context) error {
 	c.Response().Header().Set("Location", "/api/v1/users/"+strconv.FormatInt(id, 10))
 	return c.Created("创建成功", map[string]any{"id": id})
 }
+
+// Update PUT /api/v1/users/{id}（完整更新语义）。
+func (h *UserController) Update(c *risego.Context) error {
+	id, err := c.ParamInt64E("id")
+	if err != nil {
+		return err
+	}
+	var req validate.UpdateUserRequest
+	if err := c.Bind(&req); err != nil {
+		return err // *validate.Errors → 422
+	}
+	u, err := h.svc.Update(c, id, service.UpdateUserInput{
+		Username: req.Username,
+		Email:    req.Email,
+	})
+	if err != nil {
+		return err
+	}
+	return c.Success("更新成功", u)
+}
+
+// Patch PATCH /api/v1/users/{id}（仅更新已提交字段）。
+func (h *UserController) Patch(c *risego.Context) error {
+	id, err := c.ParamInt64E("id")
+	if err != nil {
+		return err
+	}
+	var req validate.PatchUserRequest
+	if err := c.Bind(&req); err != nil {
+		return err
+	}
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	u, err := h.svc.Patch(c, id, service.PatchUserInput{
+		Username: req.Username,
+		Email:    req.Email,
+	})
+	if err != nil {
+		return err
+	}
+	return c.Success("更新成功", u)
+}
+
+// Destroy DELETE /api/v1/users/{id}（软删除）。
+func (h *UserController) Destroy(c *risego.Context) error {
+	id, err := c.ParamInt64E("id")
+	if err != nil {
+		return err
+	}
+	if err := h.svc.Delete(c, id); err != nil {
+		return err
+	}
+	return c.NoContent()
+}

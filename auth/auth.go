@@ -270,7 +270,7 @@ func parseDateClaim(raw json.RawMessage) (time.Time, error) {
 			}
 			return time.Unix(n, 0).UTC(), nil
 		}
-		return time.Time{}, fmt.Errorf("auth: 非法日期声明 %q", s)
+		return time.Time{}, errs.NewError("invalid_argument", fmt.Sprintf("auth: 非法日期声明 %q", s))
 	}
 	var f float64
 	if err := json.Unmarshal(raw, &f); err != nil {

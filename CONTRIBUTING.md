@@ -12,23 +12,24 @@ gofmt -l .
 go vet ./...
 go test ./... -count=1
 go test -race ./... -count=1
-go run ./internal/doctest -strict ./docs ./examples
+go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
 go run ./internal/apisurface . api-surface.json && git diff --exit-code api-surface.json
 ```
 
-- 集成测试需要真实依赖（不再自动启动容器）；通过环境变量配置，缺失时自动跳过：
+- 集成测试需要真实依赖（不再自动启动容器）；通过环境变量配置并显式运行 integration tag（`-short` 才跳过 PG；非 short 且无 PG 会失败而非静默跳过）：
 
 ```bash
-export RISEGO_TEST_PG_DSN="postgres://user:pass@127.0.0.1:5432/risego?sslmode=disable"
-export RISEGO_TEST_MYSQL_DSN="user:pass@tcp(127.0.0.1:3306)/risego?parseTime=true&loc=UTC"
+export RISEGO_TEST_PG_DSN="postgres://root:root@localhost:5432/risego_test?sslmode=disable"
 export RISEGO_TEST_REDIS_ADDR="127.0.0.1:6379"
 go test -tags integration ./... -count=1
 ```
 
 ## 设计与 API 规则
 
-- 架构/分层约束见 `docs/02-总体架构设计规范.md`；依赖方向由 `depguard` 在 CI 检查。
+- 架构/分层约束见 `docs/02-总体架构设计规范.md`、`docs/architecture-boundaries.md` 与机器清单 `docs/package-layers.json`；依赖方向由 `depguard` + `internal/archcheck` 在 CI 检查。
 - 任何公开 API、行为契约或分层规则变更必须先新增 ADR（`docs/adr/ADR-NNN-*.md`，编号不复用），并同步 `docs/adr/README.md`。
+- 新增公开包/导出符号/Option/Config：必须归层（或写入 `symbol_exceptions`）、附 ADR、默认行为不变（新能力显式 opt-in）、同步文档/Skills/示例，且不得让 starter/CRUD 模板引入非 core 包。
+- 默认路径以 `docs/04-数据库与ORM设计规范.md` §0.1 为唯一权威，其他文档/Skills 只引用不复制判定。
 - 新增导出符号需运行 `go run ./internal/apisurface . api-surface.json` 登记；1.x 内禁止移除/改名导出符号或 BREAKING（见 ADR-031）。
 - 行为变更需在 `CHANGELOG.md` 升级说明列出迁移方式。
 

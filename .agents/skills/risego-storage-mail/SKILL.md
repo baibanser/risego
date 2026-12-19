@@ -1,12 +1,12 @@
 # 文件存储与邮件
 
-适用版本：v1.7.15+（risego）
+适用版本：v1.8.0+（risego）
 
 ## 模块用途
 storage.Store 抽象本地与 S3 驱动；WithMaxBytes 限制对象大小；mail/smtp 支持 TLS/STARTTLS、MIME 与瞬时失败重试。
 
-## 正确 API（可编译）
-```go
+## 正确 API（示意，符号与接收者由 skillcheck 校验）
+```text
 localStore, err := local.New(rootDir)
 if err != nil {
 	return err

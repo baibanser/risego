@@ -108,3 +108,82 @@ func TestCheckTypeSymbol(t *testing.T) {
 		t.Fatalf("类型名应命中: %v", issues)
 	}
 }
+
+// patch 版本低于当前发布也必须报错（不能只看 major/minor）。
+func TestCheckPatchVersionStale(t *testing.T) {
+	dir, surfacePath := setup(t, "适用版本：v1.7.1+\n\n`queue.WithTraceID(tid)`\n")
+	issues, _, _, err := check(dir, surfacePath, "v1.7.24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0], "v1.7.1") || !strings.Contains(issues[0], "v1.7.24") {
+		t.Fatalf("应报告 patch 版本过期: %v", issues)
+	}
+	dir2, surfacePath2 := setup(t, "适用版本：v1.7.24+\n\n`queue.WithTraceID(tid)`\n")
+	if issues2, _, _, err := check(dir2, surfacePath2, "v1.7.24"); err != nil || len(issues2) != 0 {
+		t.Fatalf("同版本应通过: issues=%v err=%v", issues2, err)
+	}
+}
+
+// 把仅存在于方法面的符号当包函数调用时应给出接收者诊断。
+func TestCheckMethodReceiverDiagnostic(t *testing.T) {
+	dir, surfacePath := setup(t, "适用版本：v1.4.0+\n\n`queue.Enqueue()`\n")
+	issues, _, _, err := check(dir, surfacePath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0], "queue.Enqueue") || !strings.Contains(issues[0], "*Backend") {
+		t.Fatalf("应报告方法接收者诊断: %v", issues)
+	}
+}
+
+// 三段限定引用 pkg.Type.Method 校验类型与方法存在性。
+func TestCheckTypeMethodReference(t *testing.T) {
+	dir, surfacePath := setup(t, "适用版本：v1.4.0+\n\n`queue.Backend.Enqueue()`\n")
+	if issues, _, _, err := check(dir, surfacePath, ""); err != nil || len(issues) != 0 {
+		t.Fatalf("合法 pkg.Type.Method 应通过: issues=%v err=%v", issues, err)
+	}
+	dir2, surfacePath2 := setup(t, "适用版本：v1.4.0+\n\n`queue.Backend.Missing()`\n")
+	issues, _, _, err := check(dir2, surfacePath2, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0], "queue.Backend.Missing") {
+		t.Fatalf("不存在的类型方法应报错: %v", issues)
+	}
+}
+
+// -surface 支持逗号分隔多个清单（如核心 + storage/s3）。
+func TestCheckMultipleSurfacesComma(t *testing.T) {
+	dir, surfacePath := setup(t, "适用版本：v1.4.0+\n\n`s3.New()` 与 `s3.Config`\n")
+	s3Surface := filepath.Join(filepath.Dir(surfacePath), "s3-api-surface.json")
+	writeFile(t, s3Surface, `[{"package":"s3","funcs":["New"],"types":["Config"]}]`)
+	if issues, _, _, err := check(dir, surfacePath+","+s3Surface, "v1.4.0"); err != nil || len(issues) != 0 {
+		t.Fatalf("多 surface 合法符号应通过: issues=%v err=%v", issues, err)
+	}
+	dir2, surfacePath2 := setup(t, "适用版本：v1.4.0+\n\n`s3.Missing`\n")
+	s3Surface2 := filepath.Join(filepath.Dir(surfacePath2), "s3-api-surface.json")
+	writeFile(t, s3Surface2, `[{"package":"s3","funcs":["New"],"types":["Config"]}]`)
+	issues, _, _, err := check(dir2, surfacePath2+","+s3Surface2, "v1.4.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0], "s3.Missing") {
+		t.Fatalf("多 surface 未知符号应报错: %v", issues)
+	}
+}
+
+func TestCheckRequiresSignatureEntry(t *testing.T) {
+	dir := t.TempDir()
+	skills := filepath.Join(dir, ".agents", "skills")
+	surface := filepath.Join(dir, "api-surface.json")
+	writeFile(t, surface, `[{"package":"queue","funcs":["Dispatch","WithTraceID"],"types":["Backend"],"methods":["*Backend.Enqueue"],"signatures":{"func:WithTraceID":"WithTraceID(string) (string)","method:*Backend.Enqueue":"(*Backend) Enqueue(context.Context, Job)"}}]`)
+	writeFile(t, filepath.Join(skills, "risego-queue", "SKILL.md"), "适用版本：v1.8.0+\n\nqueue.WithTraceID(id)\nqueue.Dispatch(job)\n*queue.Backend.Enqueue(ctx, job)\n")
+	issues, _, _, err := check(skills, surface, "v1.8.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0], "缺少签名条目") {
+		t.Fatalf("缺少 signatures 条目应报错一次，实际: %v", issues)
+	}
+}

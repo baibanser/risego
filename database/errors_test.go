@@ -14,14 +14,15 @@ import (
 // wrapDB 错误映射（S 系列语义）：唯一冲突/序列化冲突/死锁专用码，其余 internal_error。
 func TestWrapDBMapping(t *testing.T) {
 	cases := []struct {
-		code     string
-		wantIs   error
-		wantCode string
+		code       string
+		wantIs     error
+		wantCode   string
+		wantStatus int
 	}{
-		{"23505", errs.ErrUniqueViolation, "db.unique_violation"},
-		{"40001", nil, "db.deadlock"},
-		{"40P01", nil, "db.deadlock"},
-		{"42P01", nil, "internal_error"}, // 其他 PG 错误 → 兜底
+		{"23505", errs.ErrUniqueViolation, "db.unique_violation", 409},
+		{"40001", nil, "db.deadlock", 409},
+		{"40P01", nil, "db.deadlock", 409},
+		{"42P01", nil, "internal_error", 500}, // 其他 PG 错误 → 兜底
 	}
 	for _, tc := range cases {
 		fq := &fakeQuerier{}
@@ -35,8 +36,13 @@ func TestWrapDBMapping(t *testing.T) {
 		if tc.wantIs != nil && !errors.Is(err, tc.wantIs) {
 			t.Fatalf("code %s: 应映射 %v，实际 %v", tc.code, tc.wantIs, err)
 		}
-		if te, ok := err.(*errs.Error); ok && te.Code != tc.wantCode {
-			t.Fatalf("code %s: 业务码应 %s，实际 %s", tc.code, tc.wantCode, te.Code)
+		if te, ok := err.(*errs.Error); ok {
+			if te.Code != tc.wantCode {
+				t.Fatalf("code %s: 业务码应 %s，实际 %s", tc.code, tc.wantCode, te.Code)
+			}
+			if te.Status != tc.wantStatus {
+				t.Fatalf("code %s: HTTP 状态应 %d，实际 %d", tc.code, tc.wantStatus, te.Status)
+			}
 		}
 	}
 }

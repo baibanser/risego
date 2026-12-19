@@ -1,0 +1,5 @@
+T01|user-crud|1|./...|TestAcceptanceUserCRUD|routes/acceptance_hidden_test.go
+T02|order-outbox|1|./...|TestAcceptanceOrderOutboxAtomicAndIdempotent|service/acceptance_hidden_test.go
+T03|relation-list|1|./...|TestAcceptancePostRelationsAndQueryBudget|service/acceptance_hidden_test.go
+T04|cache-detail|0|./...|TestAcceptanceCacheDetail,TestAcceptanceErrorsNotCached,TestAcceptanceSingleflight,TestAcceptanceConcurrentSafety|service/acceptance_hidden_test.go
+T05|race-fix|0|./...|TestAcceptanceConcurrentReserveNoOversell,TestAcceptanceConcurrentReserveNoNegative|inventory/acceptance_hidden_test.go

@@ -1,13 +1,13 @@
 # 可观测与运维
 
-适用版本：v1.7.15+（risego）
+适用版本：v1.8.0+（risego）
 
 ## 模块用途
 Starter 日志按 config/log.yaml 以 slog JSON/Text 装配；metrics.Metrics 导出冻结 Prometheus 指标；
 middleware.Trace 产生 HTTP span；queue/schedule 指标 result 语义与运维 CLI（queue:work --once、schedule:run --once、doctor --config）。
 
-## 正确 API（可编译）
-```go
+## 正确 API（示意，符号与接收者由 skillcheck 校验）
+```text
 mt := metrics.New()
 app := risego.New(risego.WithLogger(slog.Default()))
 app.Use(middleware.RequestID(), middleware.AccessLog(slog.Default()),
@@ -27,5 +27,5 @@ app.Use(middleware.RequestID(), middleware.AccessLog(slog.Default()),
 ## 测试与门禁
 ```bash
 go test ./metrics ./middleware ./cmd/rise ./internal/scaffold
-go run ./internal/doctest -strict ./docs ./examples
+go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
 ```

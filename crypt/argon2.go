@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -125,7 +124,7 @@ func (h *Hasher) Hash(password string) (string, error) {
 	}
 	salt := make([]byte, h.p.SaltLen)
 	if _, err := rand.Read(salt); err != nil {
-		return "", fmt.Errorf("crypt: 生成盐失败: %w", err)
+		return "", errs.Wrap(err, "internal_error", "crypt: 生成盐失败")
 	}
 	key := argon2.IDKey([]byte(password), salt, h.p.Time, h.p.Memory, h.p.Threads, h.p.KeyLen)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
@@ -138,7 +137,7 @@ func (h *Hasher) Hash(password string) (string, error) {
 // 比较 use constant-time（subtle）。
 func (h *Hasher) Verify(hash, password string) (bool, error) {
 	if h == nil {
-		return false, errors.New("crypt: Hasher 不能为空")
+		return false, errs.NewError("invalid_argument", "crypt: Hasher 不能为空")
 	}
 	if h.err != nil {
 		return false, h.err
@@ -146,44 +145,44 @@ func (h *Hasher) Verify(hash, password string) (bool, error) {
 	parts := strings.Split(hash, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		// 非 argon2id 哈希一律拒绝，不尝试任何弱算法（S06）
-		return false, errors.New("crypt: 仅支持 argon2id PHC 格式")
+		return false, errs.NewError("invalid_argument", "crypt: 仅支持 argon2id PHC 格式")
 	}
 	var version int
 	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil {
-		return false, fmt.Errorf("crypt: 版本解析失败: %w", err)
+		return false, errs.Wrap(err, "invalid_argument", "crypt: 版本解析失败")
 	}
 	if version != argon2.Version {
-		return false, fmt.Errorf("crypt: 不支持的 argon2 版本 %d", version)
+		return false, errs.NewError("invalid_argument", fmt.Sprintf("crypt: 不支持的 argon2 版本 %d", version))
 	}
 	var m uint32
 	var t uint32
 	var p uint8
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil {
-		return false, fmt.Errorf("crypt: 参数解析失败: %w", err)
+		return false, errs.Wrap(err, "invalid_argument", "crypt: 参数解析失败")
 	}
 	// 外部/导入哈希参数上下界（S-02）：拒绝超大内存/线程导致 OOM/线程风暴，也拒绝极弱参数。
 	if m < minMemoryKiB || m > maxMemoryKiB {
-		return false, fmt.Errorf("crypt: argon2 m 参数不在安全范围: %d", m)
+		return false, errs.NewError("invalid_argument", fmt.Sprintf("crypt: argon2 m 参数不在安全范围: %d", m))
 	}
 	if t < minTime || t > maxTime {
-		return false, fmt.Errorf("crypt: argon2 t 参数不在安全范围: %d", t)
+		return false, errs.NewError("invalid_argument", fmt.Sprintf("crypt: argon2 t 参数不在安全范围: %d", t))
 	}
 	if p < minThreads || p > maxThreads {
-		return false, fmt.Errorf("crypt: argon2 p 参数不在安全范围: %d", p)
+		return false, errs.NewError("invalid_argument", fmt.Sprintf("crypt: argon2 p 参数不在安全范围: %d", p))
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil {
-		return false, fmt.Errorf("crypt: 盐解码失败: %w", err)
+		return false, errs.Wrap(err, "invalid_argument", "crypt: 盐解码失败")
 	}
 	if len(salt) < 8 || len(salt) > 1024 {
-		return false, fmt.Errorf("crypt: 盐长度不在安全范围: %d", len(salt))
+		return false, errs.NewError("invalid_argument", fmt.Sprintf("crypt: 盐长度不在安全范围: %d", len(salt)))
 	}
 	want, err := base64.RawStdEncoding.DecodeString(parts[5])
 	if err != nil {
-		return false, fmt.Errorf("crypt: 哈希解码失败: %w", err)
+		return false, errs.Wrap(err, "invalid_argument", "crypt: 哈希解码失败")
 	}
 	if len(want) < 16 || len(want) > 1024 {
-		return false, fmt.Errorf("crypt: 哈希长度不在安全范围: %d", len(want))
+		return false, errs.NewError("invalid_argument", fmt.Sprintf("crypt: 哈希长度不在安全范围: %d", len(want)))
 	}
 	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want))) //nolint:gosec // len(want) 已校验在 16..1024 内，转换安全
 	return subtle.ConstantTimeCompare(got, want) == 1, nil

@@ -1,0 +1,55 @@
+package validate
+
+import (
+	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/orm"
+	rvalidate "github.com/baibanser/risego/validate"
+)
+
+// CreateUserRequest POST /api/v1/users。
+type CreateUserRequest struct {
+	Username string `json:"username" validate:"required,min=3,max=30"`
+	Email    string `json:"email"    validate:"required,email"`
+}
+
+// UpdateUserRequest PUT /api/v1/users/{id}。
+type UpdateUserRequest struct {
+	Username string `json:"username" validate:"required,min=3,max=30"`
+	Email    string `json:"email"    validate:"required,email"`
+}
+
+// PatchUserRequest PATCH /api/v1/users/{id}（三态）。
+type PatchUserRequest struct {
+	Username orm.Optional[string] `json:"username" validate:"-"`
+	Email    orm.Optional[string] `json:"email" validate:"-"`
+}
+
+// Validate 仅对已提交（Some）字段投影校验；空补丁或显式 null 返回 422。
+func (r PatchUserRequest) Validate() error {
+	if r.Username.IsNull() {
+		return errs.ErrInvalid.WithMessage("字段 username 不允许显式 null")
+	}
+	if r.Email.IsNull() {
+		return errs.ErrInvalid.WithMessage("字段 email 不允许显式 null")
+	}
+	if !r.Username.IsSet() && !r.Email.IsSet() {
+		return errs.ErrInvalid.WithMessage("PATCH 至少需要一个已提交字段")
+	}
+	if v, ok := r.Username.Get(); ok {
+		check := struct {
+			Username string `json:"username" validate:"required,min=3,max=30"`
+		}{Username: v}
+		if err := rvalidate.Struct(&check); err != nil {
+			return err
+		}
+	}
+	if v, ok := r.Email.Get(); ok {
+		check := struct {
+			Email string `json:"email" validate:"required,email"`
+		}{Email: v}
+		if err := rvalidate.Struct(&check); err != nil {
+			return err
+		}
+	}
+	return nil
+}

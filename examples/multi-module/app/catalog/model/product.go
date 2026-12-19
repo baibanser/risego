@@ -1,9 +1,14 @@
 // Package model 定义 catalog 模块的领域模型。
 package model
 
-// Product 商品模型（内存示例模型，不依赖数据库）。
+import "github.com/baibanser/risego/orm"
+
+// Product 商品模型（ORM 模型；内存示例路径同样复用该模型）。
 type Product struct {
-	ID    int64  `json:"id"`
-	Name  string `json:"name"`
-	Stock int    `json:"stock"`
+	orm.Model
+	Name  string `db:"name" json:"name"`
+	Stock int    `db:"stock" json:"stock"`
 }
+
+// TableName 显式表名，避免与 orders 等模块同名资源冲突。
+func (Product) TableName() string { return "catalog_products" }

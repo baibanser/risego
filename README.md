@@ -8,7 +8,7 @@
 - 最低 Go 版本：**1.27**（坚持 1.27，不承诺更低版本；CI 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，版本调整仅在 minor 评审显式决策）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
 - 许可证：MIT
 - 采用与验证：真实用户测试/项目采用记录见 [docs/adopters.md](docs/adopters.md)（当前 0 条，待验证；不将目标表述为已达成）
-- 当前版本：**v1.7.24（多模块与 ORM 开发体验专项整改，阶段一至三，ADR-058–061）**：模块路由生成到模块内 `app/<module>/routes/` 并显式注入认证包装；`--dir` 校验/单项生成落盘/生成器冲突回滚；新增 `rise make:module` 标准模块骨架与 `examples/multi-module`；CRUD 补齐 PUT 完整更新与 PATCH 三态（`Optional` JSON/Text、`:nullable`、`Validate()` 投影校验）；查询严格范围模式（opt-in）、`Limit`/`Page`/`NoLimit` 后调用覆盖、租户关系 fail-closed 与 ManyToMany 中间表租户过滤；`api-surface.json` 相对 v1.7.23 新增 8 个符号、0 移除/0 签名变更；
+- 当前版本：**v1.8.0（v1.8 治理发布：三层边界/默认路径、多模块闭环、CRUD/PATCH/UUID、AI 任务闭环与生命周期联动，ADR-062–072）**：模块路由生成到模块内 `app/<module>/routes/` 并显式注入认证包装；`--dir` 校验/单项生成落盘/生成器冲突回滚；新增 `rise make:module` 标准模块骨架与 `examples/multi-module`；CRUD 补齐 PUT 完整更新与 PATCH 三态（`Optional` JSON/Text、`:nullable`、`Validate()` 投影校验）；查询严格范围模式（opt-in）、`Limit`/`Page`/`NoLimit` 后调用覆盖、租户关系 fail-closed 与 ManyToMany 中间表租户过滤；`api-surface.json` 相对 v1.7.23 新增 8 个符号、0 移除/0 签名变更；
   v1.7.23（替代发布 v1.7.22：第二轮复审整改与 CRUD 生成器增强 + CI lint/mkdocs/测试稳定性/覆盖率门禁/服务镜像源修复，ADR-053–057）：复核/复审整改涵盖行锁与分页顺序、Count 子查询、游标选列校验、调度优雅排空、热路径与性能治理、多租户/ORM 写路径边界、Schema 索引默认命名与 63 字节截断、`ScopeWhere` 写路径守卫、空分组报错、Queue OTel 快路径与 4xx 默认错误日志 Info；`make:crud --field` 扩展 decimal/uuid/time/jsonb、软删除部分唯一索引、外键 `ref=table.col` 与 `belongs=Struct`（BelongsTo）生成；`api-surface.json` 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更；
   v1.7.22（未完成发布，标签保留不移动）：CI 服务容器拉取 `public.ecr.aws` postgres/redis 镜像触发 `Data limit exceeded`，已由 v1.7.23 替代；
   v1.7.21（未完成发布，标签保留不移动）：CI `--short` 查询超时测试偶发失败与分项覆盖率门禁（crypt/orm/migrate/idempotency 低于基线）失败，已由 v1.7.22 替代；
@@ -40,9 +40,9 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.24
+go install github.com/baibanser/risego/cmd/rise@v1.8.0
 
-# 2. 生成项目（API Starter；--template web|admin 可生成页面版）
+# 2. 生成项目（默认 minimal 核心层；--template api 为生产设施，web|admin 含页面）
 rise new myapp --module github.com/you/myapp
 cd myapp
 
@@ -66,11 +66,12 @@ go run . migrate           # 建表（advisory lock 互斥）
 go run . route:list        # 查看路由表
 ```
 
-`make:module` 仅创建模块目录占位、`routes/doc.go`、基础测试与模块 README，不修改 `bootstrap/app.go`/根 `routes`；模块路由需在装配层显式调用并传入认证包装（starter 为 `routes.RequireAuth`）。模块依赖边界见 `docs/02-总体架构设计规范.md` §8 与 `examples/multi-module` 示例。
+`make:module` 仅创建模块目录占位、`routes/doc.go`、基础测试与模块 README，不修改 `bootstrap/app.go`/根 `routes`；模块路由需在装配层显式调用并传入认证包装（完整 alias 接线片段见生成的 `app/<module>/routes/<table>.go` 顶部注释与模块 README，starter 根包装为 `rootroutes.RequireAuth`）。模块配置约定为 `config/<module>.yaml` + `RISEGO_<MODULE大写>_<Go字段名大写>` 覆盖（由 bootstrap 显式 `config.Load[ModuleConfig](moduleDir)`，与全局配置不隐式合并）。Starter 自动生成 `bootstrap/module_boundary_test.go` 校验跨模块与模块内依赖方向；`examples/multi-module` 提供内存默认 + `NewWithDB` ORM/PostgreSQL 双后端与 `-tags integration` 示例测试（`go test -tags integration ./examples/multi-module/...`）。边界与配置详见 `docs/02-总体架构设计规范.md` §8/§10、`docs/quickstart.md`。
 
-Starter 模板：`api`（默认，纯 JSON API）/ `web`（`view` 子目录页面模板 +
-`public/assets` + `view` 包渲染）/ `admin`（web + `/admin` 页面骨架；登录与鉴权按业务接入
-`auth`、`auth/rbac`，不随 Starter 生成）。
+Starter 模板（三层入门见 [快速开始](docs/quickstart.md)）：
+- `minimal`（默认，核心层入门）：配置/数据库（默认启用严格读取范围 `WithRequireQueryLimit`）/基础中间件/healthz + 模块边界测试；不含生产设施。
+- `api`（进阶层，生产设施）：OTEL/Trace、Metrics、Session/Redis、TokenAuth、CSRF、RateLimit/Metrics 等。
+- `web`（`view` 子目录页面模板 + `public/assets` + `view` 包渲染）/ `admin`（web + `/admin` 页面骨架；登录与鉴权按业务接入 `auth`、`auth/rbac`，不随 Starter 生成）。
 
 应用二进制内置子命令（D14，由 `cli.Execute` 提供）：
 
@@ -88,15 +89,15 @@ view:check [--dump] / view:list [--tree]
 
 路由基于 Go 标准库 `ServeMux` 模式（该特性需 Go 1.22+；受支持工具链最低 Go 1.27），参数语法 `{id}`（`:id` 自动归一化），冲突在**注册期** panic：
 
-```go
+```text
 app.Routes(func(r *risego.Router) {
 	r.Get("/healthz", healthz)
 	r.Static("/assets", "./public")
 
 	r.Group("/api/v1", func(g *risego.Group) {
-		g.Use(middleware.Auth())                    // 分组中间件
+		g.Use(middleware.TokenAuth(issuer))         // 分组中间件（认证用 TokenAuth，issuer 由 bootstrap 注入）
 		g.Get("/users", ctrl.Index)
-		g.Get("/users/{id}", ctrl.Show)             // ctx.ParamInt64("id")
+		g.Get("/users/{id}", ctrl.Show)             // ctx.ParamInt64E("id")
 		g.Post("/users", ctrl.Create)
 		g.Delete("/users/{id}", ctrl.Destroy)
 	})
@@ -105,7 +106,7 @@ app.Routes(func(r *risego.Router) {
 
 ### Handler 唯一形态与缓冲响应（D09）
 
-```go
+```text
 type Handler func(ctx *risego.Context) error
 ```
 
@@ -113,9 +114,13 @@ type Handler func(ctx *risego.Context) error
 - handler 返回非 nil error → 缓冲响应丢弃，交由错误映射（见下文）。
 - 流式例外：`ctx.Stream` / `ctx.SSE` 立即 commit，此后 error 仅记日志。
 
-```go
+```text
 func (c *UserController) Show(ctx *risego.Context) error {
-	u, err := c.svc.Find(ctx, ctx.ParamInt64("id"))
+	id, err := ctx.ParamInt64E("id")
+	if err != nil {
+		return err // invalid_argument → 422
+	}
+	u, err := c.svc.Find(ctx, id)
 	if err != nil {
 		return err // errs.ErrNotFound → 404 包络
 	}
@@ -130,7 +135,7 @@ func (c *UserController) Show(ctx *risego.Context) error {
 
 ### 中间件
 
-```go
+```text
 app.Use(
 	middleware.Recover(),                                // panic → 500 包络
 	middleware.RequestID(),                              // X-Request-Id
@@ -149,7 +154,7 @@ app.Use(
 
 ### 请求绑定与验证（D08）
 
-```go
+```text
 type CreateUserRequest struct {
 	Username string `json:"username" validate:"required,min=3,max=32"`
 	Email    string `json:"email"    validate:"required,email"`
@@ -165,8 +170,8 @@ func (c *UserController) Create(ctx *risego.Context) error {
 ```
 
 - 来源按 `Content-Type` 决定**单一来源**（JSON/表单/query），无多来源合并。
-- 强类型读取器：`Query/QueryInt/QueryInt64`、`Param/ParamInt64/ParamUUID`、
-  `Post/PostInt64`、`Header/Cookie`、`File`（上传）。
+- 强类型读取器：`Query/QueryInt/QueryInt64`、`Param/ParamInt64/ParamInt64E/ParamUUID`、
+  `Post/PostInt64/PostInt64E`、`Header/Cookie`、`File`（上传）。
 - TP 兼容层（不推荐新代码）：`ctx.Input/All/Only/Except`；
   字符串规则适配 `validate.FromRules(map[string]string{"username": "require|min:3"})`。
 
@@ -176,7 +181,7 @@ func (c *UserController) Create(ctx *risego.Context) error {
 
 全框架唯一错误类型在独立包 `errs`（第 0 层），所有组件共用：
 
-```go
+```text
 return errs.ErrNotFound                                        // 哨兵，404
 return errs.Wrap(err, "order.already_paid", "订单已支付")       // 业务码 + cause 仅日志可见
 return errs.NewError("wallet.insufficient_balance", "余额不足", errs.WithStatus(409))
@@ -194,7 +199,7 @@ return errs.NewError("wallet.insufficient_balance", "余额不足", errs.WithSta
 
 ### 连接与 QueryBuilder
 
-```go
+```text
 pool, err := database.Open(ctx, database.Options{DSN: os.Getenv("RISEGO_DATABASE_DSN")})
 db := database.New(pool, database.WithMetrics(m), database.WithDebugTxGuard())
 defer db.Close()
@@ -220,7 +225,7 @@ users, err := db.Table("user").
 
 ### 事务（D10：显式传参）
 
-```go
+```text
 err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 	if _, err := tx.Table("orders").Insert(ctx, order); err != nil {
 		return err // 回滚
@@ -236,7 +241,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 
 ### 泛型 ORM
 
-```go
+```text
 type User struct {
 	orm.Model                     // ID/CreatedAt/UpdatedAt/DeletedAt
 	Username string `db:"username"`
@@ -249,20 +254,19 @@ repo := orm.New[model.User](db)  // 传 tx 即走事务
 
 u, err := repo.Find(ctx, 100)    // 未命中 → errs.ErrNotFound
 _ = repo.Create(ctx, &model.User{Username: "tom"}) // 回填 ID + UTC 时间戳
-_ = repo.UpdateByID(ctx, 100, map[string]any{"status": 2})
 _ = repo.Delete(ctx, 100)        // 软删除（deleted_at），Unscoped() 关闭过滤
 page, _ := repo.Query(ctx).Where("status", 1).Paginate(ctx, 1, 15)
 ```
 
-- **更新怎么选**（完整示例见 `docs/04-数据库与ORM设计规范.md` §5.9）：部分更新/显式 NULL 用 `orm.Optional[T]` + `orm.PatchOf` + `UpdatePatch`；按字段掩码完整更新用 `UpdateFields`；读改写差异列用 `UpdateChanged`；白名单过滤后的动态列用 `UpdateByID`（版本化仓储需在 map 中带 `data["version"]`）；批量/性能路径用 `UpdateByIDs` 或底层 QueryBuilder。`UpdateByID(ctx, id, map)` 仅代表动态列入口，不建议接收未过滤的请求 map。
-- **关联关系示例**：HasMany/HasOne/BelongsTo/ManyToMany 的完整最小示例与租户约束见 `docs/04-数据库与ORM设计规范.md` §5.7；关系加载使用 `Preload`/`WithAutoPreload`，单次批量 `IN` 加载不会产生 N+1。
+- **默认路径**（唯一权威表见 `docs/04-数据库与ORM设计规范.md` §0.1）：业务模型查询/列表默认 ORM `Find`/`Query...Get/First/Paginate`；PUT 完整更新用 `UpdateFields`（生成 CRUD 同款），PATCH 部分更新/显式 NULL 用 `orm.Optional[T]` + `orm.PatchOf` + `UpdatePatch`，读改写差异列用 `UpdateChanged`；`Save` 用于整模型全列保存，`UpdateByID` 仅用于白名单过滤后的动态 map，批量/性能路径用 `UpdateByIDs` 或底层 QueryBuilder。
+- **关联关系示例**：HasMany/HasOne/BelongsTo/ManyToMany 的完整最小示例与租户约束见 `docs/04-数据库与ORM设计规范.md` §5.7；默认使用声明式 `With*` + 显式 `Preload`（`WithAutoPreload` 默认关闭），`Load*` 仅作非声明式临时加载，单次批量 `IN` 加载不会产生 N+1。
 
 模型事件：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/
 AfterUpdate/BeforeDelete/AfterDelete`；Before 钩子错误中止 SQL，After 钩子错误**不会自动回滚**已执行写入（需原子性请在显式事务内调用并透传错误，文档 04 §5.1）；模型任意 `float32/float64` 字段在构造期报错（D18；金额须用 decimal/pgtype.Numeric）。
 
 ### Schema 与迁移
 
-```go
+```text
 func (m createUsers) Up(b *schema.Builder) error {
 	b.Create("user", func(t *schema.Table) {
 		t.BigIncrements("id")
@@ -281,7 +285,7 @@ func (m createUsers) Up(b *schema.Builder) error {
 
 ## 认证与会话
 
-```go
+```text
 store := memory.New()                      // 生产：redis.New(rdb, time.Hour)
 app.Use(middleware.Session(store, session.Config{Secure: true}))
 app.Use(middleware.CSRF())                 // S03：仅 Cookie 写请求，Bearer 跳过
@@ -306,7 +310,7 @@ app.Use(middleware.RequirePermissionWithPolicy(auth.DefaultPolicy(), "user.updat
 
 ### Cache（Memory / Redis）
 
-```go
+```text
 store := memory.New()                      // 生产：redis.New(rdb)
 key := cache.MustKey("user", "100")        // 模块:实体:标识
 _ = cache.Set(ctx, store, key, user, time.Minute)  // TTL 必须显式
@@ -323,23 +327,26 @@ Redis 故障**报错不静默**；`cache.Forever` 为显式永久常量。
 
 ### Queue（PostgreSQL 驱动，至少一次）
 
-```go
+```text
 type SendEmail struct{ UserID int64 }
 
 func (j *SendEmail) Name() string { return "send_email" }
 func (j *SendEmail) Handle(ctx context.Context) error { /* 幂等业务 */ return nil }
 
 _ = queue.EnsureTables(ctx, db)
-_, _ = queue.Dispatch(ctx, db, &SendEmail{UserID: 100},
+_, _ = queue.DispatchDB(ctx, db, &SendEmail{UserID: 100},
 	queue.Unique("email:100"), queue.Delay(30*time.Second), queue.MaxAttempts(5))
 
 handlers := queue.HandlerRegistry{
 	"send_email": func(payload []byte) (queue.Job, error) {
-		job, err := queue.Decoder[SendEmail](payload)
-		return &job, err
+		var job SendEmail
+		if err := json.Unmarshal(payload, &job); err != nil {
+			return nil, err
+		}
+		return &job, nil
 	},
 }
-worker := queue.NewWorker(db, handlers, queue.WithConcurrency(4), queue.WithMetrics(m))
+worker := queue.NewWorker(queue.NewPostgresBackend(db), handlers, queue.WithConcurrency(4), queue.WithMetrics(m))
 ```
 
 `SKIP LOCKED` 多 worker 认领；租约超时重投（**至少一次**，Job 必须幂等）；
@@ -347,7 +354,7 @@ worker := queue.NewWorker(db, handlers, queue.WithConcurrency(4), queue.WithMetr
 
 ### Scheduler / Event / Storage / Mail
 
-```go
+```text
 sched := schedule.New().WithLocker(store)  // 多实例 cache.Lock 互斥
 _ = sched.EveryMinute("clean", cleanFn)
 _ = sched.DailyAt("reports", "02:00", genFn, schedule.WithTimezone(loc))
@@ -368,11 +375,11 @@ _ = mailer.Send(ctx, mail.Message{To: []string{"a@x.com"}, Subject: "hi", Text: 
 
 ## 可观测性
 
-```go
+```text
 m := metrics.New()                                // §11.2 十项指标，命名冻结
 app.Use(middleware.Metrics(m))                    // HTTP 指标（route=模板，防高基数）
 db := database.New(pool, database.WithMetrics(m)) // 查询耗时/慢 SQL（>200ms）
-worker := queue.NewWorker(db, handlers, queue.WithMetrics(m))
+worker := queue.NewWorker(queue.NewPostgresBackend(db), handlers, queue.WithMetrics(m))
 r.Get("/metrics", ...)                            // 挂 metrics.Handler()
 
 app.Use(middleware.Trace())                       // OTel：X-Trace-Id + 日志 trace_id
@@ -385,13 +392,28 @@ app := risego.New(risego.WithHealthChecks(map[string]risego.HealthCheck{
 // 自动注册 /healthz（Liveness）与 /readyz（Readiness，单项 500ms 超时）
 ```
 
-优雅停机（总纲 §11.5 五阶段固定顺序）：
+优雅停机（总纲 §11.5 五阶段固定顺序；`App.Shutdown` 只执行已注册 hook，不拥有资源）：
 
-```go
-app.OnShutdown(risego.StageQueue, "worker", func(ctx context.Context) error {
-	return worker.Stop(ctx)
+```text
+// 可编译参考：examples/snippets/lifecycle；独立进程：queue:work / schedule:run 由 CLI 信号 context 驱动组件自身 Run/WithShutdownTimeout 排空（推荐默认）。
+// 进程内同用：组件 WithShutdownTimeout 必须严格小于 App 阶段/Hook/剩余预算（默认 StageScheduler=15s、StageQueue=30s，
+// 而组件默认 30s，不能直接组合）；标准组合：Runner 10s、Worker 20s。
+runner := schedule.New().WithShutdownTimeout(10 * time.Second)
+worker := queue.NewWorker(queue.NewPostgresBackend(db), handlers, queue.WithShutdownTimeout(20*time.Second))
+app := risego.New(risego.WithDB(db), risego.WithShutdownConfig(risego.ShutdownConfig{
+	TotalTimeout: 60 * time.Second,
+	StageTimeout: map[risego.ShutdownStage]time.Duration{
+		risego.StageScheduler: 15 * time.Second,
+		risego.StageQueue:     30 * time.Second,
+	},
+}))
+// 进程内：StageScheduler/StageQueue hook 分别 cancel() 并等待 runner.Run / worker.Run 返回（Worker 无 Stop 方法）。
+app.OnShutdown(risego.StageQueue, "queue", func(ctx context.Context) error {
+	cancel()
+	return <-done
 })
-// Server → after-requests → scheduler → queue(30s) → flush → close
+// Server → after-requests → scheduler(15s) → queue(30s) → flush → close
+// DB/Redis 关闭由 bootstrap 注册的 StageClose hook 完成（Starter 默认已注册）
 ```
 
 ---
@@ -402,7 +424,7 @@ app.OnShutdown(risego.StageQueue, "worker", func(ctx context.Context) error {
 go run . config:check    # 必需环境变量 + 密钥强度（最小长度）+ .env 提示
 ```
 
-```go
+```text
 cli.Execute(cli.Options{
 	App:         app,
 	DB:          db,
@@ -415,12 +437,18 @@ cli.Execute(cli.Options{
 
 ## 测试
 
+README 内代码块为示意片段（`text`）；完整可编译示例见 `examples/blog-api`（HTTP/ORM/Queue/Cache/事务）与 `examples/multi-module`；API 符号与过时表述由 `cmd/rise` 文档一致性测试守卫。
+
 ```bash
 go test ./... -count=1            # 单元
 go test -race ./... -count=1      # 并发
-go test -tags integration ./...   # 集成测试（设置 RISEGO_TEST_PG_DSN / RISEGO_TEST_REDIS_ADDR；CI 由 services 注入）
-go run ./internal/doctest ./docs  # 文档示例编译门禁
+go test -tags integration ./...   # 集成测试（-short 跳过 PG；非 short 需真实 PG/Redis，设置 RISEGO_TEST_PG_DSN / RISEGO_TEST_REDIS_ADDR；CI 由 services 注入）
+go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills  # 文档示例编译门禁（仅编译含 package 的 go 块）
+bash scripts/ai-task-run.sh selfcheck --static  # AI 任务夹具静态自检（不写正式台账）
 ```
+
+示例矩阵见 [`examples/README.md`](examples/README.md)（blog-api / multi-module / idempotency / template / plugin-hello）；
+AI 开发任务集见 [`docs/ai-tasks.md`](docs/ai-tasks.md)，正式结果台账见 [`docs/ai-task-ledger.md`](docs/ai-task-ledger.md)。
 
 ---
 
@@ -437,9 +465,11 @@ risego/
 ├── validate/ cache/ session/ auth/ crypt/ middleware/
 ├── queue/ schedule/ event/ storage/ mail/ metrics/ cli/ view/
 ├── internal/{templates,scaffold,doctest,apisurface}/
-├── examples/blog-api/   # 可运行示例（完整 MVC 页面 + /api/v1 API）
+├── examples/blog-api/   # 可运行示例（完整 MVC 页面 + /api/v1 API + 用户 CRUD/关联列表/缓存/Outbox）
 ├── examples/multi-module/ # 多模块示例（catalog/orders 显式装配与导入边界测试）
-├── docs/                # 01–06 设计文档 + 模板系统 + ADR + en/ + 快照
+├── examples/README.md   # 示例矩阵与对应 AI 任务（blog-api/multi-module/idempotency/template/plugin-hello）
+├── scripts/ai-task-run.sh # AI 开发任务验收脚本（T01–T05，夹具在 scripts/ai-tasks/）
+├── docs/                # 01–06 设计文档 + 模板系统 + ADR + en/ + 快照 + ai-tasks/ai-task-ledger
 └── .agents/skills/      # AI 代理技能（16 个）
 ```
 
@@ -454,8 +484,7 @@ risego/
 5. 错误模型：`errs.Error` 业务码与 HTTP 状态码解耦，生产响应永不泄漏内部信息（S17）。
 6. 模型禁 `float32/float64`（D18；金额用 `decimal`/`pgtype.Numeric`）；时间统一 UTC + `timestamptz`（D19）。
 
-## 文档
-## 文档站点
+## 文档与文档站点
 
 文档站随 `v*` tag 自动构建部署（GitHub Pages，`docs.yml`）；本地预览：
 
@@ -469,24 +498,28 @@ pip install -r requirements-docs.txt && mkdocs serve
 | 00 | 《RiseGo Framework 建设方案》（总纲，仓库外工作区） | 决策 D01–D22、路线图 |
 | 01 | [产品需求与总体规划](docs/01-产品需求与总体规划.md) | 定位/边界/版本 |
 | 02 | [总体架构设计规范](docs/02-总体架构设计规范.md) | 分层/依赖/生命周期 |
-| 03 | [API 设计规范](docs/03-API设计规范.md) | 47 个签名逐条规范 |
+| 03 | [API 设计规范](docs/03-API设计规范.md) | 50 个签名/契约项逐条规范 |
 | 04 | [数据库与 ORM 设计规范](docs/04-数据库与ORM设计规范.md) | SQL 规则/边界行为 |
 | 05 | [实施与质量验收规范](docs/05-实施与质量验收规范.md) | 测试/CI/门禁 |
 | 06 | [错误模型与错误码规范](docs/06-错误模型与错误码规范.md) | 业务码登记表 |
 | — | [英文核心文档](docs/en/index.md) | quick-start/handler/orm/error-model |
 | — | [模板系统](docs/template/README.md) | `view` 语法 / 配置 / 过滤器 / 错误码 / TP5.1 迁移 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…061 |
+| — | [快速开始（分层入门）](docs/quickstart.md) | 基础 minimal / 进阶 api|web|admin / 专业 opt-in |
+| — | [架构边界与包层级](docs/architecture-boundaries.md) / [机器清单](docs/package-layers.json) | core/optional/professional 三层、符号例外与新增抽象准入 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…072 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 | — | [队列契约](docs/queue-contract.md)（Outbox 标准） / [幂等处理规范](docs/idempotency.md) | 异步可靠性与幂等示例（`examples/blog-api`、`examples/idempotency`） |
 | — | [PostgreSQL 高级能力配方](docs/pg-advanced.md) / [采用与验证台账](docs/adopters.md) | COPY/LISTEN/NOTIFY/全文检索/pgvector 边界；真实采用记录（当前 0 条待验证） |
+| — | [AI 开发任务集](docs/ai-tasks.md) / [AI 任务结果台账](docs/ai-task-ledger.md) | T01–T05 任务文档、验收脚本与正式结果（当前 0 条正式记录；与真实采用台账分开） |
+| — | [示例矩阵](examples/README.md) | 官方示例覆盖能力、运行/测试命令与对应 AI 任务 |
 
 ## 里程碑
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.24**；见 ADR-058–061 与 CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.8.0**；见 ADR-062–072 与 CHANGELOG）。完整路线图见文档 01 §4。
 
-## v1.7.15 增量（ADR-038/ADR-039）
+## v1.7.15 增量（历史，ADR-038/ADR-039）
 
 - Starter 日志按 `config/log.yaml` 装配 slog（JSON/Text + 级别，非法值启动失败），OTel 按 `OTEL_EXPORTER_OTLP_ENDPOINT` 可选装配 Provider 并在停机刷新；仅 HTTP span，DB/Queue 以 trace_id 透传。
 - 队列终态失败指标由 retry 修正为 failed；新增 `queue:work --once`、`schedule:run --once`、`Worker.RunOnce`、`Runner.RunOnce`；`doctor --config` 严格校验 starter 配置字段/枚举。
@@ -497,7 +530,7 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - storage 新增 `WithMaxBytes`，local 文件 0600/子目录 0700，S3 真实端点联调测试（env gated）；mail 新增 `RetryPolicy`/`smtp.NewWithPolicy`。
 - AI Skills 扩至 16 个；详见 `docs/audit-2026-12-18.md` 与 `CHANGELOG.md` Unreleased。
 
-## 已知限制（v1.7.15）
+## 已知限制（累计至 v1.8.0）
 
 - **v1.7.12 嵌套事务边界（ADR-037）**：内层清理失败或返回序列化冲突/死锁（40001/40P01）会使根事务不可提交，外层捕获错误后仍会回滚并返回错误；序列化冲突重试请用 `database.WithRetry` 包裹整个 `DB.Transaction`。
 - **v1.7.12 After Hook 语义（ADR-037）**：After 钩子在 SQL 执行后运行并原样返回错误，不自动回滚写入；非事务调用下写入已持久化，需要原子回滚时在显式 `DB.Transaction` 内调用并透传错误（1.x 行为不变，文档 04 §5.1）。
@@ -536,8 +569,7 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
   hook 不再阻塞停机（后台 goroutine 仍可能运行，hook 应尊重 ctx）。`OnCommit` 自
   v1.7.9 起默认启用有界 worker pool（2 worker/256 队列，可用 `database.WithOnCommitConfig`
   调整），队列满时降级为独立 goroutine（不丢弃；`WithOnCommitOverflow(Sync)` 可同步降级，
-  `WithOnCommitFailureHandler`/`OnCommitError` 可观测失败，ADR-050），建议 `StageClose` 调用
-  `DB.WaitOnCommit(ctx)`；关键持久事件仍应使用 `DispatchTx`。
+  `WithOnCommitFailureHandler`/`OnCommitError` 可观测失败，ADR-050）。注入 `WithDB` 时 App 在 StageFlush 前自动等待 `WaitOnCommit`；仅直接持有 DB 且未注入 App 时才需在退出路径自行调用 `DB.WaitOnCommit(ctx)`，`DB.Close` 由 bootstrap 注册的 `StageClose` hook 负责；关键持久事件仍应使用 `DispatchTx`。
 - `auth.SetCanFunc`、`auth.Can` 与 `middleware.RequirePermission` 保留兼容但已 Deprecated，新代码
   使用 `middleware.RequirePermissionWithPolicy(auth.DefaultPolicy(), action)` / 实例级 `auth.Policy`
   （ADR-025/052）；计划 **v2.0 移除**。插件包级注册表已随 ADR-047 移除，v2 清退矩阵见 ADR-052。

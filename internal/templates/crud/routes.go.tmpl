@@ -8,13 +8,26 @@ import (
 )
 
 // Register{{.Name}}Routes 注册模块内 {{.Table}} 路由；需由应用装配层显式调用并传入认证包装：
-//   svc := service.New{{.Name}}Service(db)
-//   ctrl := controller.New{{.Name}}Controller(svc)
-//   r.Group("/api/v1", func(g *risego.Group) {
-//       routes.Register{{.Name}}Routes(g, ctrl, routes.RequireAuth)
-//   })
 //
-// 认证包装由 starter 的 routes.RequireAuth 或等价鉴权中间件提供；
+// 接线示例（bootstrap 唯一装配点显式接入；生成器不会修改 bootstrap/根 routes）：
+//
+//	import (
+//		"{{.Module}}/app/{{.ModuleDir}}/controller"
+//		{{.ModuleDir}}routes "{{.Module}}/app/{{.ModuleDir}}/routes"
+//		"{{.Module}}/app/{{.ModuleDir}}/service"
+//		rootroutes "{{.Module}}/routes"
+//		"github.com/baibanser/risego"
+//	)
+//
+//	svc := service.New{{.Name}}Service(db)
+//	ctrl := controller.New{{.Name}}Controller(svc)
+//	app.Routes(func(r *risego.Router) {
+//		r.Group("/api/v1", func(g *risego.Group) {
+//			{{.ModuleDir}}routes.Register{{.Name}}Routes(g, ctrl, rootroutes.RequireAuth)
+//		})
+//	})
+//
+// 认证包装由 starter 的 rootroutes.RequireAuth 或等价鉴权中间件提供；
 // 未认证请求返回 401，避免直接上线裸奔。
 func Register{{.Name}}Routes(g *risego.Group, ctrl *controller.{{.Name}}Controller, auth func(risego.Handler) risego.Handler) {
 	if auth == nil {

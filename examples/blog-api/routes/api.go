@@ -35,8 +35,9 @@ func Register(r *risego.Router, authMW risego.Middleware, users *controller.User
 				"version": "v1",
 				"base":    "/api/v1",
 				"endpoints": []string{
-					"GET /api/v1/posts", "GET /api/v1/posts/{id}（公开只读）",
+					"GET /api/v1/posts", "GET /api/v1/posts/{id}（公开只读；列表支持 include=author,comments）",
 					"GET /api/v1/users", "GET /api/v1/users/{id}", "POST /api/v1/users",
+					"PUT /api/v1/users/{id}", "PATCH /api/v1/users/{id}", "DELETE /api/v1/users/{id}",
 					"POST /api/v1/posts", "PUT /api/v1/posts/{id}", "DELETE /api/v1/posts/{id}",
 				},
 			})
@@ -45,6 +46,9 @@ func Register(r *risego.Router, authMW risego.Middleware, users *controller.User
 		g.Get("/users", users.Index)
 		g.Get("/users/{id}", users.Show)
 		g.Post("/users", users.Create)
+		g.Put("/users/{id}", users.Update)
+		g.Patch("/users/{id}", users.Patch)
+		g.Delete("/users/{id}", users.Destroy)
 
 		g.Post("/posts", middleware.RequirePermissionWithPolicy(auth.DefaultPolicy(), "post.create")(posts.Create))
 		g.Put("/posts/{id}", middleware.RequirePermissionWithPolicy(auth.DefaultPolicy(), "post.update")(posts.Update))

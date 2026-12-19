@@ -128,7 +128,7 @@ RiseGo 的定位是：保留 ThinkPHP 5.1 简洁、易用的开发体验，同�
 | --- | --- | --- | --- |
 | `Context.View` 签名 | **保持** `View(name string, data any) error` | 无破坏 | `docs/03 §5.1:140` 已定 |
 | 模板名称解析 | **双模**：先按注册键精确匹配（`"home.html"`），未命中再按无后缀映射（`"index/index"`） | 向后兼容 | 兼容已生成项目与历史平铺写法 |
-| `WithTemplates` | **保留**，定位为“手工装配/测试逃生口” | 无破坏 | 已有 `api-surface.json:775` |
+| `WithTemplates` | **保留但 Deprecated**，手工装配/测试逃生口，v2.0 清退候选 | 无破坏 | 已有 `api-surface.json:775` |
 | 新增 `WithViewConfig` | 新增，集中配置目录/FS/后缀/空值策略/限额 | 纯新增 | 本文 §5.2 |
 | `WithTemplates` 与 `WithViewConfig` 同时使用 | **fail fast**（`view.config_invalid`），不静默择一 | 行为收紧 | 避免歧义配置 |
 | `ctx.Assign` | **首期不引入** | 无变更 | §5.3 |
@@ -1023,7 +1023,7 @@ docs/template/
 ### 15.4 示例与 doctest 约束
 
 - 示例目录：`examples/template/`（`main.go` + `app/controller/home.go` + `view/...`），MUST 可 `go run`。
-- 本文已位于 `docs/` 内，CI 以 `go run ./internal/doctest -strict ./docs ./examples` 校验：
+- 本文已位于 `docs/` 内，CI 以 `go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills` 校验：
   - 只有含 `package ` 声明的 `go` 围栏会被提取编译；
   - `-strict` 下**存在无 `package` 的 `go` 围栏即失败**，因此本文与 `docs/template/*` 的**目标 API 统一用 text 围栏**（`docs/05 §5:90`）；
   - 禁止写“看起来能编译但实际不存在”的 `go` 代码块；API 落地后再改为 `go` 围栏并保证可编译。
@@ -1083,7 +1083,7 @@ view/compat/thinkphp51/
 | 语法 | RiseGo 简化语法 + `{{ }}` 原生透传 |
 | 渲染入口 | `ctx.View(name string, data any) error`（**签名不变**） |
 | 名称解析 | 注册键精确优先，其次无后缀映射（双模） |
-| 装配 | `WithViewConfig(view.Config)`；`WithTemplates` 保留为逃生口，二者互斥 |
+| 装配 | `WithViewConfig(view.Config)`；`WithTemplates` 已 Deprecated（1.x 保留逃生口，v2.0 清退候选），二者互斥 |
 | 目录 | `view/`，支持子目录 |
 | 后缀 | `.html` |
 | 变量传递 | `View(name, data)` + `Config.Globals`；**无 `ctx.Assign`** |

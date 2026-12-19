@@ -33,10 +33,10 @@ func (r Patch{{.Name}}Request) Validate() error {
 		hasSet = true
 	}
 {{if not .Nullable}}	if r.{{.Name}}.IsNull() {
-		return errs.NewError("invalid_argument", "字段 {{.Column}} 不允许显式 null")
+		return errs.ErrInvalid.WithMessage("字段 {{.Column}} 不允许显式 null")
 	}
 {{end}}{{end}}{{end}}	if !hasSet {
-		return errs.NewError("invalid_argument", "PATCH 至少需要一个已提交字段")
+		return errs.ErrInvalid.WithMessage("PATCH 至少需要一个已提交字段")
 	}
 	check := struct {
 {{range .Fields}}{{if .Updatable}}		{{.Name}} *{{.GoType}} `json:"{{.Column}}"{{if .UpdateValidateTag}} validate:"{{.UpdateValidateTag}}"{{end}}`
@@ -48,5 +48,5 @@ func (r Patch{{.Name}}Request) Validate() error {
 		return err
 	}
 	return nil
-{{else}}	return errs.NewError("invalid_argument", "{{.Name}} 无可更新字段")
+{{else}}	return errs.ErrInvalid.WithMessage("{{.Name}} 无可更新字段")
 {{end}}}

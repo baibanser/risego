@@ -2,9 +2,13 @@
 
 展示 RiseGo 全栈能力端到端：**Migration → Seed → route → controller →
 bind/validate → service → orm → 响应/错误包络**，外加 **Web MVC 页面
-（列表/搜索/分页/详情/新建/删除 + 评论预载 + 缓存总数）**、**RBAC（ADR-013）**
+（列表/搜索/分页/详情/新建/删除 + 评论预载 + 缓存总数）**、**RBAC（ADR-013）**、
+**用户完整 CRUD（PUT/PATCH/DELETE + PATCH 三态校验）与详情缓存（`cache.Remember` + 写路径失效）**、
+**文章列表声明式关联（`?include=author,comments` 按需 `Preload`，避免 N+1）**
 与 **Transactional Outbox（创建文章与 `post.summarize` 任务 `DispatchTx`
-同事务原子提交，`queue:work` 消费后摘要落库）**。
+同事务原子提交，`queue:work` 消费后摘要落库；可直接作为「订单创建 + Outbox」参考模式）**。
+
+> 示例矩阵与对应 AI 开发任务见 [examples/README.md](../README.md) 与 [docs/ai-tasks.md](../../docs/ai-tasks.md)。
 
 ## 目录
 
@@ -83,6 +87,17 @@ go run ./examples/blog-api queue:work
 - 模板目录经 `config/view.yaml`（或 `RISEGO_VIEW_DIRECTORY` / `BLOG_VIEW_DIR`）配置；从仓库根运行时自动定位到 `examples/blog-api/view`。
 - 模板门禁：`go run ./examples/blog-api view:check`；模板列表：`go run ./examples/blog-api view:list --tree`。
 
+## API 能力要点
+
+| 能力 | 接口 | 说明 |
+| --- | --- | --- |
+| 用户完整 CRUD | `GET/POST /api/v1/users`、`GET/PUT/PATCH/DELETE /api/v1/users/{id}` | PUT 完整替换；PATCH 用 `orm.Optional` 三态 + 投影校验（缺键不改、显式 null 拒绝、空补丁 422）；删除为软删除；唯一冲突 409、校验失败 422、不存在 404 |
+| 用户详情缓存 | `GET /api/v1/users/{id}` | `cache.Remember`（key `blog:user:detail:<id>`，TTL 60s）防击穿；错误不缓存；Update/Patch/Delete 成功后失效；生产多实例需改用共享缓存（Redis） |
+| 文章关联列表 | `GET /api/v1/posts?include=author,comments` | `Post.Author/Comments` 为 `db:"-"` 声明式关系；仅对白名单 include 显式 `Preload`（每个关联一次批量查询）；非法 include 返回 422；未传 include 时响应与默认列表一致（不含关联字段） |
+| 订单 + Outbox 参考 | `POST /api/v1/posts` / `POST /post` | 业务写入与 `queue.DispatchTx` 同事务提交；任务表写入失败时业务写入整体回滚；Worker 消费保持幂等（`summary` 回填）。业务含义可平移为「订单 + 订单事件」 |
+
+> 不缓存文章详情：`post.summarize` 任务直写数据库，且 `serve` 与 `queue:work` 各自持有独立内存缓存，跨进程失效不可靠；文章列表/详情保持直读数据库。
+
 ## API 全流程演示
 
 1. 签发 JWT（sub = 种子用户 ID：1=admin、2=editor；可用任意 HS256 工具，
@@ -122,3 +137,26 @@ curl -s -X POST localhost:8080/api/v1/posts \
 | `route:list` | 路由清单 |
 | `view:check` / `view:list` | 模板校验 / 模板清单（`--dump`、`--tree`） |
 | `config:check` | 配置/密钥校验（S20） |
+
+## 测试
+
+无需数据库的单元/路由测试可用 `-short` 跳过需要 PostgreSQL 的用例：
+
+```bash
+go test -short ./examples/blog-api/... -count=1
+```
+
+完整集成测试（含用户 CRUD/缓存失效/关联列表查询数/Outbox 回滚）需要本地 PostgreSQL：
+
+```bash
+export RISEGO_TEST_PG_DSN='postgres://root:root@localhost:5432/postgres?sslmode=disable'
+go test -tags integration ./examples/blog-api/... -count=1
+```
+
+## 对应 AI 任务
+
+- 用户完整 CRUD 与投影校验：[T01-user-crud](../../docs/ai-tasks/T01-user-crud.md)
+- 订单 + Outbox 原子写入：[T02-order-outbox](../../docs/ai-tasks/T02-order-outbox.md)
+- 关联列表与查询数控制：[T03-relation-list](../../docs/ai-tasks/T03-relation-list.md)
+- 详情缓存与失效：[T04-cache-detail](../../docs/ai-tasks/T04-cache-detail.md)
+- 并发缺陷修复夹具（独立任务）：[T05-race-fix](../../docs/ai-tasks/T05-race-fix.md)

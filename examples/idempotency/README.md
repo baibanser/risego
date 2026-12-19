@@ -24,3 +24,8 @@
 # 本地 PostgreSQL（默认 root/root@localhost:5432/postgres，可用 RISEGO_TEST_PG_DSN 覆盖）
 cd examples/idempotency && go test ./... -count=1
 ```
+
+## 对应 AI 任务
+
+- 幂等消费/重复执行：[T02-order-outbox](../../docs/ai-tasks/T02-order-outbox.md)
+- 任务集总入口：[docs/ai-tasks.md](../../docs/ai-tasks.md)；示例矩阵见 [examples/README.md](../README.md)

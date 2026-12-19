@@ -486,11 +486,14 @@ func (c *Column) Comment(text string) *Column {
 }
 
 // Default 默认值：数字/布尔裸值，字符串加引号；非法注入字符直接拒绝。
+// schema 仅有 Decimal 数值列（无 Float/Double），float32/float64 按 D18 拒绝。
 func (c *Column) Default(v any) *Column {
 	var lit string
 	switch x := v.(type) {
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		lit = fmt.Sprint(x)
+	case float32, float64:
+		panic(errs.NewError("invalid_argument", "schema: Default 不接受 float（schema 仅有 Decimal 数值列，请使用 decimal/整数或数字字符串）"))
 	case bool:
 		lit = fmt.Sprint(x)
 	case string:

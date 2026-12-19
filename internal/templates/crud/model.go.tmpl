@@ -10,7 +10,7 @@ import (
 
 // {{.Name}} 表 {{.Table}}（D20：snake_case 单数）。
 type {{.Name}} struct {
-	orm.Model
+	{{if .UUIDPK}}orm.UUIDModel{{else}}orm.Model{{end}}
 {{range .Fields}}	{{.Name}} {{.GoType}} `{{.ModelTag}}`
 {{end}}{{range .Relations}}	{{.FieldName}} *{{.TargetType}} `db:"-" json:"-"`
 {{end}}}

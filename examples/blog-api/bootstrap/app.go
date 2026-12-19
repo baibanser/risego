@@ -79,10 +79,16 @@ func Execute() error {
 	defer db.Close()
 
 	// ORM 仓储：业务依赖经构造函数注入，不经全局容器
+	// Post 仓储声明 Author/Comments 关系，仅在查询显式 Preload 时加载（ADR-046）。
 	userRepo := orm.New[model.User](db)
-	postRepo := orm.New[model.Post](db)
 	commentRepo := orm.New[model.Comment](db)
+	postRepo := orm.New[model.Post](db,
+		orm.WithBelongsTo[model.Post, model.User]("Author", "UserID", "id", userRepo),
+		orm.WithHasMany[model.Post, model.Comment]("Comments", "ID", "post_id", commentRepo),
+	)
 	cacheStore := memory.New() // 演示用内存缓存（单实例；生产替换为 cache/redis）
+	// 用户详情缓存与种子/路由共用同一 Service 与缓存实例（写路径失效才有效）。
+	userSvc := service.NewUserService(db, userRepo, cacheStore)
 
 	// RBAC（ADR-013）：建表 + 幂等种子 + Store
 	if err := rbac.EnsureTables(ctx, db); err != nil {
@@ -96,7 +102,7 @@ func Execute() error {
 		}); err != nil {
 			return err
 		}
-		adminID, err := seedDemoUsers(ctx, rbacStore, service.NewUserService(userRepo))
+		adminID, err := seedDemoUsers(ctx, rbacStore, userSvc)
 		if err != nil {
 			return err
 		}
@@ -150,7 +156,7 @@ func Execute() error {
 	app.Routes(func(r *risego.Router) {
 		// API：JWT + RBAC（仅 /api/v1 分组）
 		routes.Register(r, rbac.Middleware(issuer, rbacStore),
-			controller.NewUserController(service.NewUserService(userRepo)),
+			controller.NewUserController(userSvc),
 			controller.NewPostController(postSvc),
 		)
 		// Web MVC 页面：无需 Token，复合同一个 PostService；静态样式经 /assets 提供

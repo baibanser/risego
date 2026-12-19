@@ -16,7 +16,8 @@ type Error struct {
 
 `ErrInvalid(422)` `ErrNotFound(404)` `ErrUnauthorized(401)` `ErrForbidden(403)`
 `ErrConflict(409)` `ErrRateLimited(429)` `ErrTimeout(504)` `ErrInternal(500)`,
-plus component codes `db.unique_violation`, `db.deadlock`, `payload_too_large`.
+plus component sentinels `ErrMiss(404)`, `ErrUniqueViolation(409)`, `ErrDeadlock(409)`,
+`ErrPayloadTooLarge(413)` (codes `cache.miss`, `db.unique_violation`, `db.deadlock`, `payload_too_large`).
 
 `errors.Is` compares by business code; `Wrap` keeps the cause chain (logs only).
 

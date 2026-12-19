@@ -41,7 +41,7 @@
 | 功能 | 契约 |
 | --- | --- |
 | 类型映射 | PostgreSQL 原生类型（`BIGSERIAL`/`UUID`/`JSONB`/`TIMESTAMPTZ`/`NUMERIC` 等） |
-| DEFAULT now() | `now()` / `gen_random_uuid()` 原样渲染 |
+| DEFAULT 函数 | `TimestampTZNow`/`TimestampsTZ`/`SoftDeletesTZ` 输出裸 `now()`；`Column.Default("gen_random_uuid()")` 等普通字符串会按字符串加引号（需用 `Raw` 逃生口或专用构造器，不要依赖 `Default` 输出函数调用） |
 | 标识符引号 | 双引号（`database.QuoteIdent`） |
 | CREATE INDEX | `CREATE INDEX IF NOT EXISTS "idx_<table>_<col>" ...` |
 | 复合主键 | `PRIMARY KEY (c1, c2)`（v1.4.0 C1c） |

@@ -1,0 +1,101 @@
+package service
+
+import (
+	"context"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/paginate"
+
+	"example.com/risego-ai-t01/model"
+)
+
+// Service 用户业务逻辑。
+type Service struct {
+	db   *database.DB
+	repo *orm.Repository[model.User]
+}
+
+// New 构造用户服务。
+func New(db *database.DB) *Service {
+	return &Service{db: db, repo: orm.New[model.User](db)}
+}
+
+// Create 创建用户；唯一冲突由 ORM 映射为 errs.ErrUniqueViolation。
+func (s *Service) Create(ctx context.Context, username, email string) (int64, error) {
+	u := model.User{Username: username, Email: email}
+	if err := s.repo.Create(ctx, &u); err != nil {
+		return 0, err
+	}
+	return u.ID, nil
+}
+
+// List 分页列表。
+func (s *Service) List(ctx context.Context, page, perPage int) (*paginate.Result[model.User], error) {
+	return s.repo.Query(ctx).OrderBy("id", orm.Desc).Paginate(ctx, page, perPage)
+}
+
+// Get 详情；未命中返回 errs.ErrNotFound。
+func (s *Service) Get(ctx context.Context, id int64) (*model.User, error) {
+	return s.repo.Find(ctx, id)
+}
+
+type updateMask struct {
+	Username bool `db:"username"`
+	Email    bool `db:"email"`
+}
+
+// Update PUT 完整更新：事务内 UpdateFields + Front find。
+func (s *Service) Update(ctx context.Context, id int64, username, email string) (*model.User, error) {
+	m := &model.User{Username: username, Email: email}
+	mask := &updateMask{Username: true, Email: true}
+	var out *model.User
+	err := s.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		repo := orm.New[model.User](tx)
+		if _, err := repo.UpdateFields(ctx, id, m, orm.FieldsOf[model.User](mask)); err != nil {
+			return err
+		}
+		got, err := repo.Find(ctx, id)
+		if err != nil {
+			return err
+		}
+		out = got
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// PatchInput PATCH 三态输入。
+type PatchInput struct {
+	Username orm.Optional[string] `db:"username"`
+	Email    orm.Optional[string] `db:"email"`
+}
+
+// Patch 局部更新：事务内 UpdatePatch + find。
+func (s *Service) Patch(ctx context.Context, id int64, in PatchInput) (*model.User, error) {
+	var out *model.User
+	err := s.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		repo := orm.New[model.User](tx)
+		if _, err := repo.UpdatePatch(ctx, id, orm.PatchOf[model.User](&in)); err != nil {
+			return err
+		}
+		got, err := repo.Find(ctx, id)
+		if err != nil {
+			return err
+		}
+		out = got
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Delete 软删除。
+func (s *Service) Delete(ctx context.Context, id int64) error {
+	return s.repo.Delete(ctx, id)
+}

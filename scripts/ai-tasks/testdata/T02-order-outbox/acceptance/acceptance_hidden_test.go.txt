@@ -1,0 +1,131 @@
+package service_test
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/migrate"
+	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/queue"
+
+	"example.com/risego-ai-t02/job"
+	"example.com/risego-ai-t02/migrations"
+	"example.com/risego-ai-t02/model"
+	"example.com/risego-ai-t02/service"
+)
+
+func setupAcceptanceDB(t *testing.T) *database.DB {
+	t.Helper()
+	base := os.Getenv("RISEGO_TEST_PG_DSN")
+	if base == "" {
+		t.Fatal("RISEGO_TEST_PG_DSN 未设置")
+	}
+	ctx := context.Background()
+	adminPool, err := database.Open(ctx, database.Options{DSN: base})
+	if err != nil {
+		t.Fatalf("连接测试库失败: %v", err)
+	}
+	admin := database.New(adminPool)
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		t.Fatal(err)
+	}
+	schema := "ai_t02_" + hex.EncodeToString(b[:])
+	if _, err := admin.Raw(ctx, `CREATE SCHEMA "`+schema+`"`); err != nil {
+		admin.Close()
+		t.Fatalf("创建测试 schema 失败: %v", err)
+	}
+	var testDB *database.DB
+	t.Cleanup(func() {
+		if testDB != nil {
+			testDB.Close()
+		}
+		_, _ = admin.Raw(context.Background(), `DROP SCHEMA "`+schema+`" CASCADE`)
+		admin.Close()
+	})
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatalf("解析 DSN 失败: %v", err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	pool, err := database.Open(ctx, database.Options{DSN: u.String()})
+	if err != nil {
+		t.Fatalf("连接隔离 schema 失败: %v", err)
+	}
+	testDB = database.New(pool)
+	if err := migrate.NewRunner(testDB, nil).Migrate(ctx, migrations.All()); err != nil {
+		t.Fatalf("迁移失败: %v", err)
+	}
+	if err := queue.EnsureTables(ctx, testDB); err != nil {
+		t.Fatalf("queue.EnsureTables: %v", err)
+	}
+	return testDB
+}
+
+func TestAcceptanceOrderOutboxAtomicAndIdempotent(t *testing.T) {
+	ctx := context.Background()
+	db := setupAcceptanceDB(t)
+	svc := service.New(db)
+
+	id, err := svc.Create(ctx, service.CreateInput{Item: "book", Quantity: 2})
+	if err != nil || id == 0 {
+		t.Fatalf("Create: id=%d err=%v", id, err)
+	}
+	orders, err := db.QueryRaw(ctx, `SELECT item, quantity, status FROM ai_orders WHERE id = $1`, id)
+	if err != nil || len(orders) != 1 || orders[0]["item"] != "book" {
+		t.Fatalf("订单未落库: %+v err=%v", orders, err)
+	}
+	jobs, err := db.QueryRaw(ctx, `SELECT name, status, payload::text AS payload FROM "rise_jobs"`)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("应写入 1 条 rise_jobs: %+v err=%v", jobs, err)
+	}
+	if jobs[0]["name"] != "order.process" || jobs[0]["status"] != "pending" ||
+		!strings.Contains(fmt.Sprint(jobs[0]["payload"]), `"order_id"`) {
+		t.Fatalf("任务行内容不符: %+v", jobs[0])
+	}
+
+	// 重复消费必须幂等：processed_count 只累加一次。
+	repo := orm.New[model.Order](db)
+	processJob := job.NewProcessOrderJob(repo, id)
+	for i := 0; i < 2; i++ {
+		if err := processJob.Handle(ctx); err != nil {
+			t.Fatalf("第 %d 次 Handle 失败: %v", i+1, err)
+		}
+	}
+	rows, err := db.QueryRaw(ctx, `SELECT status, processed_count FROM ai_orders WHERE id = $1`, id)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("查询订单失败: %+v err=%v", rows, err)
+	}
+	if rows[0]["status"] != "processed" || fmt.Sprint(rows[0]["processed_count"]) != "1" {
+		t.Fatalf("重复消费应保持幂等（status=processed, processed_count=1），实际: %+v", rows[0])
+	}
+
+	// 注入任务插入失败 → 订单写入必须随同一事务回滚。
+	for _, ddl := range []string{
+		`CREATE FUNCTION ai_reject_jobs() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'reject job insert'; END $$ LANGUAGE plpgsql`,
+		`CREATE TRIGGER ai_reject_jobs_trigger BEFORE INSERT ON "rise_jobs" FOR EACH ROW EXECUTE FUNCTION ai_reject_jobs()`,
+	} {
+		if _, err := db.Raw(ctx, ddl); err != nil {
+			t.Fatalf("注入任务失败失败: %v", err)
+		}
+	}
+	if _, err := svc.Create(ctx, service.CreateInput{Item: "rollback-me", Quantity: 1}); err == nil {
+		t.Fatal("任务投递失败时 Create 应返回错误")
+	}
+	left, err := db.QueryRaw(ctx, `SELECT id FROM ai_orders WHERE item = $1`, "rollback-me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Fatalf("任务投递失败后订单写入应回滚，实际残留: %v", left)
+	}
+}

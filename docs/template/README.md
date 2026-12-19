@@ -39,7 +39,7 @@ RiseGo 页面模板：**Go `html/template` 负责转义与执行，RiseGo 负责
 | 页面渲染 | `ctx.View("index/index", map[string]any{...})` / `ctx.View("index/index.html", ...)` |
 | 模板系统装配 | `risego.WithViewConfig(view.Config{Directory: "view"})` |
 | 模板函数 | `risego.WithViewFuncs(template.FuncMap{...})`（与 `Config.Funcs` 合并，重名报错） |
-| 手工装配（逃生口） | `risego.WithTemplates(tpl)`；与 `WithViewConfig` 互斥 |
+| 手工装配（已 Deprecated，1.x 保留） | `risego.WithTemplates(tpl)`；与 `WithViewConfig` 互斥；新代码用 `WithViewConfig` |
 | 开发期热重载 | `view.Config{DevReload: true}`（生产 MUST 关闭） |
 | 变量输出 | `{$title}` / `{$user.name}` / `{$list.0}` / `{$name\|default="游客"}` |
 | 条件 | `{if condition="..."}` / `{elseif ... /}` / `{else /}`、`{present}`/`{notpresent}`/`{empty}`/`{notempty}` |

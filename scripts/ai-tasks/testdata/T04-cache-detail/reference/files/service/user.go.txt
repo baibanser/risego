@@ -1,0 +1,75 @@
+package service
+
+import (
+	"context"
+	"strconv"
+	"time"
+
+	"github.com/baibanser/risego/cache"
+)
+
+const userDetailTTL = time.Minute
+
+// User 用户详情数据。
+type User struct {
+	ID   int64
+	Name string
+}
+
+// Backend 数据访问抽象（可替换为 ORM 仓储）。
+type Backend interface {
+	Find(ctx context.Context, id int64) (User, error)
+	Update(ctx context.Context, id int64, name string) (User, error)
+	Delete(ctx context.Context, id int64) error
+}
+
+// Service 用户详情服务：cache.Remember 防击穿，写路径成功后失效。
+type Service struct {
+	backend Backend
+	cache   cache.Store
+}
+
+// New 构造服务。
+func New(backend Backend, store cache.Store) *Service {
+	return &Service{backend: backend, cache: store}
+}
+
+// Get 查询用户详情；错误不缓存，并发相同 key 仅一次 Backend.Find。
+func (s *Service) Get(ctx context.Context, id int64) (User, error) {
+	if s.cache == nil {
+		return s.backend.Find(ctx, id)
+	}
+	return cache.Remember(ctx, s.cache, userDetailKey(id), userDetailTTL, func(ctx context.Context) (User, error) {
+		return s.backend.Find(ctx, id)
+	})
+}
+
+// Update 更新用户名称；成功后失效详情缓存。
+func (s *Service) Update(ctx context.Context, id int64, name string) (User, error) {
+	u, err := s.backend.Update(ctx, id, name)
+	if err != nil {
+		return User{}, err
+	}
+	s.invalidate(ctx, id)
+	return u, nil
+}
+
+// Delete 删除用户；成功后失效详情缓存。
+func (s *Service) Delete(ctx context.Context, id int64) error {
+	if err := s.backend.Delete(ctx, id); err != nil {
+		return err
+	}
+	s.invalidate(ctx, id)
+	return nil
+}
+
+func userDetailKey(id int64) string {
+	return cache.MustKey("ai", "t04", "user", "detail", strconv.FormatInt(id, 10))
+}
+
+func (s *Service) invalidate(ctx context.Context, id int64) {
+	if s.cache == nil {
+		return
+	}
+	_ = s.cache.Delete(ctx, userDetailKey(id))
+}

@@ -232,3 +232,48 @@ func TestConfigOptionsAndStrictEnvErrors(t *testing.T) {
 		_ = os.Unsetenv(tc.k)
 	}
 }
+
+type moduleBillingCfg struct {
+	Prefix string `yaml:"prefix" config:"required"`
+	Limit  int    `yaml:"limit"`
+	Alt    struct {
+		Retries int `yaml:"retries"`
+	} `yaml:"alt"`
+	Timeout time.Duration `yaml:"timeout"`
+}
+
+// v1.8.0 模块配置约定（ADR-068）：config/<module>.yaml + RISEGO_<MODULE>_<Go字段名> 覆盖；
+// 与全局配置隔离；未知 YAML 字段/缺失 required 报错。
+func TestModuleNamespaceConfigConvention(t *testing.T) {
+	dir := setupDir(t, map[string]string{
+		"billing.yaml": "prefix: billing\nlimit: 5\nalt:\n  retries: 2\ntimeout: 2s\n",
+		"app.yaml":     "name: demo\n",
+	})
+	t.Setenv("RISEGO_BILLING_LIMIT", "9")
+	t.Setenv("RISEGO_BILLING_ALT_RETRIES", "4")
+	cfg, err := config.Load[moduleBillingCfg]("billing", config.WithDir(dir))
+	if err != nil {
+		t.Fatalf("加载模块配置失败: %v", err)
+	}
+	if cfg.Prefix != "billing" || cfg.Limit != 9 || cfg.Alt.Retries != 4 || cfg.Timeout != 2*time.Second {
+		t.Fatalf("模块配置/嵌套 env/时长不符: %+v", cfg)
+	}
+
+	type appCfg struct {
+		Name string `yaml:"name"`
+	}
+	app, err := config.Load[appCfg]("app", config.WithDir(dir))
+	if err != nil || app.Name != "demo" {
+		t.Fatalf("全局配置不应被模块配置影响: %+v %v", app, err)
+	}
+
+	badDir := setupDir(t, map[string]string{"billing.yaml": "prefix: x\nunknown_key: 1\n"})
+	if _, err := config.Load[moduleBillingCfg]("billing", config.WithDir(badDir)); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("模块配置未知 YAML 字段应报 invalid_argument: %v", err)
+	}
+
+	missingDir := t.TempDir()
+	if _, err := config.Load[moduleBillingCfg]("billing", config.WithDir(missingDir)); err == nil || !strings.Contains(err.Error(), "缺少必填配置") {
+		t.Fatalf("模块配置缺少 required 字段应报错: %v", err)
+	}
+}

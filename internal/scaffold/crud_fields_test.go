@@ -194,13 +194,19 @@ func TestMakeCRUDForeignKeyAndBelongsTo(t *testing.T) {
 
 	svc := readFile(t, filepath.Join(root, "app", "api", "service", "order.go"))
 	for _, want := range []string{
-		`repo := orm.New[model.Order](db,`,
-		`orm.WithBelongsTo[model.Order, model.User]("User", "UserID", "id", orm.New[model.User](db)),`,
-		`return &OrderService{db: db, repo: repo}`,
+		`func newOrderRepo(exec database.Executor) *orm.Repository[model.Order] {`,
+		`return orm.New[model.Order](exec,`,
+		`orm.WithBelongsTo[model.Order, model.User]("User", "UserID", "id", orm.New[model.User](exec)),`,
+		`return &OrderService{db: db, repo: newOrderRepo(db)}`,
+		`q = q.Preload("User")`,
+		`repo.Query(ctx).Where("id", id).Preload("User").First(ctx)`,
 	} {
 		if !strings.Contains(svc, want) {
 			t.Fatalf("FK/BelongsTo Service 缺少 %q:\n%s", want, svc)
 		}
+	}
+	if strings.Contains(svc, "LoadBelongsTo") || strings.Contains(svc, "WithAutoPreload") {
+		t.Fatalf("BelongsTo 默认应显式 Preload 而非 LoadBelongsTo/WithAutoPreload:\n%s", svc)
 	}
 	if strings.Contains(svc, `model.Tenant`) {
 		t.Fatalf("仅 ref 的外键不应生成关联声明:\n%s", svc)
@@ -353,9 +359,14 @@ func TestMakeCRUDUpdateFieldPolicy(t *testing.T) {
 			t.Fatalf("PatchRequest 不应包含禁止更新字段 %q:\n%s", notWant, patchDTO)
 		}
 	}
-	for _, want := range []string{"type PatchProfileInput struct", "func (s *ProfileService) Patch", "orm.PatchOf[model.Profile](&in)", "s.repo.Find(ctx, id)"} {
+	for _, want := range []string{"type PatchProfileInput struct", "func (s *ProfileService) Patch", "orm.PatchOf[model.Profile](&in)", "s.db.Transaction(ctx", "newProfileRepo(tx)", "findProfile(ctx, repo, id)"} {
 		if !strings.Contains(svc, want) {
 			t.Fatalf("Patch Service 缺少 %q:\n%s", want, svc)
+		}
+	}
+	for _, want := range []string{"s.db.Transaction(ctx", "newProfileRepo(tx)", "repo.UpdateFields(ctx, id, m, orm.FieldsOf[model.Profile](mask))", "findProfile(ctx, repo, id)"} {
+		if !strings.Contains(updateSvc, want) {
+			t.Fatalf("Update Service 事务原子链路缺少 %q:\n%s", want, updateSvc)
 		}
 	}
 	ctrl := readFile(t, filepath.Join(root, "app", "api", "controller", "profile.go"))
@@ -422,5 +433,71 @@ func TestMakeCRUDAllSensitiveUpdateFields(t *testing.T) {
 	if idx := strings.Index(val, "type PatchSecretRequest struct"); idx < 0 ||
 		strings.Contains(val[idx:], "Password") || !strings.Contains(val[idx:], "Secret 无可更新字段") {
 		t.Fatalf("无可更新字段的 Patch 请求应安全失败:\n%s", val)
+	}
+}
+
+func TestMakeCRUDFollowsDefaultPaths(t *testing.T) {
+	root := gen(t, "")
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "Order", "title:string:64,status:int:default=1"); err != nil {
+		t.Fatalf("MakeCRUD Order: %v", err)
+	}
+	svc := readFile(t, filepath.Join(root, "app", "api", "service", "order.go"))
+	for _, want := range []string{"UpdateFields(", "UpdatePatch(", "repo.Find(", "repo.Delete(", "Paginate("} {
+		if !strings.Contains(svc, want) {
+			t.Fatalf("生成 Service 应遵循默认路径（缺少 %q）:\n%s", want, svc)
+		}
+	}
+	for _, notWant := range []string{"repo.Save(", "repo.UpdateByID(", "repo.UpdateByIDs("} {
+		if strings.Contains(svc, notWant) {
+			t.Fatalf("生成 Service 不应使用 %q 作为默认写路径:\n%s", notWant, svc)
+		}
+	}
+	model := readFile(t, filepath.Join(root, "app", "api", "model", "order.go"))
+	if !strings.Contains(model, "orm.Model") {
+		t.Fatalf("生成模型应嵌入 orm.Model:\n%s", model)
+	}
+}
+
+func TestMakeCRUDResponseDTOOmitsSensitiveFields(t *testing.T) {
+	root := gen(t, "")
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "Profile",
+		"title:string:64,display_name:string:32,password:string:64,secret:string:64,api_key:string:64,status:int:default=1,notes:text"); err != nil {
+		t.Fatalf("MakeCRUD Profile: %v", err)
+	}
+	ctrl := readFile(t, filepath.Join(root, "app", "api", "controller", "profile.go"))
+	start := strings.Index(ctrl, "type ProfileResponse struct")
+	end := strings.Index(ctrl, "func toProfileResponse")
+	if start < 0 || end < start {
+		t.Fatalf("缺少 ProfileResponse/toProfileResponse:\n%s", ctrl)
+	}
+	dto := ctrl[start:end]
+	for _, want := range []string{"Title string", "DisplayName string", "Status int", `json:"title"`, `json:"status"`} {
+		if !strings.Contains(dto, want) {
+			t.Fatalf("Response DTO 应包含普通字段 %q:\n%s", want, dto)
+		}
+	}
+	for _, notWant := range []string{"Password", "Secret", `json:"password"`, `json:"secret"`, `json:"api_key"`} {
+		if strings.Contains(dto, notWant) {
+			t.Fatalf("Response DTO 不应包含凭据字段 %q:\n%s", notWant, dto)
+		}
+	}
+	toEnd := strings.Index(ctrl, "type ProfileController struct")
+	if toEnd < end+len("func toProfileResponse") {
+		t.Fatalf("缺少 ProfileController:\n%s", ctrl)
+	}
+	toFn := ctrl[end:toEnd]
+	for _, notWant := range []string{"m.Password", "m.Secret"} {
+		if strings.Contains(toFn, notWant) {
+			t.Fatalf("toProfileResponse 不应赋值凭据字段 %q:\n%s", notWant, toFn)
+		}
+	}
+	val := readFile(t, filepath.Join(root, "app", "api", "validate", "profile.go"))
+	createIdx := strings.Index(val, "type CreateProfileRequest struct")
+	updateIdx := strings.Index(val, "type UpdateProfileRequest struct")
+	if createIdx < 0 || updateIdx < createIdx {
+		t.Fatalf("缺少 Create/Update DTO:\n%s", val)
+	}
+	if !strings.Contains(val[createIdx:updateIdx], "Password string") {
+		t.Fatalf("CreateProfileRequest 仍应接收 password:\n%s", val[createIdx:updateIdx])
 	}
 }

@@ -1,0 +1,223 @@
+package service_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/baibanser/risego/cache/memory"
+	"github.com/baibanser/risego/errs"
+
+	"example.com/risego-ai-t04/service"
+)
+
+type acceptanceCountingBackend struct {
+	mu        sync.Mutex
+	users     map[int64]service.User
+	findCalls int
+	findErr   error
+}
+
+func newAcceptanceCountingBackend(users ...service.User) *acceptanceCountingBackend {
+	m := make(map[int64]service.User, len(users))
+	for _, u := range users {
+		m[u.ID] = u
+	}
+	return &acceptanceCountingBackend{users: m}
+}
+
+func (b *acceptanceCountingBackend) Find(_ context.Context, id int64) (service.User, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.findCalls++
+	if b.findErr != nil {
+		return service.User{}, b.findErr
+	}
+	u, ok := b.users[id]
+	if !ok {
+		return service.User{}, errs.ErrNotFound
+	}
+	return u, nil
+}
+
+func (b *acceptanceCountingBackend) Update(_ context.Context, id int64, name string) (service.User, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.users[id]; !ok {
+		return service.User{}, errs.ErrNotFound
+	}
+	u := service.User{ID: id, Name: name}
+	b.users[id] = u
+	return u, nil
+}
+
+func (b *acceptanceCountingBackend) Delete(_ context.Context, id int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.users[id]; !ok {
+		return errs.ErrNotFound
+	}
+	delete(b.users, id)
+	return nil
+}
+
+func (b *acceptanceCountingBackend) calls() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.findCalls
+}
+
+func (b *acceptanceCountingBackend) bypassPut(id int64, name string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.users[id] = service.User{ID: id, Name: name}
+}
+
+func (b *acceptanceCountingBackend) setFindErr(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.findErr = err
+}
+
+func TestAcceptanceCacheDetail(t *testing.T) {
+	ctx := context.Background()
+	backend := newAcceptanceCountingBackend(service.User{ID: 1, Name: "alice"})
+	svc := service.New(backend, memory.New())
+
+	u, err := svc.Get(ctx, 1)
+	if err != nil || u.Name != "alice" {
+		t.Fatalf("首次 Get: %+v err=%v", u, err)
+	}
+	if _, err := svc.Get(ctx, 1); err != nil {
+		t.Fatalf("第二次 Get: %v", err)
+	}
+	if backend.calls() != 1 {
+		t.Fatalf("重复 Get 应命中缓存（Backend 只调用 1 次），实际 %d 次", backend.calls())
+	}
+	backend.bypassPut(1, "bypassed")
+	if got, err := svc.Get(ctx, 1); err != nil || got.Name != "alice" {
+		t.Fatalf("绕过 Service 改库后应命中旧缓存 alice，实际: %+v err=%v", got, err)
+	}
+	if _, err := svc.Update(ctx, 1, "alice2"); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if got, err := svc.Get(ctx, 1); err != nil || got.Name != "alice2" {
+		t.Fatalf("Update 后缓存应失效并读到 alice2，实际: %+v err=%v", got, err)
+	}
+	if err := svc.Delete(ctx, 1); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := svc.Get(ctx, 1); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("Delete 后 Get 应返回 ErrNotFound（不得命中旧缓存），实际: %v", err)
+	}
+}
+
+func TestAcceptanceErrorsNotCached(t *testing.T) {
+	ctx := context.Background()
+	backend := newAcceptanceCountingBackend(service.User{ID: 99, Name: "later"})
+	backend.setFindErr(errs.ErrNotFound)
+	svc := service.New(backend, memory.New())
+	if _, err := svc.Get(ctx, 99); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("首次 Get 应返回错误，实际: %v", err)
+	}
+	backend.setFindErr(nil)
+	u, err := svc.Get(ctx, 99)
+	if err != nil || u.Name != "later" {
+		t.Fatalf("错误不应被缓存，第二次 Get 应成功: %+v err=%v", u, err)
+	}
+	if backend.calls() != 2 {
+		t.Fatalf("错误后重试应重新访问 Backend，实际调用 %d 次", backend.calls())
+	}
+}
+
+type acceptanceBlockingBackend struct {
+	calls   int32
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *acceptanceBlockingBackend) Find(_ context.Context, id int64) (service.User, error) {
+	n := atomic.AddInt32(&b.calls, 1)
+	if n == 1 {
+		close(b.started)
+	}
+	<-b.release
+	return service.User{ID: id, Name: "single"}, nil
+}
+
+func (b *acceptanceBlockingBackend) Update(_ context.Context, id int64, name string) (service.User, error) {
+	return service.User{ID: id, Name: name}, nil
+}
+
+func (b *acceptanceBlockingBackend) Delete(context.Context, int64) error { return nil }
+
+func TestAcceptanceSingleflight(t *testing.T) {
+	ctx := context.Background()
+	backend := &acceptanceBlockingBackend{started: make(chan struct{}), release: make(chan struct{})}
+	svc := service.New(backend, memory.New())
+	const n = 8
+	start := make(chan struct{})
+	results := make(chan service.User, n)
+	errsCh := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			<-start
+			u, err := svc.Get(ctx, 1)
+			results <- u
+			errsCh <- err
+		}()
+	}
+	close(start)
+	<-backend.started
+	// 给基线实现机会让多个调用进入 Backend（单飞实现只会进入 1 次）。
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for time.Now().Before(deadline) && atomic.LoadInt32(&backend.calls) < 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(backend.release)
+	for i := 0; i < n; i++ {
+		if err := <-errsCh; err != nil {
+			t.Fatalf("并发 Get 不应出错: %v", err)
+		}
+		if u := <-results; u.Name != "single" {
+			t.Fatalf("并发 Get 结果不符: %+v", u)
+		}
+	}
+	if got := atomic.LoadInt32(&backend.calls); got != 1 {
+		t.Fatalf("相同 key 并发未命中应单飞（Backend 仅 1 次），实际 %d 次", got)
+	}
+}
+
+func TestAcceptanceConcurrentSafety(t *testing.T) {
+	ctx := context.Background()
+	backend := newAcceptanceCountingBackend(service.User{ID: 1, Name: "alice"})
+	svc := service.New(backend, memory.New())
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				switch (g + i) % 3 {
+				case 0:
+					if _, err := svc.Get(ctx, 1); err != nil && !errors.Is(err, errs.ErrNotFound) {
+						t.Errorf("Get 意外错误: %v", err)
+					}
+				case 1:
+					if _, err := svc.Update(ctx, 1, "name"); err != nil && !errors.Is(err, errs.ErrNotFound) {
+						t.Errorf("Update 意外错误: %v", err)
+					}
+				case 2:
+					if err := svc.Delete(ctx, 1); err != nil && !errors.Is(err, errs.ErrNotFound) {
+						t.Errorf("Delete 意外错误: %v", err)
+					}
+				}
+				backend.bypassPut(1, "alice")
+			}
+		}(g)
+	}
+	wg.Wait()
+}

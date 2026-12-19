@@ -29,9 +29,9 @@ func gen(t *testing.T, template string) string {
 	return root
 }
 
-// TestNewProjectAPITemplate 默认模板不生成页面/静态覆盖层。
+// TestNewProjectAPITemplate 生产 api 模板不生成页面/静态覆盖层。
 func TestNewProjectAPITemplate(t *testing.T) {
-	root := gen(t, "")
+	root := gen(t, scaffold.TemplateAPI)
 	if _, err := os.Stat(filepath.Join(root, "view/index/index.html")); !os.IsNotExist(err) {
 		t.Fatal("api 模板不应生成页面模板")
 	}
@@ -84,14 +84,22 @@ func TestNewProjectAPITemplate(t *testing.T) {
 	for _, tok := range []string{
 		"initTracing(app)", "OTEL_EXPORTER_OTLP_ENDPOINT", "otlptracehttp.New",
 		"otel.SetTracerProvider", `app.OnShutdown(risego.StageFlush, "otel"`,
+		"database.WithRequireQueryLimit()", `app.OnShutdown(risego.StageClose, "database"`,
+		`app.OnShutdown(risego.StageClose, "redis"`,
 	} {
 		if !strings.Contains(bootstrap, tok) {
-			t.Fatalf("starter 应按 OTEL_EXPORTER_OTLP_ENDPOINT 可选装配 TracerProvider（缺少 %s）", tok)
+			t.Fatalf("starter 应按 OTEL/生命周期/严格范围约定接线（缺少 %s）", tok)
 		}
+	}
+	if strings.Contains(bootstrap, "worker.Stop(") || strings.Contains(bootstrap, "scheduler.Stop(") {
+		t.Fatal("starter 不得引用不存在的 Stop 方法")
 	}
 	web := readFile(t, filepath.Join(root, "routes", "web.go"))
 	if strings.Contains(web, "r.Static(") {
 		t.Fatal("api 模板不应注册静态资源")
+	}
+	if !strings.Contains(web, "WithViewConfig") || !strings.Contains(web, "手工逃生口") {
+		t.Fatalf("web 路由注释应优先推荐 WithViewConfig 并仅将 WithTemplates 标为手工逃生口:\n%s", web)
 	}
 	auth := readFile(t, filepath.Join(root, "routes", "auth.go"))
 	if !strings.Contains(auth, "func RequireAuth") {
@@ -114,6 +122,48 @@ func TestNewProjectAPITemplate(t *testing.T) {
 }
 
 // TestNewProjectWebTemplate 页面、静态资源与模板装配齐备。
+func TestNewProjectMinimalTemplate(t *testing.T) {
+	root := gen(t, scaffold.TemplateMinimal)
+	if _, err := os.Stat(filepath.Join(root, "view/index/index.html")); !os.IsNotExist(err) {
+		t.Fatal("minimal 模板不应生成页面模板")
+	}
+	bootstrap := readFile(t, filepath.Join(root, "bootstrap/app.go"))
+	for _, want := range []string{
+		"database.WithRequireQueryLimit()",
+		"routes.Register(r)",
+		`app.OnShutdown(risego.StageClose, "database"`,
+		"middleware.RequestID()",
+		"middleware.Recover()",
+		"middleware.SecurityHeaders()",
+		"middleware.BodyLimit(1<<20)",
+	} {
+		if !strings.Contains(bootstrap, want) {
+			t.Fatalf("minimal bootstrap 应包含核心层装配 %q:\n%s", want, bootstrap)
+		}
+	}
+	for _, notWant := range []string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT", "initTracing", "sessionredis.New", "REDIS_ADDR",
+		"middleware.TokenAuth", "middleware.CSRF", "middleware.RateLimit", "middleware.Metrics",
+		"middleware.Trace", "middleware.Session", "goredis", "otlptracehttp", "METRICS_TOKEN",
+	} {
+		if strings.Contains(bootstrap, notWant) {
+			t.Fatalf("minimal bootstrap 不应包含生产设施 %q:\n%s", notWant, bootstrap)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "bootstrap", "module_boundary_test.go")); err != nil {
+		t.Fatalf("starter 应生成 bootstrap/module_boundary_test.go: %v", err)
+	}
+	if !strings.Contains(readFile(t, filepath.Join(root, "bootstrap", "module_boundary_test.go")), "TestModuleImportBoundaries") {
+		t.Fatal("starter 模块边界测试缺少 TestModuleImportBoundaries")
+	}
+	readme := readFile(t, filepath.Join(root, "README.md"))
+	for _, want := range []string{"minimal", "RequireAuth", "docs/quickstart.md"} {
+		if !strings.Contains(readme, want) {
+			t.Fatalf("minimal README 缺少 %q:\n%s", want, readme)
+		}
+	}
+}
+
 func TestNewProjectWebTemplate(t *testing.T) {
 	root := gen(t, scaffold.TemplateWeb)
 	if _, err := os.Stat(filepath.Join(root, "view/index/index.html")); err != nil {
@@ -189,6 +239,7 @@ func TestMakeCRUDSecureDefaults(t *testing.T) {
 		"RegisterUserRoutes", "auth func(risego.Handler) risego.Handler",
 		"auth(ctrl.Index)", "auth(ctrl.Show)", "auth(ctrl.Create)", "auth(ctrl.Update)", "auth(ctrl.Patch)", "auth(ctrl.Destroy)",
 		`g.Put("/user/{id}"`, `g.Patch("/user/{id}"`, "if auth == nil",
+		"rootroutes.RequireAuth", "app.Routes(func(r *risego.Router)", "service.NewUserService(db)", "controller.NewUserController(svc)",
 	} {
 		if !strings.Contains(routes, want) {
 			t.Fatalf("生成模块路由缺少 %q:\n%s", want, routes)
@@ -385,8 +436,13 @@ func TestMakeModuleSkeleton(t *testing.T) {
 		t.Fatalf("routes_test.go 内容错误:\n%s", docTest)
 	}
 	readme := readFile(t, filepath.Join(root, "app", "billing", "README.md"))
-	if !strings.Contains(readme, "make:crud <Name> --dir billing") || !strings.Contains(readme, "RequireAuth") {
-		t.Fatalf("模块 README 缺少接线/边界说明:\n%s", readme)
+	for _, want := range []string{
+		"make:crud <Name> --dir billing", "RequireAuth", "approutes.Register<Name>Routes",
+		"rootroutes.RequireAuth", "module_boundary_test.go", "config.Load", "RISEGO_<MODULE大写>_<Go字段名大写>",
+	} {
+		if !strings.Contains(readme, want) {
+			t.Fatalf("模块 README 缺少接线/边界/配置说明 %q:\n%s", want, readme)
+		}
 	}
 	// 重复生成应冲突且不覆盖用户代码。
 	if err := scaffold.MakeModule(root, "billing"); !errors.Is(err, errs.ErrConflict) {

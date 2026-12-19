@@ -1249,9 +1249,9 @@ func wrapDBMessage(err error, message string) error {
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
 		case "23505":
-			return errs.Wrap(err, "db.unique_violation", "唯一约束冲突")
+			return errs.ErrUniqueViolation.WithCause(err)
 		case "40001", "40P01":
-			return errs.Wrap(err, "db.deadlock", "数据库冲突，请重试")
+			return errs.ErrDeadlock.WithCause(err)
 		}
 	}
 	return errs.Wrap(err, "internal_error", message)
