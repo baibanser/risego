@@ -2,6 +2,20 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v1.7.21] — 替代发布：v1.7.20 第二轮复审整改与 CRUD 生成器增强（CI lint/mkdocs/测试稳定性修复）
+
+> 本版本替代 v1.7.20（v1.7.20 标签因 CI `golangci-lint` staticcheck SA1019、`mkdocs build --strict` 链接解析告警与 OIDC 回调测试签名篡改样本偶发失败未完成 Release；标签保留不移动）。内容包含 v1.7.20 全部变更与 CI 修复。
+
+### Fixed
+
+- **golangci-lint（staticcheck SA1019）**：`queue/otel_internal_test.go` 改用 `go.opentelemetry.io/otel/trace/noop.NewTracerProvider()`，移除已弃用的 `trace.NewNoopTracerProvider`。
+- **mkdocs 严格构建**：`docs/04` §5.10 修正 `belongs=Struct` 条目中的嵌套反引号，消除 MkDocs 将行内代码误解析为文档链接的告警。
+- **OIDC 测试稳定性**：`auth/oidc` 的 `TestCallbackRejections` 签名篡改用例改为翻转签名段中间字符，避免原 token 末尾恰为 `AA` 时测试样本与原文相同导致偶发失败。
+
+### 升级说明（v1.7.21）
+
+- 与 v1.7.20 相同（见下方 `[v1.7.20]` 段落）；本补丁仅修复 CI 门禁与测试稳定性，无运行时代码/API 行为变化；`api-surface.json` 相对 v1.7.19 仍为新增 8 个导出符号、0 移除/0 签名变更。
+
 ## [v1.7.20] — 第二轮复审整改与 CRUD 生成器增强（ADR-053–057）
 
 > 在 v1.7.19 基础上完成第一轮复核整改（B/P，ADR-053/054）与第二轮复审整改（N-01~N-08，ADR-055/056/057）。1.x 兼容：`api-surface.json` 相对 v1.7.19 新增 8 个导出符号、0 移除/0 签名变更；采用与验证台账仍为 0 条（`docs/adopters.md`，不将目标表述为已达成）。

@@ -8,7 +8,8 @@
 - 最低 Go 版本：**1.27**（坚持 1.27，不承诺更低版本；CI 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，版本调整仅在 minor 评审显式决策）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
 - 许可证：MIT
 - 采用与验证：真实用户测试/项目采用记录见 [docs/adopters.md](docs/adopters.md)（当前 0 条，待验证；不将目标表述为已达成）
-- 当前版本：**v1.7.20（第二轮复审整改与 CRUD 生成器增强，ADR-053–057）**：复核/复审整改涵盖行锁与分页顺序、Count 子查询、游标选列校验、调度优雅排空、热路径与性能治理、多租户/ORM 写路径边界、Schema 索引默认命名与 63 字节截断、`ScopeWhere` 写路径守卫、空分组报错、Queue OTel 快路径与 4xx 默认错误日志 Info；`make:crud --field` 扩展 decimal/uuid/time/jsonb、软删除部分唯一索引、外键 `ref=table.col` 与 `belongs=Struct`（BelongsTo）生成；`api-surface.json` 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更；
+- 当前版本：**v1.7.21（替代发布 v1.7.20：第二轮复审整改与 CRUD 生成器增强 + CI lint/mkdocs/测试稳定性修复，ADR-053–057）**：复核/复审整改涵盖行锁与分页顺序、Count 子查询、游标选列校验、调度优雅排空、热路径与性能治理、多租户/ORM 写路径边界、Schema 索引默认命名与 63 字节截断、`ScopeWhere` 写路径守卫、空分组报错、Queue OTel 快路径与 4xx 默认错误日志 Info；`make:crud --field` 扩展 decimal/uuid/time/jsonb、软删除部分唯一索引、外键 `ref=table.col` 与 `belongs=Struct`（BelongsTo）生成；`api-surface.json` 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更；
+  v1.7.20（未完成发布，标签保留不移动）：CI `golangci-lint`（staticcheck SA1019）、`mkdocs build --strict`（docs/04 内联代码解析）与 OIDC 测试样本偶发失败，已由 v1.7.21 替代；
   v1.7.19（替代发布 v1.7.18：评审整改、ORM 写建模、多租户与治理收尾 + CI lint/mkdocs 修复，ADR-041–052）；
   v1.7.18（未完成发布，标签保留不移动）：发布门禁因 CI lint 与 mkdocs 严格链接失败，已由 v1.7.19 替代；
   v1.7.17（CI MinIO 源码安装修复）：CI 真实 S3 集成改用固定版本的 AGPL MinIO 源码安装，绕开下载源 410/403 与商业 license 限制；
@@ -36,7 +37,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/cmd/rise@v1.7.20
+go install github.com/baibanser/risego/cmd/rise@v1.7.21
 
 # 2. 生成项目（API Starter；--template web|admin 可生成页面版）
 rise new myapp --module github.com/you/myapp
@@ -471,7 +472,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.20**；见 ADR-041–057 与 CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v1.7.21**；见 ADR-041–057 与 CHANGELOG）。完整路线图见文档 01 §4。
 
 ## v1.7.15 增量（ADR-038/ADR-039）
 

@@ -25,7 +25,7 @@ Starter 模板：`rise new myapp --template api|web|admin`（web/admin 含页面
 
 ## 版本
 
-当前：v1.7.20（第二轮复审整改与 CRUD 生成器增强，ADR-053–057：复核/复审整改涵盖行锁分页、Count 子查询、调度优雅排空、热路径与性能治理、多租户/ORM 写路径、Schema 索引命名与部分唯一索引；`make:crud` 支持 decimal/uuid/time/jsonb 字段、外键 `ref` 与 BelongsTo 关联；4xx 默认错误日志调整为 Info；api-surface 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更）。
+当前：v1.7.21（替代发布 v1.7.20：第二轮复审整改与 CRUD 生成器增强 + CI lint/mkdocs/测试稳定性修复，ADR-053–057：复核/复审整改涵盖行锁分页、Count 子查询、调度优雅排空、热路径与性能治理、多租户/ORM 写路径、Schema 索引命名与部分唯一索引；`make:crud` 支持 decimal/uuid/time/jsonb 字段、外键 `ref` 与 BelongsTo 关联；4xx 默认错误日志调整为 Info；api-surface 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更）。
 
 历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 
