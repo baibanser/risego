@@ -9,7 +9,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 type queueInternalSpanSink struct{ spans []sdktrace.ReadOnlySpan }
@@ -65,7 +65,7 @@ func TestQueueOTelSpanHelpers(t *testing.T) {
 // N-04：noop/非 recording TracerProvider 下走快路径，helper 不 panic 且 span 不 recording。
 func TestQueueOTelNoopFastPath(t *testing.T) {
 	prev := otel.GetTracerProvider()
-	otel.SetTracerProvider(trace.NewNoopTracerProvider())
+	otel.SetTracerProvider(noop.NewTracerProvider())
 	defer otel.SetTracerProvider(prev)
 
 	ctx, pub := startQueuePublishSpan(context.Background(), "send_mail")

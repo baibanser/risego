@@ -269,7 +269,7 @@ orders, err := repo.Query(ctx).Where("status", 1).Get(ctx)
   - `min=` 仅支持 `string/text`；数字长度/精度参数仅 `string`（长度）与 `decimal`（precision/scale）。
 - 外键与 BelongsTo（ADR-057）：
   - `ref=table.column`：仅 `int/bigint/uuid/string` 字段允许声明；迁移生成 `t.ForeignKey("col", "table", "column")`，可选 `ondelete=`/`onupdate=`（`cascade/restrict/set_null/set_default/no_action`，生成对应动作链）。
-  - `belongs=Struct`（必须同时声明 `ref`）：模型追加关系字段 `Struct *Struct \`db:"-" json:"-"\``；生成 Service 注入 `orm.WithBelongsTo[model.<Name>, model.<Struct>]("<Struct>", "<FKField>", "<refColumn>", orm.New[model.<Struct>](db))`。示例：
+  - `belongs=Struct`（必须同时声明 `ref`）：模型追加关系字段（字段名与目标类型为 `*Struct`，标签 `db:"-"` 与 `json:"-"`）；生成 Service 注入 `orm.WithBelongsTo[model.Order, model.User]("User", "UserID", "id", orm.New[model.User](db))`（占位名按实际模型替换）。示例：
 
 ```text
 rise make:crud Order --field "title:string:64,user_id:bigint:ref=user.id:belongs=User:ondelete=cascade"

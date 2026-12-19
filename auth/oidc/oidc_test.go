@@ -220,8 +220,20 @@ func TestCallbackRejections(t *testing.T) {
 	if _, err := p.VerifyIDToken(context.Background(), tok.IDToken, "other-nonce"); err == nil {
 		t.Fatal("nonce 不匹配应拒绝")
 	}
-	// 错误签名
-	if _, err := p.VerifyIDToken(context.Background(), tok.IDToken[:len(tok.IDToken)-2]+"AA", "nonce-1"); err == nil {
+	// 错误签名：篡改签名段中间字符（避免原末尾恰为 "AA" 时测试样本与原文相同）
+	parts := strings.Split(tok.IDToken, ".")
+	if len(parts) != 3 || parts[2] == "" {
+		t.Fatalf("ID Token JWT 格式不符: %s", tok.IDToken)
+	}
+	sig := []byte(parts[2])
+	mid := len(sig) / 2
+	if sig[mid] == 'A' {
+		sig[mid] = 'B'
+	} else {
+		sig[mid] = 'A'
+	}
+	tampered := parts[0] + "." + parts[1] + "." + string(sig)
+	if _, err := p.VerifyIDToken(context.Background(), tampered, "nonce-1"); err == nil {
 		t.Fatal("签名篡改应拒绝")
 	}
 	// 错误 aud / 过期 / iss
