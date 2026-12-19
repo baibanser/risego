@@ -211,6 +211,27 @@ func TestStructConcurrentSafe(t *testing.T) {
 	wg.Wait()
 }
 
+// N-08：uuid 规则可读消息与字段名对齐。
+func TestStructUUIDRuleMessage(t *testing.T) {
+	type in struct {
+		RefNo string `json:"ref_no" validate:"required,uuid"`
+	}
+	if err := validate.Struct(in{RefNo: "550e8400-e29b-41d4-a716-446655440000"}); err != nil {
+		t.Fatalf("合法 UUID 不应报错: %v", err)
+	}
+	ve := asVErr(t, validate.Struct(in{RefNo: "not-a-uuid"}))
+	if len(ve.Fields) != 1 || ve.Fields[0].Field != "ref_no" || ve.Fields[0].Rule != "uuid" {
+		t.Fatalf("uuid 错误字段/规则不符: %+v", ve.Fields)
+	}
+	if !strings.Contains(ve.Fields[0].Message, "UUID") {
+		t.Fatalf("uuid 错误消息应包含 UUID: %q", ve.Fields[0].Message)
+	}
+	ve = asVErr(t, validate.Struct(in{}))
+	if len(ve.Fields) != 1 || ve.Fields[0].Rule != "required" {
+		t.Fatalf("空 UUID 应触发 required: %+v", ve.Fields)
+	}
+}
+
 // v1.7.5：补齐 Errors/ValidateMap 边界分支覆盖率。
 func TestErrorsFormatAndValidateMapBranches(t *testing.T) {
 	empty := &validate.Errors{}

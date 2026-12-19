@@ -84,7 +84,7 @@ func TestScaffoldEndToEnd(t *testing.T) {
 	runCmd(t, project, "go", "mod", "edit",
 		"-replace", "github.com/baibanser/risego="+repo)
 	runCmd(t, project, bin, "make:crud", "User")
-	runCmd(t, project, bin, "make:crud", "Order", "--field", "title:string:64,amount:bigint:default=0,active:bool")
+	runCmd(t, project, bin, "make:crud", "Order", "--field", "title:string:64,amount:bigint:default=0,active:bool,price:decimal:12:2:default=0.00,trace_uuid:uuid,occurred_at:time,payload:jsonb,code:string:32:unique,user_id:bigint:ref=user.id:belongs=User")
 
 	// DEV-003：显式依赖准备阶段——go mod tidy（允许网络/模块缓存）生成
 	// go.sum 并预热缓存，后续构建在 GOPROXY=off 下验证可独立构建。
@@ -97,6 +97,13 @@ func TestScaffoldEndToEnd(t *testing.T) {
 	build.Env = env
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("生成物编译失败: %v\n%s", err, out)
+	}
+	// N-08：扩展字段类型的生成 validate 测试应可编译并通过（校验样本/导入正确）。
+	valTest := exec.Command("go", "test", "./app/api/validate", "-count=1")
+	valTest.Dir = project
+	valTest.Env = env
+	if out, err := valTest.CombinedOutput(); err != nil {
+		t.Fatalf("生成物 Validate 测试失败: %v\n%s", err, out)
 	}
 	runCmd(t, project, bin, "make:migration", "add_phone_to_user")
 

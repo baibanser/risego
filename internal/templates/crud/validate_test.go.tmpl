@@ -3,10 +3,11 @@
 package validate
 
 import (
-	"testing"
-
 	"github.com/baibanser/risego/validate"
-)
+{{if .NeedDecimal}}	"github.com/shopspring/decimal"
+{{end}}	"testing"
+{{if .NeedTime}}	"time"
+{{end}})
 
 func TestCreate{{.Name}}RequestRules(t *testing.T) {
 	valid := validate.Struct(Create{{.Name}}Request{

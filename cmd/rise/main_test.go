@@ -85,7 +85,7 @@ func TestNewCmdAndMakeCommandsGenerate(t *testing.T) {
 	// --field 字段规格生成动态 CRUD。
 	for _, c := range makeCommands() {
 		if c.Name() == "make:crud" {
-			c.SetArgs([]string{"Order", "--field", "title:string:64,status:int:default=1"})
+			c.SetArgs([]string{"Order", "--field", "title:string:64,status:int:default=1,price:decimal:12:2,trace_uuid:uuid,user_id:bigint:ref=user.id:belongs=User"})
 			if err := c.Execute(); err != nil {
 				t.Fatalf("make:crud --field: %v", err)
 			}
@@ -93,8 +93,15 @@ func TestNewCmdAndMakeCommandsGenerate(t *testing.T) {
 		}
 	}
 	orderModel, err := os.ReadFile(filepath.Join(root, "app", "api", "model", "order.go"))
-	if err != nil || !strings.Contains(string(orderModel), `db:"title" json:"title"`) {
+	if err != nil || !strings.Contains(string(orderModel), `db:"title" json:"title"`) ||
+		!strings.Contains(string(orderModel), `Price decimal.Decimal`) ||
+		!strings.Contains(string(orderModel), `TraceUUID string`) ||
+		!strings.Contains(string(orderModel), `User *User`) {
 		t.Fatalf("make:crud --field 应生成 Order 字段: %v %s", err, string(orderModel))
+	}
+	orderService, err := os.ReadFile(filepath.Join(root, "app", "api", "service", "order.go"))
+	if err != nil || !strings.Contains(string(orderService), `orm.WithBelongsTo[model.Order, model.User]("User", "UserID", "id"`) {
+		t.Fatalf("make:crud --field 应生成 BelongsTo 关联: %v %s", err, string(orderService))
 	}
 	// 嵌套模块路径读取 + 非法名称错误分支。
 	bad := makeCommands()[0]

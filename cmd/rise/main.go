@@ -18,7 +18,7 @@ import (
 
 // Version CLI 版本（唯一版本来源；模板版本与之绑定，发布可用
 // `-ldflags "-X main.Version=vX.Y.Z"` 注入，见 .goreleaser.yaml）。
-var Version = "v1.7.19"
+var Version = "v1.7.20"
 
 func main() {
 	root := &cobra.Command{
@@ -162,7 +162,7 @@ func makeCommands() []*cobra.Command {
 		},
 	}
 	crudCmd.Flags().StringArrayVar(&crudFields, "field", nil,
-		"字段规格：name:type[:size][:min=N][:default=V][:unique]（type: string/text/int/bigint/bool），可重复或用逗号分隔")
+		"字段规格：name:type[:size][:min=N][:default=V][:unique][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]（type: string/text/int/bigint/bool/decimal/uuid/time/jsonb；decimal 可用 name:decimal[:precision[:scale]]，默认 20,2；action 可选 cascade/restrict/set_null/set_default/no_action），可重复或用逗号分隔")
 	cmds = append(cmds, crudCmd)
 	return cmds
 }

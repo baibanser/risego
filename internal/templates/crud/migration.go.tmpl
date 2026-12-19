@@ -15,7 +15,9 @@ func (Migration{{.Name}}Create) Up(b *schema.Builder) error {
 {{range .Fields}}		{{.MigrationDef}}
 {{end}}		t.TimestampsTZ()
 		t.SoftDeletesTZ()
-	})
+{{range .Fields}}{{if .RefTable}}		t.ForeignKey("{{.Column}}", "{{.RefTable}}", "{{.RefColumn}}"){{if .OnDelete}}.OnDelete("{{.OnDelete}}"){{end}}{{if .OnUpdate}}.OnUpdate("{{.OnUpdate}}"){{end}}
+{{end}}{{end}}{{range .Fields}}{{if .Unique}}		t.UniqueIndex("{{.Column}}").Where("deleted_at IS NULL")
+{{end}}{{end}}	})
 	return nil
 }
 

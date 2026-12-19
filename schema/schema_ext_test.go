@@ -1,6 +1,7 @@
 package schema_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -108,5 +109,68 @@ func TestSchemaExtensionsAutoNameAndErrors(t *testing.T) {
 			}()
 			fn()
 		}()
+	}
+}
+
+// N-01：默认索引名取表基名，超过 63 字节截断并附加哈希后缀。
+func TestSchemaIndexDefaultNameBaseAndTruncation(t *testing.T) {
+	qualified := stmts(t, func(b *schema.Builder) {
+		b.Create("app.users", func(t *schema.Table) {
+			t.BigIncrements("id")
+			t.String("email", 128)
+			t.Index("email")
+		})
+	})
+	if len(qualified) != 2 {
+		t.Fatalf("schema 限定表应生成 CREATE TABLE + INDEX: %v", qualified)
+	}
+	if want := `CREATE INDEX IF NOT EXISTS "idx_users_email" ON "app"."users" ("email")`; qualified[1] != want {
+		t.Fatalf("schema 限定表默认索引名不符:\n got: %s\nwant: %s", qualified[1], want)
+	}
+
+	longCol := "very_long_column_name_that_exceeds_postgresql_identifier_limit_for_index"
+	longStmts := func() []string {
+		return stmts(t, func(b *schema.Builder) {
+			b.Create("users", func(t *schema.Table) {
+				t.BigIncrements("id")
+				t.String(longCol, 32)
+				t.Index(longCol)
+			})
+		})
+	}
+	long := longStmts()
+	if again := longStmts(); long[1] != again[1] {
+		t.Fatalf("长索引名应确定性生成:\n%s\n%s", long[1], again[1])
+	}
+	const prefix = `CREATE INDEX IF NOT EXISTS "`
+	const marker = `" ON "users"`
+	start := strings.Index(long[1], prefix)
+	end := strings.Index(long[1], marker)
+	if start < 0 || end < 0 {
+		t.Fatalf("长索引 DDL 格式不符: %s", long[1])
+	}
+	name := long[1][len(prefix):end]
+	if len(name) > 63 || len(name) < 9 {
+		t.Fatalf("长索引名应不超过 63 字节且含哈希后缀: len=%d name=%q", len(name), name)
+	}
+	hashPart := name[len(name)-8:]
+	if !regexp.MustCompile(`^[0-9a-f]{8}$`).MatchString(hashPart) || name[len(name)-9] != '_' {
+		t.Fatalf("长索引名缺少 8 位 hex 后缀: %q", name)
+	}
+
+	otherLong := stmts(t, func(b *schema.Builder) {
+		b.Create("users", func(t *schema.Table) {
+			t.BigIncrements("id")
+			t.String(longCol+"_b", 32)
+			t.Index(longCol + "_b")
+		})
+	})
+	otherStart := strings.Index(otherLong[1], prefix)
+	otherEnd := strings.Index(otherLong[1], marker)
+	if otherStart < 0 || otherEnd < 0 {
+		t.Fatalf("长索引 DDL 格式不符: %s", otherLong[1])
+	}
+	if otherLong[1][len(prefix):otherEnd] == name {
+		t.Fatalf("不同长列名不应产生相同索引名: %q", name)
 	}
 }

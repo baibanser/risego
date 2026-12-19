@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 04 |
-| 版本 | 1.7.19（现行，随框架版本更新） |
+| 版本 | 1.7.20（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 总纲 §8、附录 B；D05/D07/D10/D18/D19/D20；ADR-002/004/005 |
 | 关联文档 | 03（Executor 与 Service 契约）、06（`errs` 错误哨兵） |
@@ -113,7 +113,7 @@ users, err := db.Table("user").
 | 组 | 方法 | 语义 | 状态 |
 | --- | --- | --- | --- |
 | 标识 | `Table` / `Alias` / `Field` | `Field` 为选列正式名；**不提供 `Select` 别名**（ADR-002：TP 的 `select()` 是取多行执行方法，别名会造成误导） | 已定 |
-| 条件 | `Where` / `WhereOr` / `WhereIn` / `WhereNotIn` / `WhereNull` / `WhereNotNull` / `WhereBetween` / `WhereLike` / `WhereRaw` / `WhereGroup(fn)` / `WhereOrGroup(fn)` | 全部参数化；`WhereRaw` 静态片段可无参数，含 `?` 时必须与绑定参数数量一致；`WhereGroup`/`WhereOrGroup` 生成括号分组（ADR-043） | 已定 |
+| 条件 | `Where` / `WhereOr` / `WhereIn` / `WhereNotIn` / `WhereNull` / `WhereNotNull` / `WhereBetween` / `WhereLike` / `WhereRaw` / `WhereGroup(fn)` / `WhereOrGroup(fn)` | 全部参数化；`WhereRaw` 静态片段可无参数，含 `?` 时必须与绑定参数数量一致；`WhereGroup`/`WhereOrGroup` 生成括号分组，空分组（回调未添加任何条件）返回 `invalid_argument`（ADR-043/ADR-055） | 已定 |
 | 子查询条件 | `WhereInSubquery(col, sub)` / `WhereNotInSubquery(col, sub)` / `WhereExists(sub)` / `WhereNotExists(sub)` / `WhereColumn(col, op, otherCol)` | 子查询冻结并要求显式 `Limit`/`Page`/`NoLimit`；`WhereColumn` 运算符复用 Join 白名单；OR 组合使用 `WhereOrGroup`（ADR-045） | 已定 |
 | CTE | `With(name, sub)`（ORM 透传 `WithCTE`） | 非递归；名称白名单/去重；参数与主查询共享连续占位符；写路径与聚合拒绝（ADR-045） | 已定 |
 | 复合查询 | `Union(other)` / `UnionAll(other)` 返回 `CompoundQuery`（`OrderBy`/`Limit`/`Page`/`NoLimit`/`Build`/`SQL`/`Query`/`Get`） | 分支冻结并括号包裹；分支需显式行数范围；顶层默认 `LIMIT 0`；不接受行锁；执行配置取首个分支（ADR-045） | 已定 |
@@ -222,10 +222,29 @@ orders, err := repo.Query(ctx).Where("status", 1).Get(ctx)
 - 写隔离：`Create`/`CreateAll` 自动填充零值租户字段并写入模型（Before/AfterCreate 钩子可见，钩子篡改租户返回 `forbidden`；显式非空不一致返回 `forbidden` 403）；`Save` 从 SET 排除租户列并追加租户 WHERE；`UpdateByID(s)` 禁止更新租户列并追加租户条件（跨租户 0 行 → `ErrNotFound`）；`Delete`/`DeleteByIDs`/`Restore` 追加租户条件；`Upsert` 要求 `conflictCols` 包含租户列、`updateCols` 不含租户列、数据租户一致/自动填充；`Increment`/`Decrement` 禁止租户列。
 - 关联加载：`Load*`/声明式关系/命名预加载使用子仓储自身的租户配置；子仓储缺失租户同样失败关闭，事务内重绑父执行器时保留租户绑定。
 - Join 边界：主表自动隔离；`Join`/`LeftJoin`/`RightJoin` 不猜测被连接表列名，须用 `Builder.ScopeWhere("别名/表.tenant_id", tenantID)` 或 `database.QueryBuilder.ScopeWhere` 给连接表加受保护条件。
-- 数据层：`(*database.QueryBuilder).ScopeWhere(col, val)` 提供通用受保护 AND 条件；`Clone` 深拷贝作用域条件；写操作空条件 panic 契约保持不变（作用域条件不替代显式业务条件）。
+- 数据层：`(*database.QueryBuilder).ScopeWhere(col, val)` 提供通用受保护 AND 条件；`Clone` 深拷贝作用域条件；写操作空条件 panic 契约保持不变（作用域条件不替代显式业务条件）。无 WHERE 的 `Insert`/`InsertGetID`/`InsertAll` 携带 `ScopeWhere` 返回 `invalid_argument`；`Upsert` 要求每个 `ScopeWhere` 列同时出现在 `data` 与 `conflictCols` 且值匹配（否则 `invalid_argument`，防止冲突键绕过作用域；N-02/ADR-055）。
 - 跨层边界：缓存/队列/幂等键通过 `tenant.Scope(tid, parts...)`（`idempotency.WithScope`）与 `tenant.UniqueKey(tid, key)` 做租户命名空间；框架不对任意 key 隐式改写；原生 `DB.Query/Raw/Exec` 与中间表关联须调用方显式保证租户条件；后台任务/CLI 使用租户仓储时须在任务 ctx 携带租户。
 
 ### 5.9 ORM 变更列、乐观锁与类型化写路径（v1.7.18，ADR-049）
+
+#### 写路径决策矩阵（N-07/ADR-055）
+
+| 场景 | 推荐 API | 钩子 | 版本化仓储 | 关键约束/陷阱 |
+| --- | --- | --- | --- | --- |
+| 新建单行（回填 ID/时间戳/默认值） | `Repository.Create` | Before/AfterCreate | 不涉及 | 自动填充租户；`default` 零值列省略并由 RETURNING 回填 |
+| 批量新建 | `Repository.CreateAll` | 逐行 Before/AfterCreate | 不涉及 | 自动填充租户；default 仅全部行零值时省略，不逐行回填 |
+| 持有完整模型保存/插入 | `Repository.Save` | 主键零值走 Create，否则 Before/AfterUpdate | 以模型版本字段为期望版本并回填 | 全列更新（可显式清零）；租户列不入 SET |
+| 读-改-写只写差异列 | `UpdateChanged(ctx,id,before,after,opts...)` | Before/AfterUpdate；无变化不执行/不触发 | 必须传 `ExpectVersion(v)` | before/after 须独立快照（浅拷贝共享问题）；排除主键/软删除/时间/租户/版本列 |
+| 部分字段补丁/显式 NULL | `UpdatePatch(ctx,id,p,opts...)` | 加载完整行后 Before/AfterUpdate | 必须传 `ExpectVersion` | `Optional[T]` 三态；仅写已设置列，`Null()` 写 SQL NULL |
+| 按布尔掩码更新模型字段 | `UpdateFields(ctx,id,model,fields,opts...)` | 加载完整行后 Before/AfterUpdate | 必须传 `ExpectVersion` | `FieldsOf[T,M](&Mask{...})`；全 false/非 bool/禁改列报错 |
+| 按列 map 动态更新单 ID | `UpdateByID(ctx,id,data)` | 有钩子时逐行 Before/AfterUpdate；无钩子走 raw | 必须 `data["version"]` 作为期望版本且不入 SET | 0 行返回 `ErrNotFound`；禁止更新租户列 |
+| 按 ID 集合批量更新 | `UpdateByIDs(ctx,ids,data)` | 有钩子时仅存在行逐行触发 | 拒绝（`invalid_argument`） | 部分命中不报错返回行数；批量部分成功语义；禁止租户列 |
+| 原子增减整型列 | `Builder.Increment/Decrement(ctx,col,amount)` | 不触发 | 拒绝（`invalid_argument`） | `amount>0`；空条件 panic；禁止租户列；金额用 decimal 计算后走 Update |
+| 插入或冲突更新 | `Builder.Upsert(ctx,data,conflictCols,updateCols)` | 不触发 | 拒绝（`invalid_argument`） | 租户仓储要求 `conflictCols` 含租户列、`updateCols` 不含租户列、数据租户一致/自动填充；`ScopeWhere` 列须同时进入 `data` 与 `conflictCols` 且值匹配，否则 `invalid_argument` |
+| 删除/批量删除/恢复 | `Delete` / `DeleteByIDs` / `Restore` | Delete/Restore 触发；DeleteByIDs 仅存在行逐行触发 | 不参与版本校验 | 追加租户条件；DeleteByIDs 部分命中返回行数 |
+| 批量/性能/跨表写逃生口 | `database.QueryBuilder` | 不触发 ORM 钩子 | 不感知版本列 | 不自动注入租户；多租户须显式 `ScopeWhere`（仅带 WHERE 路径；Insert/InsertAll/Upsert 携带 ScopeWhere 返回 `invalid_argument`） |
+
+推荐顺序：常规类型化更新优先 `UpdateChanged`/`UpdatePatch`/`UpdateFields`；需要按列 map 动态改写时用 `UpdateByID`，后台批量任务用 `UpdateByIDs`；`Increment/Decrement`、`Builder.Upsert` 仅作为无钩子/非版本化显式性能路径；底层 `database.QueryBuilder` 须显式接受无钩子/无版本/无自动租户边界。
 
 - **乐观锁版本列（显式启用）**：`orm.New[T](exec, orm.WithVersionColumn[T]("version"))`；列字段须为整型且不能是主键/软删除/时间戳/租户列（构造期 panic）。未配置时所有既有写方法 SQL/行为保持不变。
   - `Save` 更新以模型当前版本字段为期望版本；版本列不入 SET，SQL 追加 `version = version + 1` 与 `AND version = expected`，成功后经 `RETURNING version` 回填模型实际版本（先回填版本再执行 `AfterUpdate`）。
@@ -239,6 +258,34 @@ orders, err := repo.Query(ctx).Where("status", 1).Get(ctx)
   - `FieldsOf[T,M](&Mask{...}) *FieldSet[T]` + `UpdateFields(ctx, id, model, fields, opts...)`：bool 掩码为 true 的模型字段写入，全 false/非 bool/禁改列报错；带钩子路径同样加载目标行（`AfterUpdate` 观察加载模型）。
 - **标识符 panic 边界（ADR-052）**：模型/选项标识符已在 `orm.New` 构造期白名单校验；`qIdent`/`joinQuotedCols` 的 panic 仅属绕过构造校验的不可达程序员错误边界，不改为运行时错误。
 - 测试：`orm/version_patch_test.go`、`orm/version_integration_test.go`（真实 PostgreSQL 并发/回滚/软删除/租户/UUID 组合）。
+
+### 5.10 CRUD 生成器字段规格、外键与 BelongsTo 关联（v1.7.19，ADR-056/057）
+
+- `rise make:crud <Name> --field "name:type[:size][:min=N][:default=V][:unique][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]"`（可重复或逗号分隔）；类型：`string/text/int/bigint/bool/decimal/uuid/time/jsonb`。
+  - `decimal`：Go `decimal.Decimal`，迁移 `t.Decimal(col, precision, scale)`；可写 `amount:decimal[:precision[:scale]]`（默认 `20,2`，precision 1..1000、scale 0..precision），校验 `required`/`omitempty`；合法样本 `decimal.RequireFromString("12.34")`。
+  - `uuid`：Go `string` + `t.UUID(col)`，校验 `required,uuid`/`omitempty,uuid`；合法样本标准 UUID 字符串。
+  - `time`：Go `time.Time` + `t.TimestampTZ(col)`，校验 `required`/`omitempty`；合法样本 `time.Date(...)`。
+  - `jsonb`：Go `map[string]any` + `t.JSONB(col)`，校验 `required`/`omitempty`；合法样本 `map[string]any{"key":"value"}`。
+  - `min=` 仅支持 `string/text`；数字长度/精度参数仅 `string`（长度）与 `decimal`（precision/scale）。
+- 外键与 BelongsTo（ADR-057）：
+  - `ref=table.column`：仅 `int/bigint/uuid/string` 字段允许声明；迁移生成 `t.ForeignKey("col", "table", "column")`，可选 `ondelete=`/`onupdate=`（`cascade/restrict/set_null/set_default/no_action`，生成对应动作链）。
+  - `belongs=Struct`（必须同时声明 `ref`）：模型追加关系字段 `Struct *Struct \`db:"-" json:"-"\``；生成 Service 注入 `orm.WithBelongsTo[model.<Name>, model.<Struct>]("<Struct>", "<FKField>", "<refColumn>", orm.New[model.<Struct>](db))`。示例：
+
+```text
+rise make:crud Order --field "title:string:64,user_id:bigint:ref=user.id:belongs=User:ondelete=cascade"
+```
+
+  - 约束：`belongs` 目标模型须已生成在同一 `app/<moduleDir>/model` 包；生成 Controller 响应 DTO 仍只含本表字段，关联加载由服务/调用方显式 `Preload`/`WithAutoPreload` 控制；`HasMany`/`HasOne`/`ManyToMany` 及 UUID 主键目标模型仍需手工声明/选项。
+  - 外键字段校验：`int/bigint` 声明 `ref` 且未设 `default` 时 Create 校验 `required`、有默认值则 `omitempty`；Update 为 `omitempty`；样本合法 `1`/非法 `0`。
+- 生成表始终带软删除列（`deleted_at`）。`:unique` 不再生成列级 `UNIQUE`，而是在 `SoftDeletesTZ()` 后生成 `t.UniqueIndex("col").Where("deleted_at IS NULL")`；手工模型配方相同：
+
+```text
+t.String("username", 32)
+t.UniqueIndex("username").Where("deleted_at IS NULL")
+```
+
+  这样软删除记录不占用唯一值，活跃行仍受唯一约束；已有项目需重新生成 CRUD/迁移或手工应用该配方（ADR-056）。
+- 模板按字段需要引入 `github.com/shopspring/decimal` / `time` import；未使用新类型/外键/关联时生成物保持原有代码形态。
 
 ---
 
@@ -302,7 +349,7 @@ func Up(s *schema.Builder) {
 
 Schema Builder 扩展（v1.7.18，ADR-044）：
 
-- 表级索引：`t.Index(cols...).Unique().Name(name).Where(predicate)`、`t.UniqueIndex(cols...)` 支持复合/唯一/部分索引（如 `deleted_at IS NULL` 部分唯一索引）。
+- 表级索引：`t.Index(cols...).Unique().Name(name).Where(predicate)`、`t.UniqueIndex(cols...)` 支持复合/唯一/部分索引（如 `deleted_at IS NULL` 部分唯一索引）。默认索引名取表基名（忽略 `schema.` 限定）生成 `idx_<table>_<cols...>`，超过 PostgreSQL 63 字节上限时截断并附加 `_<8位hex>` SHA-256 后缀；显式 `.Name()` 原样使用。
 - 外键：`t.ForeignKey(col, refTable, refCol)` / `t.ForeignKeys(cols, refTable, refCols)` 链式 `.Name()`、`.OnDelete("CASCADE")`、`.OnUpdate(...)`；动作白名单 `CASCADE/RESTRICT/SET NULL/SET DEFAULT/NO ACTION`。
 - CHECK：`t.Check(expr)`、`t.CheckNamed(name, expr)`。
 - 注释：`t.Comment(text)`、`column.Comment(text)` 生成 `COMMENT ON TABLE/COLUMN` 并于建表后追加。
@@ -403,6 +450,6 @@ func ExampleQuery() {
 - `orm.Builder.First()` 在克隆 Builder 上清分页并 `Limit(1)`；`Paginate()` 在克隆 Builder 上分页，终结方法不再污染接收者。
 - `UpdateByIDs`/`DeleteByIDs` 无钩子 raw 路径按参数预算与 5000 ID 上限去重分块；带钩子路径保持既有逐行/部分成功语义，非事务下部分失败会部分生效（需原子性请在 `DB.Transaction` 内调用）。
 - `database.wrapDBMessage` / `queue.wrapDB` 对 `context.Canceled` 统一返回 `*errs.Error`（`client_closed`，499，保留 cause）；`Insert`/`InsertGetID` 空数据返回 `invalid_argument`；`InsertAll` 返回真实 `RowsAffected`。
-- B-14 复核结论：**维持**“仅 `ScopeWhere` 的 Update/Delete/Increment 仍 panic（作用域条件不替代显式业务写条件）”的冻结契约（see §5.8 与 `docs/security-checklist.md`）。
+- B-14 复核结论：**维持**“仅 `ScopeWhere` 的 Update/Delete/Increment 仍 panic（作用域条件不替代显式业务写条件）”的冻结契约（see §5.8 与 `docs/security-checklist.md`）；Insert/InsertGetID/InsertAll 携带 ScopeWhere 返回 `invalid_argument`，Upsert 的 ScopeWhere 列须同时进入 data 与 conflictCols 且值匹配（N-02/ADR-055）。
 - OnCommit 新增可选 `WithOnCommitOverflowLimit(n)`（默认不限制；超限时溢出回调内联执行不新增 goroutine）。
 - 关联加载预解析父键字段索引（空父集仍不校验父字段）；`Create`/`Save` 复用单一 `now`；Patch 对 nil `*Optional[T]` 返回 `invalid_argument`。

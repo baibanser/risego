@@ -31,6 +31,15 @@ func TestQueryBuilderGroupsAndExtendedClauses(t *testing.T) {
 	if !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("WhereGroup(nil) 应报 invalid_argument: %v", err)
 	}
+	// N-05：空分组不得静默忽略，必须 fail-fast 返回 invalid_argument。
+	for _, b := range []*database.QueryBuilder{
+		database.NewQueryBuilder("user").WhereGroup(func(*database.QueryBuilder) {}),
+		database.NewQueryBuilder("user").WhereOrGroup(func(*database.QueryBuilder) {}),
+	} {
+		if _, _, err := b.Build(); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("空 WhereGroup/WhereOrGroup 应报 invalid_argument: %v", err)
+		}
+	}
 	_, _, err = database.NewQueryBuilder("user").WhereGroup(func(g *database.QueryBuilder) {
 		g.Where("bad;col", 1)
 	}).Build()

@@ -4,9 +4,11 @@ package controller
 
 import (
 	"strconv"
-
+{{if .NeedTime}}	"time"
+{{end}}
 	"github.com/baibanser/risego"
-	"{{.Module}}/app/{{.ModuleDir}}/model"
+{{if .NeedDecimal}}	"github.com/shopspring/decimal"
+{{end}}	"{{.Module}}/app/{{.ModuleDir}}/model"
 	"{{.Module}}/app/{{.ModuleDir}}/service"
 	"{{.Module}}/app/{{.ModuleDir}}/validate"
 )

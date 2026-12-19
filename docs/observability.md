@@ -41,7 +41,7 @@
 
 访问日志一请求一条：≥500 Error、≥400 Warn、其余 Info；错误日志只记
 `error_code` / `message` / `cause`（有 cause 时完整展开，含 `errors.Join`）/ `request_id`，MUST NOT 记录请求体（S18）。
-`DefaultErrorHandler` 的校验 422 与其他 4xx 记 Warn、5xx 记 Error；`client_closed` 499 记 Info。
+`DefaultErrorHandler` 的校验 422 与其他 4xx 记 Info、5xx 记 Error；`client_closed` 499 记 Info。
 
 ### c.Logger() 与 trace_id
 

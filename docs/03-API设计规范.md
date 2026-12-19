@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 03 |
-| 版本 | 1.7.19（现行，随框架版本更新） |
+| 版本 | 1.7.20（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 《RiseGo Framework 建设方案》§2（决策 D01–D22）、§4、§5、§6、§7.2 |
 | 关联文档 | 02《总体架构设计规范》、04《数据库与 ORM 设计规范》、06《错误模型与错误码规范》 |
@@ -320,7 +320,7 @@ func FromRules(rules Rules) RuleSet
 
 1. 权威实现 `go-playground/validator/v10` + struct tag `validate:"..."`；字符串规则经 `FromRules` 翻译为同一套校验，共用 `*validate.Errors`（D08）。
 2. TP 规则映射表（`require→required`、`min/max→字符串长度语义` 等）在 M1 实现时冻结并纳入文档 06 附录（已定）。
-3. 支持规则集：required、长度、数值范围、email、手机号（可配正则）、url、regexp、confirmed、in、自定义验证器注册、场景（`validate.Only("create")`）、中英消息（已定）。
+3. 支持规则集：required、长度、数值范围、email、uuid、手机号（可配正则）、url、regexp、confirmed、in、自定义验证器注册、场景（`validate.Only("create")`）、中英消息（已定）。
 4. 两套写法 MUST NOT 产生两套错误 JSON。
 5. 校验错误字段名（`Field`）与消息前缀解析顺序：`json` 标签名 → `form` 标签名 → Go 字段名（去 tag 选项；空值与 `-` 回退）；`FromRules`/`ValidateMap` 继续使用规则 map 的 key（R-04）。
 

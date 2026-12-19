@@ -70,8 +70,8 @@ func TestDefaultErrorLogWrapped5xx(t *testing.T) {
 	}
 }
 
-// R-03：4xx *errs.Error 记 Warn，响应脱敏且日志带 cause。
-func TestDefaultErrorLog4xxWarn(t *testing.T) {
+// R-03/N-06：4xx *errs.Error 记 Info，响应脱敏且日志带 cause。
+func TestDefaultErrorLog4xxInfo(t *testing.T) {
 	app, buf := logCaptureApp(t, func(r *risego.Router) {
 		r.Get("/conflict", func(c *risego.Context) error {
 			return errs.NewError("user.conflict", "用户已存在", errs.WithStatus(http.StatusConflict)).
@@ -88,7 +88,7 @@ func TestDefaultErrorLog4xxWarn(t *testing.T) {
 	}
 	logs := buf.String()
 	for _, want := range []string{
-		"level=WARN", "error_code=user.conflict", "message=用户已存在", "cause=",
+		"level=INFO", "error_code=user.conflict", "message=用户已存在", "cause=",
 		"users_email_key", "request_id=",
 	} {
 		if !strings.Contains(logs, want) {
@@ -100,7 +100,7 @@ func TestDefaultErrorLog4xxWarn(t *testing.T) {
 	}
 }
 
-// R-03/R-04：校验失败记 Warn，响应字段名与请求 JSON 字段一致且日志带字段名消息。
+// R-03/R-04/N-06：校验失败记 Info，响应字段名与请求 JSON 字段一致且日志带字段名消息。
 func TestDefaultErrorLogValidate422(t *testing.T) {
 	app, buf := logCaptureApp(t, func(r *risego.Router) {
 		r.Post("/bind", func(c *risego.Context) error {
@@ -121,7 +121,7 @@ func TestDefaultErrorLogValidate422(t *testing.T) {
 	}
 	logs := buf.String()
 	for _, want := range []string{
-		"level=WARN", "error_code=invalid_argument", "message=", "request_id=",
+		"level=INFO", "error_code=invalid_argument", "message=", "request_id=",
 	} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("校验错误日志缺少 %q: %s", want, logs)
@@ -160,7 +160,7 @@ func TestDefaultErrorLogOtherBranches(t *testing.T) {
 			},
 			wantStatus: http.StatusRequestEntityTooLarge,
 			wantCode:   "payload_too_large",
-			wantLevel:  "level=WARN",
+			wantLevel:  "level=INFO",
 			wantCause:  []string{"request body too large"},
 			wantNoLeak: "request body too large",
 		},

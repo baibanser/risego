@@ -664,6 +664,91 @@ func TestPGQueryTimeoutErrorMapping(t *testing.T) {
 	}
 }
 
+// N-08：生成器内置的软删除唯一约束配方——部分唯一索引允许软删除后复用唯一值。
+func TestPGPartialUniqueIndexSoftDelete(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "partial_unique_probe"`)
+	t.Cleanup(func() { _, _ = db.Raw(context.Background(), `DROP TABLE IF EXISTS "partial_unique_probe"`) })
+	b := schema.NewBuilder()
+	b.Create("partial_unique_probe", func(t *schema.Table) {
+		t.BigIncrements("id")
+		t.String("code", 32)
+		t.TimestampsTZ()
+		t.SoftDeletesTZ()
+		t.UniqueIndex("code").Where("deleted_at IS NULL")
+	})
+	for _, stmt := range b.Statements() {
+		if _, err := db.Raw(ctx, stmt); err != nil {
+			t.Fatalf("执行 DDL 失败: %v\n%s", err, stmt)
+		}
+	}
+	if _, err := db.Raw(ctx, `INSERT INTO "partial_unique_probe" ("code") VALUES ('dup')`); err != nil {
+		t.Fatalf("首次插入失败: %v", err)
+	}
+	if _, err := db.Raw(ctx, `INSERT INTO "partial_unique_probe" ("code") VALUES ('dup')`); err == nil {
+		t.Fatal("活跃重复唯一值应被部分唯一索引拒绝")
+	}
+	if _, err := db.Raw(ctx, `UPDATE "partial_unique_probe" SET "deleted_at" = now() WHERE "code" = 'dup'`); err != nil {
+		t.Fatalf("软删除更新失败: %v", err)
+	}
+	if _, err := db.Raw(ctx, `INSERT INTO "partial_unique_probe" ("code") VALUES ('dup')`); err != nil {
+		t.Fatalf("软删除后应允许复用唯一值: %v", err)
+	}
+	if _, err := db.Raw(ctx, `INSERT INTO "partial_unique_probe" ("code") VALUES ('dup')`); err == nil {
+		t.Fatal("复用后的活跃重复值仍应被拒绝")
+	}
+}
+
+// N-08：生成器外键模式（t.ForeignKey + OnDelete）在真实 PostgreSQL 上的约束行为。
+func TestPGForeignKeyConstraintActions(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	for _, tbl := range []string{"fk_child_probe", "fk_parent_probe"} {
+		_, _ = db.Raw(ctx, `DROP TABLE IF EXISTS "`+tbl+`"`)
+	}
+	t.Cleanup(func() {
+		for _, tbl := range []string{"fk_child_probe", "fk_parent_probe"} {
+			_, _ = db.Raw(context.Background(), `DROP TABLE IF EXISTS "`+tbl+`"`)
+		}
+	})
+	b := schema.NewBuilder()
+	b.Create("fk_parent_probe", func(t *schema.Table) {
+		t.BigIncrements("id")
+		t.String("name", 32)
+		t.TimestampsTZ()
+		t.SoftDeletesTZ()
+	})
+	b.Create("fk_child_probe", func(t *schema.Table) {
+		t.BigIncrements("id")
+		t.BigInteger("parent_id")
+		t.TimestampsTZ()
+		t.SoftDeletesTZ()
+		t.ForeignKey("parent_id", "fk_parent_probe", "id").OnDelete("CASCADE")
+	})
+	for _, stmt := range b.Statements() {
+		if _, err := db.Raw(ctx, stmt); err != nil {
+			t.Fatalf("执行 DDL 失败: %v\n%s", err, stmt)
+		}
+	}
+	if _, err := db.Table("fk_child_probe").Insert(ctx, map[string]any{"parent_id": int64(999)}); err == nil {
+		t.Fatal("引用不存在父行应被外键拒绝")
+	}
+	if _, err := db.Table("fk_parent_probe").Insert(ctx, map[string]any{"id": int64(1), "name": "p"}); err != nil {
+		t.Fatalf("插入父行失败: %v", err)
+	}
+	if _, err := db.Table("fk_child_probe").Insert(ctx, map[string]any{"parent_id": int64(1)}); err != nil {
+		t.Fatalf("插入子行失败: %v", err)
+	}
+	if _, err := db.Table("fk_parent_probe").Where("id", 1).Delete(ctx); err != nil {
+		t.Fatalf("删除父行失败: %v", err)
+	}
+	rows, err := db.Table("fk_child_probe").Field("id").NoLimit().Get(ctx)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("ON DELETE CASCADE 应删除子行: rows=%v err=%v", rows, err)
+	}
+}
+
 // ADR-037：嵌套事务遇到序列化失败（40001）时，即使外层捕获并返回 nil，
 // 根事务也必须标记不可提交并整体回滚（序列化失败要求整事务重试，WithRetry 包裹根事务）。
 func TestPGTransactionNestedSerializationFailureBlocksOuterCommit(t *testing.T) {

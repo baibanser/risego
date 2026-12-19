@@ -182,7 +182,7 @@ func (c *Context) logError(e *errs.Error) {
 		c.Logger().Error("request error", attrs...)
 		return
 	}
-	c.Logger().Warn("request error", attrs...)
+	c.Logger().Info("request error", attrs...)
 }
 
 func (c *Context) logClosed(err error) {

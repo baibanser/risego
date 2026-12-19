@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/baibanser/risego/errs"
@@ -163,6 +164,9 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 	if err := b.rejectCTE("InsertAll"); err != nil {
 		return 0, err
 	}
+	if err := b.rejectScopes("InsertAll"); err != nil {
+		return 0, err
+	}
 	if len(rows) == 0 {
 		return 0, errs.NewError("invalid_argument", "InsertAll 需要至少一行")
 	}
@@ -254,6 +258,9 @@ func (b *QueryBuilder) buildUpsert(data map[string]any, conflictCols, updateCols
 	if len(conflictCols) == 0 {
 		return "", nil, errs.NewError("invalid_argument", "Upsert 需要至少一个冲突列")
 	}
+	if err := b.validateUpsertScopes(data, conflictCols); err != nil {
+		return "", nil, err
+	}
 	tbl, err := b.quoteTable()
 	if err != nil {
 		return "", nil, err
@@ -302,6 +309,55 @@ func (b *QueryBuilder) buildUpsert(data map[string]any, conflictCols, updateCols
 		sql += " DO UPDATE SET " + strings.Join(sets, ", ")
 	}
 	return sql, args, nil
+}
+
+// validateUpsertScopes 校验 Upsert 的 ScopeWhere：ON CONFLICT 无 WHERE 子句，
+// 作用域列必须同时进入 data 与 conflictCols 且值匹配，否则拒绝执行，避免
+// 冲突键绕过作用域隔离（N-02/ADR-055）。
+func (b *QueryBuilder) validateUpsertScopes(data map[string]any, conflictCols []string) error {
+	if len(b.scopes) == 0 {
+		return nil
+	}
+	conflict := make(map[string]bool, len(conflictCols))
+	for _, c := range conflictCols {
+		conflict[c] = true
+	}
+	for _, sc := range b.scopes {
+		col := scopeColumnName(sc.col)
+		if !conflict[col] {
+			return errs.NewError("invalid_argument",
+				"Upsert 的 ScopeWhere 列 "+col+" 必须包含在 conflictCols")
+		}
+		v, ok := data[col]
+		if !ok {
+			return errs.NewError("invalid_argument",
+				"Upsert 的 ScopeWhere 列 "+col+" 必须包含在 data")
+		}
+		switch sc.kind {
+		case condCmp:
+			if !reflect.DeepEqual(v, sc.val) {
+				return errs.NewError("invalid_argument",
+					"Upsert 数据列 "+col+" 与 ScopeWhere 值不一致")
+			}
+		case condNull:
+			if v != nil {
+				return errs.NewError("invalid_argument",
+					"Upsert 数据列 "+col+" 必须为 NULL 以匹配 ScopeWhere")
+			}
+		default:
+			return errs.NewError("invalid_argument",
+				"Upsert 的 ScopeWhere 列 "+col+" 类型不受支持")
+		}
+	}
+	return nil
+}
+
+// scopeColumnName 将已引号包裹的作用域列（可为 table.col）还原为未限定列名。
+func scopeColumnName(col string) string {
+	if i := strings.LastIndexByte(col, '.'); i >= 0 {
+		col = col[i+1:]
+	}
+	return strings.Trim(col, `"`)
 }
 
 // Upsert 插入或更新：ON CONFLICT (conflictCols) DO UPDATE SET updateCols；

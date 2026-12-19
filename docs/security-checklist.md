@@ -74,6 +74,6 @@
 
 - **租户来源**：`middleware.TenantFromClaim(claim)` 只从已认证主体 `Principal.Extra` 的字符串 claim 读取并校验租户（`tenant.Validate`）；不信任 `X-Tenant-ID` 等请求头或 query 参数；Cookie/Session/自定义认证经 `middleware.RequireTenant()` 校验标准 ctx。
 - **失败关闭**：租户仓储缺失/非法租户返回 401 且不执行 SQL；跨租户 `Create`/`Save`/`Upsert` 返回 403；跨租户 `Find`/更新/删除/恢复 0 行 → `ErrNotFound`；构造/终结 ctx 租户不一致 `invalid_argument`。
-- **防绕过**：`database.QueryBuilder.ScopeWhere` 把用户条件整体加括号后 AND 租户条件，`WhereOr` 无法绕过；`Unscoped()` 不解除租户；`UpdateByID(s)` 禁止更新租户列；租户仓储 `Upsert` 要求冲突列含租户列且禁止更新租户列。
+- **防绕过**：`database.QueryBuilder.ScopeWhere` 把用户条件整体加括号后 AND 租户条件，`WhereOr` 无法绕过；`Insert`/`InsertGetID`/`InsertAll` 携带 `ScopeWhere` 返回 `invalid_argument`，`Upsert` 要求作用域列同时进入 `data` 与 `conflictCols` 且值匹配（N-02/ADR-055，不静默忽略）；`Unscoped()` 不解除租户；`UpdateByID(s)` 禁止更新租户列；租户仓储 `Upsert` 要求冲突列含租户列且禁止更新租户列。
 - **测试**：`tenant/tenant_test.go`、`middleware/tenant_test.go`、`database/scope_test.go`、`orm/tenant_test.go`、`orm/tenant_integration_test.go`（真实 PostgreSQL 跨租户隔离/OR 绕过/Upsert 隔离）。
 - **边界**：Join 附加表须显式 `Builder.ScopeWhere`；原生 `DB.Query/Raw/Exec` 与 `LoadManyToMany` 中间表不自动过滤；后台任务使用租户仓储须在 ctx 携带租户。多租户不替代 RBAC/授权。

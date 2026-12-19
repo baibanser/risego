@@ -131,6 +131,55 @@ type decItem struct {
 
 func (decItem) TableName() string { return "orm_dec_item" }
 
+type jsonbItem struct {
+	orm.Model
+	Meta map[string]any `db:"meta"`
+}
+
+func (jsonbItem) TableName() string { return "orm_jsonb_item" }
+
+// N-08：生成的 jsonb 字段使用 map[string]any，验证真实 PostgreSQL JSONB 对象读写往返。
+func TestORMJSONBMapMapping(t *testing.T) {
+	ctx, db := openTestDB(t)
+	for _, ddl := range []string{
+		`DROP TABLE IF EXISTS "orm_jsonb_item"`,
+		`CREATE TABLE "orm_jsonb_item" (
+  id BIGSERIAL PRIMARY KEY,
+  meta JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ)`,
+	} {
+		if _, err := db.Raw(ctx, ddl); err != nil {
+			t.Fatalf("建表失败: %v", err)
+		}
+	}
+	t.Cleanup(func() { _, _ = db.Raw(context.Background(), `DROP TABLE IF EXISTS "orm_jsonb_item"`) })
+	repo := orm.New[jsonbItem](db)
+	m := &jsonbItem{Meta: map[string]any{"key": "value", "active": true}}
+	if err := repo.Create(ctx, m); err != nil {
+		t.Fatalf("jsonb Create: %v", err)
+	}
+	got, err := repo.Find(ctx, m.ID)
+	if err != nil {
+		t.Fatalf("jsonb Find: %v", err)
+	}
+	if got.Meta["key"] != "value" || got.Meta["active"] != true {
+		t.Fatalf("jsonb 读回不符: %#v", got.Meta)
+	}
+	next := map[string]any{"key": "updated", "count": float64(2)}
+	if err := repo.UpdateByID(ctx, m.ID, map[string]any{"meta": next}); err != nil {
+		t.Fatalf("jsonb UpdateByID: %v", err)
+	}
+	got, err = repo.Find(ctx, m.ID)
+	if err != nil {
+		t.Fatalf("jsonb Find after update: %v", err)
+	}
+	if got.Meta["key"] != "updated" || got.Meta["count"] != float64(2) {
+		t.Fatalf("jsonb 更新后读回不符: %#v", got.Meta)
+	}
+}
+
 // v1.7.15：decimal.Decimal 字段无需手工注册 codec 即可经 driver.Valuer / pgtype.Numeric
 // 文本回退完成读写（NUMERIC ↔ decimal）。
 func TestORMDecimalMapping(t *testing.T) {

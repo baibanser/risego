@@ -23,13 +23,29 @@ import (
 type Field struct {
 	Name              string // Go 字段名（CamelCase）
 	Column            string // DB/JSON/Form 字段名
-	GoType            string // string / int / int64 / bool
+	GoType            string // string / int / int64 / bool / decimal.Decimal / time.Time / map[string]any
 	ModelTag          string // `db:"..." json:"..." [default:"..."]`
 	MigrationDef      string // schema 迁移链式调用
 	CreateValidateTag string
 	UpdateValidateTag string
 	ValidSample       string // 生成测试的合法 Go 字面量
 	InvalidSample     string // 生成测试的非法 Go 字面量
+	Unique            bool   // 表级软删除部分唯一索引（deleted_at IS NULL）
+	RefTable          string // 外键引用表名（ref=table.column）
+	RefColumn         string // 外键引用列名
+	BelongsTo         string // BelongsTo 关联字段/目标模型名（belongs=User）
+	OnDelete          string // ON DELETE 动作（已归一化）
+	OnUpdate          string // ON UPDATE 动作（已归一化）
+}
+
+// Relation 生成器的 BelongsTo 关联声明（模型字段 + Service 仓储选项）。
+type Relation struct {
+	FieldName  string // 模型关系字段名/目标类型（如 User）
+	TargetType string // 目标模型类型（同 model 包，如 User）
+	FKField    string // 本模型外键 Go 字段名（如 UserID）
+	FKColumn   string // 本模型外键列名（如 user_id）
+	RefTable   string // 目标表名
+	RefColumn  string // 目标列名
 }
 
 // Data 模板渲染数据。
@@ -44,8 +60,24 @@ type Data struct {
 	IsWeb         bool   // web/admin：模板渲染 + 静态资源 + 首页
 	IsAdmin       bool   // admin：额外 /admin 页面
 	Fields        []Field
+	Relations     []Relation
 	HasValidation bool // 任一字段带校验规则（生成 validate_test 用）
 }
+
+func (d Data) hasGoType(typ string) bool {
+	for _, f := range d.Fields {
+		if f.GoType == typ {
+			return true
+		}
+	}
+	return false
+}
+
+// NeedDecimal 模板按需引入 decimal 包。
+func (d Data) NeedDecimal() bool { return d.hasGoType("decimal.Decimal") }
+
+// NeedTime 模板按需引入 time 包。
+func (d Data) NeedTime() bool { return d.hasGoType("time.Time") }
 
 // Starter 模板名（rise new --template；默认 api）。
 const (
@@ -215,8 +247,32 @@ func defaultCRUDFieldSpecs() []string {
 var (
 	fieldColumnRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	fieldGoNameRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
+	fieldRefRe    = regexp.MustCompile(`^([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)$`)
 	defaultValRe  = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 )
+
+var fkAllowedTypes = map[string]bool{"int": true, "bigint": true, "uuid": true, "string": true}
+
+var fkActionMap = map[string]string{
+	"cascade":     "CASCADE",
+	"restrict":    "RESTRICT",
+	"set_null":    "SET NULL",
+	"set_default": "SET DEFAULT",
+	"no_action":   "NO ACTION",
+}
+
+func parseFKAction(param, raw string) (string, error) {
+	key := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(raw)), " ", "_")
+	action, ok := fkActionMap[key]
+	if !ok {
+		return "", fieldErr("--field %s 动作 %q 不支持（可选 cascade/restrict/set_null/set_default/no_action）", param, raw)
+	}
+	return action, nil
+}
+
+var reservedRelationFields = map[string]bool{
+	"ID": true, "CreatedAt": true, "UpdatedAt": true, "DeletedAt": true, "TableName": true,
+}
 
 func toGoFieldName(col string) string {
 	var sb strings.Builder
@@ -226,6 +282,10 @@ func toGoFieldName(col string) string {
 		}
 		if part == "id" {
 			sb.WriteString("ID")
+			continue
+		}
+		if part == "uuid" {
+			sb.WriteString("UUID")
 			continue
 		}
 		sb.WriteString(strings.ToUpper(part[:1]))
@@ -271,7 +331,7 @@ func parseFields(specs []string) ([]Field, error) {
 	return fields, nil
 }
 
-// parseFieldSpec 解析单字段：name:type[:size][:min=N][:default=V][:unique]。
+// parseFieldSpec 解析单字段：name:type[:size][:min=N][:default=V][:unique][:ref=table.col][:belongs=Struct][:ondelete=Action][:onupdate=Action]。
 func parseFieldSpec(spec string) (Field, error) {
 	parts := strings.Split(spec, ":")
 	if len(parts) < 2 {
@@ -287,13 +347,17 @@ func parseFieldSpec(spec string) (Field, error) {
 		return Field{}, fieldErr("--field 字段名 %q 无法生成合法 Go 字段名", col)
 	}
 	switch typ {
-	case "string", "text", "int", "bigint", "bool":
+	case "string", "text", "int", "bigint", "bool", "decimal", "uuid", "time", "jsonb":
 	default:
-		return Field{}, fieldErr("--field 类型 %q 不支持（可选 string/text/int/bigint/bool）", typ)
+		return Field{}, fieldErr("--field 类型 %q 不支持（可选 string/text/int/bigint/bool/decimal/uuid/time/jsonb）", typ)
 	}
 	size, minLen := 0, 0
+	precision, scale := 0, 0
+	scaleSet := false
 	defaultVal := ""
 	hasDefault, unique := false, false
+	refTable, refColumn, belongs, onDelete, onUpdate := "", "", "", "", ""
+	refSet, belongsSet, onDeleteSet, onUpdateSet := false, false, false, false
 	for _, raw := range parts[2:] {
 		p := strings.TrimSpace(raw)
 		if p == "" {
@@ -321,25 +385,100 @@ func parseFieldSpec(spec string) (Field, error) {
 			}
 			defaultVal = v
 			hasDefault = true
+		case strings.HasPrefix(p, "ref="):
+			if refSet {
+				return Field{}, fieldErr("--field 字段 %q 重复声明 ref", col)
+			}
+			v := strings.TrimPrefix(p, "ref=")
+			m := fieldRefRe.FindStringSubmatch(v)
+			if m == nil {
+				return Field{}, fieldErr("--field 字段 %q 的 ref 规格 %q 非法（应为 table.column）", col, v)
+			}
+			if !fkAllowedTypes[typ] {
+				return Field{}, fieldErr("--field 字段 %q 类型 %s 不支持 ref 外键（仅 int/bigint/uuid/string）", col, typ)
+			}
+			refTable, refColumn = m[1], m[2]
+			refSet = true
+		case strings.HasPrefix(p, "belongs="):
+			if belongsSet {
+				return Field{}, fieldErr("--field 字段 %q 重复声明 belongs", col)
+			}
+			v := strings.TrimPrefix(p, "belongs=")
+			if !fieldGoNameRe.MatchString(v) {
+				return Field{}, fieldErr("--field 字段 %q 的 belongs 目标模型名 %q 非法（应为导出 Go 标识符）", col, v)
+			}
+			belongs = v
+			belongsSet = true
+		case strings.HasPrefix(p, "ondelete="):
+			if onDeleteSet {
+				return Field{}, fieldErr("--field 字段 %q 重复声明 ondelete", col)
+			}
+			action, err := parseFKAction("ondelete", strings.TrimPrefix(p, "ondelete="))
+			if err != nil {
+				return Field{}, err
+			}
+			onDelete = action
+			onDeleteSet = true
+		case strings.HasPrefix(p, "onupdate="):
+			if onUpdateSet {
+				return Field{}, fieldErr("--field 字段 %q 重复声明 onupdate", col)
+			}
+			action, err := parseFKAction("onupdate", strings.TrimPrefix(p, "onupdate="))
+			if err != nil {
+				return Field{}, err
+			}
+			onUpdate = action
+			onUpdateSet = true
 		default:
 			n, err := strconv.Atoi(p)
 			if err != nil {
 				return Field{}, fieldErr("--field 字段 %q 含未知参数 %q", col, p)
 			}
-			if typ != "string" {
+			switch typ {
+			case "string":
+				if size != 0 || n <= 0 || n > 65535 {
+					return Field{}, fieldErr("--field 字段 %q 长度参数非法: %q", col, p)
+				}
+				size = n
+			case "decimal":
+				if precision == 0 {
+					if n < 1 || n > 1000 {
+						return Field{}, fieldErr("--field 字段 %q 的 decimal precision 非法（1..1000）: %q", col, p)
+					}
+					precision = n
+				} else if !scaleSet {
+					if n < 0 || n > precision {
+						return Field{}, fieldErr("--field 字段 %q 的 decimal scale 非法（0..precision）: %q", col, p)
+					}
+					scale = n
+					scaleSet = true
+				} else {
+					return Field{}, fieldErr("--field 字段 %q 的 decimal 仅支持 precision/scale 两个数值参数", col)
+				}
+			default:
 				return Field{}, fieldErr("--field 字段 %q 类型 %s 不支持长度参数", col, typ)
 			}
-			if size != 0 || n <= 0 || n > 65535 {
-				return Field{}, fieldErr("--field 字段 %q 长度参数非法: %q", col, p)
-			}
-			size = n
+		}
+	}
+	if belongsSet && !refSet {
+		return Field{}, fieldErr("--field 字段 %q 的 belongs 需要同时声明 ref=table.column", col)
+	}
+	if (onDeleteSet || onUpdateSet) && !refSet {
+		return Field{}, fieldErr("--field 字段 %q 的 ondelete/onupdate 需要同时声明 ref=table.column", col)
+	}
+	if typ == "decimal" {
+		if precision == 0 {
+			precision = 20
+		}
+		if !scaleSet {
+			scale = 2
+		}
+		if scale > precision {
+			return Field{}, fieldErr("--field 字段 %q 的 decimal scale=%d 大于 precision=%d", col, scale, precision)
 		}
 	}
 
 	chain := func(base string) string {
-		if unique {
-			base += ".Unique()"
-		}
 		if hasDefault {
 			base += fmt.Sprintf(".Default(%q)", defaultVal)
 		}
@@ -427,20 +566,119 @@ func parseFieldSpec(spec string) (Field, error) {
 		f.GoType = "int"
 		f.MigrationDef = chain(fmt.Sprintf(`t.Integer(%q)`, col))
 		f.ValidSample, f.InvalidSample = "1", "1"
+		if refSet {
+			if hasDefault {
+				f.CreateValidateTag = "omitempty"
+			} else {
+				f.CreateValidateTag = "required"
+			}
+			f.UpdateValidateTag = "omitempty"
+			f.InvalidSample = "0"
+		}
 	case "bigint":
 		f.GoType = "int64"
 		f.MigrationDef = chain(fmt.Sprintf(`t.BigInteger(%q)`, col))
 		f.ValidSample, f.InvalidSample = "1", "1"
+		if refSet {
+			if hasDefault {
+				f.CreateValidateTag = "omitempty"
+			} else {
+				f.CreateValidateTag = "required"
+			}
+			f.UpdateValidateTag = "omitempty"
+			f.InvalidSample = "0"
+		}
 	case "bool":
 		f.GoType = "bool"
 		f.MigrationDef = chain(fmt.Sprintf(`t.Boolean(%q)`, col))
 		f.ValidSample, f.InvalidSample = "true", "true"
+	case "decimal":
+		f.GoType = "decimal.Decimal"
+		f.MigrationDef = chain(fmt.Sprintf(`t.Decimal(%q, %d, %d)`, col, precision, scale))
+		if hasDefault {
+			f.CreateValidateTag = "omitempty"
+		} else {
+			f.CreateValidateTag = "required"
+		}
+		f.UpdateValidateTag = "omitempty"
+		f.ValidSample = `decimal.RequireFromString("12.34")`
+		f.InvalidSample = `decimal.Decimal{}`
+	case "uuid":
+		f.GoType = "string"
+		f.MigrationDef = chain(fmt.Sprintf(`t.UUID(%q)`, col))
+		if hasDefault {
+			f.CreateValidateTag = "omitempty,uuid"
+		} else {
+			f.CreateValidateTag = "required,uuid"
+		}
+		f.UpdateValidateTag = "omitempty,uuid"
+		f.ValidSample = `"550e8400-e29b-41d4-a716-446655440000"`
+		f.InvalidSample = `"not-a-uuid"`
+	case "time":
+		f.GoType = "time.Time"
+		f.MigrationDef = chain(fmt.Sprintf(`t.TimestampTZ(%q)`, col))
+		if hasDefault {
+			f.CreateValidateTag = "omitempty"
+		} else {
+			f.CreateValidateTag = "required"
+		}
+		f.UpdateValidateTag = "omitempty"
+		f.ValidSample = `time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)`
+		f.InvalidSample = `time.Time{}`
+	case "jsonb":
+		f.GoType = "map[string]any"
+		f.MigrationDef = chain(fmt.Sprintf(`t.JSONB(%q)`, col))
+		if hasDefault {
+			f.CreateValidateTag = "omitempty"
+		} else {
+			f.CreateValidateTag = "required"
+		}
+		f.UpdateValidateTag = "omitempty"
+		f.ValidSample = `map[string]any{"key": "value"}`
+		f.InvalidSample = `nil`
 	}
+	f.Unique = unique
+	f.RefTable = refTable
+	f.RefColumn = refColumn
+	f.BelongsTo = belongs
+	f.OnDelete = onDelete
+	f.OnUpdate = onUpdate
 	f.ModelTag = fmt.Sprintf(`db:"%s" json:"%s"`, col, col)
 	if hasDefault {
 		f.ModelTag += fmt.Sprintf(` default:"%s"`, defaultVal)
 	}
 	return f, nil
+}
+
+// buildRelations 为带 belongs 的外键字段生成 BelongsTo 关联声明并校验命名冲突。
+func buildRelations(fields []Field) ([]Relation, error) {
+	fieldNames := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		fieldNames[f.Name] = true
+	}
+	seen := make(map[string]bool)
+	var rels []Relation
+	for _, f := range fields {
+		if f.BelongsTo == "" {
+			continue
+		}
+		if f.RefTable == "" || f.RefColumn == "" {
+			return nil, fieldErr("--field 字段 %q 的 belongs 需要同时声明 ref=table.column", f.Column)
+		}
+		if reservedRelationFields[f.BelongsTo] || fieldNames[f.BelongsTo] || seen[f.BelongsTo] {
+			return nil, fieldErr("--field 字段 %q 的关联字段名 %q 与模型字段/保留字段/其他关系冲突", f.Column, f.BelongsTo)
+		}
+		seen[f.BelongsTo] = true
+		rels = append(rels, Relation{
+			FieldName:  f.BelongsTo,
+			TargetType: f.BelongsTo,
+			FKField:    f.Name,
+			FKColumn:   f.Column,
+			RefTable:   f.RefTable,
+			RefColumn:  f.RefColumn,
+		})
+	}
+	return rels, nil
 }
 
 // MakeCRUD 一次生成 controller/service/model/validate/migration/测试（总纲 §12.2）。
@@ -449,6 +687,10 @@ func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error 
 		return err
 	}
 	fields, err := parseFields(fieldSpecs)
+	if err != nil {
+		return err
+	}
+	relations, err := buildRelations(fields)
 	if err != nil {
 		return err
 	}
@@ -461,6 +703,7 @@ func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error 
 		Table:     parseName(name),
 		ModuleDir: moduleDir,
 		Fields:    fields,
+		Relations: relations,
 	}
 	for _, f := range fields {
 		if f.CreateValidateTag != "" {

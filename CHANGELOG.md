@@ -2,20 +2,11 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
-## [v1.7.19] — 替代发布：v1.7.18 评审整改与治理收尾（CI lint/mkdocs 修复）
+## [v1.7.20] — 第二轮复审整改与 CRUD 生成器增强（ADR-053–057）
 
-> 本版本替代 v1.7.18（v1.7.18 标签因 CI `golangci-lint` 与 `mkdocs build --strict` 门禁失败未完成 Release；标签保留不移动）。内容包含 v1.7.18 全部变更与 CI 修复。
+> 在 v1.7.19 基础上完成第一轮复核整改（B/P，ADR-053/054）与第二轮复审整改（N-01~N-08，ADR-055/056/057）。1.x 兼容：`api-surface.json` 相对 v1.7.19 新增 8 个导出符号、0 移除/0 签名变更；采用与验证台账仍为 0 条（`docs/adopters.md`，不将目标表述为已达成）。
 
-### Fixed
-
-- **CI lint 修复**：修复 `ineffassign`（`orm/tenant_test.go`、`orm/update.go`、`orm/version.go`）、`staticcheck`（`database/scan.go` 错误文案首字母、`orm/nplusone_test.go`/`tenant/tenant_test.go` 传入 nil Context、`orm/version_patch_test.go` 空分支）与 `unused`（`database/scan_test.go` 未使用字段）；本地 `golangci-lint run` 0 issues。
-- **mkdocs 严格链接修复**：`docs/01-产品需求与总体规划.md` 采用台账链接由 `../adopters.md` 改为同目录 `adopters.md`，`mkdocs build --strict` 通过。
-
-### 升级说明（v1.7.19）
-
-- 与 v1.7.18 相同（见下方 v1.7.18 段落）；v1.7.19 标签发布时本补丁仅修复 CI lint 与文档链接，无运行时代码/API 行为变化；`api-surface.json` 相对 v1.7.17 基线仍为 0 移除/0 签名变更/159 新增。其后追加的复核第一批整改见上方「复核整改」小节（未发布），新增 `schedule.Runner.WithShutdownTimeout` 1 个方法。
-
-### 复核整改（2026-12-19 第一批：B-01~B-09、P-01/P-04/P-05，未发布）
+### 复核整改（B-01~B-09、P-01/P-04/P-05）
 
 - **Fixed — 行锁与分页 SQL（B-01）**：`QueryBuilder.limitOne` 与 `orm.CursorPaginate` 改由渲染器统一输出 `LIMIT` 于 `FOR UPDATE/FOR SHARE` 之前，修复行锁 + `First/Value/CursorPaginate` 的 PostgreSQL 语法错误。
 - **Fixed — Count 高级子句（B-05）**：`Distinct/DistinctOn/GroupBy/Having` 查询的 `Count` 改用外层 `count(*)` 包裹子查询，`orm.Paginate` 的 `Total` 与结果集一致；普通查询 SQL 形态不变。
@@ -29,7 +20,7 @@
 - **Fixed — 热路径分配（P-01/P-04/P-05）**：非 recording DB span 跳过属性构造；`observeDB` 的 `sqlOp` 只计算一次；Hooks/Event 注册改 copy-on-write 实现零拷贝快照；`Context.Logger()` 惰性装配 `request_id/trace_id`，`SetTraceID` 使缓存失效。
 - **Added — schedule 停机宽限期选项（B-07）**：新增 `(*schedule.Runner).WithShutdownTimeout(d time.Duration) *Runner`（默认 30s，与 `queue.Worker` 对齐；`d<=0` 启动校验返回 `invalid_argument`）。`api-surface.json` 相对 v1.7.19 为纯新增 1 个方法，无移除/签名变更；ADR 见 [ADR-053](docs/adr/ADR-053-v1.7.19复核整改-第一批P1修复与调度优雅排空.md)。
 
-### 复核整改（2026-12-19 第二批 B-10~B-28 + 第三批 P-02/P-03/P-06~P-15，未发布）
+### 复核整改（B-10~B-28、P-02/P-03/P-06~P-15）
 
 - **Fixed — 查询与 ORM 边界（B-10/B-11/B-12/B-15/B-16/B-21/B-25/B-26）**：`Value()` 保留普通排序（DISTINCT 例外）；`First`/`Paginate` 克隆 Builder 不污染原对象；`context.Canceled` 统一包装为 `client_closed` `*errs.Error`；`Insert/InsertGetID` 空数据返回 `invalid_argument`；`InsertAll` 返回真实受影响行数；`UpdateByIDs/DeleteByIDs` raw 路径去重分块（5000/参数预算），Create/Save 复用单一时间戳；nil `*Optional[T]` 返回 `invalid_argument`。
 - **Fixed — 生命周期与错误映射（B-13/B-17/B-18/B-19/B-20/B-22/B-24）**：队列错误映射对齐 database，Worker complete/fail 5s 独立超时；Download/Static 直写状态同步到 Response.Status，SSE 先校验 Flusher；Session 保存用 `WithoutCancel`+5s；JSON `null` body 只解析一次；audit 新增 `WithApp` 构造期关闭绑定；`WithHealthChecks` 拷贝 map；Remember 完成后主动取消计算 ctx。
@@ -37,11 +28,54 @@
 - **Perf/治理（P-02/P-03/P-06~P-15）**：ORM 行映射低风险快路径（基准约 1.45–1.61µs/op、allocs 4→3、3104B/op）；`planFor` 有界哈希缓存；404/405 路由预编译匹配与 405 链复用；`quoteCache` 16 分片；限流内联哈希+LRU O(1) 淘汰；内存缓存到期堆与可选 `WithMaxEntries`；PG `RetryFailed` 单 CTE、Redis Claim 合并 Lua、新增可选 `queue.BatchClaimer` 批量认领；cron 槽位窗口缓存；幂等表 `updated_at` 索引；关联加载父键索引预计算；OnCommit 可选溢出上限 `WithOnCommitOverflowLimit`；view DevReload 内部 200ms 节流与 Globals 预分配。
 - **Added**：`audit.WithApp`、`queue.BatchClaimer`（含 PG/Redis `ClaimBatch`）、`cache/memory.NewWithOptions`/`WithMaxEntries`/`Option`、`database.WithOnCommitOverflowLimit`；`api-surface.json` 相对 v1.7.19 仅新增符号、无移除/签名变更；ADR 见 [ADR-054](docs/adr/ADR-054-v1.7.19复核整改-第二批P2与第三批性能治理.md)。
 
+### 复审整改（N-01~N-07）
+
+- **Fixed — Schema 索引默认命名（N-01）**：默认索引名取表基名（忽略 `schema.` 限定），超过 PostgreSQL 63 字节时截断并追加 `_<8位hex>` SHA-256 后缀；显式 `.Name()` 不变。
+- **Fixed — ScopeWhere 写入守卫（N-02）**：`QueryBuilder.Insert`/`InsertGetID`/`InsertAll` 携带 `ScopeWhere` 返回 `invalid_argument` 且不执行 SQL；`Upsert` 的 `ScopeWhere` 列必须同时进入 `data` 与 `conflictCols` 且值匹配，否则返回 `invalid_argument`（满足时冲突键纳入作用域列），不再静默忽略；带 WHERE 的 Update/Delete/Increment 空条件 panic 契约不变。
+- **Fixed — 空条件分组（N-05）**：`WhereGroup`/`WhereOrGroup` 回调未添加任何条件时返回 `invalid_argument`，不再静默忽略。
+- **Changed — 默认错误日志级别（N-06）**：`DefaultErrorHandler` 的 4xx 错误日志级别由 `Warn` 调整为 `Info`（5xx 保持 `Error` + cause，`client_closed` 保持 `Info`）；同步更新 `docs/06` §9 与 `docs/observability.md`，采集/告警规则需同步调整；`AccessLog` 的 4xx `Warn` 约定不变。
+- **Performance — Queue OTel 快路径（N-04）**：`queue` 的 OTel span 在非 recording（noop/未采样）时跳过属性切片构造与属性/错误状态写入，与 DB span 快路径一致。
+- **Docs — ORM 写路径决策矩阵与报告引用（N-07/N-03）**：`docs/04` §5.9 增加写路径选择矩阵与推荐顺序；ADR/CHANGELOG 中不再使用仓库内不存在的 `docs/review-*.md` 相对路径，改为工作区评审报告说明。
+- 无导出 API 变更，`api-surface.json` 不变；ADR 见 [ADR-055](docs/adr/ADR-055-v1.7.19复审整改-索引命名与作用域写入守卫-空分组-日志级别与写路径矩阵.md)。
+
+### 复审整改续（N-08 工程部分）
+
+- **Added — make:crud 字段类型扩展**：`--field` 支持 `decimal/uuid/time/jsonb`（decimal 可写 `name:decimal[:precision[:scale]]`，默认 20,2；uuid 校验 `required,uuid`；time 用 `time.Time`；jsonb 用 `map[string]any`）；模板按需引入 `decimal`/`time` import；`validate` 新增 `uuid` 规则可读消息。
+- **Changed — 生成器软删除唯一约束**：`make:crud` 的 `:unique` 由列级 `UNIQUE` 改为 `t.UniqueIndex(col).Where("deleted_at IS NULL")` 部分唯一索引，软删除后可复用唯一值；已有项目需重新生成 CRUD/迁移或手工改为该配方。文档 `docs/04` §5.10 补充字段规格与配方。
+- 无导出 API 变更，`api-surface.json` 相对 v1.7.19 不变；`docs/adopters.md` 采用证据仍为 0 条；ADR 见 [ADR-056](docs/adr/ADR-056-v1.7.19复审整改-CRUD生成器字段类型与软删除部分唯一索引.md)。
+
+### 复审整改续二（N-08 外键与关联生成）
+
+- **Added — make:crud 外键与 BelongsTo 生成**：`--field` 追加 `ref=table.column`、`belongs=Struct`、`ondelete=`/`onupdate=`（action: `cascade`/`restrict`/`set_null`/`set_default`/`no_action`）。迁移生成外键约束 `t.ForeignKey(...)`（按需带动作链），模型生成关联字段 `User *User \`db:"-" json:"-"\``，Service 注入 `orm.WithBelongsTo[model.Order, model.User]("User", "UserID", "id", orm.New[model.User](db))`；FK `int/bigint` 增加 `required`/`omitempty` 校验与样本。
+- **边界**：`belongs` 目标模型须已生成在同一 `app/<moduleDir>/model` 包；Controller 响应 DTO 仍只含本表字段，关联加载由调用方显式 `Preload`/`WithAutoPreload` 控制；`HasMany`/`HasOne`/`ManyToMany` 与 UUID 主键目标模型仍需手工声明/选项。无导出 API 变更，`api-surface.json` 不变；`docs/adopters.md` 仍为 0 条；ADR 见 [ADR-057](docs/adr/ADR-057-v1.7.19复审整改-CRUD生成器外键与BelongsTo关联.md)。
+
+### 升级说明（v1.7.20）
+
+- 默认错误日志（N-06）：`DefaultErrorHandler` 的 4xx 错误日志由 `Warn` 调整为 `Info`，5xx 保持 `Error` + cause；`client_closed` 仍为 `Info`，`AccessLog` 的 4xx `Warn` 约定不变；日志采集/告警规则（`docs/06 §9`、`docs/observability.md`）需同步调整。
+- `ScopeWhere` 写路径（N-02）：`Insert`/`InsertGetID`/`InsertAll` 携带 `ScopeWhere` 返回 `invalid_argument`；`Upsert` 的 `ScopeWhere` 列必须同时进入 `data` 与 `conflictCols` 且值匹配，否则 `invalid_argument`（不再静默忽略）；`Update/Delete/Increment` 空条件 panic 契约不变。
+- 空分组（N-05）：`WhereGroup`/`WhereOrGroup` 未添加任何条件时返回 `invalid_argument`，依赖静默忽略空分组的调用方需显式跳过空分组。
+- Schema 索引默认命名（N-01）：schema 限定表默认索引名取表基名，超过 63 字节截断并附加 8 位 SHA-256 hex 后缀；显式 `.Name()` 不变。
+- `make:crud`（N-08）：`:unique` 由列级 `UNIQUE` 改为 `t.UniqueIndex(...).Where("deleted_at IS NULL")` 部分唯一索引；`--field` 支持 `decimal/uuid/time/jsonb`、`ref=table.col`、`belongs=Struct` 与 `ondelete/onupdate`；已有项目需重新生成 CRUD/迁移才生效。Controller 响应 DTO 仍只含本表字段，关联加载由调用方显式 `Preload`/`WithAutoPreload` 控制。
+- 新增导出 API（ADR-053/054，增量非 BREAKING）：`schedule.Runner.WithShutdownTimeout`、`audit.WithApp`、`queue.BatchClaimer`（PG/Redis `ClaimBatch`）、`cache/memory.NewWithOptions`/`WithMaxEntries`/`Option`、`database.WithOnCommitOverflowLimit`；`api-surface.json` 相对 v1.7.19 仅新增 8 个符号。
+
+## [v1.7.19] — 替代发布：v1.7.18 评审整改与治理收尾（CI lint/mkdocs 修复）
+
+> 本版本替代 v1.7.18（v1.7.18 标签因 CI `golangci-lint` 与 `mkdocs build --strict` 门禁失败未完成 Release；标签保留不移动）。内容包含 v1.7.18 全部变更与 CI 修复。
+
+### Fixed
+
+- **CI lint 修复**：修复 `ineffassign`（`orm/tenant_test.go`、`orm/update.go`、`orm/version.go`）、`staticcheck`（`database/scan.go` 错误文案首字母、`orm/nplusone_test.go`/`tenant/tenant_test.go` 传入 nil Context、`orm/version_patch_test.go` 空分支）与 `unused`（`database/scan_test.go` 未使用字段）；本地 `golangci-lint run` 0 issues。
+- **mkdocs 严格链接修复**：`docs/01-产品需求与总体规划.md` 采用台账链接由 `../adopters.md` 改为同目录 `adopters.md`，`mkdocs build --strict` 通过。
+
+### 升级说明（v1.7.19）
+
+- 与 v1.7.18 相同（见下方 v1.7.18 段落）；v1.7.19 标签发布时本补丁仅修复 CI lint 与文档链接，无运行时代码/API 行为变化；`api-surface.json` 相对 v1.7.17 基线仍为 0 移除/0 签名变更/159 新增。v1.7.19 之后的复核/复审整改见 `[v1.7.20]` 段落（ADR-053–057）。
+
 ## [v1.7.18] — 评审整改与治理收尾（ADR-041–052）
 
 > 说明：v1.7.18 发布因 CI lint 与 mkdocs 严格链接门禁失败未完成发布，标签保留不移动；由 v1.7.19 替代发布。
 
-> 发布版本 v1.7.18（2026-12-19）：完成 RiseGo Framework 定位契合度评审报告（`docs/review-2026-12-18.md`）的缺陷整改与能力缺口治理——ORM 映射/默认值/乐观锁/类型化写路径、多租户行级隔离、QueryBuilder 高级查询与 Schema Builder 扩展、ORM 声明式关系/N+1、可选 `idempotency` 包、DB/Queue OTel span、OnCommit 溢出策略/失败观测、PostgreSQL 高级能力配方、v2 清退路线、Go 最低 1.27 策略、`view/i18n` 最小适配与文档/采用台账治理；`api-surface.json` 相对 v1.7.17 基线 0 移除/0 签名变更/159 新增，1.x 兼容。
+> 发布版本 v1.7.18（2026-12-19）：完成《RiseGo Framework 定位契合度评审报告》（工作区报告 `review-2026-12-18.md`，位于仓库外 docs/，不随本仓库分发）的缺陷整改与能力缺口治理——ORM 映射/默认值/乐观锁/类型化写路径、多租户行级隔离、QueryBuilder 高级查询与 Schema Builder 扩展、ORM 声明式关系/N+1、可选 `idempotency` 包、DB/Queue OTel span、OnCommit 溢出策略/失败观测、PostgreSQL 高级能力配方、v2 清退路线、Go 最低 1.27 策略、`view/i18n` 最小适配与文档/采用台账治理；`api-surface.json` 相对 v1.7.17 基线 0 移除/0 签名变更/159 新增，1.x 兼容。
 
 ### Fixed
 

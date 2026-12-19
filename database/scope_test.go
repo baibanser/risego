@@ -1,10 +1,13 @@
 package database_test
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/errs"
 )
 
 func buildTestSQL(t *testing.T, b *database.QueryBuilder) (string, []any) {
@@ -105,5 +108,116 @@ func TestScopeWhereNilAndInvalidColumn(t *testing.T) {
 	}
 	if _, _, err := database.NewQueryBuilder("orders").ScopeWhere("bad-col", "t1").Limit(1).Build(); err == nil {
 		t.Fatal("非法作用域列应报错")
+	}
+}
+
+// N-02：无 WHERE 的写路径（Insert/InsertGetID/InsertAll/Upsert）使用 ScopeWhere
+// 必须 fail-fast，不静默忽略也不执行 SQL。
+func TestScopeWhereRejectedOnInsertAndUpsert(t *testing.T) {
+	cases := []struct {
+		name string
+		call func(ctx context.Context, b *database.QueryBuilder) error
+	}{
+		{
+			name: "Insert",
+			call: func(ctx context.Context, b *database.QueryBuilder) error {
+				_, err := b.Insert(ctx, map[string]any{"id": 1, "name": "a"})
+				return err
+			},
+		},
+		{
+			name: "InsertGetID",
+			call: func(ctx context.Context, b *database.QueryBuilder) error {
+				_, err := b.InsertGetID(ctx, map[string]any{"id": 1, "name": "a"})
+				return err
+			},
+		},
+		{
+			name: "InsertAll",
+			call: func(ctx context.Context, b *database.QueryBuilder) error {
+				_, err := b.InsertAll(ctx, []map[string]any{{"id": 1, "name": "a"}})
+				return err
+			},
+		},
+		{
+			name: "Upsert",
+			call: func(ctx context.Context, b *database.QueryBuilder) error {
+				_, err := b.Upsert(ctx, map[string]any{"id": 1, "name": "a"}, []string{"id"}, []string{"name"})
+				return err
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fq := &fakeQuerier{}
+			b := database.NewQueryBuilder("orders").ScopeWhere("tenant_id", "t1")
+			b.SetQuerierForTest(fq)
+			err := tc.call(contextBG(), b)
+			if !errors.Is(err, errs.ErrInvalid) {
+				t.Fatalf("%s + ScopeWhere 应返回 invalid_argument: %v", tc.name, err)
+			}
+			if !strings.Contains(err.Error(), "ScopeWhere") {
+				t.Fatalf("%s 错误信息应提示 ScopeWhere: %v", tc.name, err)
+			}
+			if len(fq.execSQL) != 0 {
+				t.Fatalf("%s + ScopeWhere 不得执行 SQL: %v", tc.name, fq.execSQL)
+			}
+		})
+	}
+}
+
+// N-02：Upsert 的 ScopeWhere 列必须同时出现在 data 与 conflictCols 且值一致；
+// 满足时将作用域列纳入 ON CONFLICT，不满足则 fail-fast。
+func TestScopeWhereUpsertRequiresConflictAndData(t *testing.T) {
+	fq := &fakeQuerier{}
+	b := database.NewQueryBuilder("orders").ScopeWhere("orders.tenant_id", "t1")
+	b.SetQuerierForTest(fq)
+	if _, err := b.Upsert(contextBG(),
+		map[string]any{"id": 1, "tenant_id": "t1", "name": "a"},
+		[]string{"id", "tenant_id"}, []string{"name"}); err != nil {
+		t.Fatalf("满足作用域列的 Upsert 应成功: %v", err)
+	}
+	wantSQL := `INSERT INTO "orders" ("id", "name", "tenant_id") VALUES ($1, $2, $3) ON CONFLICT ("id", "tenant_id") DO UPDATE SET "name" = $4`
+	if len(fq.execSQL) != 1 || fq.execSQL[0] != wantSQL {
+		t.Fatalf("Upsert SQL 不符:\n got: %v\nwant: %s", fq.execSQL, wantSQL)
+	}
+	if len(fq.execArgs[0]) != 4 || fq.execArgs[0][2] != "t1" || fq.execArgs[0][3] != "a" {
+		t.Fatalf("Upsert 参数不符: %#v", fq.execArgs[0])
+	}
+
+	cases := []struct {
+		name         string
+		data         map[string]any
+		conflictCols []string
+	}{
+		{
+			name:         "missing-conflict",
+			data:         map[string]any{"id": 1, "tenant_id": "t1", "name": "a"},
+			conflictCols: []string{"id"},
+		},
+		{
+			name:         "missing-data",
+			data:         map[string]any{"id": 1, "name": "a"},
+			conflictCols: []string{"id", "tenant_id"},
+		},
+		{
+			name:         "value-mismatch",
+			data:         map[string]any{"id": 1, "tenant_id": "t2", "name": "a"},
+			conflictCols: []string{"id", "tenant_id"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fq := &fakeQuerier{}
+			b := database.NewQueryBuilder("orders").ScopeWhere("tenant_id", "t1")
+			b.SetQuerierForTest(fq)
+			_, err := b.Upsert(contextBG(), tc.data, tc.conflictCols, []string{"name"})
+			if !errors.Is(err, errs.ErrInvalid) {
+				t.Fatalf("不满足作用域列的 Upsert 应返回 invalid_argument: %v", err)
+			}
+			if len(fq.execSQL) != 0 {
+				t.Fatalf("被拒绝的 Upsert 不得执行 SQL: %v", fq.execSQL)
+			}
+		})
 	}
 }

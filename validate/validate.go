@@ -44,6 +44,7 @@ var (
 		"min":      func(field, param string) string { return fmt.Sprintf("%s 长度不能小于 %s", field, param) },
 		"max":      func(field, param string) string { return fmt.Sprintf("%s 长度不能超过 %s", field, param) },
 		"email":    func(field, _ string) string { return field + " 邮箱格式不正确" },
+		"uuid":     func(field, _ string) string { return field + " 必须为 UUID 格式" },
 		"oneof": func(field, param string) string {
 			if param == "" {
 				return field + " 取值不在允许范围内"

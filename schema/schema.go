@@ -4,6 +4,8 @@
 package schema
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -145,10 +147,29 @@ func (idx *Index) Where(predicate string) *Index {
 	return idx
 }
 
+// maxPGIdentBytes 为 PostgreSQL 标识符（NAMEDATALEN - 1）字节上限。
+const maxPGIdentBytes = 63
+
+// defaultName 生成默认索引名：取表基名（忽略 schema 限定），超过 63 字节时
+// 截断主体并追加 4 字节 SHA-256 十六进制后缀，保持确定性且降低截断冲突。
+func (idx *Index) defaultName() string {
+	table := idx.t.name
+	if i := strings.LastIndexByte(table, '.'); i >= 0 {
+		table = table[i+1:]
+	}
+	name := "idx_" + table + "_" + strings.Join(idx.cols, "_")
+	if len(name) > maxPGIdentBytes {
+		sum := sha256.Sum256([]byte(name))
+		suffix := "_" + hex.EncodeToString(sum[:4])
+		name = name[:maxPGIdentBytes-len(suffix)] + suffix
+	}
+	return name
+}
+
 func (idx *Index) build() string {
 	name := idx.name
 	if name == "" {
-		name = "idx_" + idx.t.name + "_" + strings.Join(idx.cols, "_")
+		name = idx.defaultName()
 	}
 	qn, err := idx.t.bq.q(name)
 	if err != nil {

@@ -129,6 +129,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.13 | 2026-12-17 | 替代发布：同 v1.7.12 + `schedule` 确定性覆盖率用例（ADR-037） | 无导出 API 变更；本地 PG18 集成/竞态/覆盖率、质量口径覆盖率（schedule 100%，total 82.9%）、doctest、mkdocs strict、lint、版本一致性通过；嵌套事务行为变化见 CHANGELOG 升级说明 |
 | v1.7.18（未完成发布） | 2026-12-19 | 评审整改与治理收尾（ADR-041–052）；Release 因 `golangci-lint` 与 `mkdocs build --strict` 门禁失败 | 标签保留不移动；替代版本 v1.7.19 |
 | v1.7.19 | 2026-12-19 | 替代发布：同 v1.7.18 + CI lint 修复（ineffassign/staticcheck/unused）与 mkdocs 严格链接修复（docs/01 adopters 链接） | 无移除/0 签名变更，新增 159 导出符号（1.x 兼容）；本地全量单测/race/集成/覆盖率/基准/doctest/golangci-lint/mkdocs strict/API 门禁通过 |
+| v1.7.20 | 2026-12-19 | 第二轮复审整改与 CRUD 生成器增强（ADR-053–057）：复核/复审整改（行锁分页、Count 子查询、调度优雅排空、热路径/性能治理、Schema 索引命名、ScopeWhere 写路径守卫、空分组、Queue OTel 快路径、4xx 日志 Info、写路径矩阵）与 `make:crud` decimal/uuid/time/jsonb、软删除部分唯一索引、外键与 BelongsTo 关联生成 | 无移除/0 签名变更，新增 8 个导出符号（1.x 兼容）；本地全量单测/race/集成/doctest/API/文档门禁通过 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

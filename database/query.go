@@ -346,7 +346,7 @@ func (b *QueryBuilder) addGroupCond(conn string, fn func(*QueryBuilder)) *QueryB
 		return b.fail(sub.err)
 	}
 	if len(sub.conds) == 0 {
-		return b
+		return b.fail(errs.NewError("invalid_argument", "WhereGroup/WhereOrGroup 分组不能为空"))
 	}
 	b.conds = append(b.conds, cond{conn: conn, kind: condGroup, group: append([]cond(nil), sub.conds...)})
 	return b
@@ -973,6 +973,9 @@ func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, 
 	if err := b.rejectCTE("Insert"); err != nil {
 		return 0, err
 	}
+	if err := b.rejectScopes("Insert"); err != nil {
+		return 0, err
+	}
 	if len(data) == 0 {
 		return 0, errs.NewError("invalid_argument", "Insert 数据不能为空")
 	}
@@ -1006,6 +1009,9 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 		return 0, b.err
 	}
 	if err := b.rejectCTE("InsertGetID"); err != nil {
+		return 0, err
+	}
+	if err := b.rejectScopes("InsertGetID"); err != nil {
 		return 0, err
 	}
 	if len(data) == 0 {
@@ -1127,6 +1133,16 @@ func (b *QueryBuilder) requireWhere() {
 		panic(errs.NewError("internal_error",
 			"Update/Delete 无 WHERE 条件：为防全表误操作已拦截；确需全表请显式 AllowFullTable()"))
 	}
+}
+
+// rejectScopes 拒绝无 WHERE 子句的写路径携带 ScopeWhere，避免作用域条件被静默忽略
+// （N-02/ADR-055）：作用域列须显式写入数据/冲突列，或改用带 WHERE 的更新/删除路径。
+func (b *QueryBuilder) rejectScopes(op string) error {
+	if len(b.scopes) > 0 {
+		return errs.NewError("invalid_argument",
+			"database: "+op+" 不支持 ScopeWhere（该语句无 WHERE 子句；作用域列须写入数据/冲突列，或改用带 WHERE 的更新/删除路径）")
+	}
+	return nil
 }
 
 func (b *QueryBuilder) clone() *QueryBuilder {
