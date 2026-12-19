@@ -14,7 +14,8 @@ jobs:
         go: ["1.27.x"] # v1.3.3（DEV-001）：统一 Go 1.27。保留 1.24/1.25/1.26 矩阵在 GOTOOLCHAIN=auto 下是虚假兼容（audit F-16：三个 job 实际都在跑 1.26 工具链）
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine
+        # mirror.gcr.io 镜像 Docker 官方 postgres，避免 Docker Hub 鉴权/限流与 ECR Public 数据配额（Data limit exceeded）。
+        image: mirror.gcr.io/library/postgres:16-alpine
         env:
           POSTGRES_DB: risego
           POSTGRES_USER: risego
@@ -130,7 +131,8 @@ jobs:
         pg: ["16", "18"] # 支持矩阵：PostgreSQL 16 / 18 双版本集成验证
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:${{ matrix.pg }}-alpine
+        # mirror.gcr.io 镜像 Docker 官方 postgres（PostgreSQL 16 / 18 矩阵）。
+        image: mirror.gcr.io/library/postgres:${{ matrix.pg }}-alpine
         env:
           POSTGRES_DB: risego
           POSTGRES_USER: risego
@@ -143,7 +145,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: public.ecr.aws/docker/library/redis:7-alpine
+        # mirror.gcr.io 镜像 Docker 官方 redis，避免 ECR Public 数据配额。
+        image: mirror.gcr.io/library/redis:7-alpine
         ports:
           - 6379:6379
         options: >-
