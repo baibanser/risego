@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -262,9 +263,8 @@ func parseDateClaim(raw json.RawMessage) (time.Time, error) {
 		if t, err := time.Parse(time.RFC3339, s); err == nil {
 			return t.UTC(), nil
 		}
-		// 兼容字符串形式的 Unix 秒
-		var n int64
-		if _, err := fmt.Sscan(s, &n); err == nil {
+		// 兼容字符串形式的 Unix 秒（整串严格解析，拒绝 "123abc" 之类尾随字符）
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
 			if n <= 0 {
 				return time.Time{}, nil
 			}

@@ -55,9 +55,7 @@ func NewBus(opts ...Option) *Bus {
 // Subscribe 注册类型化监听器（D12 风格：泛型函数接收具体事件类型）。
 func Subscribe[T any](b *Bus, fn func(ctx context.Context, e T) error) {
 	t := reflect.TypeOf(*new(T))
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.handlers[t] = append(b.handlers[t], handlerEntry{
+	entry := handlerEntry{
 		fn: func(ctx context.Context, e any) error {
 			te, ok := e.(T)
 			if !ok {
@@ -65,7 +63,15 @@ func Subscribe[T any](b *Bus, fn func(ctx context.Context, e T) error) {
 			}
 			return fn(ctx, te)
 		},
-	})
+	}
+	b.mu.Lock()
+	// copy-on-write：发布新切片，已发布快照只读，派发路径无需逐次复制。
+	cur := b.handlers[t]
+	next := make([]handlerEntry, len(cur)+1)
+	copy(next, cur)
+	next[len(cur)] = entry
+	b.handlers[t] = next
+	b.mu.Unlock()
 }
 
 // Dispatch 同步派发：按注册顺序执行；默认任一失败即中断并返回该错误。
@@ -73,7 +79,7 @@ func Subscribe[T any](b *Bus, fn func(ctx context.Context, e T) error) {
 func (b *Bus) Dispatch(ctx context.Context, e any) error {
 	t := reflect.TypeOf(e)
 	b.mu.RLock()
-	entries := append([]handlerEntry(nil), b.handlers[t]...)
+	entries := b.handlers[t] // 只读快照（copy-on-write 发布，后续注册不修改旧切片）
 	b.mu.RUnlock()
 	for _, h := range entries {
 		if err := safeCall(h.fn, ctx, e); err != nil {
@@ -109,7 +115,7 @@ func DispatchAfterCommit[T any](ctx context.Context, tx *database.Tx, b *Bus, e 
 	tx.OnCommit(func() {
 		fireCtx := context.WithoutCancel(ctx)
 		b.mu.RLock()
-		entries := append([]handlerEntry(nil), b.handlers[t]...)
+		entries := b.handlers[t] // 只读快照（copy-on-write 发布）
 		b.mu.RUnlock()
 		for _, h := range entries {
 			if err := safeCall(h.fn, fireCtx, eAny); err != nil {

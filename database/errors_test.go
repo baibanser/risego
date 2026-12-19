@@ -71,4 +71,8 @@ func TestWrapDBContextErrors(t *testing.T) {
 	if errors.Is(err, errs.ErrInternal) {
 		t.Fatalf("取消不得映射为 internal_error: %v", err)
 	}
+	var ce *errs.Error
+	if !errors.As(err, &ce) || ce.Code != "client_closed" || ce.Status != 499 {
+		t.Fatalf("取消应包装为 *errs.Error(client_closed,499): %#v", err)
+	}
 }

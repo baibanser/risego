@@ -26,6 +26,9 @@ type Params struct {
 
 // 参数安全边界（同时用于 NewHasher 校验与 Verify 外部哈希边界）。
 const (
+	minMemoryKiB = 1024 // 1 MiB 安全下界（拒绝外部极弱参数哈希）
+	minThreads   = 1
+	minTime      = 1
 	maxMemoryKiB = 1 << 20 // 1 GiB
 	maxTime      = 10
 	maxThreads   = 16
@@ -76,8 +79,8 @@ func normalizeParams(p Params) Params {
 // validateParams 校验参数边界。
 func validateParams(p Params) error {
 	switch {
-	case p.Memory == 0 || p.Memory > maxMemoryKiB:
-		return fmt.Errorf("memory=%d 不在 1..%d KiB 范围", p.Memory, maxMemoryKiB)
+	case p.Memory < minMemoryKiB || p.Memory > maxMemoryKiB:
+		return fmt.Errorf("memory=%d 不在 %d..%d KiB 范围", p.Memory, minMemoryKiB, maxMemoryKiB)
 	case p.Time == 0 || p.Time > maxTime:
 		return fmt.Errorf("time=%d 不在 1..%d 范围", p.Time, maxTime)
 	case p.Threads == 0 || p.Threads > maxThreads:
@@ -158,14 +161,14 @@ func (h *Hasher) Verify(hash, password string) (bool, error) {
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil {
 		return false, fmt.Errorf("crypt: 参数解析失败: %w", err)
 	}
-	// 外部/导入哈希参数上限（S-02）：拒绝构造超大内存/线程参数导致 OOM 或线程风暴。
-	if m == 0 || m > maxMemoryKiB {
+	// 外部/导入哈希参数上下界（S-02）：拒绝超大内存/线程导致 OOM/线程风暴，也拒绝极弱参数。
+	if m < minMemoryKiB || m > maxMemoryKiB {
 		return false, fmt.Errorf("crypt: argon2 m 参数不在安全范围: %d", m)
 	}
-	if t == 0 || t > maxTime {
+	if t < minTime || t > maxTime {
 		return false, fmt.Errorf("crypt: argon2 t 参数不在安全范围: %d", t)
 	}
-	if p == 0 || p > maxThreads {
+	if p < minThreads || p > maxThreads {
 		return false, fmt.Errorf("crypt: argon2 p 参数不在安全范围: %d", p)
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
@@ -200,5 +203,10 @@ func (h *Hasher) VerifyOrDummy(hash, password string) bool {
 		return false
 	}
 	ok, err := h.Verify(hash, password)
-	return err == nil && ok
+	if err != nil {
+		// 损坏/不支持/参数越界的非空哈希同样执行一次 dummy 代价计算，避免与空哈希路径产生计时差。
+		_, _ = h.Verify(h.dummy, password)
+		return false
+	}
+	return ok
 }

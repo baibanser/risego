@@ -58,33 +58,55 @@ func (r *Repository[T]) DeleteByIDs(ctx context.Context, ids []any) (int64, erro
 }
 
 func (r *Repository[T]) deleteByIDsRaw(ctx context.Context, ids []any, tid string) (int64, error) {
-	args := make([]any, 0, len(ids)+2)
-	var sql string
-	if r.meta.deleted != "" {
-		args = append(args, time.Now().UTC())
-		sql = "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = " + r.ph(1) +
-			" WHERE " + r.qIdent(r.meta.pkCol) + " IN ("
-	} else {
-		sql = "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " IN ("
+	ids = dedupeIDs(ids)
+	if len(ids) == 0 {
+		return 0, nil
 	}
-	in := make([]string, 0, len(ids))
-	for _, id := range ids {
-		in = append(in, r.ph(len(args)+1))
-		args = append(args, id)
-	}
-	sql += joinCols(in) + ")"
-	if r.meta.deleted != "" {
-		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+	soft := r.meta.deleted != ""
+	extra := 0
+	if soft {
+		extra++
 	}
 	if r.tenantScoped() {
-		args = append(args, tid)
-		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(len(args))
+		extra++
 	}
-	tag, err := r.execSQL(ctx, sql, args...)
-	if err != nil {
-		return 0, wrapDB(err)
+	chunk := batchIDChunkSize(0, extra)
+	now := time.Now().UTC()
+	var affected int64
+	for start := 0; start < len(ids); start += chunk {
+		end := min(start+chunk, len(ids))
+		batch := ids[start:end]
+		args := make([]any, 0, extra+len(batch))
+		phBase := 0
+		var sqlStr string
+		if soft {
+			args = append(args, now)
+			phBase = 1
+			sqlStr = "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = " + r.ph(1) +
+				" WHERE " + r.qIdent(r.meta.pkCol) + " IN ("
+		} else {
+			sqlStr = "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " IN ("
+		}
+		in := make([]string, 0, len(batch))
+		for i, id := range batch {
+			in = append(in, r.ph(phBase+1+i))
+			args = append(args, id)
+		}
+		sqlStr += joinCols(in) + ")"
+		if soft {
+			sqlStr += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+		}
+		if r.tenantScoped() {
+			sqlStr += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(phBase+len(batch)+1)
+			args = append(args, tid)
+		}
+		tag, err := r.execSQL(ctx, sqlStr, args...)
+		if err != nil {
+			return affected, wrapDB(err)
+		}
+		affected += tag.RowsAffected()
 	}
-	return tag.RowsAffected(), nil
+	return affected, nil
 }
 
 // deleteByIDRows 执行单行删除（软删或物理），返回受影响行数。

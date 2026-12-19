@@ -231,10 +231,11 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 			ph = append(ph, "("+strings.Join(phRow, ", ")+")")
 		}
 		sql := "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES " + strings.Join(ph, ", ")
-		if _, err := b.exec(ctx, sql, args...); err != nil {
+		tag, err := b.exec(ctx, sql, args...)
+		if err != nil {
 			return affected, wrapDB(err)
 		}
-		affected += int64(len(batch))
+		affected += tag.RowsAffected()
 	}
 	return affected, nil
 }

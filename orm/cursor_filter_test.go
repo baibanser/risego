@@ -2,11 +2,14 @@ package orm_test
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/orm"
 )
 
@@ -195,3 +198,121 @@ func TestBuilderCursorPaginateSQLClonesBuilder(t *testing.T) {
 		t.Fatalf("CursorPaginate 不应修改原 Builder: %s", sql2)
 	}
 }
+
+// 回归 B-01：CursorPaginate 的 LIMIT 探测必须渲染在锁定子句之前。
+func TestBuilderCursorPaginateLimitBeforeLockClause(t *testing.T) {
+	fe := &fakeExec{}
+	repo := orm.New[CursorItem](fe)
+	if _, err := repo.Query(context.Background()).ForUpdate().CursorPaginate(context.Background(), "", 5); err != nil {
+		t.Fatalf("CursorPaginate: %v", err)
+	}
+	sql := fe.querySQL[0]
+	li := strings.Index(sql, "LIMIT 6")
+	li2 := strings.Index(sql, "FOR UPDATE")
+	if li < 0 || li2 < 0 || li > li2 {
+		t.Fatalf("LIMIT 6 应位于 FOR UPDATE 之前: %s", sql)
+	}
+
+	fe2 := &fakeExec{}
+	repo2 := orm.New[CursorItem](fe2)
+	if _, err := repo2.Query(context.Background()).ForShare().CursorPaginate(context.Background(), "", 3); err != nil {
+		t.Fatalf("CursorPaginate ForShare: %v", err)
+	}
+	sql2 := fe2.querySQL[0]
+	if !strings.HasSuffix(sql2, ` LIMIT 4 FOR SHARE`) {
+		t.Fatalf("ForShare 游标 SQL 顺序不符: %s", sql2)
+	}
+}
+
+// 回归 B-08：Field 显式选列必须包含游标键列，否则返回 invalid_argument，不再静默重复第一页。
+func TestCursorPaginateFieldSelectionValidation(t *testing.T) {
+	ctx := context.Background()
+	fe := &fakeExec{}
+	repo := orm.New[CursorItem](fe)
+
+	if _, err := repo.Query(ctx).Field("name").CursorPaginate(ctx, "", 5); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("缺少主键的选列应返回 invalid_argument: %v", err)
+	}
+	if len(fe.querySQL) != 0 {
+		t.Fatalf("校验失败不应执行 SQL: %v", fe.querySQL)
+	}
+	if _, err := repo.Query(ctx).Field("name").Field("id").CursorPaginate(ctx, "", 5); err != nil {
+		t.Fatalf("包含主键的选列应成功: %v", err)
+	}
+	sql := fe.querySQL[0]
+	if !strings.Contains(sql, `SELECT "name", "id"`) || !strings.Contains(sql, `LIMIT 6`) {
+		t.Fatalf("选列 SQL 异常: %s", sql)
+	}
+
+	ufe := &fakeExec{}
+	urepo := orm.New[UUIDCursorItem](ufe, orm.WithUUIDPK[UUIDCursorItem]())
+	if _, err := urepo.Query(ctx).Field("name").CursorPaginate(ctx, "", 5); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("UUID 缺少 created_at/主键应 invalid: %v", err)
+	}
+	if _, err := urepo.Query(ctx).Field("id", "name").CursorPaginate(ctx, "", 5); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("UUID 缺少 created_at 应 invalid: %v", err)
+	}
+	if _, err := urepo.Query(ctx).Field("created_at", "id", "name").CursorPaginate(ctx, "", 5); err != nil {
+		t.Fatalf("UUID 完整选列应成功: %v", err)
+	}
+	usql := ufe.querySQL[0]
+	if !strings.Contains(usql, `ORDER BY "created_at" ASC, "id" ASC`) || !strings.Contains(usql, `LIMIT 6`) {
+		t.Fatalf("UUID 游标 SQL 异常: %s", usql)
+	}
+}
+
+// 回归 B-08：真实 PG 上按显式选列翻页不重复第一页。
+func TestPGCursorPaginateFieldSelectionRealDB(t *testing.T) {
+	ctx, db := openTestDB(t)
+	if _, err := db.Raw(ctx, `CREATE TABLE "orm_cursor_field_item" (
+  id BIGSERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ)`); err != nil {
+		t.Fatal(err)
+	}
+	repo := orm.New[CursorFieldItem](db)
+	for i := 0; i < 3; i++ {
+		if err := repo.Create(ctx, &CursorFieldItem{Name: fmt.Sprintf("f-%d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := repo.Query(ctx).Field("name").CursorPaginate(ctx, "", 2); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("真实 DB 缺主键选列应 invalid: %v", err)
+	}
+	seen := map[string]bool{}
+	cursor := ""
+	for page := 0; ; page++ {
+		res, err := repo.Query(ctx).Field("id", "name").CursorPaginate(ctx, cursor, 2)
+		if err != nil {
+			t.Fatalf("CursorPaginate: %v", err)
+		}
+		for _, it := range res.Items {
+			if seen[it.Name] {
+				t.Fatalf("游标翻页重复: %s", it.Name)
+			}
+			seen[it.Name] = true
+		}
+		if !res.HasMore {
+			break
+		}
+		if res.NextCursor == "" || res.NextCursor == base64.StdEncoding.EncodeToString([]byte("0")) {
+			t.Fatalf("游标异常: %q", res.NextCursor)
+		}
+		cursor = res.NextCursor
+		if page > 5 {
+			t.Fatal("翻页未终止")
+		}
+	}
+	if len(seen) != 3 {
+		t.Fatalf("应翻出 3 条，实际 %d", len(seen))
+	}
+}
+
+type CursorFieldItem struct {
+	orm.Model
+	Name string `db:"name"`
+}
+
+func (CursorFieldItem) TableName() string { return "orm_cursor_field_item" }

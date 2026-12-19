@@ -176,3 +176,57 @@ func TestCronStepAndTaskKeySafety(t *testing.T) {
 		t.Fatalf("应回看到 2096-02-29，实际 %v", got)
 	}
 }
+
+// 回归 B-06：日/周字段以 * 开头（含 */n）时按 Vixie/cronie 语义取 AND，
+// 且 */n 字段自身解析限制仍参与匹配。
+func TestCronStepDaySemantics(t *testing.T) {
+	day := func(y int, m time.Month, d int) time.Time {
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	}
+	match := func(expr string, d time.Time) bool {
+		t.Helper()
+		spec, err := parseCron(expr)
+		if err != nil {
+			t.Fatalf("parseCron(%q): %v", expr, err)
+		}
+		return spec.matchesDay(d)
+	}
+
+	// 0 0 */2 * 1：奇数日且周一。2026-12-21 周一且为奇数日；12-14 周一是偶数日；12-17 是奇数日但非周一。
+	if !match("0 0 */2 * 1", day(2026, 12, 21)) {
+		t.Fatal("*/2 且周一：2026-12-21 应命中")
+	}
+	if match("0 0 */2 * 1", day(2026, 12, 14)) {
+		t.Fatal("*/2 且周一：2026-12-14 偶数日不应命中（限制不得被丢弃）")
+	}
+	if match("0 0 */2 * 1", day(2026, 12, 17)) {
+		t.Fatal("*/2 且周一：2026-12-17 非周一不应命中")
+	}
+
+	// 0 0 */2 * *：仅奇数日；2026-12-18 为偶数日，最近槽位应回到 12-17 00:00。
+	spec, err := parseCron("0 0 */2 * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := day(2026, 12, 18).Add(13 * time.Hour)
+	if got := spec.mostRecentSlot(now, time.UTC); !got.Equal(day(2026, 12, 17)) {
+		t.Fatalf("*/2 日字段应只匹配奇数日，最近槽位=%v", got)
+	}
+
+	// 0 0 13 * */2：13 号且 dow ∈ {0,2,4,6}（*/2 从 0 起步进 2）。
+	if !match("0 0 13 * */2", day(2026, 12, 13)) { // 周日
+		t.Fatal("13 号周日应命中 13 * */2")
+	}
+	if match("0 0 13 * */2", day(2026, 11, 13)) { // 周五
+		t.Fatal("13 号周五不应命中 13 * */2")
+	}
+
+	// 两字段均不以 * 开头：保持 OR。
+	if !match("0 0 1 * 5", day(2026, 12, 18)) { // 18 号周五
+		t.Fatal("1 号或周五应命中 1 * 5（OR 语义）")
+	}
+	// 仅周受限（日字段为 *）。
+	if !match("0 0 * * 1", day(2026, 12, 21)) || match("0 0 * * 1", day(2026, 12, 22)) {
+		t.Fatal("仅周一应命中（仅周受限）")
+	}
+}

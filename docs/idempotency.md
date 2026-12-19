@@ -48,12 +48,12 @@ Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000
 
 ### 2.1 可选 `idempotency` 包（ADR-047，推荐用于新代码）
 
-- `EnsureTable(ctx, db, opts...)`：创建默认表 `rise_idempotency_keys`（生产建议放入迁移；`WithTable(name)` 可覆盖表名）。
+- `EnsureTable(ctx, db, opts...)`：创建默认表 `rise_idempotency_keys` 并幂等创建 `idx_<table>_updated_at` 索引（P-12，加速 `Cleanup`；生产建议放入迁移并由迁移管理同步该索引；`WithTable(name)` 可覆盖表名）。
 - `HashRequest(parts ...[]byte) string`：长度前缀 SHA-256 hex，避免参数拼接歧义。
 - `Run(ctx, db, key, requestHash, fn, opts...) (Result, error)`：打开 `db.Transaction`，在事务内执行幂等状态机与 `fn(ctx, tx)`；`Result{Status, Body, Replayed}`，回调失败/panic 自动回滚，允许重试。
 - `RunTx(ctx, tx, key, requestHash, fn, opts...)`：在调用方已有事务内使用（与业务写、`queue.DispatchTx` 同事务）；调用方 MUST 将返回错误返回给 `database.Transaction`，否则可能留下 `processing` 记录。
 - `WithScope(scope)`：以 `(scope, key)` 作为幂等键，实现租户/用户/业务域隔离；`WithTable` 覆盖表名；多租户场景用 `tenant.Scope(tid, "order")`（`tenant.ID` 来自 `tenant.Require(ctx)`）生成 scope，`tenant.UniqueKey(tid, key)` 可用于缓存/队列键命名空间。
-- `Cleanup(ctx, db, olderThan, opts...)`：按 `updated_at` 清理过期记录（默认所有 scope，`WithScope` 限定单 scope，单次最多 1000 行，调用方可循环）。
+- `Cleanup(ctx, db, olderThan, opts...)`：按 `updated_at` 清理过期记录（默认所有 scope，`WithScope` 限定单 scope，单次最多 1000 行，调用方可循环；依赖 `EnsureTable` 创建的 `updated_at` 索引避免全表扫描）。
 - 错误哨兵：`ErrPayloadMismatch`（同 key 不同载荷）与 `ErrProcessing`（未完成记录），错误码均为 `conflict`/HTTP 409。
 - 控制器用法（`text` 示意）：校验 `Idempotency-Key` → `hash := idempotency.HashRequest(method, path, body)` → `res, err := idempotency.Run(ctx, db, key, hash, func(ctx, tx) (Result, error) { ... 业务写 + queue.DispatchTx ... }, idempotency.WithScope(userScope))` → 若 `res.Replayed` 直接写回保存的 `res.Status`/`res.Body`，否则按业务响应写回。
 - 限制：包不 import 根包 `risego`，不提供全局 HTTP 中间件；`Cleanup` 仅按单次最多 1000 行删除；`processing` 仅应来自异常残留（正常失败随事务回滚）。

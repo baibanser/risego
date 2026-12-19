@@ -119,31 +119,68 @@ func newQueriedBuilder(q querier, table string) *QueryBuilder {
 	return b
 }
 
-// quoteCache 有界标识符引号缓存（R-11/ADR-043）：同一标识符只校验/包裹一次；
-// 达到容量上限时清空重建，避免合法长标识符造成无界增长。
-const maxQuoteCacheEntries = 4096
+// quoteCache 有界标识符引号缓存（R-11/ADR-043；v1.7.19 复核 P-07 分片降低全局锁争用）：
+// 同一标识符只校验/包裹一次；按内联 FNV-1a 哈希分片，每片独立锁与容量上限，
+// 总容量仍为 4096；某片满时仅清空该片，避免合法长标识符造成无界增长。
+const (
+	maxQuoteCacheEntries = 4096
+	quoteCacheShardCount = 16
+	quoteCacheShardCap   = maxQuoteCacheEntries / quoteCacheShardCount
+)
 
-type quoteCacheStore struct {
+type quoteCacheShard struct {
 	mu sync.RWMutex
 	m  map[string]string
 }
 
-var quoteCache = quoteCacheStore{m: make(map[string]string, 256)}
+type quoteCacheStore struct {
+	shards [quoteCacheShardCount]*quoteCacheShard
+}
+
+func newQuoteCacheStore() *quoteCacheStore {
+	c := &quoteCacheStore{}
+	for i := range c.shards {
+		c.shards[i] = &quoteCacheShard{m: make(map[string]string, quoteCacheShardCap)}
+	}
+	return c
+}
+
+var quoteCache = newQuoteCacheStore()
+
+// quoteCacheHash 内联 FNV-1a 32 位哈希（与 hash/fnv New32a 一致，零分配）。
+func quoteCacheHash(name string) uint32 {
+	const (
+		offset32 = 2166136261
+		prime32  = 16777619
+	)
+	h := uint32(offset32)
+	for i := 0; i < len(name); i++ {
+		h ^= uint32(name[i])
+		h *= prime32
+	}
+	return h
+}
+
+func (c *quoteCacheStore) shard(name string) *quoteCacheShard {
+	return c.shards[quoteCacheHash(name)&(quoteCacheShardCount-1)]
+}
 
 func (c *quoteCacheStore) get(name string) (string, bool) {
-	c.mu.RLock()
-	v, ok := c.m[name]
-	c.mu.RUnlock()
+	sh := c.shard(name)
+	sh.mu.RLock()
+	v, ok := sh.m[name]
+	sh.mu.RUnlock()
 	return v, ok
 }
 
 func (c *quoteCacheStore) put(name, quoted string) {
-	c.mu.Lock()
-	if len(c.m) >= maxQuoteCacheEntries {
-		c.m = make(map[string]string, maxQuoteCacheEntries)
+	sh := c.shard(name)
+	sh.mu.Lock()
+	if len(sh.m) >= quoteCacheShardCap {
+		sh.m = make(map[string]string, quoteCacheShardCap)
 	}
-	c.m[name] = quoted
-	c.mu.Unlock()
+	sh.m[name] = quoted
+	sh.mu.Unlock()
 }
 
 // Quote 导出标识符引号包裹（白名单校验），供 orm 等上层使用（PostgreSQL 双引号）。
@@ -734,13 +771,22 @@ func observeDB(metrics MetricsHook, logger *slog.Logger, threshold time.Duration
 	if threshold <= 0 {
 		threshold = 200 * time.Millisecond
 	}
+	var op string
+	opComputed := false
+	sqlOperation := func() string {
+		if !opComputed {
+			op = sqlOp(sqlStr)
+			opComputed = true
+		}
+		return op
+	}
 	if metrics != nil {
 		if m, ok := metrics.(interface {
 			ObserveDBQueryWithSlowThreshold(string, string, time.Duration, time.Duration)
 		}); ok {
-			m.ObserveDBQueryWithSlowThreshold(table, sqlOp(sqlStr), d, threshold)
+			m.ObserveDBQueryWithSlowThreshold(table, sqlOperation(), d, threshold)
 		} else {
-			metrics.ObserveDBQuery(table, sqlOp(sqlStr), d)
+			metrics.ObserveDBQuery(table, sqlOperation(), d)
 		}
 	}
 	if logger != nil && d >= threshold {
@@ -748,7 +794,7 @@ func observeDB(metrics MetricsHook, logger *slog.Logger, threshold time.Duration
 		if len(q) > 512 {
 			q = q[:512] + "..."
 		}
-		logger.Warn("slow query", "table", table, "op", sqlOp(sqlStr),
+		logger.Warn("slow query", "table", table, "op", sqlOperation(),
 			"duration_ms", d.Milliseconds(), "sql", q)
 	}
 }
@@ -805,10 +851,14 @@ func (b *QueryBuilder) First(ctx context.Context) (map[string]any, error) {
 }
 
 // Value 取首行单列；未命中返回 errs.ErrNotFound。
+// 普通查询保留调用方 OrderBy；仅 DISTINCT/DISTINCT ON 时清空排序，避免 PG 要求
+// 排序列出现在选择列表（Value 将选列替换为单列）。
 func (b *QueryBuilder) Value(ctx context.Context, col string) (any, error) {
 	sel := b.clone()
 	sel.selects = []selectItem{{text: sel.checkIdent("列", col)}}
-	sel.orders = nil
+	if sel.distinct {
+		sel.orders = nil
+	}
 	sql, args, err := sel.limitOne()
 	if err != nil {
 		return nil, err
@@ -835,24 +885,21 @@ func (b *QueryBuilder) Value(ctx context.Context, col string) (any, error) {
 	return vals[0], nil
 }
 
-// limitOne 生成单行查询：清除默认 LIMIT 0（Build 的安全默认），
-// 显式追加 LIMIT 1（修复：原先 Build 后已含 "LIMIT 0"，再追加会生成
-// "LIMIT 0 LIMIT 1" 语法错误，或被 Contains("LIMIT") 判断吞掉导致恒空集）。
+// limitOne 生成单行查询：克隆后显式设置 Limit(1)，由 renderSelect 统一按
+// “LIMIT/OFFSET → 锁定子句”顺序渲染（修复 FOR UPDATE/FOR SHARE 被拼接在 LIMIT 之后）。
 func (b *QueryBuilder) limitOne() (string, []any, error) {
 	clone := b.clone()
-	clone.noLimit = true
+	clone.noLimit = false
 	clone.page = 0
 	clone.perPage = 0
-	clone.hasLimit = false
-	clone.limit = 0
-	sql, args, err := clone.buildSelect(false)
-	if err != nil {
-		return "", nil, err
-	}
-	return sql + " LIMIT 1", args, nil
+	clone.hasLimit = true
+	clone.limit = 1
+	return clone.buildSelect(false)
 }
 
 // Count 聚合计数；空集返回 0（文档 04 §4.1）。
+// 含 DISTINCT/GROUP BY/HAVING 时用外层 count(*) 包裹原查询，使计数与结果集行数一致；
+// 普通查询保持 SELECT count(*) FROM ... 的既有 SQL 形态。
 func (b *QueryBuilder) Count(ctx context.Context) (int64, error) {
 	if b.err != nil {
 		return 0, b.err
@@ -860,31 +907,50 @@ func (b *QueryBuilder) Count(ctx context.Context) (int64, error) {
 	if err := b.rejectAdvancedAggregate("Count"); err != nil {
 		return 0, err
 	}
-	tbl, err := b.quoteTable()
-	if err != nil {
-		return 0, err
-	}
-	from := tbl
-	if b.alias != "" {
-		aq, err := quote(b.alias)
+	var sqlStr string
+	var args []any
+	if b.distinct || len(b.groups) > 0 || len(b.havings) > 0 {
+		inner := b.clone()
+		inner.orders = nil
+		inner.page = 0
+		inner.perPage = 0
+		inner.hasLimit = false
+		inner.limit = 0
+		inner.noLimit = true  // 子查询不注入默认 LIMIT 0
+		inner.lockClause = "" // 行锁不可用于计数子查询
+		var err error
+		sqlStr, args, err = inner.buildSelect(false)
 		if err != nil {
 			return 0, err
 		}
-		from += " AS " + aq
+		sqlStr = `SELECT count(*) FROM (` + sqlStr + `) AS "_risego_count"`
+	} else {
+		tbl, err := b.quoteTable()
+		if err != nil {
+			return 0, err
+		}
+		from := tbl
+		if b.alias != "" {
+			aq, err := quote(b.alias)
+			if err != nil {
+				return 0, err
+			}
+			from += " AS " + aq
+		}
+		for _, j := range b.joins {
+			from += " " + j
+		}
+		sqlStr = "SELECT count(*) FROM " + from
+		args = []any{}
+		if w, wargs, ok := b.buildWhere(); ok {
+			sqlStr += w
+			args = append(args, wargs...)
+		}
+		if b.err != nil {
+			return 0, b.err
+		}
 	}
-	for _, j := range b.joins {
-		from += " " + j
-	}
-	sql := "SELECT count(*) FROM " + from
-	args := []any{}
-	if w, wargs, ok := b.buildWhere(); ok {
-		sql += w
-		args = append(args, wargs...)
-	}
-	if b.err != nil {
-		return 0, b.err
-	}
-	rows, err := b.rows(ctx, sql, args)
+	rows, err := b.rows(ctx, sqlStr, args)
 	if err != nil {
 		return 0, wrapDB(err)
 	}
@@ -906,6 +972,9 @@ func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, 
 	}
 	if err := b.rejectCTE("Insert"); err != nil {
 		return 0, err
+	}
+	if len(data) == 0 {
+		return 0, errs.NewError("invalid_argument", "Insert 数据不能为空")
 	}
 	tbl, err := b.quoteTable()
 	if err != nil {
@@ -938,6 +1007,9 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 	}
 	if err := b.rejectCTE("InsertGetID"); err != nil {
 		return 0, err
+	}
+	if len(data) == 0 {
+		return 0, errs.NewError("invalid_argument", "InsertGetID 数据不能为空")
 	}
 	// P2-06：与 Row/Exec 路径一致走 TxGuard 与观测。
 	b.guardCheck(ctx)
@@ -1137,7 +1209,8 @@ func wrapDBMessage(err error, message string) error {
 		return errs.ErrTimeout.WithCause(err)
 	}
 	if errors.Is(err, context.Canceled) {
-		return err
+		// 保留 errors.Is(context.Canceled) 语义，同时满足错误一律 *errs.Error。
+		return errs.NewError("client_closed", "请求已取消", errs.WithStatus(499), errs.WithCause(err))
 	}
 	// 已标准化错误（db.* 或业务/校验错误）直接透传，不降级为 internal_error。
 	var ee *errs.Error

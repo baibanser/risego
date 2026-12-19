@@ -3,6 +3,7 @@
 package queue
 
 import (
+	"context"
 	"errors"
 
 	"github.com/baibanser/risego/errs"
@@ -12,6 +13,16 @@ import (
 func wrapDB(err error) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errs.ErrTimeout.WithCause(err)
+	}
+	if errors.Is(err, context.Canceled) {
+		return errs.NewError("client_closed", "请求已取消", errs.WithStatus(499), errs.WithCause(err))
+	}
+	var ee *errs.Error
+	if errors.As(err, &ee) {
+		return err
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {

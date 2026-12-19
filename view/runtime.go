@@ -195,7 +195,10 @@ func structField(rv reflect.Value, key string) (reflect.Value, bool) {
 	rt := rv.Type()
 	// 精确匹配导出字段名
 	if sf, ok := rt.FieldByName(key); ok && sf.IsExported() {
-		return rv.FieldByIndex(sf.Index), true
+		if fv, ok := fieldByIndexSafe(rv, sf.Index); ok {
+			return fv, true
+		}
+		return reflect.Value{}, false
 	}
 	// 大小写不敏感匹配（TP 模板习惯小写路径）
 	var match *reflect.StructField
@@ -212,7 +215,10 @@ func structField(rv reflect.Value, key string) (reflect.Value, bool) {
 		}
 	}
 	if count == 1 && match != nil {
-		return rv.FieldByIndex(match.Index), true
+		if fv, ok := fieldByIndexSafe(rv, match.Index); ok {
+			return fv, true
+		}
+		return reflect.Value{}, false
 	}
 	// json/db 标签匹配
 	for i := 0; i < rt.NumField(); i++ {
@@ -227,11 +233,23 @@ func structField(rv reflect.Value, key string) (reflect.Value, bool) {
 			}
 			name := strings.Split(tag, ",")[0]
 			if name == key {
-				return rv.FieldByIndex(sf.Index), true
+				if fv, ok := fieldByIndexSafe(rv, sf.Index); ok {
+					return fv, true
+				}
 			}
 		}
 	}
 	return reflect.Value{}, false
+}
+
+// fieldByIndexSafe 按索引路径安全取值：嵌入指针为 nil（FieldByIndex 会 panic）、
+// 值无效或不可 Interface 时返回 false。
+func fieldByIndexSafe(rv reflect.Value, index []int) (reflect.Value, bool) {
+	fv, err := rv.FieldByIndexErr(index)
+	if err != nil || !fv.IsValid() || !fv.CanInterface() {
+		return reflect.Value{}, false
+	}
+	return fv, true
 }
 
 func toInt64(v any) (int64, bool) {

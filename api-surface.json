@@ -10,6 +10,7 @@
     "funcs": [
       "Middleware",
       "WithAction",
+      "WithApp",
       "WithAsyncBuffer",
       "WithObserver",
       "WithPath",
@@ -22,6 +23,7 @@
     "signatures": {
       "func:Middleware": "Middleware(Sink, ...Option) (risego.Middleware)",
       "func:WithAction": "WithAction(func(c *risego.Context) string) (Option)",
+      "func:WithApp": "WithApp(*risego.App) (Option)",
       "func:WithAsyncBuffer": "WithAsyncBuffer(int) (Option)",
       "func:WithObserver": "WithObserver(func(result string)) (Option)",
       "func:WithPath": "WithPath(func(c *risego.Context) string) (Option)",
@@ -367,10 +369,13 @@
   {
     "package": "cache/memory",
     "types": [
+      "Option",
       "Store"
     ],
     "funcs": [
-      "New"
+      "New",
+      "NewWithOptions",
+      "WithMaxEntries"
     ],
     "methods": [
       "*Store.AcquireLock",
@@ -385,6 +390,8 @@
     ],
     "signatures": {
       "func:New": "New() (*Store)",
+      "func:NewWithOptions": "NewWithOptions(...Option) (*Store)",
+      "func:WithMaxEntries": "WithMaxEntries(int) (Option)",
       "method:*Store.AcquireLock": "(*Store) AcquireLock(context.Context, string, time.Duration) (string, bool, error)",
       "method:*Store.Delete": "(*Store) Delete(context.Context, string) (error)",
       "method:*Store.Exists": "(*Store) Exists(context.Context, string) (bool, error)",
@@ -394,6 +401,7 @@
       "method:*Store.Incr": "(*Store) Incr(context.Context, string, int64) (int64, error)",
       "method:*Store.ReleaseLock": "(*Store) ReleaseLock(context.Context, string, string) (error)",
       "method:*Store.Set": "(*Store) Set(context.Context, string, []byte, time.Duration) (error)",
+      "type:Option": "Option func(*storeOptions)",
       "type:Store": "Store struct {\n}"
     }
   },
@@ -558,6 +566,7 @@
       "WithOnCommitConfig",
       "WithOnCommitFailureHandler",
       "WithOnCommitOverflow",
+      "WithOnCommitOverflowLimit",
       "WithQueryTimeout",
       "WithSlowQueryThreshold",
       "WrapError"
@@ -755,6 +764,7 @@
       "func:WithOnCommitConfig": "WithOnCommitConfig(OnCommitConfig) (DBOption)",
       "func:WithOnCommitFailureHandler": "WithOnCommitFailureHandler(func(OnCommitFailure)) (DBOption)",
       "func:WithOnCommitOverflow": "WithOnCommitOverflow(OnCommitOverflow) (DBOption)",
+      "func:WithOnCommitOverflowLimit": "WithOnCommitOverflowLimit(int) (DBOption)",
       "func:WithQueryTimeout": "WithQueryTimeout(time.Duration) (DBOption)",
       "func:WithSlowQueryThreshold": "WithSlowQueryThreshold(time.Duration) (DBOption)",
       "func:WrapError": "WrapError(error) (error)",
@@ -1692,6 +1702,7 @@
     "package": "queue",
     "types": [
       "Backend",
+      "BatchClaimer",
       "Claimed",
       "DispatchOption",
       "EnqueueSpec",
@@ -1730,6 +1741,7 @@
     ],
     "methods": [
       "*PostgresBackend.Claim",
+      "*PostgresBackend.ClaimBatch",
       "*PostgresBackend.Complete",
       "*PostgresBackend.CompleteClaimed",
       "*PostgresBackend.Enqueue",
@@ -1771,6 +1783,7 @@
       "func:WithTraceID": "WithTraceID(string) (DispatchOption)",
       "func:WithTraceIDValue": "WithTraceIDValue(context.Context, string) (context.Context)",
       "method:*PostgresBackend.Claim": "(*PostgresBackend) Claim(context.Context, time.Duration) (*Claimed, error)",
+      "method:*PostgresBackend.ClaimBatch": "(*PostgresBackend) ClaimBatch(context.Context, time.Duration, int) ([]Claimed, error)",
       "method:*PostgresBackend.Complete": "(*PostgresBackend) Complete(context.Context, string) (error)",
       "method:*PostgresBackend.CompleteClaimed": "(*PostgresBackend) CompleteClaimed(context.Context, Claimed) (error)",
       "method:*PostgresBackend.Enqueue": "(*PostgresBackend) Enqueue(context.Context, EnqueueSpec) (error)",
@@ -1788,6 +1801,7 @@
       "method:*Worker.Run": "(*Worker) Run(context.Context) (error)",
       "method:*Worker.RunOnce": "(*Worker) RunOnce(context.Context) (error)",
       "type:Backend": "Backend interface {\n\tEnsure(ctx context.Context) error\n\n\tEnqueue(ctx context.Context, spec EnqueueSpec) error\n\n\tClaim(ctx context.Context, lease time.Duration) (*Claimed, error)\n\n\tComplete(ctx context.Context, id string) error\n\n\tFail(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error\n\n\tRequeueExpired(ctx context.Context) (int64, error)\n\n\tFailed(ctx context.Context, limit int) ([]FailedJob, error)\n\n\tRetryFailed(ctx context.Context, ids []string) (int64, error)\n\n\tLag(ctx context.Context) (float64, error)\n}",
+      "type:BatchClaimer": "BatchClaimer interface {\n\tClaimBatch(ctx context.Context, lease time.Duration, limit int) ([]Claimed, error)\n}",
       "type:Claimed": "Claimed struct {\n\tID\t\tstring\n\tName\t\tstring\n\tPayload\t\t[]byte\n\tClaimToken\tstring\n\tAttempts\tint\n\tMaxAttempts\tint\n\tTraceID\t\tstring\n}",
       "type:DispatchOption": "DispatchOption func(*dispatchOpts)",
       "type:EnqueueSpec": "EnqueueSpec struct {\n\tName\t\tstring\n\tPayload\t\t[]byte\n\tRunAt\t\ttime.Time\n\tMaxAttempts\tint\n\tPriority\tint\n\tUniqueKey\tstring\n\tTraceID\t\tstring\n}",
@@ -2187,6 +2201,7 @@
       "*Runner.WithLockTTL",
       "*Runner.WithLocker",
       "*Runner.WithRecorder",
+      "*Runner.WithShutdownTimeout",
       "*Runner.WithTickInterval",
       "slogRecorder.Record"
     ],
@@ -2203,6 +2218,7 @@
       "method:*Runner.WithLockTTL": "(*Runner) WithLockTTL(time.Duration) (*Runner)",
       "method:*Runner.WithLocker": "(*Runner) WithLocker(cache.LockStore) (*Runner)",
       "method:*Runner.WithRecorder": "(*Runner) WithRecorder(Recorder) (*Runner)",
+      "method:*Runner.WithShutdownTimeout": "(*Runner) WithShutdownTimeout(time.Duration) (*Runner)",
       "method:*Runner.WithTickInterval": "(*Runner) WithTickInterval(time.Duration) (*Runner)",
       "method:slogRecorder.Record": "(slogRecorder) Record(context.Context, RunRecord)",
       "type:Recorder": "Recorder interface {\n\tRecord(ctx context.Context, r RunRecord)\n}",

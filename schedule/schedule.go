@@ -36,6 +36,18 @@ type runnerState struct {
 	cron    map[string]*cronSpec
 	lastRun cache.Store
 	now     func() time.Time
+
+	slotMu sync.Mutex
+	slots  map[string]cronSlotCache // P-11：任务名 → 最近/下一槽位窗口缓存
+}
+
+// cronSlotCache 缓存某任务在某时区下的最近槽位窗口 [slot, next)：now 落在窗口内直接命中，
+// 避免每个 tick 重复多年逐日/逐分钟扫描（due 与 slotSeq 共享同一结果）。
+type cronSlotCache struct {
+	spec *cronSpec
+	loc  *time.Location
+	slot time.Time
+	next time.Time
 }
 
 func (st *runnerState) getCron(name string) *cronSpec {
@@ -111,12 +123,13 @@ func (s slogRecorder) Record(ctx context.Context, r RunRecord) {
 
 // Runner 调度器。
 type Runner struct {
-	mu       sync.Mutex
-	tasks    []Task
-	locker   cache.LockStore // 可选：多实例互斥
-	lockTTL  time.Duration   // 锁 TTL（Q4：持锁期间自动续期，长任务不再受 TTL 上限约束）
-	recorder Recorder
-	tick     time.Duration
+	mu              sync.Mutex
+	tasks           []Task
+	locker          cache.LockStore // 可选：多实例互斥
+	lockTTL         time.Duration   // 锁 TTL（Q4：持锁期间自动续期，长任务不再受 TTL 上限约束）
+	recorder        Recorder
+	tick            time.Duration
+	shutdownTimeout *time.Duration // 停机排空宽限期（nil=默认 30s）
 
 	runMu   sync.Mutex
 	running bool
@@ -145,6 +158,20 @@ func (r *Runner) WithLockTTL(d time.Duration) *Runner { r.lockTTL = d; return r 
 
 // WithRecorder 执行记录（默认 slog）。
 func (r *Runner) WithRecorder(rec Recorder) *Runner { r.recorder = rec; return r }
+
+// WithShutdownTimeout 设置优雅停机时等待在跑任务完成的宽限期（默认 30s，与 queue.Worker 对齐）。
+// 停机后停止新调度并在宽限期内等待在跑任务完成，超时则取消任务 ctx 并等待其退出；
+// d <= 0 时 Run/RunOnce 启动校验返回 invalid_argument。
+func (r *Runner) WithShutdownTimeout(d time.Duration) *Runner { r.shutdownTimeout = &d; return r }
+
+const defaultShutdownTimeout = 30 * time.Second
+
+func (r *Runner) shutdownTimeoutValue() time.Duration {
+	if r.shutdownTimeout == nil {
+		return defaultShutdownTimeout
+	}
+	return *r.shutdownTimeout
+}
 
 // WithLastRunStore 按计划槽位持久化去重（v1.7.15）：取得互斥锁后记录/检查
 // 「任务+计划槽位」键，使重启或其它实例在互斥锁释放后不会重复执行同一槽位。
@@ -202,7 +229,8 @@ func WithTimezone(loc *time.Location) func(*Task) {
 	return func(t *Task) { t.Loc = loc }
 }
 
-// Cron 注册 5 字段 cron 任务（分 时 日 月 周；支持 * , - /，日期与星期同时受限时取 OR）。
+// Cron 注册 5 字段 cron 任务（分 时 日 月 周；支持 * , - /；日/周均不以 * 开头时取 OR，
+// 任一字段以 * 开头（含 */n）时取 AND 且字段解析限制仍生效）。
 func (r *Runner) Cron(name, expr string, fn func(ctx context.Context) error, opts ...func(*Task)) error {
 	if name == "" || fn == nil {
 		return errs.NewError("invalid_argument", "schedule: 任务需要 Name 与 Fn")
@@ -230,13 +258,32 @@ func (r *Runner) Cron(name, expr string, fn func(ctx context.Context) error, opt
 	return nil
 }
 
-// Run 常驻循环：ctx 取消后等待在跑任务完成再退出（v1.3.4 兑现注释承诺，
-// 此前 ctx.Done 直接 return，不等待 goroutine）。
+// Run 常驻循环：ctx 取消后停止新调度，等待在跑任务在停机宽限期内完成再退出
+// （超时才取消任务 ctx 并等待其退出；默认 30s，WithShutdownTimeout 可配）。
 // 错过执行：每次 tick 检查「上次应运行时间」，缺多次只补一次（默认补偿）。
 func (r *Runner) Run(ctx context.Context) error { return r.run(ctx, false) }
 
 // RunOnce 执行一轮 tick 调度（触发到期任务并等待本轮任务完成）后返回。
 func (r *Runner) RunOnce(ctx context.Context) error { return r.run(ctx, true) }
+
+// waitTasks 等待在跑任务完成；超过停机宽限期则取消任务 ctx 并等待退出。
+func (r *Runner) waitTasks(wg *sync.WaitGroup, cancel context.CancelFunc) {
+	timeout := r.shutdownTimeoutValue()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		slog.Warn("schedule: 停机等待在跑任务超时，取消在跑任务", "timeout", timeout)
+		cancel()
+		<-done
+	}
+}
 
 func (r *Runner) run(ctx context.Context, once bool) error {
 	if r.tick <= 0 {
@@ -244,6 +291,9 @@ func (r *Runner) run(ctx context.Context, once bool) error {
 	}
 	if r.locker != nil && r.lockTTL <= 0 {
 		return errs.NewError("invalid_argument", "schedule: lock TTL 必须 > 0")
+	}
+	if r.shutdownTimeoutValue() <= 0 {
+		return errs.NewError("invalid_argument", "schedule: shutdown timeout 必须 > 0")
 	}
 	r.runMu.Lock()
 	if r.running {
@@ -257,28 +307,33 @@ func (r *Runner) run(ctx context.Context, once bool) error {
 		r.running = false
 		r.runMu.Unlock()
 	}()
+	// 任务执行 ctx 与停机信号解耦：保留 ctx 值，但停机时先等待排空，超时才取消。
+	taskBase := context.WithoutCancel(ctx)
+	taskCtxAll, cancelTasks := context.WithCancel(taskBase)
+	defer cancelTasks()
 	last := map[string]time.Time{}
-	ticker := time.NewTicker(r.tick)
-	defer ticker.Stop()
 	var wg sync.WaitGroup
-	for {
-		if once {
-			select {
-			case <-ctx.Done():
-				wg.Wait()
-				return nil
-			case tick := <-ticker.C:
-				r.dispatch(ctx, &wg, last, r.currentTime(tick))
-				wg.Wait()
-				return nil
-			}
-		}
+	if once {
+		// RunOnce 立即以当前时刻执行一轮调度，不等待首个 ticker 周期；
+		// 已取消的 ctx 保持既有契约：不执行任务直接返回 nil。
 		select {
 		case <-ctx.Done():
-			wg.Wait() // Q4 的锁续期/释放随任务完成自然收尾后再退出
+			return nil
+		default:
+		}
+		r.dispatch(taskCtxAll, &wg, last, r.currentTime(time.Now()))
+		r.waitTasks(&wg, cancelTasks)
+		return nil
+	}
+	ticker := time.NewTicker(r.tick)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			r.waitTasks(&wg, cancelTasks) // 优雅排空：等待在跑任务（宽限期内）
 			return nil
 		case now := <-ticker.C:
-			r.dispatch(ctx, &wg, last, r.currentTime(now))
+			r.dispatch(taskCtxAll, &wg, last, r.currentTime(now))
 		}
 	}
 }
@@ -326,7 +381,7 @@ func (r *Runner) due(t Task, last map[string]time.Time, now time.Time) bool {
 		if spec == nil {
 			return false
 		}
-		slot := spec.mostRecentSlot(now, t.Loc)
+		slot := r.cronSlot(t.Name, spec, t.Loc, now)
 		if slot.IsZero() {
 			return false
 		}
@@ -410,7 +465,9 @@ func (r *Runner) runTask(ctx context.Context, t Task, now time.Time) {
 					case <-stop:
 						return
 					case <-ticker.C:
-						ok, err := ext.ExtendLock(ctx, key, token, r.lockTTL)
+						extCtx, extCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+						ok, err := ext.ExtendLock(extCtx, key, token, r.lockTTL)
+						extCancel()
 						if err != nil || !ok {
 							slog.Warn("schedule: 锁续期失败，取消任务", "task", t.Name, "error", err)
 							cancel()
@@ -460,6 +517,35 @@ func taskKeyPart(name string) string {
 	return "x" + hex.EncodeToString(sum[:16])
 }
 
+// cronSlot 返回任务在 now 的最近计划槽位（P-11 带窗口缓存：命中条件 slot <= now < next）。
+func (r *Runner) cronSlot(name string, spec *cronSpec, loc *time.Location, now time.Time) time.Time {
+	if loc == nil {
+		loc = time.UTC
+	}
+	st := stateOf(r)
+	st.slotMu.Lock()
+	if e, ok := st.slots[name]; ok && e.spec == spec && e.loc == loc &&
+		!now.Before(e.slot) && (e.next.IsZero() || now.Before(e.next)) {
+		slot := e.slot
+		st.slotMu.Unlock()
+		return slot
+	}
+	st.slotMu.Unlock()
+	// 锁外扫描，避免长时间持锁阻塞其他任务缓存访问。
+	slot := spec.mostRecentSlot(now, loc)
+	var next time.Time
+	if !slot.IsZero() {
+		next = spec.nextSlotAfter(slot, loc)
+	}
+	st.slotMu.Lock()
+	if st.slots == nil {
+		st.slots = map[string]cronSlotCache{}
+	}
+	st.slots[name] = cronSlotCache{spec: spec, loc: loc, slot: slot, next: next}
+	st.slotMu.Unlock()
+	return slot
+}
+
 // slotSeq 生成本次计划槽位序号（单调递增）：Interval 时间桶序号、Daily 本地日期序号、
 // Cron 最近槽位 Unix 秒。返回 ok=false 表示当前无到期槽位（Cron 无匹配/未注册）。
 func (r *Runner) slotSeq(t Task, now time.Time) (int64, bool) {
@@ -475,7 +561,7 @@ func (r *Runner) slotSeq(t Task, now time.Time) (int64, bool) {
 		return int64(ly)*10000 + int64(lm)*100 + int64(ld), true
 	default:
 		if spec := stateOf(r).getCron(t.Name); spec != nil {
-			slot := spec.mostRecentSlot(now, t.Loc)
+			slot := r.cronSlot(t.Name, spec, t.Loc, now)
 			if !slot.IsZero() {
 				return slot.Unix(), true
 			}

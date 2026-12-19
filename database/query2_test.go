@@ -15,7 +15,8 @@ type fakeQuerier struct {
 	querySQL []string
 	execSQL  []string
 	execArgs [][]any
-	execErr  error // 注入执行错误（wrapDB 映射测试用）
+	execErr  error                              // 注入执行错误（wrapDB 映射测试用）
+	execRows func(sql string, args []any) int64 // 可选：按 SQL 计算受影响行数（默认 1）
 }
 
 func (f *fakeQuerier) Query(ctx context.Context, sql string, args ...any) (database.Rows, error) {
@@ -29,7 +30,19 @@ func (f *fakeQuerier) Exec(ctx context.Context, sql string, args ...any) (databa
 	if f.execErr != nil {
 		return nil, f.execErr
 	}
+	if f.execRows != nil {
+		return fakeResult(f.execRows(sql, args)), nil
+	}
 	return fakeResult(1), nil
+}
+
+// insertValuesRowCount 从 INSERT ... VALUES 元组数量推断受影响行数（测试替身用）。
+func insertValuesRowCount(sql string, _ []any) int64 {
+	i := strings.Index(sql, " VALUES ")
+	if i < 0 {
+		return 1
+	}
+	return int64(strings.Count(sql[i+len(" VALUES "):], "), (") + 1)
 }
 
 type fakeResult int64
@@ -78,7 +91,7 @@ func TestAggregatesZeroOnEmpty(t *testing.T) {
 }
 
 func TestInsertAllChunkingAndColumns(t *testing.T) {
-	fq := &fakeQuerier{}
+	fq := &fakeQuerier{execRows: insertValuesRowCount}
 	b := database.NewQueryBuilder("user")
 	b.SetQuerierForTest(fq)
 	rows := make([]map[string]any, 0, 501)

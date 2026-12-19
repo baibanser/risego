@@ -5,9 +5,11 @@ package queue
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/errs"
 )
 
 // PostgresBackend PostgreSQL 队列驱动（D13 默认）。
@@ -76,49 +78,61 @@ ON CONFLICT (unique_key) WHERE unique_key IS NOT NULL DO NOTHING`,
 	return nil
 }
 
-// claimSQL 认领一条任务：FOR UPDATE SKIP LOCKED（多 worker 安全）；
-// v1.4.0 E2：RETURNING 增补 trace_id（贯穿通道，见 docs/queue-contract.md）；
-// v1.6.1（ADR-024）：生成本次认领的 claim_token 并回填。
-const claimSQL = `UPDATE "rise_jobs" SET status = 'running', claimed_at = now(),
+// claimBatchSQL 批量认领：FOR UPDATE SKIP LOCKED 子查询按优先级取最多 $2 条；
+// v1.7.19 复核 P-10：Worker 一次往返批量认领空闲 worker 数范围内的任务。
+const claimBatchSQL = `UPDATE "rise_jobs" SET status = 'running', claimed_at = now(),
   lease_until = now() + make_interval(secs => $1),
   claim_token = gen_random_uuid()::text
-WHERE id = (
+WHERE id IN (
   SELECT id FROM "rise_jobs"
   WHERE status = 'pending' AND run_at <= now()
   ORDER BY "priority" DESC, id
-  LIMIT 1
+  LIMIT $2
   FOR UPDATE SKIP LOCKED
 )
 RETURNING id, name, payload, attempts, max_attempts, trace_id, claim_token`
 
-func (b *PostgresBackend) Claim(ctx context.Context, lease time.Duration) (*Claimed, error) {
-	rows, err := b.db.Query(ctx, claimSQL, lease.Seconds())
+// ClaimBatch 批量认领最多 limit 条可执行任务（limit <= 0 返回空）。
+func (b *PostgresBackend) ClaimBatch(ctx context.Context, lease time.Duration, limit int) ([]Claimed, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := b.db.Query(ctx, claimBatchSQL, lease.Seconds(), limit)
 	if err != nil {
 		return nil, wrapDB(err)
 	}
 	defer rows.Close()
-	if !rows.Next() {
-		if rows.Err() != nil {
-			return nil, wrapDB(rows.Err())
+	var out []Claimed
+	for rows.Next() {
+		var c Claimed
+		var id int64
+		var payload string
+		var traceID, claimToken *string // NULL → 空串（旧行/未带 trace 的任务）
+		if err := rows.Scan(&id, &c.Name, &payload, &c.Attempts, &c.MaxAttempts, &traceID, &claimToken); err != nil {
+			return nil, wrapDB(err)
 		}
-		return nil, nil
+		c.ID = fmt.Sprint(id)
+		c.Payload = []byte(payload)
+		if traceID != nil {
+			c.TraceID = *traceID
+		}
+		if claimToken != nil {
+			c.ClaimToken = *claimToken
+		}
+		out = append(out, c)
 	}
-	var c Claimed
-	var id int64
-	var payload string
-	var traceID, claimToken *string // NULL → 空串（旧行/未带 trace 的任务）
-	if err := rows.Scan(&id, &c.Name, &payload, &c.Attempts, &c.MaxAttempts, &traceID, &claimToken); err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, wrapDB(err)
 	}
-	c.ID = fmt.Sprint(id)
-	c.Payload = []byte(payload)
-	if traceID != nil {
-		c.TraceID = *traceID
+	return out, nil
+}
+
+func (b *PostgresBackend) Claim(ctx context.Context, lease time.Duration) (*Claimed, error) {
+	items, err := b.ClaimBatch(ctx, lease, 1)
+	if err != nil || len(items) == 0 {
+		return nil, err
 	}
-	if claimToken != nil {
-		c.ClaimToken = *claimToken
-	}
-	return &c, nil
+	return &items[0], nil
 }
 
 func (b *PostgresBackend) Complete(ctx context.Context, id string) error {
@@ -311,47 +325,24 @@ func (b *PostgresBackend) RetryFailed(ctx context.Context, ids []string) (int64,
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	var n int64
-	// P2-12：重投在单事务内完成（SELECT 元数据 → INSERT rise_jobs → DELETE
-	// rise_failed_jobs），进程崩溃不会出现重复或丢失，并恢复 max_attempts/
-	// priority/trace_id（v1.7.7）。
-	err := b.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
-		n = 0
-		for _, id := range ids {
-			rows, err := tx.Query(ctx, `SELECT name, payload::text, max_attempts, priority, trace_id FROM "rise_failed_jobs" WHERE id = $1`, id)
-			if err != nil {
-				return wrapDB(err)
-			}
-			if !rows.Next() {
-				rows.Close()
-				continue
-			}
-			var name, payload string
-			var maxAttempts, priority int
-			var traceID *string
-			if err := rows.Scan(&name, &payload, &maxAttempts, &priority, &traceID); err != nil {
-				rows.Close()
-				return wrapDB(err)
-			}
-			rows.Close()
-			var tid any
-			if traceID != nil {
-				tid = *traceID
-			}
-			if _, err := tx.Raw(ctx, `INSERT INTO "rise_jobs"
-  (name, payload, max_attempts, priority, trace_id)
-VALUES ($1, $2, $3, $4, $5)`, name, payload, maxAttempts, priority, tid); err != nil {
-				return wrapDB(err)
-			}
-			if _, err := tx.Raw(ctx, `DELETE FROM "rise_failed_jobs" WHERE id = $1`, id); err != nil {
-				return wrapDB(err)
-			}
-			n++
+	intIDs := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			return 0, errs.NewError("invalid_argument", "queue: RetryFailed 任务 ID 非法: "+id)
 		}
-		return nil
-	})
+		intIDs = append(intIDs, n)
+	}
+	// P-10：单条 CTE 原子完成 DELETE failed RETURNING → INSERT jobs，
+	// 保留 max_attempts/priority/trace_id；重复/缺失 ID 仅移动一次。
+	n, err := b.db.Raw(ctx, `WITH moved AS (
+  DELETE FROM "rise_failed_jobs" WHERE id = ANY($1::bigint[])
+  RETURNING id, name, payload, max_attempts, priority, trace_id
+)
+INSERT INTO "rise_jobs" (name, payload, run_at, max_attempts, priority, trace_id)
+SELECT name, payload, now(), max_attempts, priority, trace_id FROM moved ORDER BY id`, intIDs)
 	if err != nil {
-		return 0, err
+		return 0, wrapDB(err)
 	}
 	return n, nil
 }

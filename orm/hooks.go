@@ -7,8 +7,9 @@ import (
 
 // Hooks 模型事件（文档 04 §5.5）：显式注册，不靠方法名反射；
 // 任一钩子返回 error 即中止并向上返回。TP 对照：before_insert 等（迁移表登记）。
-// v1.7.0（ADR-025）：注册与执行通过内部 RWMutex 同步；执行前取快照后无锁调用，
-// 允许回调内再注册且不阻塞。
+// v1.7.0（ADR-025）：注册与执行通过内部 RWMutex 同步；注册采用 copy-on-write
+// 发布新切片，读取路径取已发布只读快照（无逐次复制分配），允许回调内再注册且不阻塞、
+// 不进入当前执行快照。
 //
 // 失败语义（文档 04 §5.1 / ADR-037，v1.x 冻结）：
 //   - Before*：在 SQL 执行前运行；返回 error 中止操作并原样返回，后续钩子不执行。
@@ -34,7 +35,11 @@ type Hooks[T any] struct {
 
 func (h *Hooks[T]) appendLocked(dst *[]func(context.Context, *T) error, fn func(context.Context, *T) error) {
 	h.mu.Lock()
-	*dst = append(*dst, fn)
+	// copy-on-write：发布全新切片，旧切片只读共享，读路径无需复制。
+	next := make([]func(context.Context, *T) error, len(*dst)+1)
+	copy(next, *dst)
+	next[len(*dst)] = fn
+	*dst = next
 	h.mu.Unlock()
 }
 
@@ -76,32 +81,35 @@ const (
 	hookAfterRestore
 )
 
-func (h *Hooks[T]) snapshot(kind hookKind) []func(context.Context, *T) error {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	var src []func(context.Context, *T) error
+// hookSliceLocked 调用方须持有 h.mu（读或写锁）。
+func (h *Hooks[T]) hookSliceLocked(kind hookKind) []func(context.Context, *T) error {
 	switch kind {
 	case hookBeforeCreate:
-		src = h.beforeCreate
+		return h.beforeCreate
 	case hookAfterCreate:
-		src = h.afterCreate
+		return h.afterCreate
 	case hookBeforeUpdate:
-		src = h.beforeUpdate
+		return h.beforeUpdate
 	case hookAfterUpdate:
-		src = h.afterUpdate
+		return h.afterUpdate
 	case hookBeforeDelete:
-		src = h.beforeDelete
+		return h.beforeDelete
 	case hookAfterDelete:
-		src = h.afterDelete
+		return h.afterDelete
 	case hookBeforeRestore:
-		src = h.beforeRestore
+		return h.beforeRestore
 	case hookAfterRestore:
-		src = h.afterRestore
+		return h.afterRestore
 	}
-	if len(src) == 0 {
-		return nil
-	}
-	return append([]func(context.Context, *T) error(nil), src...)
+	return nil
+}
+
+// snapshot 返回已发布的只读钩子切片快照（copy-on-write 语义，调用方不得修改）。
+func (h *Hooks[T]) snapshot(kind hookKind) []func(context.Context, *T) error {
+	h.mu.RLock()
+	src := h.hookSliceLocked(kind)
+	h.mu.RUnlock()
+	return src
 }
 
 func (h *Hooks[T]) run(ctx context.Context, m *T, kind hookKind) error {
@@ -115,5 +123,8 @@ func (h *Hooks[T]) run(ctx context.Context, m *T, kind hookKind) error {
 
 // has 判断某类钩子是否已注册（用于 Delete/Restore 避免无钩子时额外查询）。
 func (h *Hooks[T]) has(kind hookKind) bool {
-	return len(h.snapshot(kind)) > 0
+	h.mu.RLock()
+	n := len(h.hookSliceLocked(kind))
+	h.mu.RUnlock()
+	return n > 0
 }

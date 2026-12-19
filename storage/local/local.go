@@ -8,10 +8,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
+	"syscall"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/storage"
@@ -52,8 +53,16 @@ func relPath(key string) (string, error) {
 	return filepath.FromSlash(key), nil
 }
 
+// isEscape 结构化判定 os.Root 路径逃逸错误（Go 1.27 os.Root 无公开 sentinel）：
+// 逃逸错误形如 *fs.PathError{Err: errors.New("path escapes from parent")}，
+// 而普通文件系统错误底层均为 syscall.Errno；据此避免字符串比较判定错误。
 func isEscape(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "escapes from parent")
+	var pe *fs.PathError
+	if !errors.As(err, &pe) {
+		return false
+	}
+	var errno syscall.Errno
+	return !errors.As(pe.Err, &errno)
 }
 
 func tempName(dir string) string {

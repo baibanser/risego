@@ -65,7 +65,7 @@ func TestWriteSQLColumnOrderStable(t *testing.T) {
 
 // v1.7.4 P-05：InsertAll 按方言参数上限/列数动态分块（宽表不超 65535 参数）。
 func TestInsertAllWideTableDynamicChunk(t *testing.T) {
-	fq := &fakeQuerier{}
+	fq := &fakeQuerier{execRows: insertValuesRowCount}
 	b := database.NewQueryBuilder("wide")
 	b.SetQuerierForTest(fq)
 	cols := 132

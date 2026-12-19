@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"sort"
 	"time"
@@ -52,8 +53,9 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 			return err
 		}
 	}
+	now := time.Now().UTC()
 	if r.meta.updated != "" {
-		setTime(rv, r.meta.updatedI, time.Now().UTC())
+		setTime(rv, r.meta.updatedI, now)
 	}
 	cols, args := r.meta.insertValues(rv)
 	// 修复（v1.2.0，真实 PG 环境暴露的 M4 潜伏缺陷）：updated_at 由下方
@@ -76,7 +78,7 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 	if r.meta.updated != "" {
 		argN++
 		sets = append(sets, r.qIdent(r.meta.updated)+" = "+r.ph(argN))
-		args = append(args, time.Now().UTC())
+		args = append(args, now)
 	}
 	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + joinCols(sets) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(argN+1)
 	if r.meta.uuidPK {
@@ -436,30 +438,85 @@ func (r *Repository[T]) UpdateByIDs(ctx context.Context, ids []any, data map[str
 	return r.updateByIDsRaw(ctx, ids, data, tid)
 }
 
+// maxBatchIDs 单条批量写 SQL 的 ID 上限（与 database.WhereIn 上限一致）。
+const maxBatchIDs = 5000
+
+// batchIDChunkSize 按方言参数上限与固定 SET/租户参数预算计算单块 ID 数。
+func batchIDChunkSize(fixedParams, extraParams int) int {
+	n := 65535 - fixedParams - extraParams
+	if n > maxBatchIDs {
+		n = maxBatchIDs
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+// dedupeIDs 去重批量主键并保持首次出现顺序，避免跨块重复更新/删除。
+func dedupeIDs(ids []any) []any {
+	if len(ids) < 2 {
+		return ids
+	}
+	seen := make(map[any]struct{}, len(ids))
+	out := make([]any, 0, len(ids))
+	for _, id := range ids {
+		key := id
+		if id != nil {
+			if t := reflect.TypeOf(id); !t.Comparable() {
+				key = fmt.Sprintf("%T:%v", id, id)
+			}
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
 func (r *Repository[T]) updateByIDsRaw(ctx context.Context, ids []any, data map[string]any, tid string) (int64, error) {
-	sets, args, n, err := r.updateSetsByIDs(data)
+	sets, baseArgs, n, err := r.updateSetsByIDs(data)
 	if err != nil {
 		return 0, err
 	}
-	in := make([]string, 0, len(ids))
-	for i, id := range ids {
-		in = append(in, r.ph(n+1+i))
-		args = append(args, id)
+	ids = dedupeIDs(ids)
+	if len(ids) == 0 {
+		return 0, nil
 	}
-	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + joinCols(sets) +
-		" WHERE " + r.qIdent(r.meta.pkCol) + " IN (" + joinCols(in) + ")"
-	if r.meta.deleted != "" {
-		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
-	}
+	extra := 0
 	if r.tenantScoped() {
-		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(n+1+len(ids))
-		args = append(args, tid)
+		extra = 1
 	}
-	tag, err := r.execSQL(ctx, sql, args...)
-	if err != nil {
-		return 0, wrapDB(err)
+	chunk := batchIDChunkSize(n, extra)
+	var affected int64
+	for start := 0; start < len(ids); start += chunk {
+		end := min(start+chunk, len(ids))
+		batch := ids[start:end]
+		args := make([]any, 0, n+len(batch)+extra)
+		args = append(args, baseArgs...)
+		in := make([]string, 0, len(batch))
+		for i, id := range batch {
+			in = append(in, r.ph(n+1+i))
+			args = append(args, id)
+		}
+		sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + joinCols(sets) +
+			" WHERE " + r.qIdent(r.meta.pkCol) + " IN (" + joinCols(in) + ")"
+		if r.meta.deleted != "" {
+			sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+		}
+		if r.tenantScoped() {
+			sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(n+len(batch)+1)
+			args = append(args, tid)
+		}
+		tag, err := r.execSQL(ctx, sql, args...)
+		if err != nil {
+			return affected, wrapDB(err)
+		}
+		affected += tag.RowsAffected()
 	}
-	return tag.RowsAffected(), nil
+	return affected, nil
 }
 
 func (r *Repository[T]) updateByIDsWithHooks(ctx context.Context, ids []any, data map[string]any, tid string) (int64, error) {

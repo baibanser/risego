@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -8,6 +9,9 @@ import (
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/session"
 )
+
+// sessionSaveTimeout 会话保存写入的独立超时预算（脱离请求取消，防止客户端断开丢更新）。
+const sessionSaveTimeout = 5 * time.Second
 
 // Session 会话中间件（总纲 §6.4）：
 // 装载（Cookie → Store → 双超时校验）→ 装配 ctx.Session() → handler → 统一保存。
@@ -33,7 +37,11 @@ func Session(store session.Store, cfg session.Config) risego.Middleware {
 			err = next(ctx)
 			// 保存（含 Regenerate 旧 ID 销毁与 Set-Cookie）；
 			// 已 commit 的流式响应无法再写 Set-Cookie，仅保存数据。
-			if serr := s.Save(ctx, ctx.Writer()); serr != nil {
+			// 客户端断开/请求取消不应导致会话写入失败：脱离原 ctx 取消并设 5s 短超时。
+			saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), sessionSaveTimeout)
+			serr := s.Save(saveCtx, ctx.Writer())
+			cancelSave()
+			if serr != nil {
 				conflict := errors.Is(serr, errs.ErrConflict)
 				switch {
 				case err == nil && conflict && s.DataChanged() && !c.IgnoreSaveConflict:

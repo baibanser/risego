@@ -11,7 +11,20 @@ func mergeData(globals map[string]any, data any) (any, error) {
 	if len(globals) == 0 {
 		return data, nil
 	}
-	out := make(map[string]any, len(globals))
+	// P-15：按 Globals + 显式 data 规模预分配，减少 map 扩容。
+	capHint := len(globals)
+	if m, ok := data.(map[string]any); ok {
+		capHint += len(m)
+	} else if data != nil {
+		t := reflect.TypeOf(data)
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if t.Kind() == reflect.Struct {
+			capHint += t.NumField()
+		}
+	}
+	out := make(map[string]any, capHint)
 	for k, v := range globals {
 		out[k] = v
 	}

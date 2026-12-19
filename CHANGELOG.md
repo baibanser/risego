@@ -13,7 +13,29 @@
 
 ### 升级说明（v1.7.19）
 
-- 与 v1.7.18 相同（见下方 v1.7.18 段落）；本补丁仅修复 CI lint 与文档链接，无运行时代码/API 行为变化；`api-surface.json` 相对 v1.7.17 基线仍为 0 移除/0 签名变更/159 新增。
+- 与 v1.7.18 相同（见下方 v1.7.18 段落）；v1.7.19 标签发布时本补丁仅修复 CI lint 与文档链接，无运行时代码/API 行为变化；`api-surface.json` 相对 v1.7.17 基线仍为 0 移除/0 签名变更/159 新增。其后追加的复核第一批整改见上方「复核整改」小节（未发布），新增 `schedule.Runner.WithShutdownTimeout` 1 个方法。
+
+### 复核整改（2026-12-19 第一批：B-01~B-09、P-01/P-04/P-05，未发布）
+
+- **Fixed — 行锁与分页 SQL（B-01）**：`QueryBuilder.limitOne` 与 `orm.CursorPaginate` 改由渲染器统一输出 `LIMIT` 于 `FOR UPDATE/FOR SHARE` 之前，修复行锁 + `First/Value/CursorPaginate` 的 PostgreSQL 语法错误。
+- **Fixed — Count 高级子句（B-05）**：`Distinct/DistinctOn/GroupBy/Having` 查询的 `Count` 改用外层 `count(*)` 包裹子查询，`orm.Paginate` 的 `Total` 与结果集一致；普通查询 SQL 形态不变。
+- **Fixed — 游标分页选列校验（B-08）**：`Field` 显式选列缺少主键列（UUID 模型还需 `created_at`）时 `CursorPaginate` 返回 `invalid_argument`，不再静默反复返回第一页。
+- **Fixed — view nil 嵌入指针（B-09）**：`structField` 使用 `FieldByIndexErr` 安全取值，模板访问 nil 嵌入结构体提升字段不再 panic。
+- **Fixed — Accept-Encoding q 值（B-02）**：压缩中间件按数值解析 `q` 参数（大小写不敏感、参数顺序无关），`gzip;q=0.5` 等正值编码不再被误判为拒绝。
+- **Fixed — session 超长 Max-Age（B-03）**：`SetCookieHeader` 改用 `strconv.FormatInt`，修复超长 `AbsoluteTimeout` 触发定宽 `itoa` 越界 panic。
+- **Fixed — 上传生命周期（B-04）**：`UploadedFile.Save` 复制前 `Seek(0)` 支持重复保存并返回绝对路径；请求结束时关闭 `Context.File` 打开的文件句柄后再清理临时文件；`internal/upload.Save` 检查 `Close` 错误。
+- **Fixed — cron `*/n` 日/周语义（B-06）**：star 字段分支对日/周实际解析限制取 AND（对齐 Vixie/cronie），修复 `*/2` 等表达式丢弃字段限制的问题。
+- **Fixed — schedule 优雅排空（B-07）**：任务执行 ctx 与停机信号解耦，停机后在宽限期内等待在跑任务完成，超时才取消；锁续期改用 `WithoutCancel` + 短超时。
+- **Fixed — 热路径分配（P-01/P-04/P-05）**：非 recording DB span 跳过属性构造；`observeDB` 的 `sqlOp` 只计算一次；Hooks/Event 注册改 copy-on-write 实现零拷贝快照；`Context.Logger()` 惰性装配 `request_id/trace_id`，`SetTraceID` 使缓存失效。
+- **Added — schedule 停机宽限期选项（B-07）**：新增 `(*schedule.Runner).WithShutdownTimeout(d time.Duration) *Runner`（默认 30s，与 `queue.Worker` 对齐；`d<=0` 启动校验返回 `invalid_argument`）。`api-surface.json` 相对 v1.7.19 为纯新增 1 个方法，无移除/签名变更；ADR 见 [ADR-053](docs/adr/ADR-053-v1.7.19复核整改-第一批P1修复与调度优雅排空.md)。
+
+### 复核整改（2026-12-19 第二批 B-10~B-28 + 第三批 P-02/P-03/P-06~P-15，未发布）
+
+- **Fixed — 查询与 ORM 边界（B-10/B-11/B-12/B-15/B-16/B-21/B-25/B-26）**：`Value()` 保留普通排序（DISTINCT 例外）；`First`/`Paginate` 克隆 Builder 不污染原对象；`context.Canceled` 统一包装为 `client_closed` `*errs.Error`；`Insert/InsertGetID` 空数据返回 `invalid_argument`；`InsertAll` 返回真实受影响行数；`UpdateByIDs/DeleteByIDs` raw 路径去重分块（5000/参数预算），Create/Save 复用单一时间戳；nil `*Optional[T]` 返回 `invalid_argument`。
+- **Fixed — 生命周期与错误映射（B-13/B-17/B-18/B-19/B-20/B-22/B-24）**：队列错误映射对齐 database，Worker complete/fail 5s 独立超时；Download/Static 直写状态同步到 Response.Status，SSE 先校验 Flusher；Session 保存用 `WithoutCancel`+5s；JSON `null` body 只解析一次；audit 新增 `WithApp` 构造期关闭绑定；`WithHealthChecks` 拷贝 map；Remember 完成后主动取消计算 ctx。
+- **Fixed — 调度/存储/认证边界（B-23/B-27/B-28/B-14）**：`storage/local` 逃逸判定结构化；migrate unlock 失败丢弃连接；queue/schedule `RunOnce` 立即执行首轮；`parseDateClaim` 字符串秒严格 `ParseInt`；Argon2 下界（m≥1024KiB）与非法哈希 dummy 耗时对齐；B-14 经复核**维持**“仅 ScopeWhere 写操作仍 panic”的冻结契约（不采纳放开建议）。
+- **Perf/治理（P-02/P-03/P-06~P-15）**：ORM 行映射低风险快路径（基准约 1.45–1.61µs/op、allocs 4→3、3104B/op）；`planFor` 有界哈希缓存；404/405 路由预编译匹配与 405 链复用；`quoteCache` 16 分片；限流内联哈希+LRU O(1) 淘汰；内存缓存到期堆与可选 `WithMaxEntries`；PG `RetryFailed` 单 CTE、Redis Claim 合并 Lua、新增可选 `queue.BatchClaimer` 批量认领；cron 槽位窗口缓存；幂等表 `updated_at` 索引；关联加载父键索引预计算；OnCommit 可选溢出上限 `WithOnCommitOverflowLimit`；view DevReload 内部 200ms 节流与 Globals 预分配。
+- **Added**：`audit.WithApp`、`queue.BatchClaimer`（含 PG/Redis `ClaimBatch`）、`cache/memory.NewWithOptions`/`WithMaxEntries`/`Option`、`database.WithOnCommitOverflowLimit`；`api-surface.json` 相对 v1.7.19 仅新增符号、无移除/签名变更；ADR 见 [ADR-054](docs/adr/ADR-054-v1.7.19复核整改-第二批P2与第三批性能治理.md)。
 
 ## [v1.7.18] — 评审整改与治理收尾（ADR-041–052）
 

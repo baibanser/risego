@@ -291,7 +291,7 @@ app := risego.New(
 | `FS` | `fs.FS` | `nil` | M1 | 非 nil 时**直接作为模板根**（需子目录由调用方 `fs.Sub`）；支持 `embed.FS`/`fstest.MapFS` |
 | `Suffix` | `string` | `".html"` | M1 | 模板后缀，必须以 `.` 开头 |
 | `MissingKey` | `MissingKeyPolicy` | `MissingKeyEmpty` | M1 | `MissingKeyEmpty` / `MissingKeyError`（开发严格） |
-| `DevReload` | `bool` | `false` | M1 | 每次渲染前比对文件集合与 mtime，变化则重建并原子替换 |
+| `DevReload` | `bool` | `false` | M1 | 内部 200ms 节流比对文件集合与 mtime（P-15），变化则重建并原子替换 |
 | `MaxTemplateSize` | `int64` | `1 << 20`（1 MiB） | M1 | 单模板文件上限 |
 | `Funcs` | `template.FuncMap` | `nil` | M1 | 与 `WithViewFuncs` 叠加，重名报错 |
 | `MaxIncludeDepth` | `int` | `32` | M2（已实现） | include 展开深度上限 |

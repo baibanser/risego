@@ -96,6 +96,7 @@ type DB struct {
 
 	onCommitExec           *onCommitExecutor // 可选有界 OnCommit 执行器（ADR-025）
 	onCommitOverflow       OnCommitOverflow
+	onCommitOverflowLimit  int // 队列满降级 goroutine 上限（0=不限制；P-14）
 	onCommitFailureHandler func(OnCommitFailure)
 }
 
@@ -229,7 +230,7 @@ func New(pool *pgxpool.Pool, opts ...DBOption) *DB {
 	if d.onCommitExec == nil {
 		d.onCommitExec = newOnCommitExecutor(OnCommitConfig{})
 	}
-	d.onCommitExec.configure(d.onCommitOverflow, d.onCommitFailureHandler, d.logger)
+	d.onCommitExec.configure(d.onCommitOverflow, d.onCommitFailureHandler, d.logger, d.onCommitOverflowLimit)
 	return d
 }
 

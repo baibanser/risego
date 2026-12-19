@@ -148,16 +148,17 @@ func (ev *SSEWriter) Retry(ms int) error {
 }
 
 // SSE Server-Sent Events：立即 commit。
+// 先校验底层 Writer 支持 Flush 再写入 Header 并提交响应，避免失败时已提交 200 空响应。
 func (c *Context) SSE(fn func(ev *SSEWriter) error) error {
+	flusher, ok := c.w.(http.Flusher)
+	if !ok {
+		return errs.NewError("internal_error", "SSE 需要支持 Flush 的 ResponseWriter")
+	}
 	h := c.resp.header
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no")
 	c.flush()
-	flusher, ok := c.w.(http.Flusher)
-	if !ok {
-		return errs.NewError("internal_error", "SSE 需要支持 Flush 的 ResponseWriter")
-	}
 	return fn(&SSEWriter{w: c.directWriter(), flusher: flusher})
 }
 
@@ -213,7 +214,8 @@ func (c *Context) Download(path, filename string) error {
 	}
 	c.resp.header.Set("Content-Disposition", disposition)
 	c.flushHeaders() // 只复制 Header；状态码与 Range 处理交给 ServeContent
-	http.ServeContent(c.w, c.Request(), "", fi.ModTime(), f)
+	// 经 directResponseWriter 同步 206/304/416 等直写状态到 Response.Status（供观测中间件读取）。
+	http.ServeContent(&directResponseWriter{c: c, head: c.req.Method == http.MethodHead}, c.Request(), "", fi.ModTime(), f)
 	return nil
 }
 
@@ -282,6 +284,9 @@ func (u *UploadedFile) Save(dir string, opts ...SaveOption) (string, error) {
 	if err := upload.Validate(ext, u.cType, o.extensions); err != nil {
 		return "", err
 	}
+	if _, err := u.file.Seek(0, io.SeekStart); err != nil {
+		return "", errs.Wrap(err, "internal_error", "上传文件读取失败")
+	}
 	return upload.Save(dir, ext, u.file)
 }
 
@@ -329,7 +334,16 @@ func (c *Context) File(name string) (*UploadedFile, error) {
 		_ = f.Close()
 		return nil, errs.Wrap(err, "internal_error", "上传文件读取失败")
 	}
+	c.uploadClosers = append(c.uploadClosers, f)
 	return &UploadedFile{fh: h, file: f, cType: ct}, nil
+}
+
+// closeUploadFiles 关闭请求内 Context.File 打开的上传文件句柄（请求结束清理）。
+func (c *Context) closeUploadFiles() {
+	for _, f := range c.uploadClosers {
+		_ = f.Close()
+	}
+	c.uploadClosers = nil
 }
 
 // ---- 模板与上传的全局选项 ----
@@ -372,5 +386,15 @@ func WithTranslator(t lang.Translator) Option { return func(a *App) { a.translat
 // （Readiness，逐项检查、单项超时 500ms）；独立于业务路由与鉴权；
 // 不调用此选项即不注册（可关闭）。
 func WithHealthChecks(checks map[string]HealthCheck) Option {
-	return func(a *App) { a.healthChecks = checks }
+	return func(a *App) {
+		if checks == nil {
+			a.healthChecks = nil
+			return
+		}
+		cp := make(map[string]HealthCheck, len(checks))
+		for k, v := range checks {
+			cp[k] = v
+		}
+		a.healthChecks = cp
+	}
 }

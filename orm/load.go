@@ -50,11 +50,15 @@ func LoadHasMany[P, C any](ctx context.Context, childRepo *Repository[C], parent
 	if len(parents) == 0 {
 		return map[int64][]C{}, nil
 	}
+	parentIdx, pErr := parentKeyIndex[P](parentField, "LoadHasMany 父")
+	if pErr != nil {
+		return nil, pErr
+	}
 	keys := make([]int64, 0, len(parents))
 	seen := make(map[int64]bool, len(parents))
 	for i := range parents {
 		pv := deref(reflect.ValueOf(&parents[i]))
-		k, err := keyField[int64](pv, parentField, "LoadHasMany 父")
+		k, err := keyAt[int64](fieldByIndex(pv, parentIdx), parentField, "LoadHasMany 父")
 		if err != nil {
 			return nil, err
 		}
@@ -93,28 +97,27 @@ func toAny(xs []int64) []any {
 	return out
 }
 
-func fieldIndexByName(v reflect.Value, name string) []int {
-	t := v.Type()
-	if f, ok := t.FieldByName(name); ok && f.IsExported() {
-		return f.Index
-	}
-	return nil
-}
-
 func fieldIndexOfCol(m *metaData, col string) []int {
 	return m.colIndex[col]
 }
 
-// keyField 安全读取父/关联字段并转换为目标键类型 K（P2-03）：字段缺失、
-// 未导出或类型不匹配返回 invalid_argument，不 panic。
-func keyField[K comparable](pv reflect.Value, name, role string) (K, error) {
-	var zero K
-	idx := fieldIndexByName(pv, name)
-	if len(idx) == 0 {
-		return zero, errs.NewError("invalid_argument",
-			fmt.Sprintf("orm: %s 字段 %q 不存在或未导出", role, name))
+// parentKeyIndex 预解析父模型键字段索引（P-13：每次加载只解析一次，避免逐父行 FieldByName）。
+// 仅在 len(parents)>0 时调用，保持空父集不校验父字段的既有契约。
+func parentKeyIndex[P any](parentField, role string) ([]int, error) {
+	t := reflect.TypeOf((*P)(nil)).Elem()
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
 	}
-	return keyAt[K](fieldByIndex(pv, idx), name, role)
+	if t.Kind() != reflect.Struct {
+		return nil, errs.NewError("invalid_argument",
+			fmt.Sprintf("orm: %s 字段 %q 不存在或未导出", role, parentField))
+	}
+	f, ok := t.FieldByName(parentField)
+	if !ok || !f.IsExported() {
+		return nil, errs.NewError("invalid_argument",
+			fmt.Sprintf("orm: %s 字段 %q 不存在或未导出", role, parentField))
+	}
+	return f.Index, nil
 }
 
 func keyAt[K comparable](f reflect.Value, name, role string) (K, error) {
@@ -196,11 +199,15 @@ func loadMany[P any, C any, K comparable](ctx context.Context, childRepo *Reposi
 	if len(parents) == 0 {
 		return map[K][]C{}, nil
 	}
+	parentIdx, pErr := parentKeyIndex[P](parentField, "关联加载父")
+	if pErr != nil {
+		return nil, pErr
+	}
 	keys := make([]K, 0, len(parents))
 	seen := make(map[K]bool, len(parents))
 	for i := range parents {
 		pv := deref(reflect.ValueOf(&parents[i]))
-		k, kerr := keyField[K](pv, parentField, "关联加载父")
+		k, kerr := keyAt[K](fieldByIndex(pv, parentIdx), parentField, "关联加载父")
 		if kerr != nil {
 			return nil, kerr
 		}
@@ -258,6 +265,10 @@ func loadManyToMany[P, C any, K comparable](ctx context.Context, childRepo *Repo
 	if len(parents) == 0 {
 		return out, nil
 	}
+	parentIdx, pErr := parentKeyIndex[P](parentField, "多对多父")
+	if pErr != nil {
+		return nil, pErr
+	}
 	quote := func(role, name string) (string, error) {
 		q, err := database.QuoteIdent(name)
 		if err != nil {
@@ -281,7 +292,7 @@ func loadManyToMany[P, C any, K comparable](ctx context.Context, childRepo *Repo
 	seen := make(map[K]bool, len(parents))
 	for i := range parents {
 		pv := deref(reflect.ValueOf(&parents[i]))
-		k, kerr := keyField[K](pv, parentField, "多对多父")
+		k, kerr := keyAt[K](fieldByIndex(pv, parentIdx), parentField, "多对多父")
 		if kerr != nil {
 			return nil, kerr
 		}

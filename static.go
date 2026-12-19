@@ -86,6 +86,7 @@ func serveStatic(c *Context, root *os.Root, rel string) error {
 	}
 	c.Response().Header().Set("Cache-Control", "public, max-age=3600")
 	c.flushHeaders() // 只复制 Header；状态码与 Range/304 由 ServeContent 处理
-	http.ServeContent(c.w, c.Request(), fi.Name(), fi.ModTime(), f)
+	// 经 directResponseWriter 同步 206/304/416 等直写状态到 Response.Status（供观测中间件读取）。
+	http.ServeContent(&directResponseWriter{c: c, head: c.req.Method == http.MethodHead}, c.Request(), fi.Name(), fi.ModTime(), f)
 	return nil
 }

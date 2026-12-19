@@ -168,3 +168,36 @@ func TestRememberTypeMismatchReturnsError(t *testing.T) {
 		t.Fatalf("类型不匹配应返回 internal_error: %v", err)
 	}
 }
+
+// 回归 B-24：Remember 正常完成/失败/panic 后共享计算 ctx 必须被取消（不依赖等待者 cancel）。
+func TestRememberCancelsComputeContextAfterCompletion(t *testing.T) {
+	cases := []struct {
+		name string
+		fn   func(context.Context) (string, error)
+	}{
+		{"success", func(c context.Context) (string, error) { return "ok", nil }},
+		{"error", func(c context.Context) (string, error) {
+			return "", errs.NewError("internal_error", "boom")
+		}},
+		{"panic", func(c context.Context) (string, error) { panic("boom") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newSimpleStore()
+			var computeCtx context.Context
+			_, _ = Remember[string](context.Background(), store, "cancel-"+tc.name, time.Minute,
+				func(c context.Context) (string, error) {
+					computeCtx = c
+					return tc.fn(c)
+				})
+			if computeCtx == nil {
+				t.Fatal("计算函数未被执行")
+			}
+			select {
+			case <-computeCtx.Done():
+			case <-time.After(time.Second):
+				t.Fatal("Remember 完成后计算 ctx 未被取消")
+			}
+		})
+	}
+}

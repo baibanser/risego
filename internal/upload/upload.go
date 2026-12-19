@@ -78,6 +78,7 @@ func randomName() string {
 }
 
 // Save 以 0700 目录、0600 权限、O_EXCL 随机文件名保存文件（保留扩展名）。
+// 返回保存后的绝对路径。
 func Save(dir, ext string, src io.Reader) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", errs.Wrap(err, "internal_error", "创建上传目录失败")
@@ -87,11 +88,19 @@ func Save(dir, ext string, src io.Reader) (string, error) {
 	if err != nil {
 		return "", errs.Wrap(err, "internal_error", "写入上传文件失败")
 	}
-	defer func() { _ = out.Close() }()
 	if _, err := io.Copy(out, src); err != nil {
 		_ = out.Close()
 		_ = os.Remove(dst)
 		return "", errs.Wrap(err, "internal_error", "保存上传文件失败")
 	}
-	return dst, nil
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dst)
+		return "", errs.Wrap(err, "internal_error", "保存上传文件失败")
+	}
+	abs, err := filepath.Abs(dst)
+	if err != nil {
+		_ = os.Remove(dst)
+		return "", errs.Wrap(err, "internal_error", "解析上传文件路径失败")
+	}
+	return abs, nil
 }

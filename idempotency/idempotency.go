@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/baibanser/risego/database"
@@ -145,7 +146,35 @@ func EnsureTable(ctx context.Context, db *database.DB, opts ...Option) error {
 	if _, err := db.Exec(ctx, ddl); err != nil {
 		return err
 	}
+	// P-12：为 Cleanup 的 updated_at 条件建立索引（幂等；已有表也会补建）。
+	idx, err := idempotencyIndexName(cfg.table)
+	if err != nil {
+		return err
+	}
+	if _, err := db.Exec(ctx, "CREATE INDEX IF NOT EXISTS "+idx+" ON "+cfg.quotedTable+" (updated_at)"); err != nil {
+		return err
+	}
 	return nil
+}
+
+// idempotencyIndexName 由表基名稳定派生索引名（≤63 字节，超长截断并附加哈希后缀），
+// 避免不同 schema/自定义表在同一 schema 中索引名冲突；返回引号包裹标识符。
+func idempotencyIndexName(table string) (string, error) {
+	base := table
+	if i := strings.LastIndexByte(base, '.'); i >= 0 {
+		base = base[i+1:]
+	}
+	name := "idx_" + base + "_updated_at"
+	if len(name) > 63 {
+		sum := sha256.Sum256([]byte(name))
+		suffix := "_" + hex.EncodeToString(sum[:4])
+		name = name[:63-len(suffix)] + suffix
+	}
+	q, err := database.QuoteIdent(name)
+	if err != nil {
+		return "", errs.NewError("invalid_argument", "idempotency: 索引名非法: "+name)
+	}
+	return q, nil
 }
 
 // Run 在独立 database.Transaction 内执行事务型幂等逻辑；回调返回错误时整个事务回滚，

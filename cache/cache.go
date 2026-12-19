@@ -246,8 +246,12 @@ func (f *rememberFlight) run(ctx context.Context, key string, compute func(conte
 	if rememberFlights[key] == f {
 		delete(rememberFlights, key)
 	}
+	cancel := f.cancel
 	f.cancel = nil
 	rememberMu.Unlock()
+	if cancel != nil {
+		cancel() // 正常完成路径主动释放计算 ctx（锁外执行，避免持全局锁传播取消）
+	}
 }
 
 var (

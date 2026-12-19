@@ -173,7 +173,15 @@ func (r *Runner) withAdvisoryLock(ctx context.Context, fn func() error) error {
 		}
 		if locked {
 			defer func() {
-				_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", advisoryKey)
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				if _, uerr := conn.Exec(cleanupCtx, "SELECT pg_advisory_unlock($1)", advisoryKey); uerr != nil {
+					// session 级锁释放失败：丢弃该连接（Hijack+Close 不放回池），避免持锁连接残留永久阻塞其他 Runner。
+					r.logger.Error("migrate: 释放迁移锁失败，丢弃连接", "msg", uerr.Error())
+					raw := conn.Hijack()
+					_ = raw.Close(cleanupCtx)
+					return
+				}
 				conn.Release()
 			}()
 			if waited := time.Since(start); waited >= retryInterval {

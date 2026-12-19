@@ -38,11 +38,12 @@ func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 			return err
 		}
 	}
+	now := time.Now().UTC() // D19：统一 UTC，同一操作复用单一时间戳
 	if r.meta.created != "" {
-		setTime(rv, r.meta.createdI, time.Now().UTC()) // D19：统一 UTC
+		setTime(rv, r.meta.createdI, now)
 	}
 	if r.meta.updated != "" {
-		setTime(rv, r.meta.updatedI, time.Now().UTC())
+		setTime(rv, r.meta.updatedI, now)
 	}
 	cols, args, omittedDefaults := r.meta.insertValuesForInsert(rv)
 	for i, c := range cols {

@@ -112,8 +112,19 @@ func TestMultiManagerReloadIsolation(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(dir2, "p.html"), future, future); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := render(m2, "p", nil); err != nil || out != "two-updated" {
-		t.Fatalf("m2 重建: %q %v", out, err)
+	// P-15 内部节流：轮询等待 m2 在节流窗口后重载
+	deadline := time.Now().Add(2 * time.Second)
+	var out2 string
+	var err2 error
+	for time.Now().Before(deadline) {
+		out2, err2 = render(m2, "p", nil)
+		if err2 == nil && out2 == "two-updated" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err2 != nil || out2 != "two-updated" {
+		t.Fatalf("m2 重建: %q %v", out2, err2)
 	}
 	if out, err := render(m1, "p", nil); err != nil || out != "one" {
 		t.Fatalf("m1 不应受 m2 热更新影响: %q %v", out, err)

@@ -69,7 +69,7 @@ type metaData struct {
 	updatedI []int
 	deleted  string // 软删除列名（"" = 无软删除）
 	deletedI []int
-	plans    sync.Map // 列集合 key → []colPlan（select 映射计划缓存，v1.7.4 P-05）
+	plans    planCache // 列集合 → []colPlan 有界映射计划缓存（P-03：哈希键零分配、容量上限防无界）
 }
 
 // colPlan 列索引 → 结构体字段索引路径的映射计划。
@@ -78,19 +78,89 @@ type colPlan struct {
 	idx []int
 }
 
-// planFor 按列名列表返回缓存的映射计划（首次按列名解析，后续零 map 查找）。
-func (m *metaData) planFor(cols []string) []colPlan {
-	key := strings.Join(cols, "\x00")
-	if v, ok := m.plans.Load(key); ok {
-		return v.([]colPlan)
+const maxPlanCacheEntries = 128
+
+type planCacheEntry struct {
+	hash uint64
+	cols []string
+	plan []colPlan
+}
+
+// planCache 每 metaData 独立的有界 FIFO 计划缓存（列集合通常固定，哈希命中逐列比较防碰撞）。
+type planCache struct {
+	mu      sync.RWMutex
+	entries []planCacheEntry
+}
+
+func hashPlanCols(cols []string) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	h := uint64(offset64)
+	for _, c := range cols {
+		for i := 0; i < len(c); i++ {
+			h ^= uint64(c[i])
+			h *= prime64
+		}
+		h ^= 0 // 分隔符，仅改善分布；命中由逐列比较保证正确
+		h *= prime64
 	}
+	return h
+}
+
+func equalPlanCols(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// planFor 按列名列表返回缓存的映射计划：哈希键零分配、逐列比较防碰撞，
+// 缓存容量上限 128，超限淘汰最旧项；返回的 plan 为只读共享切片。
+func (m *metaData) planFor(cols []string) []colPlan {
+	h := hashPlanCols(cols)
+	m.plans.mu.RLock()
+	for i := range m.plans.entries {
+		e := &m.plans.entries[i]
+		if e.hash == h && equalPlanCols(e.cols, cols) {
+			plan := e.plan
+			m.plans.mu.RUnlock()
+			return plan
+		}
+	}
+	m.plans.mu.RUnlock()
+
 	plan := make([]colPlan, 0, len(cols))
 	for i, name := range cols {
 		if idx, ok := m.colIndex[name]; ok {
 			plan = append(plan, colPlan{col: i, idx: idx})
 		}
 	}
-	m.plans.Store(key, plan)
+	m.plans.mu.Lock()
+	for i := range m.plans.entries {
+		e := &m.plans.entries[i]
+		if e.hash == h && equalPlanCols(e.cols, cols) {
+			existing := e.plan
+			m.plans.mu.Unlock()
+			return existing
+		}
+	}
+	if len(m.plans.entries) >= maxPlanCacheEntries {
+		copy(m.plans.entries, m.plans.entries[1:])
+		m.plans.entries = m.plans.entries[:len(m.plans.entries)-1]
+	}
+	m.plans.entries = append(m.plans.entries, planCacheEntry{
+		hash: h,
+		cols: append([]string(nil), cols...),
+		plan: plan,
+	})
+	m.plans.mu.Unlock()
 	return plan
 }
 

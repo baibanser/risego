@@ -393,6 +393,9 @@ func (a *App) Routes(fn func(r *Router)) {
 	a.router.compile(globalSnapshot)
 	notFoundEntry := &routeEntry{pattern: unmatchedRoutePattern, handler: a.notFoundHandler()}
 	notFoundEntry.compiled = a.compileChain(globalSnapshot, nil, a.notFoundHandler())
+	// P-06：405 中间件链构建期预编译一次，请求期只设置本次 Allow 方法集合。
+	methodNotAllowedEntry := &routeEntry{pattern: methodNotAllowedRoutePattern, handler: a.methodNotAllowedHandler()}
+	methodNotAllowedEntry.compiled = a.compileChain(globalSnapshot, nil, methodNotAllowedEntry.handler)
 	// 未匹配路由兜底（v1.4.0 A2）：可选尾斜杠 301 → 405 包络（路径命中
 	// pattern 但方法不符，Allow 头）→ 404 包络。ServeMux 原生 405 被
 	// "/" 兜底屏蔽，故在兜底内自研段匹配。
@@ -419,9 +422,7 @@ func (a *App) Routes(fn func(r *Router)) {
 			}
 		}
 		if methods, ok := a.router.matchMethods(req.URL.Path); ok && !slices.Contains(methods, req.Method) {
-			entry := &routeEntry{pattern: methodNotAllowedRoutePattern, handler: a.methodNotAllowedHandler(methods)}
-			entry.compiled = a.compileChain(globalSnapshot, nil, entry.handler)
-			a.runRoute(w, req, entry)
+			a.runRouteWith(w, req, methodNotAllowedEntry, func(c *Context) { c.allowedMethods = methods })
 			return
 		}
 		a.runRoute(w, req, notFoundEntry)
@@ -695,11 +696,11 @@ func (a *App) notFoundHandler() Handler {
 	}
 }
 
-// methodNotAllowedHandler 405 包络（v1.4.0 A2）：路径命中 pattern 但方法
-// 不符；Allow 头列出可用方法，包络 meta 同步携带。
-func (a *App) methodNotAllowedHandler(allow []string) Handler {
-	allowHdr := strings.Join(allow, ", ")
+// methodNotAllowedHandler 405 包络（v1.4.0 A2；P-06 预编译共享 handler）：路径命中 pattern
+// 但方法不符；可用方法由 fallback 写入 Context.allowedMethods，Allow 头与包络 meta 同步携带。
+func (a *App) methodNotAllowedHandler() Handler {
 	return func(c *Context) error {
+		allowHdr := strings.Join(c.allowedMethods, ", ")
 		c.Response().Header().Set("Allow", allowHdr)
 		return errs.NewError("method_not_allowed", "方法不被允许", errs.WithStatus(405)).WithMeta("allow", allowHdr)
 	}
@@ -764,6 +765,12 @@ func (a *App) maxUploadLimit() int64 {
 // 基准实测（BenchmarkContextPerRequest vs 池化复用）池化无收益且增加生命周期复杂度：
 // Response.reset 每次 make(http.Header)，复用反而多一次分配，且完整清场成本高于新建。
 func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry *routeEntry) {
+	a.runRouteWith(w, req, entry, nil)
+}
+
+// runRouteWith runRoute 内部扩展：可选 init 在 Context 就绪后、中间件链执行前初始化
+// （如 405 注入本次可用方法集合），不改变公开 API。
+func (a *App) runRouteWith(w http.ResponseWriter, req *http.Request, entry *routeEntry, init func(*Context)) {
 	if req.Body != nil && req.Body != http.NoBody {
 		// 统一限制请求体总量（JSON/表单/multipart 共享 WithMaxUpload 上限，默认 8MB）。
 		req.Body = http.MaxBytesReader(w, req.Body, a.maxUploadLimit())
@@ -772,8 +779,12 @@ func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry *routeEnt
 	rid := a.requestID()
 	c.reset(a, w, req, rid)
 	c.SetRoutePattern(entry.pattern)
-	// 上传临时文件在请求结束时清理（S10）
+	if init != nil {
+		init(c)
+	}
+	// 上传临时文件与已打开文件句柄在请求结束时清理（S10/B-04）
 	defer func() {
+		c.closeUploadFiles()
 		if req.MultipartForm != nil {
 			_ = req.MultipartForm.RemoveAll()
 		}

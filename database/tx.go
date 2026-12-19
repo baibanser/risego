@@ -129,9 +129,12 @@ func (tx *Tx) fireOnCommit() {
 			if logger == nil {
 				logger = slog.Default()
 			}
-			if tx.onCommitExec.overflow == OnCommitOverflowSync {
+			switch {
+			case tx.onCommitExec.overflow == OnCommitOverflowSync:
 				logger.Warn("OnCommit 有界队列已满，回调降级为同步执行（不丢弃）", "delivery", "in-process")
-			} else {
+			case tx.onCommitExec.overflowLimit > 0:
+				logger.Warn("OnCommit 有界队列已满，回调降级执行（溢出 goroutine 上限受控，不丢弃）", "delivery", "in-process")
+			default:
 				logger.Warn("OnCommit 有界队列已满，回调降级为独立 goroutine 执行（不丢弃）", "delivery", "in-process")
 			}
 		}

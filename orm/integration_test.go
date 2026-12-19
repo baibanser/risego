@@ -207,6 +207,7 @@ func TestPGORMLifecycle(t *testing.T) {
 		t.Fatalf("Find before: %v", err)
 	}
 	time.Sleep(10 * time.Millisecond)
+	prevUpdated := before.UpdatedAt
 	before.Status = 9
 	if err := users.Save(ctx, before); err != nil {
 		t.Fatal(err)
@@ -215,8 +216,8 @@ func TestPGORMLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Find after: %v", err)
 	}
-	if !renamed.UpdatedAt.After(before.UpdatedAt) {
-		t.Fatalf("Save 后 updated_at 应前进: before=%v after=%v", before.UpdatedAt, renamed.UpdatedAt)
+	if !renamed.UpdatedAt.After(prevUpdated) {
+		t.Fatalf("Save 后 updated_at 应前进: before=%v after=%v", prevUpdated, renamed.UpdatedAt)
 	}
 }
 

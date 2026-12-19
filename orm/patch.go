@@ -178,6 +178,9 @@ func (r *Repository[T]) walkPatchFields(v reflect.Value, out *[]writeEntry, seen
 		if !ok {
 			return errs.NewError("invalid_argument", fmt.Sprintf("orm: Patch 字段 %s 必须为 orm.Optional[...]", sf.Name))
 		}
+		if idv := reflect.ValueOf(acc); idv.Kind() == reflect.Pointer && idv.IsNil() {
+			return errs.NewError("invalid_argument", fmt.Sprintf("orm: Patch 字段 %s 不能为 nil 指针", sf.Name))
+		}
 		if seen[col] {
 			return errs.NewError("invalid_argument", "orm: Patch 列名重复: "+col)
 		}

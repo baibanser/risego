@@ -395,3 +395,14 @@ func ExampleQuery() {
 }
 ```
 
+
+
+### 5.12 v1.7.19 复核整改补充（ADR-054）
+
+- `Value()` 普通查询保留调用方 `OrderBy`（取最新行）；仅 `DISTINCT/DISTINCT ON` 时清空排序以符合 PostgreSQL 选列约束。
+- `orm.Builder.First()` 在克隆 Builder 上清分页并 `Limit(1)`；`Paginate()` 在克隆 Builder 上分页，终结方法不再污染接收者。
+- `UpdateByIDs`/`DeleteByIDs` 无钩子 raw 路径按参数预算与 5000 ID 上限去重分块；带钩子路径保持既有逐行/部分成功语义，非事务下部分失败会部分生效（需原子性请在 `DB.Transaction` 内调用）。
+- `database.wrapDBMessage` / `queue.wrapDB` 对 `context.Canceled` 统一返回 `*errs.Error`（`client_closed`，499，保留 cause）；`Insert`/`InsertGetID` 空数据返回 `invalid_argument`；`InsertAll` 返回真实 `RowsAffected`。
+- B-14 复核结论：**维持**“仅 `ScopeWhere` 的 Update/Delete/Increment 仍 panic（作用域条件不替代显式业务写条件）”的冻结契约（see §5.8 与 `docs/security-checklist.md`）。
+- OnCommit 新增可选 `WithOnCommitOverflowLimit(n)`（默认不限制；超限时溢出回调内联执行不新增 goroutine）。
+- 关联加载预解析父键字段索引（空父集仍不校验父字段）；`Create`/`Save` 复用单一 `now`；Patch 对 nil `*Optional[T]` 返回 `invalid_argument`。

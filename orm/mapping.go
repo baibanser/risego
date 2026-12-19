@@ -26,9 +26,17 @@ func mapRows[T any](rows database.Rows, m *metaData) ([]T, error) {
 			return nil, err
 		}
 		var t T
-		rv := deref(reflect.ValueOf(&t))
-		for _, p := range plan {
-			if err := setValue(fieldByIndex(rv, p.idx), vals[p.col]); err != nil {
+		// T 为结构体（orm.New 拒绝指针模型）：直接 Elem 取可寻址值，省去每行指针循环。
+		rv := reflect.ValueOf(&t).Elem()
+		for i := range plan {
+			p := &plan[i]
+			var fv reflect.Value
+			if len(p.idx) == 1 {
+				fv = rv.Field(p.idx[0]) // 常见单级字段快路径
+			} else {
+				fv = fieldByIndex(rv, p.idx)
+			}
+			if err := setValue(fv, vals[p.col]); err != nil {
 				return nil, fmt.Errorf("orm: 列 %q 映射失败: %w", cols[p.col], err)
 			}
 		}

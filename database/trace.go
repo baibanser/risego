@@ -12,6 +12,10 @@ import (
 // R-13/ADR-044：DB 查询/执行 OTel span（使用全局 TracerProvider；未安装 SDK 时为零开销 noop）。
 func startDBSpan(ctx context.Context, op, table, sqlStr string) (context.Context, trace.Span) {
 	ctx, span := otel.Tracer("risego").Start(ctx, "db."+op, trace.WithSpanKind(trace.SpanKindClient))
+	if !span.IsRecording() {
+		// noop / 未采样：跳过属性切片构造与 SQL 截断，保持零分配快路径。
+		return ctx, span
+	}
 	attrs := []attribute.KeyValue{
 		attribute.String("db.system", "postgresql"),
 		attribute.String("db.operation", op),

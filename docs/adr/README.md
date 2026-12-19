@@ -55,6 +55,8 @@
 | ADR-050 | v1.7.18 第九阶段治理：OnCommit 溢出策略、失败观测与事件错误处理 | 已采纳（v1.7.19） | 2026-12-18 | CHANGELOG、README、docs/04、observability、queue-contract、idempotency、database、event、api-surface |
 | ADR-051 | v1.7.18 第十阶段治理：PostgreSQL 高级能力评估与配方（COPY/LISTEN/NOTIFY/全文检索/pgvector） | 已采纳（v1.7.19） | 2026-12-18 | CHANGELOG、README、docs/pg-advanced.md、docs/04、05、db-dialects、release-checklist |
 | ADR-052 | v1.7.18 治理收尾：Go 1.27 支持策略、v2 清退路线、采用证据与 view 最小适配 | 已采纳（v1.7.19） | 2026-12-18 | CHANGELOG、README、docs/01、02、04、05、release-checklist、security-checklist、adopters、template、view/i18n、api-surface |
+| ADR-053 | v1.7.19 复核整改第一批：B-01~B-09 P1 修复（行锁/分页、Count 子查询、游标选列、cron 星号、上传生命周期、view nil 嵌入）与 schedule 优雅排空、P-01/P-04/P-05 热路径优化 | 已采纳（v1.7.19 之后未发布） | 2026-12-19 | CHANGELOG、docs/adr/README、docs/02、docs/observability、api-surface、database、orm、middleware、session、view、schedule |
+| ADR-054 | v1.7.19 复核整改第二批/第三批：B-10~B-28（含 B-14 维持拦截契约）、P-02/P-03/P-06~P-15 性能治理与增量 API（audit.WithApp、queue.BatchClaimer、memory 上限选项、OnCommit 溢出上限） | 已采纳（v1.7.19 之后未发布） | 2026-12-19 | CHANGELOG、docs/adr/README、docs/04、docs/observability、docs/idempotency、docs/queue-contract、docs/template、docs/en/security、api-surface、database、orm、queue、cache、middleware、schedule、idempotency、view、auth、crypt、audit、storage、migrate |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

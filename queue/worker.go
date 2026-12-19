@@ -203,10 +203,19 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 		timer := time.NewTimer(backoff)
 		defer timer.Stop()
 		for {
-			select {
-			case <-runCtx.Done():
-				return
-			case <-timer.C:
+			if once {
+				// once 模式立即认领并持续排空到无任务为止，不等待 poll/退避周期。
+				select {
+				case <-runCtx.Done():
+					return
+				default:
+				}
+			} else {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-timer.C:
+				}
 			}
 			busy := false
 			if n, err := w.backend.RequeueExpired(runCtx); err != nil {
@@ -220,40 +229,81 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 				busy = true
 				w.logger.Warn("租约过期任务重投", "count", n)
 			}
-		claimLoop:
-			for i := 0; i < w.concurrency; i++ {
-				// 仅在存在空闲 worker 时认领，避免已认领任务在 channel 中排队耗尽租约。
-				select {
-				case <-idle:
-				case <-runCtx.Done():
-					return
-				default:
-					break claimLoop
+			// P-10：后端实现 BatchClaimer 时按空闲 worker 数一次往返批量认领；
+			// 未实现的自定义后端保持逐条 Claim 兼容路径。
+			usedBatch := false
+			if bc, ok := w.backend.(BatchClaimer); ok {
+				if free := len(idle); free > 0 {
+					items, err := bc.ClaimBatch(runCtx, w.lease, free)
+					usedBatch = true
+					if err != nil {
+						w.logError(err)
+						if once {
+							loopErr = err
+							cancelRun()
+							return
+						}
+					} else if len(items) > 0 {
+						busy = true
+						for i := range items {
+							select {
+							case <-idle:
+							case <-runCtx.Done():
+								for j := i; j < len(items); j++ {
+									w.requeueUnstarted(items[j], "shutdown/once cancel before dispatch")
+								}
+								return
+							}
+							select {
+							case jobs <- items[i]:
+								// token 所有权移交给 worker，process 完成后归还
+							case <-runCtx.Done():
+								idle <- struct{}{}
+								for j := i; j < len(items); j++ {
+									w.requeueUnstarted(items[j], "shutdown/once cancel before dispatch")
+								}
+								return
+							}
+						}
+					}
 				}
-				c, err := w.backend.Claim(runCtx, w.lease)
-				if err != nil {
-					idle <- struct{}{}
-					w.logError(err)
-					if once {
-						loopErr = err
-						cancelRun()
+			}
+			if !usedBatch {
+			claimLoop:
+				for i := 0; i < w.concurrency; i++ {
+					// 仅在存在空闲 worker 时认领，避免已认领任务在 channel 中排队耗尽租约。
+					select {
+					case <-idle:
+					case <-runCtx.Done():
+						return
+					default:
+						break claimLoop
+					}
+					c, err := w.backend.Claim(runCtx, w.lease)
+					if err != nil {
+						idle <- struct{}{}
+						w.logError(err)
+						if once {
+							loopErr = err
+							cancelRun()
+							return
+						}
+						break claimLoop
+					}
+					if c == nil {
+						idle <- struct{}{}
+						break claimLoop
+					}
+					busy = true
+					select {
+					case jobs <- *c:
+						// token 所有权移交给 worker，process 完成后归还
+					case <-runCtx.Done():
+						idle <- struct{}{}
+						// 已认领但未派发的任务按原 attempt 立即重排，不消耗尝试次数。
+						w.requeueUnstarted(*c, "shutdown/once cancel before dispatch")
 						return
 					}
-					break claimLoop
-				}
-				if c == nil {
-					idle <- struct{}{}
-					break claimLoop
-				}
-				busy = true
-				select {
-				case jobs <- *c:
-					// token 所有权移交给 worker，process 完成后归还
-				case <-runCtx.Done():
-					idle <- struct{}{}
-					// 已认领但未派发的任务按原 attempt 立即重排，不消耗尝试次数。
-					w.requeueUnstarted(*c, "shutdown/once cancel before dispatch")
-					return
 				}
 			}
 			if busy {
@@ -439,8 +489,14 @@ func (w *Worker) requeueUnstarted(c Claimed, reason string) {
 	}
 }
 
-// complete/fail 在 FencedBackend 上执行带租约 token 的操作，旧 Backend 回退旧方法。
+// workerDBTimeout 单次收尾 DB 写（complete/fail）的独立超时预算，避免 DB 卡顿阻塞停机/完成路径。
+const workerDBTimeout = 5 * time.Second
+
+// complete/fail 在 FencedBackend 上执行带租约 token 的操作，旧 Backend 回退旧方法；
+// 收尾操作使用脱离原 ctx 取消的独立 5s 超时上下文。
 func (w *Worker) complete(ctx context.Context, c Claimed) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDBTimeout)
+	defer cancel()
 	var err error
 	if fb, ok := w.backend.(FencedBackend); ok {
 		err = fb.CompleteClaimed(ctx, c)
@@ -451,6 +507,8 @@ func (w *Worker) complete(ctx context.Context, c Claimed) error {
 }
 
 func (w *Worker) fail(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDBTimeout)
+	defer cancel()
 	var err error
 	if fb, ok := w.backend.(FencedBackend); ok {
 		err = fb.FailClaimed(ctx, c, nextAttempt, runAt, lastErr)

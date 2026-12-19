@@ -37,6 +37,7 @@ func (TableNameOverride) TableName() string { return "custom_table" }
 // fakeExec 捕获 SQL 并回放预置行。
 type fakeExec struct {
 	execSQL  []string
+	execArgs [][]any
 	querySQL []string
 	queryFn  func(sql string, args []any) (database.Rows, error)
 }
@@ -60,6 +61,10 @@ func (f *fakeExec) Query(ctx context.Context, sql string, args ...any) (database
 
 func (f *fakeExec) Exec(ctx context.Context, sql string, args ...any) (database.Result, error) {
 	f.execSQL = append(f.execSQL, sql)
+	f.execArgs = append(f.execArgs, append([]any(nil), args...))
+	if i := strings.Index(sql, " VALUES "); i >= 0 && strings.HasPrefix(sql, "INSERT") {
+		return fakeORRes(strings.Count(sql[i+len(" VALUES "):], "), (") + 1), nil
+	}
 	return fakeORRes(1), nil
 }
 

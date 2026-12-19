@@ -273,28 +273,64 @@ end
 return {#due, requeued, archived}
 `
 
-// claimLua 原子认领：弹出 ready 最小项、读取 data、写入 claim_token 与 running 租约，
-// 全部在一次脚本内完成（消除 ZPopMin 与登记 running 之间的崩溃丢任务窗口）。
-// ARGV: 1=claimToken, 2=leaseUntilUnix
-// 返回 {id, name, payload, attempts, max, trace, token} 或 {}
-const claimLua = luaHelpers + `
-while true do
-  local items = redis.call('zrange', KEYS[1], 0, 0)
-  if #items == 0 then return {} end
-  local id = items[1]
-  redis.call('zrem', KEYS[1], id)
-  local obj = decode_job(KEYS[4], id)
-  if obj then
-    local attempts = job_attempts(KEYS[4], id, obj)
-    local maxAttempts = job_max(KEYS[4], id, obj)
-    local trace = redis.call('hget', KEYS[4], id .. ':trace') or ''
-    local token = ARGV[1]
-    redis.call('hset', KEYS[4], id .. ':claim_token', token)
-    redis.call('zadd', KEYS[3], ARGV[2], id)
-    return {id, obj.name or '', obj.payload or '', tostring(attempts), tostring(maxAttempts), trace, token}
+// claimPromoteLua 原子“promote + 批量认领”（P-10：合并原 Claim 的两次 Lua 往返为一次）：
+// 先提升到期 delayed/过期 running（与 promoteLua 同语义、批量 200），再弹出至多 ARGV[7] 条 ready 任务。
+// ARGV: 1=nowUnix, 2=failedAt(RFC3339), 3=archiveErrorText, 4=promoteBatch,
+//
+//	5=claimTokenPrefix, 6=leaseUntilUnix, 7=claimLimit
+//
+// 返回任务数组 { {id, name, payload, attempts, max, trace, token}, ... }
+const claimPromoteLua = luaHelpers + `
+local due = redis.call('zrangebyscore', KEYS[2], '-inf', ARGV[1], 'LIMIT', 0, ARGV[4])
+for _, id in ipairs(due) do
+  if redis.call('hexists', KEYS[4], id) == 0 then
+    redis.call('zrem', KEYS[2], id)
+  else
+    redis.call('zadd', KEYS[1], ready_score(job_prio(KEYS[4], id), id), id)
+    redis.call('zrem', KEYS[2], id)
   end
 end
-return {}
+local expired = redis.call('zrangebyscore', KEYS[3], '-inf', ARGV[1], 'LIMIT', 0, ARGV[4])
+for _, id in ipairs(expired) do
+  local obj = decode_job(KEYS[4], id)
+  if not obj then
+    redis.call('zrem', KEYS[3], id)
+  else
+    local attempts = job_attempts(KEYS[4], id, obj) + 1
+    local maxAttempts = job_max(KEYS[4], id, obj)
+    if attempts >= maxAttempts then
+      archive_job(KEYS[3], KEYS[4], KEYS[5], KEYS[6], id, ARGV[3], ARGV[2])
+    else
+      redis.call('hset', KEYS[4], id .. ':attempts', attempts)
+      redis.call('hdel', KEYS[4], id .. ':claim_token')
+      redis.call('zrem', KEYS[3], id)
+      redis.call('zadd', KEYS[1], ready_score(job_prio(KEYS[4], id), id), id)
+    end
+  end
+end
+local out = {}
+local limit = tonumber(ARGV[7]) or 1
+for _ = 1, limit do
+  local id = nil
+  local job = nil
+  while true do
+    local items = redis.call('zrange', KEYS[1], 0, 0)
+    if #items == 0 then break end
+    local cid = items[1]
+    redis.call('zrem', KEYS[1], cid)
+    local obj = decode_job(KEYS[4], cid)
+    if obj then id = cid; job = obj; break end
+  end
+  if not id then break end
+  local attempts = job_attempts(KEYS[4], id, job)
+  local maxAttempts = job_max(KEYS[4], id, job)
+  local trace = redis.call('hget', KEYS[4], id .. ':trace') or ''
+  local token = ARGV[5] .. ':' .. id
+  redis.call('hset', KEYS[4], id .. ':claim_token', token)
+  redis.call('zadd', KEYS[3], ARGV[6], id)
+  out[#out + 1] = {id, job.name or '', job.payload or '', tostring(attempts), tostring(maxAttempts), trace, token}
+end
+return out
 `
 
 // completeLua 原子完成任务；ARGV: 1=id, 2=token, 3=check("1"/"0")。
@@ -455,16 +491,20 @@ func (b *RedisBackend) promote(ctx context.Context, now time.Time, batch int64) 
 	return d, r, a, nil
 }
 
-func (b *RedisBackend) Claim(ctx context.Context, lease time.Duration) (*queue.Claimed, error) {
-	if _, _, _, err := b.promote(ctx, time.Now(), 200); err != nil {
-		return nil, err
+// ClaimBatch 批量认领最多 limit 条可执行任务（P-10：一次 Lua 完成 promote + 认领 N 条）。
+func (b *RedisBackend) ClaimBatch(ctx context.Context, lease time.Duration, limit int) ([]queue.Claimed, error) {
+	if limit <= 0 {
+		return nil, nil
 	}
-	token, err := newClaimToken()
+	tokenPrefix, err := newClaimToken()
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "queue: Claim token 生成失败")
 	}
-	leaseUntil := time.Now().Add(lease).Unix()
-	res, err := b.client.Eval(ctx, claimLua, b.scriptKeys(), token, leaseUntil).Result()
+	now := time.Now()
+	leaseUntil := now.Add(lease).Unix()
+	res, err := b.client.Eval(ctx, claimPromoteLua, b.scriptKeys(),
+		now.Unix(), now.UTC().Format(time.RFC3339Nano), "租约过期且达到最大尝试次数",
+		int64(200), tokenPrefix, leaseUntil, limit).Result()
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "queue: Claim 失败")
 	}
@@ -472,26 +512,39 @@ func (b *RedisBackend) Claim(ctx context.Context, lease time.Duration) (*queue.C
 	if !ok || len(arr) == 0 {
 		return nil, nil
 	}
-	if len(arr) != 7 {
-		return nil, errs.NewError("internal_error", "queue: Claim 返回格式异常")
+	out := make([]queue.Claimed, 0, len(arr))
+	for _, raw := range arr {
+		fields, ok := raw.([]interface{})
+		if !ok || len(fields) != 7 {
+			return nil, errs.NewError("internal_error", "queue: Claim 返回格式异常")
+		}
+		attempts, err := strconv.Atoi(fmt.Sprint(fields[3]))
+		if err != nil {
+			return nil, errs.Wrap(err, "internal_error", "queue: attempts 解析失败")
+		}
+		maxAttempts, err := strconv.Atoi(fmt.Sprint(fields[4]))
+		if err != nil {
+			return nil, errs.Wrap(err, "internal_error", "queue: max_attempts 解析失败")
+		}
+		out = append(out, queue.Claimed{
+			ID:          fmt.Sprint(fields[0]),
+			Name:        fmt.Sprint(fields[1]),
+			Payload:     []byte(fmt.Sprint(fields[2])),
+			Attempts:    attempts,
+			MaxAttempts: maxAttempts,
+			TraceID:     fmt.Sprint(fields[5]),
+			ClaimToken:  fmt.Sprint(fields[6]),
+		})
 	}
-	attempts, err := strconv.Atoi(fmt.Sprint(arr[3]))
-	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "queue: attempts 解析失败")
+	return out, nil
+}
+
+func (b *RedisBackend) Claim(ctx context.Context, lease time.Duration) (*queue.Claimed, error) {
+	items, err := b.ClaimBatch(ctx, lease, 1)
+	if err != nil || len(items) == 0 {
+		return nil, err
 	}
-	maxAttempts, err := strconv.Atoi(fmt.Sprint(arr[4]))
-	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "queue: max_attempts 解析失败")
-	}
-	return &queue.Claimed{
-		ID:          fmt.Sprint(arr[0]),
-		Name:        fmt.Sprint(arr[1]),
-		Payload:     []byte(fmt.Sprint(arr[2])),
-		ClaimToken:  fmt.Sprint(arr[6]),
-		Attempts:    attempts,
-		MaxAttempts: maxAttempts,
-		TraceID:     fmt.Sprint(arr[5]),
-	}, nil
+	return &items[0], nil
 }
 
 func (b *RedisBackend) Complete(ctx context.Context, id string) error {

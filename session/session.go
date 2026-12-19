@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -149,8 +150,14 @@ func (c Config) cookieAttributes() string {
 }
 
 // SetCookieHeader 渲染 Set-Cookie 值（供中间件写入缓冲响应）。
+// Max-Age 使用 strconv 格式化（支持任意合法 Duration，避免定宽缓冲越界）。
 func (c Config) SetCookieHeader(id string, maxAge time.Duration) string {
-	s := c.CookieName + "=" + id + "; Path=" + c.Path + "; Max-Age=" + itoa(int(maxAge.Seconds()))
+	sec := int64(maxAge / time.Second)
+	age := ""
+	if sec >= 0 {
+		age = strconv.FormatInt(sec, 10)
+	}
+	s := c.CookieName + "=" + id + "; Path=" + c.Path + "; Max-Age=" + age
 	return s + c.cookieAttributes()
 }
 
@@ -277,20 +284,6 @@ func newID() string {
 	var b [32]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [8]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }
 
 // Load 由中间件调用：读取 Cookie → 加载 → 双超时校验（S05）。

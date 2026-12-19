@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"fmt"
+	"hash/fnv"
 	"sync"
 	"testing"
 	"time"
@@ -135,5 +136,46 @@ func TestRateLimitKeyInvalidParamsPanic(t *testing.T) {
 			}()
 			RateLimit(tc.n, tc.window)
 		}()
+	}
+}
+
+// 回归 P-08：hashShard 与 fnv.New32a 结果一致且零分配；LRU 链表与 map 一致。
+func TestHashShardZeroAllocAndLRUConsistency(t *testing.T) {
+	for _, key := range []string{"192.168.1.1", "k-1", "", "用户-中文"} {
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(key))
+		if want := h.Sum32() % rateShardCount; hashShard(key) != want {
+			t.Fatalf("hashShard(%q)=%d want %d", key, hashShard(key), want)
+		}
+	}
+	if allocs := testing.AllocsPerRun(1000, func() { _ = hashShard("192.168.1.1") }); allocs != 0 {
+		t.Fatalf("hashShard 应零分配，实际 %v", allocs)
+	}
+
+	s := newTestIP(1000, 8, time.Minute)
+	keys := keysForShard(0, 40)
+	for _, k := range keys {
+		_ = s.allow(k)
+	}
+	sh := &s.shards[0]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	count := 0
+	for l := sh.head; l != nil; l = l.next {
+		if sh.store[l.key] != l {
+			t.Fatalf("LRU 节点 %q 与 store 不一致", l.key)
+		}
+		count++
+	}
+	if count != len(sh.store) || count > 8 {
+		t.Fatalf("LRU 链表长度 %d 与 store=%d 不符或超上限", count, len(sh.store))
+	}
+	// 尾节点 next 必须为 nil 且反向遍历一致
+	rev := 0
+	for l := sh.tail; l != nil; l = l.prev {
+		rev++
+	}
+	if rev != count {
+		t.Fatalf("反向链表长度 %d != %d", rev, count)
 	}
 }

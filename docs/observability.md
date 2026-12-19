@@ -146,7 +146,9 @@ sink 写入失败只记录错误日志，不覆盖业务响应。
   （worker 串行写 sink，队列满丢弃并记日志，不阻塞业务；默认同步）；`WithObserver(func(result string))`
   回调 `ok`/`error`/`dropped` 供业务接指标。进程内队列不保证跨实例/重启不丢。
 - v1.7.11：异步队列在首次非跳过请求时绑定当前 `App` 的 `Shutdown` `StageFlush` 自动排空；sink 与 observer 的 panic 被隔离为 `error`（worker 继续处理后续事件），关闭后事件安全丢弃并记日志；observer 可能被请求 goroutine 与 worker 并发调用，须并发安全。
+- v1.7.19 复核整改（ADR-054）：`audit.WithApp(app)` 在构造期显式绑定该 `App` 的 Shutdown 排空（推荐；未指定时保留首请求惰性绑定单 App 兼容，多 App 请各用独立 middleware）。
 - `Tx.OnCommit` v1.7.9 起默认有界执行器（2 worker/256 队列），R-07/ADR-042 起队列满降级为独立 goroutine 执行并记 Warn（不丢弃、不阻塞提交路径，`WaitOnCommit`/`Close` 仍等待）；ADR-050 新增 `WithOnCommitOverflow(OnCommitOverflowSync)` 显式同步降级、`WithOnCommitFailureHandler` + `Tx.OnCommitError` 记录 `OnCommit 回调失败/panic` 与 `Overflow` 摘要（handler 可能并发调用，须并发安全）；`event.WithErrorHandler` 观测事务后事件异步监听失败/panic（同步 `Dispatch` 不变）。进程崩溃仍可能丢失未执行回调，关键事件用 `queue.DispatchTx`。
+- v1.7.19 复核整改（ADR-054）：可选 `database.WithOnCommitOverflowLimit(n)` 限制队列满降级 goroutine 并发上限，达到上限时溢出回调在当前提交路径内联执行（不丢弃、不新增 goroutine）；Worker `complete`/`fail` 收尾 DB 写使用 `WithoutCancel` + 5s 独立超时；`queue.BatchClaimer` 让 Worker 按空闲数批量认领（PG/Redis 内置实现），`RetryFailed` PG 单 CTE 批量重投、Redis Claim 单次 Lua 合并 promote；`schedule:run` 停机排空与 cron 槽位缓存见 ADR-053/054。
 
 ## 8. v1.7.15 增补（ADR-038/ADR-039）
 
@@ -165,6 +167,7 @@ sink 写入失败只记录错误日志，不覆盖业务响应。
 
 ### 运维 CLI 与快照
 - `queue:work --once` / `schedule:run --once` 执行一轮后退出（供脚本/巡检）；常驻模式仍响应 SIGINT/SIGTERM 优雅停机。
+- `schedule:run` 停机时停止新调度，在 `Runner.WithShutdownTimeout`（默认 30s，ADR-053）宽限期内等待在跑任务完成，超时才取消任务 ctx 并等待退出；锁续期使用与停机信号解耦的短超时 ctx。
 - `doctor --config` 按 Starter 七件套内置结构拒绝未知字段与非法枚举/数值，并提示应用自定义类型校验使用 `config:check` + `ConfigSchemas`。
 
 ### Cache 操作观测示例（WithObserver）

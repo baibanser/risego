@@ -78,6 +78,7 @@ type config struct {
 	skip        func(*risego.Context) bool
 	asyncBuffer int
 	observer    func(result string)
+	app         *risego.App
 }
 
 // Option 审计中间件配置项。
@@ -112,6 +113,13 @@ func WithAsyncBuffer(n int) Option {
 			o.asyncBuffer = n
 		}
 	}
+}
+
+// WithApp 在构造期将异步审计队列的排空显式绑定到指定 App 的 Shutdown StageFlush：
+// 避免首个请求才惰性绑定（Shutdown 早于首请求会漏排空、同实例复用到多 App 会误绑）。
+// 未提供时保留既有首请求惰性绑定行为（单 App 兼容）；每个异步队列实例只应绑定一个 App。
+func WithApp(app *risego.App) Option {
+	return func(o *config) { o.app = app }
 }
 
 // WithObserver 注册写入结果回调（ok / error / dropped），供业务接入指标。
@@ -224,7 +232,8 @@ func (d *dispatcher) close(ctx context.Context) error {
 }
 
 // Middleware 构造审计中间件；sink 为 nil 时使用 SlogSink。
-// 使用 WithAsyncBuffer 时，首次非跳过请求会把队列排空绑定到当前 App 的 Shutdown StageFlush；
+// 使用 WithAsyncBuffer 时：推荐配合 WithApp 在构造期绑定 App Shutdown；未指定 WithApp 时
+// 仍兼容首个非跳过请求惰性绑定到当前 App 的 Shutdown StageFlush（仅单 App 场景）；
 // observer 可能被请求 goroutine 与后台 worker 并发调用，实现须并发安全。
 func Middleware(sink Sink, opts ...Option) risego.Middleware {
 	var cfg config
@@ -238,10 +247,14 @@ func Middleware(sink Sink, opts ...Option) risego.Middleware {
 	if cfg.asyncBuffer > 0 {
 		d = newDispatcher(sink, cfg.asyncBuffer, cfg.observer)
 	}
+	explicitApp := cfg.app
+	if d != nil && explicitApp != nil {
+		explicitApp.OnShutdown(risego.StageFlush, "audit.async", d.close)
+	}
 	var regMu sync.Mutex
 	var registeredApp *risego.App
 	ensureRegistered := func(c *risego.Context) {
-		if d == nil {
+		if d == nil || explicitApp != nil {
 			return
 		}
 		app := c.App()

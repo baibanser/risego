@@ -25,7 +25,7 @@ app := risego.New(
 | `FS` | `fs.FS` | `nil` | 非 nil 时直接作为模板根（需子目录由调用方 `fs.Sub`）；支持 `embed.FS`/`fstest.MapFS` |
 | `Suffix` | `string` | `".html"` | 模板后缀，必须以 `.` 开头且不含路径分隔符 |
 | `MissingKey` | `MissingKeyPolicy` | `MissingKeyEmpty` | 缺失变量策略（`MissingKeyEmpty` / `MissingKeyError`） |
-| `DevReload` | `bool` | `false` | 开发期热重载（生产 MUST 关闭；每次渲染前比对文件 mtime，开销较高） |
+| `DevReload` | `bool` | `false` | 开发期热重载（生产 MUST 关闭；内部 200ms 节流比对文件集合与 mtime，P-15/ADR-054） |
 | `MaxTemplateSize` | `int64` | 1 MiB | 单模板文件字节上限 |
 | `MaxIncludeDepth` | `int` | 32 | `{include}` 展开深度上限 |
 | `MaxExtendDepth` | `int` | 8 | `{extend}`/`{layout}` 继承与嵌套深度上限 |

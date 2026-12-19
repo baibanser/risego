@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"hash/fnv"
 	"sync"
 	"time"
 
@@ -9,13 +8,16 @@ import (
 	"github.com/baibanser/risego/errs"
 )
 
-// rateLimiter 单 key 令牌桶状态（v1.7.4 P-04：锁提升到分片，单 key 无独立互斥锁）。
+// rateLimiter 单 key 令牌桶状态（v1.7.4 P-04：锁提升到分片；P-08：内嵌 LRU 链表节点）。
 type rateLimiter struct {
 	tokens   float64
 	last     time.Time
-	lastSeen time.Time // 最后使用时间（分片锁下读写），用于空闲淘汰
+	lastSeen time.Time // 最后使用时间（分片锁下读写），用于空闲淘汰/LRU 排序
 	rate     float64   // tokens per second
 	burst    float64
+	key      string
+	prev     *rateLimiter
+	next     *rateLimiter
 }
 
 func (l *rateLimiter) allow(now time.Time) bool {
@@ -32,21 +34,21 @@ func (l *rateLimiter) allow(now time.Time) bool {
 	return true
 }
 
-// SEC-003 内存淘汰策略 + v1.7.4 P-04 分片：
-//   - 按 key 哈希到 64 个分片，每片独立互斥锁与 map，降低热点 key 竞争；
-//   - 惰性淘汰：命中时发现空闲超过 idleTTL 即删除重建；
-//   - 低频清扫：每片每 32 次操作清理本片过期 key；
-//   - 分片容量上限：超过 maxPerShard 时先清扫再驱逐本片最旧 key。
+// SEC-003 内存淘汰策略 + v1.7.4 P-04 分片 + P-08 O(1) LRU：
+//   - 按内联 FNV-1a 哈希到 64 个分片，每片独立互斥锁与 map，降低热点 key 竞争；
+//   - 每片维护按 lastSeen 有序的 LRU 双向链表（头最新、尾最旧）；
+//   - 命中惰性淘汰空闲过期 key 并移到头部；新 key 插入前从尾清理全部过期项（均摊 O(1)）；
+//   - 分片容量上限：满时先清过期再驱逐尾部最旧 key，不再全表扫描。
 const (
 	rateShardCount     = 64
-	rateSweepInterval  = 32
 	rateDefaultMaxKeys = 65536
 )
 
 type limiterShard struct {
 	mu    sync.Mutex
 	store map[string]*rateLimiter
-	ops   int
+	head  *rateLimiter // LRU 头（最近使用）
+	tail  *rateLimiter // LRU 尾（最久未使用）
 }
 
 type ipLimiter struct {
@@ -57,10 +59,69 @@ type ipLimiter struct {
 	maxPerShard int
 }
 
+// hashShard 内联 FNV-1a 32 位哈希取分片（与 fnv.New32a().Sum32()%64 等价，零分配）。
 func hashShard(key string) uint32 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(key))
-	return h.Sum32() % rateShardCount
+	const (
+		offset32 = 2166136261
+		prime32  = 16777619
+	)
+	h := uint32(offset32)
+	for i := 0; i < len(key); i++ {
+		h ^= uint32(key[i])
+		h *= prime32
+	}
+	return h & (rateShardCount - 1)
+}
+
+func (sh *limiterShard) unlinkLocked(l *rateLimiter) {
+	if l.prev != nil {
+		l.prev.next = l.next
+	} else if sh.head == l {
+		sh.head = l.next
+	}
+	if l.next != nil {
+		l.next.prev = l.prev
+	} else if sh.tail == l {
+		sh.tail = l.prev
+	}
+	l.prev, l.next = nil, nil
+}
+
+func (sh *limiterShard) pushFrontLocked(l *rateLimiter) {
+	l.prev = nil
+	l.next = sh.head
+	if sh.head != nil {
+		sh.head.prev = l
+	} else {
+		sh.tail = l
+	}
+	sh.head = l
+}
+
+func (sh *limiterShard) moveFrontLocked(l *rateLimiter) {
+	if sh.head == l {
+		return
+	}
+	sh.unlinkLocked(l)
+	sh.pushFrontLocked(l)
+}
+
+func (sh *limiterShard) removeLocked(l *rateLimiter) {
+	sh.unlinkLocked(l)
+	delete(sh.store, l.key)
+}
+
+// sweepExpiredLocked 从尾部移除全部空闲过期项（LRU 顺序保证过期项连续位于尾部），均摊 O(1)。
+func (sh *limiterShard) sweepExpiredLocked(now time.Time, idleTTL time.Duration) {
+	for sh.tail != nil && now.Sub(sh.tail.lastSeen) > idleTTL {
+		sh.removeLocked(sh.tail)
+	}
+}
+
+func (sh *limiterShard) evictTailLocked() {
+	if sh.tail != nil {
+		sh.removeLocked(sh.tail)
+	}
 }
 
 func (s *ipLimiter) allow(key string) bool {
@@ -71,55 +132,28 @@ func (s *ipLimiter) allow(key string) bool {
 	if sh.store == nil {
 		sh.store = map[string]*rateLimiter{}
 	}
-	sh.ops++
-	if sh.ops%rateSweepInterval == 0 {
-		s.sweepShardLocked(sh, now)
-	}
 	l, ok := sh.store[key]
 	if ok && now.Sub(l.lastSeen) > s.idleTTL {
-		delete(sh.store, key) // 惰性淘汰空闲过期的 key
+		sh.removeLocked(l) // 惰性淘汰空闲过期 key
 		ok = false
 	}
 	if ok {
 		l.lastSeen = now
+		sh.moveFrontLocked(l)
 		return l.allow(now)
 	}
 	limit := s.maxPerShard
 	if limit <= 0 {
 		limit = 1
 	}
+	sh.sweepExpiredLocked(now, s.idleTTL)
 	for len(sh.store) >= limit {
-		s.sweepShardLocked(sh, now)
-		if len(sh.store) < limit {
-			break
-		}
-		evictOldestLocked(sh)
+		sh.evictTailLocked()
 	}
-	l = &rateLimiter{tokens: s.burst, last: now, rate: s.rate, burst: s.burst, lastSeen: now}
+	l = &rateLimiter{tokens: s.burst, last: now, rate: s.rate, burst: s.burst, lastSeen: now, key: key}
 	sh.store[key] = l
+	sh.pushFrontLocked(l)
 	return l.allow(now)
-}
-
-func (s *ipLimiter) sweepShardLocked(sh *limiterShard, now time.Time) {
-	for k, l := range sh.store {
-		if now.Sub(l.lastSeen) > s.idleTTL {
-			delete(sh.store, k)
-		}
-	}
-}
-
-func evictOldestLocked(sh *limiterShard) {
-	oldestKey := ""
-	var oldest time.Time
-	first := true
-	for k, l := range sh.store {
-		if first || l.lastSeen.Before(oldest) {
-			oldestKey, oldest, first = k, l.lastSeen, false
-		}
-	}
-	if !first {
-		delete(sh.store, oldestKey)
-	}
 }
 
 func (s *ipLimiter) keyCount() int {

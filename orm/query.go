@@ -19,6 +19,7 @@ type Builder[T any] struct {
 	preloads         []string
 	autoMode         int8
 	customProjection bool
+	fieldCols        []string // Field 显式选列（未导出；游标分页校验键列是否入选）
 	tenantID         string
 	tenantErr        error
 }
@@ -104,6 +105,7 @@ func (b *Builder[T]) Page(p, per int) *Builder[T] { b.qb.Page(p, per); return b 
 func (b *Builder[T]) NoLimit() *Builder[T]        { b.qb.NoLimit(); return b }
 func (b *Builder[T]) Field(cols ...string) *Builder[T] {
 	b.customProjection = true
+	b.fieldCols = append(b.fieldCols, cols...)
 	b.qb.Field(cols...)
 	return b
 }
@@ -378,8 +380,11 @@ func (b *Builder[T]) First(ctx context.Context) (*T, error) {
 	if err := b.verifyTenant(ctx); err != nil {
 		return nil, err
 	}
-	b.qb.Limit(1) // 终结语义：单行（覆盖 Build 的默认 LIMIT 0，此前会生成 "LIMIT 0 LIMIT 1"）
-	sql, args, err := b.qb.SQL()
+	// 终结语义：单行。克隆后在副本上清历史分页并 Limit(1)，不污染原 Builder。
+	qb := b.qb.Clone()
+	qb.NoLimit()
+	qb.Limit(1)
+	sql, args, err := qb.SQL()
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +435,10 @@ func (b *Builder[T]) Paginate(ctx context.Context, page, perPage int) (*paginate
 	if err != nil {
 		return nil, err
 	}
-	data, err := b.Page(page, perPage).Get(ctx)
+	// 在克隆 Builder 上设置分页，不污染原 Builder。
+	pb := *b
+	pb.qb = b.qb.Clone()
+	data, err := pb.Page(page, perPage).Get(ctx)
 	if err != nil {
 		return nil, err
 	}

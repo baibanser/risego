@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"compress/gzip"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -87,8 +88,8 @@ var (
 	}}
 )
 
-// parseAcceptEncoding 解析 Accept-Encoding：优先 zstd > gzip，跳过 q=0 项。
-// 简化语义：不做完整 q 值排序（文档注明）。
+// parseAcceptEncoding 解析 Accept-Encoding：优先 zstd > gzip，跳过 q<=0 或 q 值非法的项。
+// 简化语义：不做完整 q 值排序（文档注明）；编码名/参数名大小写不敏感，参数顺序无关。
 func parseAcceptEncoding(header string) string {
 	zstdOK, gzipOK := false, false
 	for _, part := range strings.Split(header, ",") {
@@ -100,8 +101,8 @@ func parseAcceptEncoding(header string) string {
 		if i := strings.Index(part, ";"); i >= 0 {
 			name, params = strings.TrimSpace(part[:i]), part[i+1:]
 		}
-		// q=0 表示显式拒绝
-		if strings.HasPrefix(strings.TrimSpace(params), "q=0") {
+		name = strings.ToLower(name)
+		if !acceptedEncoding(params) {
 			continue
 		}
 		switch name {
@@ -118,6 +119,29 @@ func parseAcceptEncoding(header string) string {
 		return "gzip"
 	}
 	return ""
+}
+
+// acceptedEncoding 解析单个编码项的参数：仅 q 参数可拒绝该项（q=0 或非法 q），
+// 未声明 q 默认接受；参数按分号分隔、键名大小写不敏感且顺序无关。
+func acceptedEncoding(params string) bool {
+	if strings.TrimSpace(params) == "" {
+		return true
+	}
+	for _, kv := range strings.Split(params, ";") {
+		kv = strings.TrimSpace(kv)
+		if kv == "" {
+			continue
+		}
+		key, val, ok := strings.Cut(kv, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(key), "q") {
+			continue
+		}
+		q, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
+		if err != nil || !(q > 0) { // NaN 或 <=0 均视为拒绝
+			return false
+		}
+	}
+	return true
 }
 
 func compressible(ct string) bool {

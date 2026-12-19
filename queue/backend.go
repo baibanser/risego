@@ -66,6 +66,12 @@ type RenewingBackend interface {
 	RenewLease(ctx context.Context, c Claimed, lease time.Duration) error
 }
 
+// BatchClaimer 可选批量认领能力（P-10 增量接口）：一次往返认领最多 limit 条可执行任务。
+// 内置 Postgres/Redis 驱动实现；未实现该接口的后端继续由 Worker 逐条 Claim（兼容旧自定义后端）。
+type BatchClaimer interface {
+	ClaimBatch(ctx context.Context, lease time.Duration, limit int) ([]Claimed, error)
+}
+
 // Claimed 一条被认领的任务。
 type Claimed struct {
 	ID          string

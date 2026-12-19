@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baibanser/risego/errs"
 )
@@ -128,5 +129,37 @@ func TestHostPrefixDomainStillRejected(t *testing.T) {
 	c := Config{CookieName: "__Host-sid", Secure: true, SameSite: "Lax", Domain: "example.com"}.WithDefaults()
 	if err := c.Validate(); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("__Host- + Domain 应被拒绝: %v", err)
+	}
+}
+
+// 回归 B-03：超长 AbsoluteTimeout（> 99,999,999s）不得触发定宽 itoa 越界 panic；
+// 零值与负值保持既有输出语义。
+func TestSetCookieHeaderLongTTL(t *testing.T) {
+	cfg := Config{}.WithDefaults()
+	h := cfg.SetCookieHeader("id", 10*365*24*time.Hour)
+	if !strings.Contains(h, "Max-Age=315360000") {
+		t.Fatalf("10 年会话 Max-Age 应为 315360000: %q", h)
+	}
+	if h := cfg.SetCookieHeader("id", 0); !strings.Contains(h, "Max-Age=0") {
+		t.Fatalf("0 时长 Max-Age 应为 0: %q", h)
+	}
+	if h := cfg.SetCookieHeader("id", -time.Second); !strings.Contains(h, "Max-Age=;") {
+		t.Fatalf("负时长应保留空 Max-Age 语义: %q", h)
+	}
+	// 极大 Duration（约 292 年）也必须安全格式化。
+	type result struct {
+		h string
+	}
+	done := make(chan result, 1)
+	go func() {
+		done <- result{h: cfg.SetCookieHeader("id", time.Duration(1<<62))}
+	}()
+	select {
+	case r := <-done:
+		if !strings.Contains(r.h, "Max-Age=4611686018") {
+			t.Fatalf("极大 Duration Max-Age 异常: %q", r.h)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SetCookieHeader 超长 Duration 卡死")
 	}
 }

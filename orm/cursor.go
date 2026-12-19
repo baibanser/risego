@@ -3,7 +3,6 @@ package orm
 import (
 	"context"
 	"encoding/base64"
-	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -27,6 +26,9 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 	}
 	if limit > maxPageSize {
 		return nil, errs.ErrInvalid.WithMeta("reason", "CursorPaginate limit 不能超过 100")
+	}
+	if err := b.validateCursorFieldSelection(); err != nil {
+		return nil, err
 	}
 	if b.repo.meta.uuidPK {
 		return b.cursorPaginateUUID(ctx, cursor, limit)
@@ -63,6 +65,38 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 		}
 		return base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(pkField.Int(), 10)))
 	}, limit)
+}
+
+// validateCursorFieldSelection 校验自定义选列（Field）包含游标编码所需的键列：
+// int64 主键需主键列；UUID 主键需 created_at 与主键列。否则游标会编码出零值并反复返回第一页。
+func (b *Builder[T]) validateCursorFieldSelection() error {
+	if len(b.fieldCols) == 0 {
+		return nil
+	}
+	has := func(col string) bool {
+		for _, spec := range b.fieldCols {
+			name := strings.TrimSpace(spec)
+			if i := strings.LastIndexByte(name, '.'); i >= 0 {
+				name = name[i+1:]
+			}
+			if name == col {
+				return true
+			}
+		}
+		return false
+	}
+	var missing []string
+	if b.repo.meta.uuidPK && b.repo.meta.created != "" && !has(b.repo.meta.created) {
+		missing = append(missing, b.repo.meta.created)
+	}
+	if !has(b.repo.meta.pkCol) {
+		missing = append(missing, b.repo.meta.pkCol)
+	}
+	if len(missing) > 0 {
+		return errs.NewError("invalid_argument",
+			"orm: CursorPaginate 的 Field 选列必须包含游标键列: "+strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // cursorPaginateUUID composite keyset：ORDER BY created_at ASC, id ASC。
@@ -121,12 +155,14 @@ func (b *Builder[T]) cursorPaginateUUID(ctx context.Context, cursor string, limi
 // cursorQuery 执行 limit+1 探测查询并组装结果。
 func (b *Builder[T]) cursorQuery(ctx context.Context, qb *database.QueryBuilder,
 	encodeNext func(items []T) string, limit int) (*paginate.CursorResult[T], error) {
-	qb.NoLimit() // Build 的安全默认 LIMIT 0 会与手工 LIMIT n+1 冲突（"LIMIT 0 LIMIT n"）
+	// 探测 limit+1：NoLimit 清除 Build 安全默认与历史分页，Limit 设置探测上限，
+	// 由 renderSelect 统一输出 LIMIT 于锁定子句之前（不再事后拼接字符串）。
+	qb.NoLimit()
+	qb.Limit(limit + 1)
 	sqlStr, args, err := qb.SQL()
 	if err != nil {
 		return nil, err
 	}
-	sqlStr += fmt.Sprintf(" LIMIT %d", limit+1)
 	rows, err := b.repo.queryRows(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, wrapDB(err)

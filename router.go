@@ -16,9 +16,9 @@ import (
 type Router struct {
 	app         *App
 	mux         *http.ServeMux
-	named       map[string]map[string]*routeEntry // pattern → method → entry（route:list 用）
-	namedRoutes map[string]namedRoute             // name → method+pattern（URL 反向生成）
-	methodIndex map[int]map[string][]string       // 段数 → 首段字面量（""通配）→ patterns（405 判定索引）
+	named       map[string]map[string]*routeEntry   // pattern → method → entry（route:list 用）
+	namedRoutes map[string]namedRoute               // name → method+pattern（URL 反向生成）
+	methodIndex map[int]map[string][]indexedPattern // 段数 → 首段字面量（""通配）→ 预编译 pattern（405 判定索引）
 }
 
 // namedRoute 已命名路由信息。
@@ -447,6 +447,64 @@ func (r *Router) Resource(prefix string, ctrl any) {
 	}
 }
 
+// routeSegment 预编译的 pattern 路径段。
+type routeSegment struct {
+	literal  string
+	param    bool // {name} 单段非空参数
+	wildcard bool // {name...} 多段通配
+}
+
+// indexedPattern 构建期一次解析的 pattern（P-06）：复用段结构与预排序方法集合，
+// 请求期不再重复 strings.Split pattern / 查 r.named map / 构造 map+排序。
+type indexedPattern struct {
+	pattern string
+	segs    []routeSegment
+	methods []string // 已排序
+}
+
+func compilePattern(pattern string) indexedPattern {
+	rawSegs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
+	segs := make([]routeSegment, len(rawSegs))
+	for i, ps := range rawSegs {
+		seg := routeSegment{literal: ps}
+		if strings.HasPrefix(ps, "{") && strings.HasSuffix(ps, "}") && len(ps) > 2 {
+			name := ps[1 : len(ps)-1]
+			if strings.HasSuffix(name, "...") {
+				seg.wildcard = true
+				seg.literal = ""
+			} else {
+				seg.param = true
+				seg.literal = ""
+			}
+		}
+		segs[i] = seg
+	}
+	return indexedPattern{pattern: pattern, segs: segs}
+}
+
+// matches 与 patternMatches 语义一致（保留尾部空段，{name} 单段非空，{name...} 多段通配）。
+func (ip *indexedPattern) matches(rSegs []string) bool {
+	for i, seg := range ip.segs {
+		if seg.wildcard {
+			// 多段通配匹配剩余 0..N 段，但要求路径存在该斜杠后位置。
+			return i < len(rSegs)
+		}
+		if i >= len(rSegs) {
+			return false
+		}
+		if seg.param {
+			if rSegs[i] == "" {
+				return false
+			}
+			continue
+		}
+		if seg.literal != rSegs[i] {
+			return false
+		}
+	}
+	return len(ip.segs) == len(rSegs)
+}
+
 // matchMethods 返回与 path 匹配的 pattern 的方法集合（405 判定）。
 // 与 ServeMux 语义一致：保留尾部空段（/a 与 /a/ 严格区分）、{name} 单段非空通配、
 // {name...} 多段通配；索引按段数/首段字面量缩小候选，多段通配单独列表。
@@ -460,87 +518,67 @@ func (r *Router) matchMethods(path string) ([]string, bool) {
 	if r.methodIndex == nil {
 		r.buildMethodIndex()
 	}
-	allowed := map[string]bool{}
-	addMethods := func(pattern string) {
-		for m := range r.named[pattern] {
-			allowed[m] = true
+	var allowed []string
+	add := func(methods []string) {
+		for _, m := range methods {
+			found := false
+			for _, ex := range allowed {
+				if ex == m {
+					found = true
+					break
+				}
+			}
+			if !found {
+				allowed = append(allowed, m)
+			}
 		}
 	}
 	reqSegs := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	byFirst := r.methodIndex[len(reqSegs)]
-	if byFirst != nil {
+	if byFirst := r.methodIndex[len(reqSegs)]; byFirst != nil {
 		first := reqSegs[0]
-		for _, pattern := range byFirst[first] {
-			if patternMatches(pattern, path) {
-				addMethods(pattern)
+		for i := range byFirst[first] {
+			ip := &byFirst[first][i]
+			if ip.matches(reqSegs) {
+				add(ip.methods)
 			}
 		}
 		if first != "" {
-			for _, pattern := range byFirst[""] {
-				if patternMatches(pattern, path) {
-					addMethods(pattern)
+			for i := range byFirst[""] {
+				ip := &byFirst[""][i]
+				if ip.matches(reqSegs) {
+					add(ip.methods)
 				}
 			}
 		}
 	}
 	// 含 {name...} 多段通配的 pattern（段数不固定，单列候选）
 	if wild := r.methodIndex[-1]; wild != nil {
-		for _, pattern := range wild["*"] {
-			if patternMatches(pattern, path) {
-				addMethods(pattern)
+		for i := range wild["*"] {
+			ip := &wild["*"][i]
+			if ip.matches(reqSegs) {
+				add(ip.methods)
 			}
 		}
 	}
 	if len(allowed) == 0 {
 		return nil, false
 	}
-	ms := make([]string, 0, len(allowed))
-	for m := range allowed {
-		ms = append(ms, m)
-	}
-	sort.Slice(ms, func(i, j int) bool { return ms[i] < ms[j] })
-	return ms, true
+	sort.Strings(allowed)
+	return allowed, true
 }
 
-// patternMatches 单 pattern 与纯路径匹配（保留尾部空段，镜像 ServeMux 语义）。
-func patternMatches(pattern, path string) bool {
-	if pattern == "/" {
-		return path == "/"
-	}
-	if !strings.HasPrefix(pattern, "/") || !strings.HasPrefix(path, "/") || path == "/" {
-		return false
-	}
-	pSegs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
-	rSegs := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	for i, ps := range pSegs {
-		if strings.HasPrefix(ps, "{") && strings.HasSuffix(ps, "}") && len(ps) > 2 {
-			name := ps[1 : len(ps)-1]
-			if strings.HasSuffix(name, "...") {
-				// 多段通配匹配剩余 0..N 段，但要求路径存在该斜杠后位置
-				// （/assets/{path...} 匹配 /assets/ 与 /assets/a/b，不匹配 /assets）。
-				return i < len(rSegs)
-			}
-			if i >= len(rSegs) || rSegs[i] == "" {
-				return false
-			}
-			continue
-		}
-		if i >= len(rSegs) || ps != rSegs[i] {
-			return false
-		}
-	}
-	return len(pSegs) == len(rSegs)
-}
-
-// buildMethodIndex 构建 405 判定索引：段数 → 首段字面量（参数化首段归入 ""）→ patterns；
-// 含多段通配 {name...} 的 pattern 存入保留桶 -1["*"]。
+// buildMethodIndex 构建 405 判定索引（P-06：构建期一次解析 pattern 段并预排序方法集合）。
 func (r *Router) buildMethodIndex() {
-	idx := make(map[int]map[string][]string)
-	for pattern := range r.named {
-		segs := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
+	idx := make(map[int]map[string][]indexedPattern)
+	for pattern, methods := range r.named {
+		ip := compilePattern(pattern)
+		for m := range methods {
+			ip.methods = append(ip.methods, m)
+		}
+		sort.Strings(ip.methods)
 		hasRest := false
-		for _, seg := range segs {
-			if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") && strings.HasSuffix(seg[:len(seg)-1], "...") {
+		for _, seg := range ip.segs {
+			if seg.wildcard {
 				hasRest = true
 				break
 			}
@@ -548,22 +586,22 @@ func (r *Router) buildMethodIndex() {
 		if hasRest {
 			b := idx[-1]
 			if b == nil {
-				b = map[string][]string{}
+				b = map[string][]indexedPattern{}
 				idx[-1] = b
 			}
-			b["*"] = append(b["*"], pattern)
+			b["*"] = append(b["*"], ip)
 			continue
 		}
 		first := ""
-		if len(segs) > 0 && segs[0] != "" && !strings.HasPrefix(segs[0], "{") {
-			first = segs[0]
+		if len(ip.segs) > 0 && ip.segs[0].literal != "" && !ip.segs[0].param {
+			first = ip.segs[0].literal
 		}
-		byFirst := idx[len(segs)]
+		byFirst := idx[len(ip.segs)]
 		if byFirst == nil {
-			byFirst = map[string][]string{}
-			idx[len(segs)] = byFirst
+			byFirst = map[string][]indexedPattern{}
+			idx[len(ip.segs)] = byFirst
 		}
-		byFirst[first] = append(byFirst[first], pattern)
+		byFirst[first] = append(byFirst[first], ip)
 	}
 	r.methodIndex = idx
 }

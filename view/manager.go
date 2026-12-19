@@ -35,9 +35,13 @@ type Manager struct {
 	cfg  Config
 	fsys fs.FS
 
-	current atomic.Pointer[tree]
-	mu      sync.Mutex // 重建串行化，避免并发重复编译
+	current         atomic.Pointer[tree]
+	mu              sync.Mutex   // 重建串行化，避免并发重复编译
+	lastReloadCheck atomic.Int64 // 上次全量 FS 检查时间（UnixNano；P-15 开发期节流）
 }
+
+// devReloadCheckInterval DevReload 全量遍历模板 FS 的最小检查间隔（内部节流，不新增配置 API）。
+const devReloadCheckInterval = 200 * time.Millisecond
 
 // tree 是一次编译的不可变结果。
 type tree struct {
@@ -67,6 +71,7 @@ func New(cfg Config) (*Manager, error) {
 		return nil, err
 	}
 	m.current.Store(t)
+	m.lastReloadCheck.Store(time.Now().UnixNano())
 	return m, nil
 }
 
@@ -226,7 +231,16 @@ func mapTemplateParseError(file string, res *compiler.Result, err error) *errs.E
 
 // reloadIfChanged 在开发期热重载：仅当文件集合或 mtime 变化时重建。
 // 重建失败保留旧集合继续服务（编译失败不得让线上页面变空）。
+// P-15：全量 FS 遍历按 devReloadCheckInterval 节流，避免每次渲染都 WalkDir+stat 全部文件。
 func (m *Manager) reloadIfChanged(cur *tree) *tree {
+	now := time.Now().UnixNano()
+	last := m.lastReloadCheck.Load()
+	if now >= last && now-last < int64(devReloadCheckInterval) {
+		return nil
+	}
+	if !m.lastReloadCheck.CompareAndSwap(last, now) {
+		return nil // 其他请求已获得本轮检查资格
+	}
 	if !m.changed(cur) {
 		return nil
 	}

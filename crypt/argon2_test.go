@@ -129,3 +129,34 @@ func TestArgon2VerifyParameterBounds(t *testing.T) {
 		t.Fatalf("正常哈希回归失败: %v %v", ok, err)
 	}
 }
+
+// 回归 B-28：Verify 拒绝低于安全下界的极弱参数哈希；VerifyOrDummy 对非法哈希也返回 false。
+func TestArgon2VerifyRejectsWeakParams(t *testing.T) {
+	h := crypt.NewHasher(crypt.TestParams())
+	validSalt := "c2FsdHNhbHQ"
+	validHash := "aGFzaGhhc2hoYXNoaGFzaA"
+	for _, hash := range []string{
+		"$argon2id$v=19$m=1,t=1,p=1$" + validSalt + "$" + validHash,
+		"$argon2id$v=19$m=1023,t=1,p=1$" + validSalt + "$" + validHash,
+		"$argon2id$v=19$m=1024,t=0,p=1$" + validSalt + "$" + validHash,
+		"$argon2id$v=19$m=1024,t=1,p=0$" + validSalt + "$" + validHash,
+	} {
+		if ok, err := h.Verify(hash, "pw"); err == nil || ok {
+			t.Fatalf("极弱参数哈希应被拒绝: hash=%s ok=%v err=%v", hash, ok, err)
+		}
+	}
+	// TestParams 边界（m=1024,t=1,p=1）仍可生成并校验
+	hash, err := h.Hash("pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := h.Verify(hash, "pw"); err != nil || !ok {
+		t.Fatalf("TestParams 哈希应可验证: ok=%v err=%v", ok, err)
+	}
+	if h.VerifyOrDummy("not-a-phc-hash", "pw") {
+		t.Fatal("非法哈希 VerifyOrDummy 应返回 false")
+	}
+	if h.VerifyOrDummy("$argon2id$v=19$m=1,t=1,p=1$"+validSalt+"$"+validHash, "pw") {
+		t.Fatal("极弱参数哈希 VerifyOrDummy 应返回 false")
+	}
+}

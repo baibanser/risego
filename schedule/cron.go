@@ -10,7 +10,8 @@ import (
 )
 
 // cronSpec 标准 5 字段 cron 表达式（分 时 日 月 周；仅支持 * , - /）。
-// 周字段 0-6（0=周日，7 归一化为 0）；日与周同时受限时按标准 cron 语义取 OR。
+// 周字段 0-6（0=周日，7 归一化为 0）；日/周字段均不以 * 开头（受限）时取 OR，
+// 任一字段以 * 开头（含 */n，按 Vixie/cronie 惯例计入 star）时取 AND 且各字段解析限制仍生效。
 type cronSpec struct {
 	minute  [60]bool
 	hour    [24]bool
@@ -134,26 +135,51 @@ func parseCronField(field string, min, max int, _ []int) ([]bool, error) {
 	return set, nil
 }
 
-// matchesDay 判断某天是否命中（月 + 日/周；日/周同时受限取 OR）。
+// matchesDay 判断某天是否命中（月 + 日/周）。
+// 日/周任一字段以 * 开头（含 */n）时按 AND 匹配（star 字段自身解析限制仍参与），
+// 两字段均不以 * 开头时按标准 cron 语义取 OR。
 func (c *cronSpec) matchesDay(day time.Time) bool {
 	if !c.month[int(day.Month())] {
 		return false
 	}
 	domOK := c.dom[day.Day()]
 	dowOK := c.dow[int(day.Weekday())]
-	switch {
-	case c.domStar && c.dowStar:
-		return true
-	case c.domStar:
-		return dowOK
-	case c.dowStar:
-		return domOK
-	default:
-		return domOK || dowOK
+	if c.domStar || c.dowStar {
+		return domOK && dowOK
 	}
+	return domOK || dowOK
 }
 
-// mostRecentSlot 返回 <= now 的最近一次计划触发时刻（时区 Loc）；4 年窗口内无匹配返回零值。
+// nextSlotAfter 返回严格晚于 after 的最近一次计划触发时刻（8 年窗口内）；无匹配返回零值。
+// 与 mostRecentSlot 互补，供 P-11 槽位窗口缓存计算命中区间上界。
+func (c *cronSpec) nextSlotAfter(after time.Time, loc *time.Location) time.Time {
+	if loc == nil {
+		loc = time.UTC
+	}
+	local := after.In(loc)
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+	const lookbackDays = 366*8 + 1
+	for i := 0; i < lookbackDays; i++ {
+		if c.matchesDay(day) {
+			minMinute := 0
+			if i == 0 {
+				minMinute = local.Hour()*60 + local.Minute() + 1
+			}
+			for m := minMinute; m < 24*60; m++ {
+				hh, mm := m/60, m%60
+				if c.hour[hh] && c.minute[mm] {
+					if res := time.Date(day.Year(), day.Month(), day.Day(), hh, mm, 0, 0, loc); res.After(after) {
+						return res
+					}
+				}
+			}
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	return time.Time{}
+}
+
+// mostRecentSlot 返回 <= now 的最近一次计划触发时刻（时区 Loc）；8 年窗口内无匹配返回零值。
 func (c *cronSpec) mostRecentSlot(now time.Time, loc *time.Location) time.Time {
 	if loc == nil {
 		loc = time.UTC

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/baibanser/risego/errs"
 	"github.com/baibanser/risego/session"
@@ -36,11 +37,12 @@ type Context struct {
 	traceID    string
 	locale     string
 	tenantID   tenant.ID
-	logger     *slog.Logger
+	logger     atomic.Pointer[slog.Logger] // P-05：惰性装配缓存（并发安全）
 	formParsed bool
 	formErr    error
 	jsonBody   map[string]any
 	jsonErr    error
+	jsonParsed bool
 	bodyRead   bool
 	bodyBytes  []byte
 	bodyErr    error
@@ -49,6 +51,9 @@ type Context struct {
 	errHandled bool
 	sess       *session.Session
 	user       any
+	// uploadClosers 请求内 Context.File 打开的文件句柄，请求结束统一关闭。
+	uploadClosers  []io.Closer
+	allowedMethods []string // 405 包络可用方法（P-06：预编译 handler 从 Context 读取）
 }
 
 // SEC-004：Context 不再池化。原 sync.Pool 方案基准实测无收益
@@ -66,6 +71,7 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 	c.formErr = nil
 	c.jsonBody = nil
 	c.jsonErr = nil
+	c.jsonParsed = false
 	c.bodyRead = false
 	c.bodyBytes = nil
 	c.bodyErr = nil
@@ -74,15 +80,13 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 	c.errHandled = false
 	c.sess = nil
 	c.user = nil
+	c.uploadClosers = nil
+	c.allowedMethods = nil
 	c.pattern = ""
 	c.traceID = ""
 	c.locale = ""
 	c.tenantID = ""
-	if requestID != "" {
-		c.logger = app.logger.With("request_id", requestID)
-	} else {
-		c.logger = app.logger
-	}
+	c.logger.Store(nil) // P-05：日志惰性装配，首次 Logger() 时按 request_id/trace_id 构造
 }
 
 // ---- 基础访问 ----
@@ -101,9 +105,28 @@ func (c *Context) Writer() http.ResponseWriter { return c.w } // WrapHTTP 场景
 func (c *Context) Response() *Response         { return c.resp }
 func (c *Context) App() *App                   { return c.app } // 禁止经 App 获取 DB（文档 03 §4.2）
 func (c *Context) RequestID() string           { return c.requestID }
-func (c *Context) Logger() *slog.Logger        { return c.logger }
-func (c *Context) User() any                   { return c.user } // auth 中间件装配；未认证为 nil
-func (c *Context) ResponseCommitted() bool     { return c.resp.committed }
+
+// Logger 返回请求日志（惰性构造并缓存，附带 request_id/trace_id；无日志输出时不产生 With 分配）。
+func (c *Context) Logger() *slog.Logger {
+	if l := c.logger.Load(); l != nil {
+		return l
+	}
+	base := slog.Default()
+	if c.app != nil && c.app.logger != nil {
+		base = c.app.logger
+	}
+	l := base
+	if c.requestID != "" {
+		l = l.With("request_id", c.requestID)
+	}
+	if c.traceID != "" {
+		l = l.With("trace_id", c.traceID)
+	}
+	c.logger.Store(l)
+	return l
+}
+func (c *Context) User() any               { return c.user } // auth 中间件装配；未认证为 nil
+func (c *Context) ResponseCommitted() bool { return c.resp.committed }
 
 // RemoteIP 直连对端 IP（去掉端口的 RemoteAddr，Q2a）：框架 IP 语义的
 // 单一来源。SplitHostPort 失败（如无端口）时原样返回。
@@ -194,14 +217,12 @@ func (c *Context) SetRoutePattern(p string) { c.pattern = p }
 // TraceID 当前请求 trace（middleware.Trace 装配；未启用为空）。
 func (c *Context) TraceID() string { return c.traceID }
 
-// SetTraceID 由框架中间件装配（v1.4.0 E1）：tid 非空时同步更新
-// c.logger——此后 c.Logger() 携带 trace_id（兑现总纲 §11.1/docs/03 §4.2
-// 「Logger 已附带 request_id/trace_id」承诺）。
+// SetTraceID 由框架中间件装配（v1.4.0 E1）：此后 c.Logger() 携带 trace_id
+// （兑现总纲 §11.1/docs/03 §4.2「Logger 已附带 request_id/trace_id」承诺）；
+// 会话日志采用惰性装配，更新 traceID 后使缓存 logger 失效以下次重建。
 func (c *Context) SetTraceID(id string) {
 	c.traceID = id
-	if c.logger != nil && id != "" {
-		c.logger = c.logger.With("trace_id", id)
-	}
+	c.logger.Store(nil)
 }
 
 // SetSession 由框架中间件装配会话。
@@ -339,9 +360,10 @@ func (c *Context) BodyError() error {
 }
 
 func (c *Context) bodyMap() map[string]any {
-	if c.jsonBody != nil || c.jsonErr != nil {
+	if c.jsonParsed {
 		return c.jsonBody
 	}
+	c.jsonParsed = true
 	switch contentTypeOf(c.req) {
 	case "application/json":
 		b, err := c.readBody()

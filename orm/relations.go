@@ -168,8 +168,12 @@ func prepareHasMany[T, C any](repo *Repository[T], field, parentKey, childFK str
 			if err != nil {
 				return err
 			}
+			parentIdx, pErr := parentKeyIndex[T](parentKey, "HasMany 父键")
+			if pErr != nil {
+				return pErr
+			}
 			for i := range parents {
-				k, kerr := keyField[string](deref(reflect.ValueOf(&parents[i])), parentKey, "HasMany 父键")
+				k, kerr := keyAt[string](fieldByIndex(deref(reflect.ValueOf(&parents[i])), parentIdx), parentKey, "HasMany 父键")
 				if kerr != nil {
 					return kerr
 				}
@@ -187,8 +191,12 @@ func prepareHasMany[T, C any](repo *Repository[T], field, parentKey, childFK str
 		if err != nil {
 			return err
 		}
+		parentIdx, pErr := parentKeyIndex[T](parentKey, "HasMany 父键")
+		if pErr != nil {
+			return pErr
+		}
 		for i := range parents {
-			k, kerr := keyField[int64](deref(reflect.ValueOf(&parents[i])), parentKey, "HasMany 父键")
+			k, kerr := keyAt[int64](fieldByIndex(deref(reflect.ValueOf(&parents[i])), parentIdx), parentKey, "HasMany 父键")
 			if kerr != nil {
 				return kerr
 			}
@@ -229,8 +237,12 @@ func preparePointerRelation[T, C any](repo *Repository[T], kind relationKind, fi
 			if err != nil {
 				return err
 			}
+			parentIdx, pErr := parentKeyIndex[T](parentFK, "关联父键")
+			if pErr != nil {
+				return pErr
+			}
 			for i := range parents {
-				k, kerr := keyField[string](deref(reflect.ValueOf(&parents[i])), parentFK, "关联父键")
+				k, kerr := keyAt[string](fieldByIndex(deref(reflect.ValueOf(&parents[i])), parentIdx), parentFK, "关联父键")
 				if kerr != nil {
 					return kerr
 				}
@@ -250,8 +262,12 @@ func preparePointerRelation[T, C any](repo *Repository[T], kind relationKind, fi
 		if err != nil {
 			return err
 		}
+		parentIdx, pErr := parentKeyIndex[T](parentFK, "关联父键")
+		if pErr != nil {
+			return pErr
+		}
 		for i := range parents {
-			k, kerr := keyField[int64](deref(reflect.ValueOf(&parents[i])), parentFK, "关联父键")
+			k, kerr := keyAt[int64](fieldByIndex(deref(reflect.ValueOf(&parents[i])), parentIdx), parentFK, "关联父键")
 			if kerr != nil {
 				return kerr
 			}
@@ -290,8 +306,12 @@ func prepareManyToMany[T, C any](repo *Repository[T], field, parentKey, joinTabl
 			if err != nil {
 				return err
 			}
+			parentIdx, pErr := parentKeyIndex[T](parentKey, "ManyToMany 父键")
+			if pErr != nil {
+				return pErr
+			}
 			for i := range parents {
-				k, kerr := keyField[string](deref(reflect.ValueOf(&parents[i])), parentKey, "ManyToMany 父键")
+				k, kerr := keyAt[string](fieldByIndex(deref(reflect.ValueOf(&parents[i])), parentIdx), parentKey, "ManyToMany 父键")
 				if kerr != nil {
 					return kerr
 				}
@@ -309,8 +329,12 @@ func prepareManyToMany[T, C any](repo *Repository[T], field, parentKey, joinTabl
 		if err != nil {
 			return err
 		}
+		parentIdx, pErr := parentKeyIndex[T](parentKey, "ManyToMany 父键")
+		if pErr != nil {
+			return pErr
+		}
 		for i := range parents {
-			k, kerr := keyField[int64](deref(reflect.ValueOf(&parents[i])), parentKey, "ManyToMany 父键")
+			k, kerr := keyAt[int64](fieldByIndex(deref(reflect.ValueOf(&parents[i])), parentIdx), parentKey, "ManyToMany 父键")
 			if kerr != nil {
 				return kerr
 			}
