@@ -1,0 +1,32 @@
+# 覆盖率分项棘轮基线（Q6）：<包名>\t<最低覆盖率>
+# 语义：防回归棘轮，不是目标值——核心包 ≥80%、数据层 ≥85% 为逐步逼近目标
+# （docs/coverage.md）。只允许上调；有意下调必须同步 CHANGELOG 说明。
+# 数值随版本实测上调（当前对应 v1.7.11 实测；留 ~0.5pp 余量）。
+paginate	99.5
+plugin	96.8
+lang	95.1
+schedule	92.9
+validate	90.5
+middleware	89.3
+session	86.8
+crypt	93.4
+schema	81.6
+errs	93.2
+view	81.4
+auth	81.4
+metrics	83.0
+cache	84.3
+storage	85.3
+orm	89.0
+config	83.4
+risego	83.4
+event	97.1
+database	87.5
+cli	79.3
+migrate	85.0
+mail	86.8
+queue	86.0
+audit	88.2
+openapi	87.8
+idempotency	87.9
+tenant	97.0
