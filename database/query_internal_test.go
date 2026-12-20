@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 type captureQuerier struct {
@@ -255,11 +255,18 @@ func TestInsertEmptyDataRejected(t *testing.T) {
 }
 
 func TestStrictQueryLimitPropagatesToTxTable(t *testing.T) {
-	tx := &Tx{requireQueryLimit: true}
+	// 零值即严格（ADR-086）。
+	tx := &Tx{}
 	if _, _, err := tx.Table("user").Build(); !errors.Is(err, errs.ErrInvalid) {
-		t.Fatalf("Tx.Table 应继承严格范围模式: %v", err)
+		t.Fatalf("Tx.Table 默认应严格范围模式: %v", err)
 	}
 	if _, _, err := tx.Table("user").Limit(1).Build(); err != nil {
 		t.Fatalf("Tx 显式 Limit 应放行: %v", err)
+	}
+	// 逃生口状态同样透传到 Tx.Table（只恢复 LIMIT 0）。
+	relaxed := &Tx{allowMissingRange: true}
+	sql, _, err := relaxed.Table("user").Build()
+	if err != nil || !strings.Contains(sql, "LIMIT 0") {
+		t.Fatalf("Tx.Table 应继承逃生口状态并渲染 LIMIT 0: %v %s", err, sql)
 	}
 }

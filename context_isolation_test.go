@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // SEC-004 基准：每请求新建 Context 的成本基线（池化方案已因实测无收益而移除，

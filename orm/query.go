@@ -3,9 +3,9 @@ package orm
 import (
 	"context"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/paginate"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/paginate"
 )
 
 // ---- Builder（文档 04 §5.4：条件方法与 database 同名同义） ----
@@ -22,6 +22,9 @@ type Builder[T any] struct {
 	fieldCols        []string // Field 显式选列（未导出；游标分页校验键列是否入选）
 	tenantID         string
 	tenantErr        error
+	buildErr         error       // 延迟构建错误（OnlyTrashed 无软删/互斥等）
+	softMode         uint8       // 软删除模式：default / unscoped / onlyTrashed
+	orders           []orderSpec // ORM 侧排序记录（Chunk 校验/keyset 用）
 }
 
 const (
@@ -37,8 +40,11 @@ const maxPageSize = 100
 func (r *Repository[T]) Query(ctx context.Context) *Builder[T] {
 	database.CheckGuard(ctx, r.exec)
 	qb := r.exec.Table(r.meta.table)
-	if r.requireQueryLimit {
+	switch r.queryLimitMode {
+	case queryLimitRequire:
 		qb.RequireQueryLimit()
+	case queryLimitAllowMissing:
+		qb.WithoutRequireQueryLimit()
 	}
 	if r.meta.deleted != "" {
 		qb.Where(r.meta.deleted, nil) // 首个条件：软删除过滤
@@ -50,6 +56,9 @@ func (r *Repository[T]) Query(ctx context.Context) *Builder[T] {
 // verifyTenant 终结前校验租户上下文（ADR-048）：构造期缺失/非法租户或
 // 终结 ctx 与构造 ctx 租户不一致均 fail-closed，不执行 SQL。
 func (b *Builder[T]) verifyTenant(ctx context.Context) error {
+	if b.buildErr != nil {
+		return b.buildErr
+	}
 	if b.tenantErr != nil {
 		return b.tenantErr
 	}
@@ -66,8 +75,16 @@ func (b *Builder[T]) verifyTenant(ctx context.Context) error {
 	return nil
 }
 
-// Unscoped 关闭软删除过滤（文档 04 §2.5）。
+// Unscoped 关闭软删除过滤（文档 04 §2.5）。与 OnlyTrashed 互斥（延迟到终结前返回错误）。
 func (b *Builder[T]) Unscoped() *Builder[T] {
+	if b.buildErr != nil {
+		return b
+	}
+	if b.softMode == softModeOnlyTrashed {
+		b.buildErr = errs.NewError("invalid_argument", "orm: Unscoped 不能与 OnlyTrashed 同时使用")
+		return b
+	}
+	b.softMode = softModeUnscoped
 	if b.repo.meta.deleted != "" {
 		b.qb.DropNullCond(b.repo.meta.deleted)
 	}
@@ -101,6 +118,7 @@ func (b *Builder[T]) WhereBetween(col string, a, c any) *Builder[T] {
 }
 func (b *Builder[T]) OrderBy(col string, dir database.Direction) *Builder[T] {
 	b.qb.OrderBy(col, dir)
+	b.orders = append(b.orders, orderSpec{col: col, dir: dir})
 	return b
 }
 func (b *Builder[T]) Limit(n int) *Builder[T]     { b.qb.Limit(n); return b }
@@ -439,8 +457,7 @@ func (b *Builder[T]) Paginate(ctx context.Context, page, perPage int) (*paginate
 		return nil, err
 	}
 	// 在克隆 Builder 上设置分页，不污染原 Builder。
-	pb := *b
-	pb.qb = b.qb.Clone()
+	pb := b.clone()
 	data, err := pb.Page(page, perPage).Get(ctx)
 	if err != nil {
 		return nil, err

@@ -3,7 +3,7 @@
 Requirements: Go ≥ 1.27, PostgreSQL 16 or 18 (both tested in CI).
 
 ```bash
-go install github.com/baibanser/risego/cmd/rise@latest
+go install github.com/baibanser/risego/v2/cmd/rise@latest
 
 rise new myapp --module github.com/you/myapp   # default: minimal (core layer)
 cd myapp
@@ -19,11 +19,14 @@ Starter templates: `minimal`（default, core CRUD only; strict query limit / bas
 ## Generate CRUD
 
 ```bash
-rise make:crud User        # controller/service/model/validate/migration/routes + generated no-DB tests
+rise make:resource User    # primary resource generator (make:crud is a compatibility alias)
+rise make:resource Prototype --dir api --auth=none   # local prototype only: no auth wrapper + //rise:auth=none marker (doctor --security warns)
+rise make:command sync     # app/command/sync.go + commands.All() wired via cli.Options.Commands
+rise make:middleware Audit # app/http/middleware/audit.go (func(next risego.Handler) risego.Handler)
 go build ./...             # everything compiles out of the box
 ```
 
-Wire it in `bootstrap/app.go` (constructor injection, no global container; see the generated route file header):
+Routes are wired automatically through `bootstrap/modules_gen.go` (no manual bootstrap edits); the generated route file header keeps an explicit snippet with the auth wrapper (constructor injection, no global container):
 
 ```text
 svc := service.NewUserService(db)
@@ -45,4 +48,4 @@ go run . migrate:rollback --step=1
 
 ## Built-in subcommands
 
-`serve`, `route:list`, `migrate*`, `queue:work`, `schedule:run`, `config:check`, `db:seed`.
+`serve`, `route:list`, `migrate*`, `queue:work`, `schedule:run`, `config:check`, `db:seed`, plus app-defined commands registered through `cli.Options.Commands` (`commands.All()`).

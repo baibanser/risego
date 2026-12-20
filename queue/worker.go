@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/metrics"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/metrics"
 )
 
 // HandlerRegistry 任务名 → 构造还原函数（payload → Job）。
@@ -249,9 +249,7 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 							select {
 							case <-idle:
 							case <-runCtx.Done():
-								for j := i; j < len(items); j++ {
-									w.requeueUnstarted(items[j], "shutdown/once cancel before dispatch")
-								}
+								w.requeueUnstartedList(items[i:], "shutdown/once cancel before dispatch")
 								return
 							}
 							select {
@@ -259,9 +257,7 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 								// token 所有权移交给 worker，process 完成后归还
 							case <-runCtx.Done():
 								idle <- struct{}{}
-								for j := i; j < len(items); j++ {
-									w.requeueUnstarted(items[j], "shutdown/once cancel before dispatch")
-								}
+								w.requeueUnstartedList(items[i:], "shutdown/once cancel before dispatch")
 								return
 							}
 						}
@@ -324,6 +320,10 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 	}()
 
 	<-runCtx.Done()
+	// 宽限期从停机信号开始计时（含等待轮询协程退出与未派发任务重排清理）。
+	shutdownTimeout := w.shutdownTimeoutValue()
+	timer := time.NewTimer(shutdownTimeout)
+	defer timer.Stop()
 	// 等待轮询协程退出并关闭 jobs，确保不再认领新任务。
 	<-loopDone
 
@@ -332,18 +332,20 @@ func (w *Worker) run(ctx context.Context, once bool) error {
 		workersWG.Wait()
 		close(workersDone)
 	}()
-	shutdownTimeout := w.shutdownTimeoutValue()
-	timer := time.NewTimer(shutdownTimeout)
 	var shutdownErr error
 	select {
 	case <-workersDone:
-		timer.Stop()
 	case <-timer.C:
-		w.logger.Warn("queue shutdown timeout: canceling in-flight jobs", "timeout", shutdownTimeout)
-		shutdownErr = errs.NewError("timeout", "queue: 停机等待在途任务超时，已取消在途任务")
-		cancelJobs()
-		// 在途任务必须尊重 ctx；取消后等待其退出以便安全归还/重排。
-		<-workersDone
+		// 优先判定 worker 是否已在计时器到期前完成，避免双重就绪误报超时。
+		select {
+		case <-workersDone:
+		default:
+			w.logger.Warn("queue shutdown timeout: canceling in-flight jobs", "timeout", shutdownTimeout)
+			shutdownErr = errs.NewError("timeout", "queue: 停机等待在途任务超时，已取消在途任务")
+			cancelJobs()
+			// 在途任务必须尊重 ctx；取消后等待其退出以便安全归还/重排。
+			<-workersDone
+		}
 	}
 	auxWG.Wait()
 	if shutdownErr != nil {
@@ -368,6 +370,8 @@ func (w *Worker) validate() error {
 		return errs.NewError("invalid_argument", "queue: Worker poll interval 必须 > 0")
 	case w.shutdownTimeoutValue() <= 0:
 		return errs.NewError("invalid_argument", "queue: Worker shutdown timeout 必须 > 0")
+	case w.logger == nil:
+		return errs.NewError("invalid_argument", "queue: Worker logger 不能为 nil")
 	}
 	return nil
 }
@@ -383,15 +387,21 @@ func (w *Worker) process(ctx context.Context, c Claimed) (retErr error) {
 	}
 	build, ok := w.handlers[c.Name]
 	if !ok {
+		msg := "未注册的任务处理器: " + c.Name
+		setQueueSpanResult(span, "failed")
+		recordQueueSpanError(span, errors.New(msg))
 		w.incQueueJob(c.Name, "failed")
 		w.observeQueueJobDuration(c.Name, "failed", 0)
-		return w.fail(context.WithoutCancel(ctx), c, c.MaxAttempts, time.Now(), "未注册的任务处理器: "+c.Name)
+		return w.fail(context.WithoutCancel(ctx), c, c.MaxAttempts, time.Now(), msg)
 	}
-	job, err := build(c.Payload)
+	job, err := buildJob(logger, c, build)
 	if err != nil {
+		msg := "payload 还原失败: " + err.Error()
+		setQueueSpanResult(span, "failed")
+		recordQueueSpanError(span, errors.New(msg))
 		w.incQueueJob(c.Name, "failed")
 		w.observeQueueJobDuration(c.Name, "failed", 0)
-		return w.fail(context.WithoutCancel(ctx), c, c.MaxAttempts, time.Now(), "payload 还原失败: "+err.Error())
+		return w.fail(context.WithoutCancel(ctx), c, c.MaxAttempts, time.Now(), msg)
 	}
 	baseCtx := WithTraceIDValue(ctx, c.TraceID)
 	renewer, canRenew := w.backend.(RenewingBackend)
@@ -406,22 +416,28 @@ func (w *Worker) process(ctx context.Context, c Claimed) (retErr error) {
 	defer cancel()
 	var leaseLost atomic.Bool
 	if renewActive {
-		done := make(chan struct{})
 		interval := w.lease / 3
 		if interval <= 0 {
 			interval = w.lease
 		}
+		// 续期协程使用独立取消 ctx，并在 process 返回前取消并 join，
+		// 保证任务完成/停机时不遗留续期 goroutine 或迟到续期。
+		renewCtx, cancelRenew := context.WithCancel(ctx)
+		var renewWG sync.WaitGroup
+		renewWG.Add(1)
 		go func() {
+			defer renewWG.Done()
 			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
 			for {
 				select {
-				case <-done:
-					return
-				case <-ctx.Done():
+				case <-renewCtx.Done():
 					return
 				case <-ticker.C:
-					if err := renewer.RenewLease(ctx, c, w.lease); err != nil {
+					if err := renewer.RenewLease(renewCtx, c, w.lease); err != nil {
+						if renewCtx.Err() != nil {
+							return
+						}
 						if errors.Is(err, errs.ErrConflict) {
 							logger.Warn("queue lease lost during handling", "name", c.Name, "id", c.ID, "msg", err.Error())
 							leaseLost.Store(true)
@@ -433,7 +449,10 @@ func (w *Worker) process(ctx context.Context, c Claimed) (retErr error) {
 				}
 			}
 		}()
-		defer close(done)
+		defer func() {
+			cancelRenew()
+			renewWG.Wait()
+		}()
 	}
 	started := time.Now()
 	runErr := func() (err error) {
@@ -480,22 +499,69 @@ func (w *Worker) process(ctx context.Context, c Claimed) (retErr error) {
 	return w.complete(context.WithoutCancel(ctx), c)
 }
 
+// buildJob 调用注册的构造器并隔离 panic/nil Job，避免单个坏 payload 击穿 worker 进程。
+func buildJob(logger *slog.Logger, c Claimed, build func([]byte) (Job, error)) (job Job, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error("job builder panic", "name", c.Name, "id", c.ID, "panic", r)
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	job, err = build(c.Payload)
+	if err == nil && job == nil {
+		err = errors.New("handler 返回 nil Job")
+	}
+	return job, err
+}
+
 // requeueUnstarted 对已认领但尚未进入 process 的任务按原 attempt 立即重排（不消耗尝试次数）。
 func (w *Worker) requeueUnstarted(c Claimed, reason string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), 5*time.Second)
+	w.requeueUnstartedList([]Claimed{c}, reason)
+}
+
+// requeueUnstartedList 以单次 5s 共享预算重排未派发任务，避免停机清理随条数线性拉长；
+// 预算耗尽后剩余任务由租约过期重投兜底（至少一次语义）。
+func (w *Worker) requeueUnstartedList(items []Claimed, reason string) {
+	if len(items) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), workerDBTimeout)
 	defer cancel()
-	if err := w.fail(ctx, c, c.Attempts, time.Now().UTC(), reason); err != nil {
-		w.logError(err)
+	requeued := 0
+	for i, c := range items {
+		if err := ctx.Err(); err != nil {
+			w.logError(errs.Wrap(err, "timeout", fmt.Sprintf(
+				"queue: 停机重排未派发任务超时，剩余 %d 条依赖租约过期重投", len(items)-i)))
+			break
+		}
+		if err := w.fail(ctx, c, c.Attempts, time.Now().UTC(), reason); err != nil {
+			w.logError(err)
+			continue
+		}
+		requeued++
+	}
+	if requeued > 0 {
+		w.logger.Warn("queue requeued unstarted jobs on shutdown", "count", requeued, "reason", reason)
 	}
 }
 
 // workerDBTimeout 单次收尾 DB 写（complete/fail）的独立超时预算，避免 DB 卡顿阻塞停机/完成路径。
 const workerDBTimeout = 5 * time.Second
 
+// workerDBContext 派生脱离父取消的收尾 ctx：有现有 deadline（如批量重排共享预算）时保留，
+// 否则使用独立 5s 超时。
+func workerDBContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	base := context.WithoutCancel(ctx)
+	if dl, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(base, dl)
+	}
+	return context.WithTimeout(base, workerDBTimeout)
+}
+
 // complete/fail 在 FencedBackend 上执行带租约 token 的操作，旧 Backend 回退旧方法；
-// 收尾操作使用脱离原 ctx 取消的独立 5s 超时上下文。
+// 收尾操作使用脱离原 ctx 取消的独立超时上下文或保留已有共享预算 deadline。
 func (w *Worker) complete(ctx context.Context, c Claimed) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDBTimeout)
+	ctx, cancel := workerDBContext(ctx)
 	defer cancel()
 	var err error
 	if fb, ok := w.backend.(FencedBackend); ok {
@@ -507,7 +573,7 @@ func (w *Worker) complete(ctx context.Context, c Claimed) error {
 }
 
 func (w *Worker) fail(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDBTimeout)
+	ctx, cancel := workerDBContext(ctx)
 	defer cancel()
 	var err error
 	if fb, ok := w.backend.(FencedBackend); ok {

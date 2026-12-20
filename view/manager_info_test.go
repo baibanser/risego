@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/view"
 )
 
 func fstestMap(files map[string]string) fstest.MapFS {

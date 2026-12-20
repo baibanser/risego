@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/cli"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/internal/testpg"
-	"github.com/baibanser/risego/migrate"
-	"github.com/baibanser/risego/schema"
+	"github.com/baibanser/risego/v2/cli"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/internal/testpg"
+	"github.com/baibanser/risego/v2/migrate"
+	"github.com/baibanser/risego/v2/schema"
 )
 
 type cliMig struct{}

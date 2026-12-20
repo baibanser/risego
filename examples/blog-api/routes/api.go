@@ -4,10 +4,10 @@
 package routes
 
 import (
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/examples/blog-api/app/api/controller"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/controller"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 func Register(r *risego.Router, authMW risego.Middleware, users *controller.UserController, posts *controller.PostController) {

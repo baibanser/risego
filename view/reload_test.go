@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/view"
 )
 
 func writeTemplate(t *testing.T, root, name, body string) string {

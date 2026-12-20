@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"

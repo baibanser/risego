@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/baibanser/risego/view/internal/parser"
-	"github.com/baibanser/risego/view/internal/tmplerr"
+	"github.com/baibanser/risego/v2/view/internal/parser"
+	"github.com/baibanser/risego/v2/view/internal/tmplerr"
 )
 
 type emitter struct {
@@ -63,8 +63,14 @@ func (e *emitter) writeAction(pos parser.Pos, action string) {
 }
 
 type translator struct {
-	c  *compiler
-	em *emitter
+	c   *compiler
+	em  *emitter
+	seq int
+}
+
+func (t *translator) newVar(prefix string) string {
+	t.seq++
+	return "$__" + prefix + strconv.Itoa(t.seq)
 }
 
 func (t *translator) run(nodes []xnode) *tmplerr.Error {
@@ -90,6 +96,13 @@ func (t *translator) nodes(nodes []xnode, scope map[string]string) *tmplerr.Erro
 }
 
 func (t *translator) node(n xnode, scope map[string]string) *tmplerr.Error {
+	if n.includeBind != nil {
+		scope2, err := t.includeScope(n, scope)
+		if err != nil {
+			return err
+		}
+		return t.nodes(n.children, scope2)
+	}
 	switch {
 	case n.text != nil:
 		t.em.writeText(n.pos, n.text.Text)
@@ -291,6 +304,14 @@ func (t *translator) tag(n xnode, scope map[string]string) *tmplerr.Error {
 		return t.tagPresent(n, scope)
 	case "volist", "foreach":
 		return t.tagLoop(n, scope)
+	case "switch":
+		return t.tagSwitch(n, scope)
+	case "compare":
+		return t.tagCompare(n, scope)
+	case "range", "in", "notin", "between", "notbetween":
+		return t.tagRange(n, scope)
+	case "case", "default":
+		return t.errNode(n, tag.Pos, tmplerr.CodeParseFailed, "{%s} 只能出现在 {switch} 内", tag.Name)
 	case "block":
 		attr, ok := tag.Attr("name")
 		if !ok || !validBlockName(strings.TrimSpace(attr.Value)) {
@@ -406,7 +427,9 @@ func (t *translator) tagLoop(n xnode, scope map[string]string) *tmplerr.Error {
 		return t.errNode(n, idAttr.Pos, tmplerr.CodeParseFailed, "%s 属性 %q 不是合法的变量名", idKey, itemName)
 	}
 	keyName := ""
+	var keyAttr parser.Attr
 	if ka, ok := tag.Attr("key"); ok {
+		keyAttr = ka
 		keyName = strings.TrimSpace(ka.Value)
 		if !validIdent(keyName) || strings.HasPrefix(keyName, "__") {
 			return t.errNode(n, ka.Pos, tmplerr.CodeParseFailed, "key 属性 %q 不是合法的变量名", keyName)
@@ -420,18 +443,389 @@ func (t *translator) tagLoop(n xnode, scope map[string]string) *tmplerr.Error {
 		return t.errNode(n, nameAttr.Pos, tmplerr.CodeParseFailed, "{%s} 的 name 属性不是合法的数据路径", tag.Name)
 	}
 	base := t.pathExpr(segs, scope)
+
+	// foreach 保持既有 L1 语义，不解释 volist 专属属性。
+	if tag.Name == "foreach" {
+		scope2 := cloneScope(scope)
+		scope2[itemName] = "$" + itemName
+		open := "{{ $__col := " + base + " }}{{ range $__i, $__v := $__col }}{{ $" + itemName + " := $__v }}"
+		if keyName != "" {
+			scope2[keyName] = "$" + keyName
+			open += "{{ $" + keyName + " := __rgKey $__col $__i $__v }}"
+		}
+		t.em.writeAction(tag.Pos, open)
+		if err := t.nodes(n.children, scope2); err != nil {
+			return err
+		}
+		t.em.writeAction(tag.EndPosition(), "{{ end }}")
+		return nil
+	}
+
+	// volist 属性：offset/length/mod/empty（ADR-076）。
+	offset, hasOffset, err := t.loopIntAttr(n, tag, "offset", false)
+	if err != nil {
+		return err
+	}
+	length, hasLength, err := t.loopIntAttr(n, tag, "length", false)
+	if err != nil {
+		return err
+	}
+	modN, hasMod, err := t.loopIntAttr(n, tag, "mod", true)
+	if err != nil {
+		return err
+	}
+	if hasMod {
+		if itemName == "mod" || keyName == "mod" {
+			return t.errNode(n, tag.Pos, tmplerr.CodeParseFailed, "mod 属性不能与 id/key 同名 %q", "mod")
+		}
+	}
+	emptyAttr, hasEmpty := tag.Attr("empty")
+	useEntries := hasOffset || hasLength || hasMod
+
 	scope2 := cloneScope(scope)
 	scope2[itemName] = "$" + itemName
-	open := "{{ $__col := " + base + " }}{{ range $__i, $__v := $__col }}{{ $" + itemName + " := $__v }}"
+
+	colVar := t.newVar("col")
 	if keyName != "" {
 		scope2[keyName] = "$" + keyName
-		open += "{{ $" + keyName + " := __rgKey $__col $__i $__v }}"
 	}
-	t.em.writeAction(tag.Pos, open)
+	if !useEntries {
+		if hasEmpty {
+			t.em.writeAction(tag.Pos, "{{ "+colVar+" := "+base+" }}{{ if __rgEmpty "+colVar+" }}")
+			t.em.writeText(emptyAttr.Pos, emptyAttr.Value)
+			t.em.writeAction(emptyAttr.Pos, "{{ else }}")
+		}
+		if hasEmpty {
+			t.em.writeAction(tag.Pos, "{{ range $__i, $__v := "+colVar+" }}{{ $"+itemName+" := $__v }}")
+		} else {
+			t.em.writeAction(tag.Pos, "{{ "+colVar+" := "+base+" }}{{ range $__i, $__v := "+colVar+" }}{{ $"+itemName+" := $__v }}")
+		}
+		if keyName != "" {
+			t.em.writeAction(keyAttr.Pos, "{{ $"+keyName+" := __rgKey "+colVar+" $__i $__v }}")
+		}
+	} else {
+		entsVar := t.newVar("ents")
+		lenArg := "-1"
+		if hasLength {
+			lenArg = strconv.Itoa(length)
+		}
+		t.em.writeAction(tag.Pos, "{{ "+colVar+" := "+base+" }}{{ "+entsVar+" := __rgWindow "+colVar+" "+strconv.Itoa(offset)+" "+lenArg+" }}")
+		if hasEmpty {
+			t.em.writeAction(tag.Pos, "{{ if __rgEmpty "+entsVar+" }}")
+			t.em.writeText(emptyAttr.Pos, emptyAttr.Value)
+			t.em.writeAction(emptyAttr.Pos, "{{ else }}")
+		}
+		t.em.writeAction(tag.Pos, "{{ range $__i, $__e := "+entsVar+" }}{{ $"+itemName+" := $__e.Value }}")
+		if keyName != "" {
+			t.em.writeAction(keyAttr.Pos, "{{ $"+keyName+" := $__e.Key }}")
+		}
+		if hasMod {
+			modVar := t.newVar("mod")
+			scope2["mod"] = modVar
+			t.em.writeAction(tag.Pos, "{{ "+modVar+" := __rgMod $__i "+strconv.Itoa(modN)+" }}")
+		}
+	}
 	if err := t.nodes(n.children, scope2); err != nil {
 		return err
 	}
 	t.em.writeAction(tag.EndPosition(), "{{ end }}")
+	if useEntries && hasEmpty {
+		t.em.writeAction(tag.EndPosition(), "{{ end }}")
+	}
+	if !useEntries && hasEmpty {
+		t.em.writeAction(tag.EndPosition(), "{{ end }}")
+	}
+	return nil
+}
+
+// loopIntAttr 解析 volist 的整数属性；positive=true 时要求 >0，否则要求 >=0。
+func (t *translator) loopIntAttr(n xnode, tag *parser.TagNode, name string, positive bool) (int, bool, *tmplerr.Error) {
+	a, ok := tag.Attr(name)
+	if !ok {
+		return 0, false, nil
+	}
+	raw := strings.TrimSpace(a.Value)
+	v, err := strconv.Atoi(raw)
+	if err != nil || (positive && v <= 0) || (!positive && v < 0) {
+		if positive {
+			return 0, false, t.errNode(n, a.Pos, tmplerr.CodeParseFailed, "{volist} 的 %s 属性必须是正整数：%q", name, a.Value)
+		}
+		return 0, false, t.errNode(n, a.Pos, tmplerr.CodeParseFailed, "{volist} 的 %s 属性必须是非负整数：%q", name, a.Value)
+	}
+	return v, true, nil
+}
+
+func (t *translator) includeScope(n xnode, scope map[string]string) (map[string]string, *tmplerr.Error) {
+	b := n.includeBind
+	raw := b.rawValue
+	trimmed := strings.TrimSpace(raw)
+	var expr string
+	if strings.HasPrefix(trimmed, "$") {
+		segs, ok := parsePathAttr(strings.TrimPrefix(trimmed, "$"))
+		if !ok {
+			return nil, t.errNode(n, b.valuePos, tmplerr.CodeParseFailed,
+				"{include} 的 value 不是合法的变量路径 %q", raw)
+		}
+		expr = t.pathExpr(segs, scope)
+	} else {
+		expr = strconv.Quote(raw)
+	}
+	out := cloneScope(scope)
+	out[b.name] = expr
+	return out, nil
+}
+
+// l2ValueExpr 编译 L2 标签的值属性：$path 为数据路径，其余为字面量字符串；拒绝 : 动态表达式。
+func (t *translator) l2ValueExpr(n xnode, a parser.Attr, scope map[string]string) (string, *tmplerr.Error) {
+	raw := a.Value
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, ":") {
+		return "", t.errNode(n, a.Pos, tmplerr.CodeParseFailed, "属性值的动态表达式 %q 不受支持", raw)
+	}
+	if strings.HasPrefix(trimmed, "$") {
+		segs, ok := parsePathAttr(strings.TrimPrefix(trimmed, "$"))
+		if !ok {
+			return "", t.errNode(n, a.Pos, tmplerr.CodeParseFailed, "属性值不是合法的变量路径 %q", raw)
+		}
+		return t.pathExpr(segs, scope), nil
+	}
+	return strconv.Quote(raw), nil
+}
+
+func (t *translator) tagCompare(n xnode, scope map[string]string) *tmplerr.Error {
+	tag := n.tag
+	nameAttr, ok := tag.Attr("name")
+	if !ok || strings.TrimSpace(nameAttr.Value) == "" {
+		return t.errNode(n, tag.Pos, tmplerr.CodeParseFailed, "{compare} 缺少 name 属性")
+	}
+	segs, ok := parsePathAttr(nameAttr.Value)
+	if !ok {
+		return t.errNode(n, nameAttr.Pos, tmplerr.CodeParseFailed, "{compare} 的 name 属性不是合法的数据路径")
+	}
+	valueAttr, ok := tag.Attr("value")
+	if !ok {
+		return t.errNode(n, tag.Pos, tmplerr.CodeParseFailed, "{compare} 缺少 value 属性")
+	}
+	typ, typPos := "eq", tag.Pos
+	if ta, ok := tag.Attr("type"); ok {
+		typPos = ta.Pos
+		typ = strings.TrimSpace(ta.Value)
+		if typ == "" {
+			return t.errNode(n, ta.Pos, tmplerr.CodeParseFailed, "{compare} 的 type 属性不能为空")
+		}
+	}
+	var fn string
+	switch typ {
+	case "eq", "equal":
+		fn = "__rgEq"
+	case "neq", "notequal":
+		fn = "__rgNe"
+	case "gt":
+		fn = "__rgGt"
+	case "egt":
+		fn = "__rgGe"
+	case "lt":
+		fn = "__rgLt"
+	case "elt":
+		fn = "__rgLe"
+	default:
+		return t.errNode(n, typPos, tmplerr.CodeParseFailed, "{compare} 的 type 仅支持 eq|neq|gt|egt|lt|elt|equal|notequal，得到 %q", typ)
+	}
+	rhs, err := t.l2ValueExpr(n, valueAttr, scope)
+	if err != nil {
+		return err
+	}
+	lhs := t.pathExpr(segs, scope)
+	t.em.writeAction(tag.Pos, "{{ if ("+fn+" "+lhs+" "+rhs+") }}")
+	if err := t.nodes(n.children, scope); err != nil {
+		return err
+	}
+	t.em.writeAction(tag.EndPosition(), "{{ end }}")
+	return nil
+}
+
+func (t *translator) tagRange(n xnode, scope map[string]string) *tmplerr.Error {
+	tag := n.tag
+	fixed := ""
+	switch tag.Name {
+	case "in":
+		fixed = "in"
+	case "notin":
+		fixed = "notin"
+	case "between":
+		fixed = "between"
+	case "notbetween":
+		fixed = "notbetween"
+	case "range":
+		fixed = "in"
+	}
+	typ, typPos := fixed, tag.Pos
+	if ta, ok := tag.Attr("type"); ok {
+		typPos = ta.Pos
+		v := strings.TrimSpace(ta.Value)
+		if v == "" {
+			return t.errNode(n, ta.Pos, tmplerr.CodeParseFailed, "{%s} 的 type 属性不能为空", tag.Name)
+		}
+		if tag.Name != "range" && v != fixed {
+			return t.errNode(n, ta.Pos, tmplerr.CodeParseFailed, "{%s} 的 type 仅支持 %s，得到 %q", tag.Name, fixed, v)
+		}
+		typ = v
+	}
+	var fn string
+	switch typ {
+	case "in":
+		fn = "__rgIn"
+	case "notin":
+		fn = "__rgNotIn"
+	case "between":
+		fn = "__rgBetween"
+	case "notbetween":
+		fn = "__rgNotBetween"
+	default:
+		return t.errNode(n, typPos, tmplerr.CodeParseFailed, "{%s} 的 type 仅支持 in|notin|between|notbetween，得到 %q", tag.Name, typ)
+	}
+	nameAttr, ok := tag.Attr("name")
+	if !ok || strings.TrimSpace(nameAttr.Value) == "" {
+		return t.errNode(n, tag.Pos, tmplerr.CodeParseFailed, "{%s} 缺少 name 属性", tag.Name)
+	}
+	segs, ok := parsePathAttr(nameAttr.Value)
+	if !ok {
+		return t.errNode(n, nameAttr.Pos, tmplerr.CodeParseFailed, "{%s} 的 name 属性不是合法的数据路径", tag.Name)
+	}
+	valueAttr, ok := tag.Attr("value")
+	if !ok {
+		return t.errNode(n, tag.Pos, tmplerr.CodeParseFailed, "{%s} 缺少 value 属性", tag.Name)
+	}
+	trimmedVal := strings.TrimSpace(valueAttr.Value)
+	if !strings.HasPrefix(trimmedVal, "$") && !strings.HasPrefix(trimmedVal, ":") {
+		if trimmedVal == "" {
+			return t.errNode(n, valueAttr.Pos, tmplerr.CodeParseFailed, "{%s} 的 value 属性不能为空", tag.Name)
+		}
+		parts := strings.Split(valueAttr.Value, ",")
+		if typ == "between" || typ == "notbetween" {
+			if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+				return t.errNode(n, valueAttr.Pos, tmplerr.CodeParseFailed,
+					"{%s} 的 value 必须是两个逗号分隔边界：%q", tag.Name, valueAttr.Value)
+			}
+		} else {
+			for _, part := range parts {
+				if strings.TrimSpace(part) == "" {
+					return t.errNode(n, valueAttr.Pos, tmplerr.CodeParseFailed,
+						"{%s} 的 value 含空列表项：%q", tag.Name, valueAttr.Value)
+				}
+			}
+		}
+	}
+	rhs, err := t.l2ValueExpr(n, valueAttr, scope)
+	if err != nil {
+		return err
+	}
+	lhs := t.pathExpr(segs, scope)
+	t.em.writeAction(tag.Pos, "{{ if ("+fn+" "+lhs+" "+rhs+") }}")
+	if err := t.nodes(n.children, scope); err != nil {
+		return err
+	}
+	t.em.writeAction(tag.EndPosition(), "{{ end }}")
+	return nil
+}
+
+func (t *translator) tagSwitch(n xnode, scope map[string]string) *tmplerr.Error {
+	tag := n.tag
+	nameAttr, ok := tag.Attr("name")
+	if !ok || strings.TrimSpace(nameAttr.Value) == "" {
+		return t.errNode(n, tag.Pos, tmplerr.CodeParseFailed, "{switch} 缺少 name 属性")
+	}
+	segs, ok := parsePathAttr(nameAttr.Value)
+	if !ok {
+		return t.errNode(n, nameAttr.Pos, tmplerr.CodeParseFailed, "{switch} 的 name 属性不是合法的数据路径")
+	}
+	swExpr := t.pathExpr(segs, scope)
+
+	type branch struct {
+		tag     *parser.TagNode
+		content []xnode
+	}
+	var pre []xnode
+	var branches []branch
+	for _, child := range n.children {
+		if child.tag != nil && (child.tag.Name == "case" || child.tag.Name == "default") {
+			branches = append(branches, branch{tag: child.tag})
+			continue
+		}
+		if len(branches) == 0 {
+			pre = append(pre, child)
+			continue
+		}
+		branches[len(branches)-1].content = append(branches[len(branches)-1].content, child)
+	}
+	if len(branches) == 0 {
+		return t.errNode(n, tag.Pos, tmplerr.CodeParseFailed, "{switch} 至少需要一个 {case} 或 {default}")
+	}
+	if err := t.nodes(pre, scope); err != nil {
+		return err
+	}
+	swVar := t.newVar("sw")
+	t.em.writeAction(tag.Pos, "{{ "+swVar+" := "+swExpr+" }}")
+	seenCase, seenDefault, opened := false, false, false
+	for _, b := range branches {
+		if b.tag.Name == "default" {
+			if seenDefault {
+				return t.errNode(n, b.tag.Pos, tmplerr.CodeParseFailed, "{switch} 只能包含一个 {default}")
+			}
+			if seenCase {
+				t.em.writeAction(b.tag.Pos, "{{ else }}")
+			} else {
+				t.em.writeAction(b.tag.Pos, "{{ if true }}")
+			}
+			seenDefault = true
+			opened = true
+		} else {
+			if seenDefault {
+				return t.errNode(n, b.tag.Pos, tmplerr.CodeParseFailed, "{default} 之后不能再出现 {case}")
+			}
+			va, ok := b.tag.Attr("value")
+			if !ok || strings.TrimSpace(va.Value) == "" {
+				return t.errNode(n, b.tag.Pos, tmplerr.CodeParseFailed, "{case} 缺少 value 属性")
+			}
+			trimmed := strings.TrimSpace(va.Value)
+			var conds []string
+			if strings.HasPrefix(trimmed, ":") {
+				return t.errNode(n, va.Pos, tmplerr.CodeParseFailed, "{case} 的 value 动态表达式 %q 不受支持", va.Value)
+			}
+			if strings.HasPrefix(trimmed, "$") {
+				ps, ok := parsePathAttr(strings.TrimPrefix(trimmed, "$"))
+				if !ok {
+					return t.errNode(n, va.Pos, tmplerr.CodeParseFailed, "{case} 的 value 不是合法的变量路径 %q", va.Value)
+				}
+				conds = append(conds, "(__rgEq "+swVar+" "+t.pathExpr(ps, scope)+")")
+			} else {
+				for _, part := range strings.Split(va.Value, "|") {
+					pv := strings.TrimSpace(part)
+					if pv == "" {
+						return t.errNode(n, va.Pos, tmplerr.CodeParseFailed, "{case} 的 value 含空分支 %q", va.Value)
+					}
+					conds = append(conds, "(__rgEq "+swVar+" "+strconv.Quote(pv)+")")
+				}
+			}
+			cond := conds[0]
+			for _, c := range conds[1:] {
+				cond = "(__rgOr " + cond + " " + c + ")"
+			}
+			if !seenCase {
+				t.em.writeAction(b.tag.Pos, "{{ if "+cond+" }}")
+				seenCase = true
+				opened = true
+			} else {
+				t.em.writeAction(b.tag.Pos, "{{ else if "+cond+" }}")
+			}
+		}
+		if err := t.nodes(b.content, scope); err != nil {
+			return err
+		}
+	}
+	if opened {
+		t.em.writeAction(tag.EndPosition(), "{{ end }}")
+	}
 	return nil
 }
 

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/middleware"
 	goredis "github.com/redis/go-redis/v9"
 )
 

@@ -4,8 +4,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // rateLimiter 单 key 令牌桶状态（v1.7.4 P-04：锁提升到分片；P-08：内嵌 LRU 链表节点）。

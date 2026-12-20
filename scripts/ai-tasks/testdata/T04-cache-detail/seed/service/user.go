@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 
-	"github.com/baibanser/risego/cache"
+	"github.com/baibanser/risego/v2/cache"
 )
 
 // User 用户详情数据。

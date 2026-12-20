@@ -1,0 +1,43 @@
+package routes
+
+import (
+	"encoding/json"
+
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
+)
+
+func marker(key, value string) risego.Middleware {
+	return func(next risego.Handler) risego.Handler {
+		return func(c *risego.Context) error {
+			c.Response().Header().Set(key, value)
+			return next(c)
+		}
+	}
+}
+
+func echo(handler string) risego.Handler {
+	return func(c *risego.Context) error {
+		var body struct {
+			Title string `json:"title"`
+		}
+		if c.Request().Body != nil {
+			_ = json.NewDecoder(c.Request().Body).Decode(&body)
+		}
+		return c.Success("ok", map[string]any{"handler": handler, "id": c.Param("id"), "title": body.Title})
+	}
+}
+
+// NewApp 按契约接线：全局/路由中间件、Where 约束、PATCH/PUT 分流与 Fallback。
+func NewApp() *risego.App {
+	app := risego.New()
+	app.Use(marker("X-Global", "1"))
+	app.Routes(func(r *risego.Router) {
+		routeOpts := []risego.RouteOption{risego.Use(marker("X-Route", "1")), risego.Where("id", `\d+`)}
+		r.Get("/items/{id}", echo("get"), routeOpts...)
+		r.Patch("/items/{id}", echo("patch"), routeOpts...)
+		r.Put("/items/{id}", echo("update"), routeOpts...)
+		r.Fallback(func(c *risego.Context) error { return errs.ErrNotFound })
+	})
+	return app
+}

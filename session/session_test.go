@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/session"
-	"github.com/baibanser/risego/session/memory"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/session"
+	"github.com/baibanser/risego/v2/session/memory"
 )
 
 // noopWriter 捕获 Set-Cookie 的空响应（会话测试用）。

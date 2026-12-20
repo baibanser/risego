@@ -6,10 +6,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/middleware"
-	"github.com/baibanser/risego/session"
-	"github.com/baibanser/risego/session/memory"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/middleware"
+	"github.com/baibanser/risego/v2/session"
+	"github.com/baibanser/risego/v2/session/memory"
 )
 
 // 回归 B-18：请求 ctx 取消（客户端断开/超时）后会话保存仍成功并写入存储。

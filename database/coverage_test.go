@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -75,15 +75,15 @@ func TestCoverQuoteAndBuilderVariants(t *testing.T) {
 		{int(2), int(10)}, {int32(2), int32(10)}, {int64(2), int64(10)},
 		{float32(2), float32(10)}, {float64(2), float64(10)}, {"2", "10"},
 	} {
-		if _, _, err := database.NewQueryBuilder("user").WhereBetween("age", pair[0], pair[1]).SQL(); err != nil {
+		if _, _, err := database.NewQueryBuilder("user").WhereBetween("age", pair[0], pair[1]).NoLimit().SQL(); err != nil {
 			t.Fatalf("WhereBetween(%T,%T) 不应报错: %v", pair[0], pair[1], err)
 		}
 	}
 	// 非法/不可解析值交由数据库，构建期不误报；数值逆序仍拦截。
-	if _, _, err := database.NewQueryBuilder("user").WhereBetween("age", "x", "y").SQL(); err != nil {
+	if _, _, err := database.NewQueryBuilder("user").WhereBetween("age", "x", "y").NoLimit().SQL(); err != nil {
 		t.Fatalf("非数值字符串不应构建期报错: %v", err)
 	}
-	if _, _, err := database.NewQueryBuilder("user").WhereBetween("age", float32(5), float64(1)).SQL(); !errors.Is(err, errs.ErrInvalid) {
+	if _, _, err := database.NewQueryBuilder("user").WhereBetween("age", float32(5), float64(1)).NoLimit().SQL(); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("float 逆序应 invalid: %v", err)
 	}
 	// 空 OR-IN 不追加条件；非法 JSON path/op 报错。

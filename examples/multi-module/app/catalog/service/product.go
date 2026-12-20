@@ -6,10 +6,10 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	catalogmodel "github.com/baibanser/risego/examples/multi-module/app/catalog/model"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	catalogmodel "github.com/baibanser/risego/v2/examples/multi-module/app/catalog/model"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // CreateProductInput 商品创建输入。

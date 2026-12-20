@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/openapi"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/openapi"
 )
 
 func TestValidateRouter(t *testing.T) {

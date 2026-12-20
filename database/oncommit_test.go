@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 // v1.7.0（ADR-025）：OnCommit 有界执行器：队列满降级独立 goroutine（不丢弃、不阻塞提交），WaitOnCommit 排空。

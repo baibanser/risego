@@ -3,7 +3,7 @@ package paginate_test
 import (
 	"testing"
 
-	"github.com/baibanser/risego/paginate"
+	"github.com/baibanser/risego/v2/paginate"
 )
 
 // TestLastPage 总页数取整边界（orm 层不触碰 LastPage，由调用方调用）。

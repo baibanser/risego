@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/internal/testpg"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/internal/testpg"
 )
 
 // openTestDB 打开隔离 schema 的本地 PostgreSQL 测试库（testing.Short 自动跳过）。

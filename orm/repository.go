@@ -2,36 +2,71 @@ package orm
 
 import (
 	"context"
+	"strings"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+)
+
+// 查询范围覆盖模式（ADR-086）：默认继承底层 Builder（库默认严格）；
+// 仓储选项后传入者生效。
+const (
+	queryLimitInherit int8 = iota
+	queryLimitRequire
+	queryLimitAllowMissing
 )
 
 type modelOpts[T any] struct {
-	meta              metaOptions
-	hooks             *Hooks[T]
-	preloaders        map[string]Preloader[T]
-	autoPreload       bool
-	relationSpecs     []relationPreparer[T]
-	tenantCol         string
-	tenantSet         bool
-	tenantExempt      bool
-	versionCol        string
-	versionSet        bool
-	requireQueryLimit bool
+	meta                  metaOptions
+	hooks                 *Hooks[T]
+	preloaders            map[string]Preloader[T]
+	autoPreload           bool
+	relationSpecs         []relationPreparer[T]
+	tenantCol             string
+	tenantSet             bool
+	tenantExempt          bool
+	versionCol            string
+	versionSet            bool
+	queryLimitMode        int8
+	tp51Timestamps        bool // WithTP51Timestamps 已传入（ADR-078）
+	timestampColsExplicit bool // WithTimestampColumns 已传入
+	deletedColExplicit    bool // WithDeletedAtColumn 已传入
 }
 
 // RepositoryOption 仓储选项（ADR-004 列名覆盖、钩子注册）。
 type RepositoryOption[T any] func(*modelOpts[T])
 
 // WithTimestampColumns 覆盖默认 created_at/updated_at（ADR-004：TP 迁移场景）。
+// 不能与 WithTP51Timestamps 在同一个 orm.New 中混用（构造期 panic，ADR-078）。
 func WithTimestampColumns[T any](created, updated string) RepositoryOption[T] {
-	return func(o *modelOpts[T]) { o.meta.createdCol, o.meta.updatedCol = created, updated }
+	return func(o *modelOpts[T]) {
+		o.meta.createdCol, o.meta.updatedCol = created, updated
+		o.timestampColsExplicit = true
+	}
 }
 
 // WithDeletedAtColumn 覆盖默认 deleted_at（ADR-004）。
+// 不能与 WithTP51Timestamps 在同一个 orm.New 中混用（构造期 panic，ADR-078）。
 func WithDeletedAtColumn[T any](col string) RepositoryOption[T] {
-	return func(o *modelOpts[T]) { o.meta.deletedCol = col }
+	return func(o *modelOpts[T]) {
+		o.meta.deletedCol = col
+		o.deletedColExplicit = true
+	}
+}
+
+// WithTP51Timestamps 是 TP5.1 时间戳列显式预设（ADR-078）：
+// 等价于同时 WithTimestampColumns("create_time", "update_time") 与
+// WithDeletedAtColumn("delete_time")；默认列名仍为 created_at/updated_at/deleted_at，
+// 无全局配置。仍须对每个 orm.New（含事务内重建仓储/子仓储）显式传入；与显式
+// WithTimestampColumns/WithDeletedAtColumn 混用在构造期 panic（列出冲突选项）；
+// 重复传入本预设幂等。
+func WithTP51Timestamps[T any]() RepositoryOption[T] {
+	return func(o *modelOpts[T]) {
+		o.tp51Timestamps = true
+		o.meta.createdCol = "create_time"
+		o.meta.updatedCol = "update_time"
+		o.meta.deletedCol = "delete_time"
+	}
 }
 
 // WithHooks 注册模型事件钩子。
@@ -46,10 +81,19 @@ func WithUUIDPK[T any]() RepositoryOption[T] {
 	return func(o *modelOpts[T]) { o.meta.uuidPK = true }
 }
 
-// WithRequireQueryLimit 开启仓储查询严格范围模式（ADR-058）：未显式声明
-// Limit/Page/NoLimit 的读查询在 SQL 构建期返回 invalid_argument，不再默认 LIMIT 0。
+// WithRequireQueryLimit 显式要求仓储查询严格范围模式（ADR-058/086，默认行为）：
+// 未显式声明 Limit/Page/NoLimit 的读查询在 SQL 构建期返回 invalid_argument。
+// 可覆盖同一 orm.New 中先传入的 WithoutRequireQueryLimit；同选项后传入者生效。
 func WithRequireQueryLimit[T any]() RepositoryOption[T] {
-	return func(o *modelOpts[T]) { o.requireQueryLimit = true }
+	return func(o *modelOpts[T]) { o.queryLimitMode = queryLimitRequire }
+}
+
+// WithoutRequireQueryLimit 兼容逃生口（ADR-086）：该仓储的顶层读查询未声明
+// Limit/Page/NoLimit 时恢复 1.x 的 LIMIT 0 安全空集（不生成无 LIMIT 查询；
+// 明确不限行数请用 NoLimit()）。嵌入子查询/CTE/UNION 分支不放宽；与
+// WithRequireQueryLimit 在同一个 orm.New 中按传入顺序后写者生效。
+func WithoutRequireQueryLimit[T any]() RepositoryOption[T] {
+	return func(o *modelOpts[T]) { o.queryLimitMode = queryLimitAllowMissing }
 }
 
 // Asc/Desc 排序方向（委托 database 枚举，禁止字符串拼接）。
@@ -60,19 +104,19 @@ var (
 
 // Repository 泛型仓储（文档 04 §5）：绑定 Executor，传 tx 即走事务（D10）。
 type Repository[T any] struct {
-	exec              database.Executor
-	meta              *metaData
-	hooks             *Hooks[T]
-	preloaders        map[string]Preloader[T]
-	autoPreload       bool
-	relations         []*relation[T]
-	relationByName    map[string]*relation[T]
-	tenantCol         string
-	tenantIdx         []int
-	tenantExempt      bool
-	versionCol        string
-	versionIdx        []int
-	requireQueryLimit bool
+	exec           database.Executor
+	meta           *metaData
+	hooks          *Hooks[T]
+	preloaders     map[string]Preloader[T]
+	autoPreload    bool
+	relations      []*relation[T]
+	relationByName map[string]*relation[T]
+	tenantCol      string
+	tenantIdx      []int
+	tenantExempt   bool
+	versionCol     string
+	versionIdx     []int
+	queryLimitMode int8
 }
 
 // New 构造仓储。模型元数据首次解析并缓存（D06：反射仅此处）。
@@ -81,6 +125,17 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 	o := modelOpts[T]{}
 	for _, f := range opts {
 		f(&o)
+	}
+	if o.tp51Timestamps && (o.timestampColsExplicit || o.deletedColExplicit) {
+		var conflicts []string
+		if o.timestampColsExplicit {
+			conflicts = append(conflicts, "WithTimestampColumns")
+		}
+		if o.deletedColExplicit {
+			conflicts = append(conflicts, "WithDeletedAtColumn")
+		}
+		panic(errs.NewError("invalid_argument",
+			"orm: 配置冲突：WithTP51Timestamps 不能与 "+strings.Join(conflicts, "、")+" 同时使用"))
 	}
 	meta, err := parseMeta[T](o.meta)
 	if err != nil {
@@ -119,7 +174,7 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 		autoPreload: o.autoPreload, relationByName: map[string]*relation[T]{},
 		tenantCol: o.tenantCol, tenantIdx: tenantIdx, tenantExempt: o.tenantExempt,
 		versionCol: o.versionCol, versionIdx: versionIdx,
-		requireQueryLimit: o.requireQueryLimit,
+		queryLimitMode: o.queryLimitMode,
 	}
 	for _, prep := range o.relationSpecs {
 		rel, rerr := prep(repo)

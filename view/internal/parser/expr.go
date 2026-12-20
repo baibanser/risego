@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/baibanser/risego/view/internal/tmplerr"
+	"github.com/baibanser/risego/v2/view/internal/tmplerr"
 )
 
 // ParseCondition 解析条件属性值中的受限表达式。

@@ -1,0 +1,17 @@
+{
+  "task": "T10",
+  "status": "fail",
+  "exit_code": 1,
+  "message": "checks failed: gofmt=pass vet=pass build=pass test=fail race=fail",
+  "duration_seconds": 2.0,
+  "required_tests": [
+    "TestAcceptanceTemplateL2AndPagination"
+  ],
+  "steps": {
+    "gofmt": "pass",
+    "vet": "pass",
+    "build": "pass",
+    "test": "fail",
+    "race": "fail"
+  }
+}

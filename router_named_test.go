@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // 命名路由注册 + URL 反向生成（文档 03 §7.2.5 P1）。

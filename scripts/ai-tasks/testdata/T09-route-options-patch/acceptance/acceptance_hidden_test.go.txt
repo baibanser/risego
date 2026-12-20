@@ -1,0 +1,67 @@
+package routes_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"example.com/risego-ai-t09/routes"
+)
+
+func serve(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestAcceptanceRouteOptionsWhereFallback(t *testing.T) {
+	h := routes.NewApp().Handler()
+	rec := serve(t, h, http.MethodGet, "/items/42", "")
+	if rec.Code != 200 || rec.Header().Get("X-Global") != "1" || rec.Header().Get("X-Route") != "1" {
+		t.Fatalf("路由中间件/全局中间件未生效: code=%d headers=%v body=%s", rec.Code, rec.Header(), rec.Body.String())
+	}
+	var env map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("响应非 JSON 包络: %v %s", err, rec.Body.String())
+	}
+	data, _ := env["data"].(map[string]any)
+	if data == nil || data["id"] != "42" {
+		t.Fatalf("响应 data.id 应为 42: %s", rec.Body.String())
+	}
+	// Where 不匹配 → 404，且不进入 Handler。
+	if rec := serve(t, h, http.MethodGet, "/items/abc", ""); rec.Code != 404 {
+		t.Fatalf("Where 不匹配应 404: %d %s", rec.Code, rec.Body.String())
+	}
+	// Fallback 仅接管未匹配路径，返回统一 not_found 包络。
+	rec = serve(t, h, http.MethodGet, "/missing/path", "")
+	if rec.Code != 404 || !strings.Contains(rec.Body.String(), "not_found") {
+		t.Fatalf("Fallback 应返回 404 not_found 包络: %d %s", rec.Code, rec.Body.String())
+	}
+	// 路径命中但方法不符 → 405（不走 Fallback）。
+	if rec := serve(t, h, http.MethodPost, "/items/42", ""); rec.Code != 405 {
+		t.Fatalf("方法不符应 405: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAcceptancePatchAndPutDispatch(t *testing.T) {
+	h := routes.NewApp().Handler()
+	rec := serve(t, h, http.MethodPatch, "/items/7", `{"title":"new"}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"handler":"patch"`) || !strings.Contains(rec.Body.String(), `"title":"new"`) {
+		t.Fatalf("PATCH 应分发到 patch 处理器并回显 title: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serve(t, h, http.MethodPut, "/items/7", `{"title":"full"}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"handler":"update"`) || !strings.Contains(rec.Body.String(), `"title":"full"`) {
+		t.Fatalf("PUT 应分发到 update 处理器: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serve(t, h, http.MethodPatch, "/items/abc", `{"title":"x"}`)
+	if rec.Code != 404 {
+		t.Fatalf("PATCH Where 不匹配应 404: %d %s", rec.Code, rec.Body.String())
+	}
+}

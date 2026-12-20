@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // WindowFunc 支持的窗口函数白名单（R-13/ADR-045：不接受任意函数名字符串）。

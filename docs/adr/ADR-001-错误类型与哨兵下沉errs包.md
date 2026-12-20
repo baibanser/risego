@@ -16,7 +16,7 @@
 
 ## 结论
 
-选 2：新增 `github.com/baibanser/risego/errs`，零框架依赖，被任何包引用；`Error` 类型、8 个框架哨兵、组件哨兵（`ErrMiss/ErrUniqueViolation/ErrDeadlock`）实体均在 `errs`；根包 `risego` 以 `var ErrNotFound = errs.ErrNotFound` re-export，总纲 §5.2 展示的用法不变。depguard 增加 `errs` 第 0 层规则。
+选 2：新增 `github.com/baibanser/risego/v2/errs`，零框架依赖，被任何包引用；`Error` 类型、8 个框架哨兵、组件哨兵（`ErrMiss/ErrUniqueViolation/ErrDeadlock`）实体均在 `errs`；根包 `risego` 以 `var ErrNotFound = errs.ErrNotFound` re-export，总纲 §5.2 展示的用法不变。depguard 增加 `errs` 第 0 层规则。
 
 ## 影响
 

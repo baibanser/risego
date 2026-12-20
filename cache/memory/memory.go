@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/cache"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

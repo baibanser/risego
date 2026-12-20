@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/schedule"
-	"github.com/baibanser/risego/schedule/pgrecorder"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/schedule"
+	"github.com/baibanser/risego/v2/schedule/pgrecorder"
 )
 
 type fakeExec struct {

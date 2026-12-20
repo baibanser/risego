@@ -4,9 +4,9 @@ import (
 	"context"
 	"reflect"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/tenant"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/tenant"
 )
 
 // WithTenantColumn 声明仓储按租户列行级隔离（ADR-048）：col 为模型字段列名

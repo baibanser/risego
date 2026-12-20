@@ -13,11 +13,11 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/internal/testpg"
-	"github.com/baibanser/risego/queue"
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/internal/testpg"
+	"github.com/baibanser/risego/v2/queue"
+	"github.com/baibanser/risego/v2/schedule"
 )
 
 // eventLog 记录跨阶段/真实组件回调的事件顺序（测试只读快照）。

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/baibanser/risego/lang"
-	"github.com/baibanser/risego/view"
-	viewi18n "github.com/baibanser/risego/view/i18n"
+	"github.com/baibanser/risego/v2/lang"
+	"github.com/baibanser/risego/v2/view"
+	viewi18n "github.com/baibanser/risego/v2/view/i18n"
 )
 
 func TestFuncsWithMapTranslatorAndEscaping(t *testing.T) {

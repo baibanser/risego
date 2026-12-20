@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 type pgAdvancedDoc struct {

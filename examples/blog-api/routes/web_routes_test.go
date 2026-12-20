@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/examples/blog-api/app/web/controller"
-	"github.com/baibanser/risego/examples/blog-api/routes"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/web/controller"
+	"github.com/baibanser/risego/v2/examples/blog-api/routes"
 )
 
 // /api/v1 应命中 API 分组索引（或 401 JSON），未知 API 路径应 404，不得回落 Web 首页。

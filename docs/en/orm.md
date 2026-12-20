@@ -25,7 +25,7 @@ Safety: values always parameterized; identifiers whitelisted and quoted
 repo := orm.New[model.User](db) // pass tx to run inside a transaction
 
 u, err := repo.Find(ctx, 100)   // miss → errs.ErrNotFound
-list, _ := repo.Query(ctx).Where("status", 1).Limit(10).Get(ctx) // read scope required: default is LIMIT 0 (safe empty)
+list, _ := repo.Query(ctx).Where("status", 1).Limit(10).Get(ctx) // read scope required (default strict: Limit/Page/NoLimit or explicit NoLimit)
 _ = repo.Create(ctx, &model.User{Username: "tom"}) // fills ID + timestamps
 _ = repo.Delete(ctx, 100)       // soft delete via deleted_at
 ```

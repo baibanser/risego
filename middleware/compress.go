@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 	"github.com/klauspost/compress/zstd"
 )
 

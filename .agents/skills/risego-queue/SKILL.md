@@ -1,9 +1,9 @@
 # 队列
 
-适用版本：v1.8.2+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
-PG SKIP LOCKED；失败入 rise_failed_jobs；优雅停机由 ctx 取消驱动，在 WithShutdownTimeout 宽限期内等待在途任务完成，超时取消并显式重排。
+PG SKIP LOCKED；失败入 rise_failed_jobs；优雅停机由 ctx 取消驱动，WithShutdownTimeout 自停机信号计时等待在途任务完成，超时取消并显式重排；构造器 panic/nil Job 按还原失败归档（不击穿 worker）。
 投递入口（默认路径见 docs/04 §0.1）：关键持久业务事件 MUST 与业务写同事务调用 `queue.DispatchTx`（`docs/queue-contract.md` §6）；普通非关键、提交后尽力任务用 `queue.DispatchDB(ctx, db, job, ...)`（内部用 `queue.NewPostgresBackend(db)`）；自定义后端用 `queue.Dispatch(ctx, backend, job, ...)`。
 
 ## 正确 API（示意，符号与接收者由 skillcheck 校验）

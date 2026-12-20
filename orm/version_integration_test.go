@@ -8,10 +8,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/orm"
-	"github.com/baibanser/risego/tenant"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/tenant"
 )
 
 type pgVersionDoc struct {

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/session"
-	"github.com/baibanser/risego/session/memory"
+	"github.com/baibanser/risego/v2/session"
+	"github.com/baibanser/risego/v2/session/memory"
 )
 
 func TestFlashLifecycle(t *testing.T) {

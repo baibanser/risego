@@ -3,7 +3,7 @@ package database_test
 import (
 	"testing"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 // BenchmarkQueryBuilderBuild 构建 10 条件 SQL（总纲 §13.3：<3µs，<6 allocs）。

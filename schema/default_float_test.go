@@ -5,8 +5,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/schema"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/schema"
 )
 
 // schema 仅有 Decimal 数值列；D18/ADR-065：Column.Default 明确拒绝 float。

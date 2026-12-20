@@ -16,9 +16,9 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/storage"
 	s3drv "github.com/baibanser/risego/storage/s3"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/storage"
 )
 
 // 真实 MinIO/AWS S3 兼容端点联调（v1.7.15）：未配置环境变量时自动跳过。

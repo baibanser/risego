@@ -9,8 +9,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // ---- 类型化写载体（ADR-049） ----

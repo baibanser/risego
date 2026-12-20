@@ -11,14 +11,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/baibanser/risego/config"
-	"github.com/baibanser/risego/internal/scaffold"
+	"github.com/baibanser/risego/v2/config"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/scaffold"
 	"github.com/spf13/cobra"
 )
 
 // Version CLI 版本（唯一版本来源；模板版本与之绑定，发布可用
 // `-ldflags "-X main.Version=vX.Y.Z"` 注入，见 .goreleaser.yaml）。
-var Version = "v1.8.2"
+var Version = "v2.0.0"
 
 func main() {
 	root := &cobra.Command{
@@ -33,11 +34,6 @@ func main() {
 		os.Exit(1)
 	}
 }
-
-var (
-	moduleFlag    string
-	moduleDirFlag string
-)
 
 func versionCmd() *cobra.Command {
 	return &cobra.Command{
@@ -99,35 +95,43 @@ func makeCommands() []*cobra.Command {
 			dir = parent
 		}
 	}
-	resolveModule := func(root string) {
-		if moduleFlag == "" {
-			moduleFlag = readModulePath(root)
+	loadModule := func(root, module string) string {
+		if module == "" {
+			return readModulePath(root)
 		}
+		return module
+	}
+	addCommonFlags := func(c *cobra.Command, module, dir *string) {
+		c.Flags().StringVar(module, "module", "", "Go 模块路径（默认读 go.mod）")
+		c.Flags().StringVar(dir, "dir", "api", "模块标识符（落到 app/<dir>；小写字母开头，仅 a-z0-9_）")
 	}
 	simple := func(use, tmplName string) *cobra.Command {
-		return &cobra.Command{
-			Use:   use,
-			Short: "生成单项骨架（make:" + use + "）",
+		var module, dir string
+		cmd := &cobra.Command{
+			Use:   use + " <Name>",
+			Short: "生成可独立编译的最小骨架（" + use + "；完整 CRUD 请用 make:resource）",
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				root, err := findRoot()
 				if err != nil {
 					return err
 				}
-				resolveModule(root)
-				return scaffold.MakeSimple(root, moduleFlag, moduleDirFlag, args[0], tmplName)
+				return scaffold.MakeSimple(root, loadModule(root, module), dir, args[0], tmplName)
 			},
 		}
+		addCommonFlags(cmd, &module, &dir)
+		return cmd
 	}
 
 	cmds := []*cobra.Command{
-		simple("make:model", "crud/model.go.tmpl"),
-		simple("make:service", "crud/service.go.tmpl"),
-		simple("make:controller", "crud/controller.go.tmpl"),
-		simple("make:validate", "crud/validate.go.tmpl"),
+		simple("make:model", "simple/model.go.tmpl"),
+		simple("make:service", "simple/service.go.tmpl"),
+		simple("make:controller", "simple/controller.go.tmpl"),
+		simple("make:validate", "simple/validate.go.tmpl"),
 	}
+	var migModule, migDir string
 	mig := &cobra.Command{
-		Use:   "make:migration",
+		Use:   "make:migration <name>",
 		Short: "生成迁移骨架",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -143,26 +147,60 @@ func makeCommands() []*cobra.Command {
 			return nil
 		},
 	}
+	addCommonFlags(mig, &migModule, &migDir)
 	cmds = append(cmds, mig)
-	var crudFields []string
-	var crudUUID bool
-	crudCmd := &cobra.Command{
-		Use:   "make:crud",
-		Short: "一次生成 controller/service/model/validate/migration/测试（支持 --field 字段规格）",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			root, err := findRoot()
-			if err != nil {
-				return err
-			}
-			resolveModule(root)
-			return scaffold.MakeCRUDWithOptions(root, moduleFlag, moduleDirFlag, args[0], scaffold.CRUDOptions{UUIDPK: crudUUID}, crudFields...)
-		},
+
+	resourceCmd := func(use, short string) *cobra.Command {
+		var module, dir, auth, timestamps string
+		var crudUUID bool
+		var crudFields []string
+		cmd := &cobra.Command{
+			Use:   use + " <Name>",
+			Short: short,
+			Args:  cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				root, err := findRoot()
+				if err != nil {
+					return err
+				}
+				var authNone bool
+				switch strings.ToLower(strings.TrimSpace(auth)) {
+				case "", "required":
+					authNone = false
+				case "none":
+					authNone = true
+				default:
+					return errs.NewError("invalid_argument",
+						fmt.Sprintf("%s: --auth 仅支持 required|none，得到 %q", use, auth))
+				}
+				ts := strings.ToLower(strings.TrimSpace(timestamps))
+				switch ts {
+				case "", "laravel":
+					ts = "laravel"
+				case "tp51":
+				default:
+					return errs.NewError("invalid_argument",
+						fmt.Sprintf("%s: --timestamps 仅支持 laravel|tp51，得到 %q", use, timestamps))
+				}
+				return scaffold.MakeCRUDWithOptions(root, loadModule(root, module), dir, args[0],
+					scaffold.CRUDOptions{UUIDPK: crudUUID, AuthNone: authNone, Timestamps: ts}, crudFields...)
+			},
+		}
+		addCommonFlags(cmd, &module, &dir)
+		cmd.Flags().BoolVar(&crudUUID, "uuid", false, "主键使用 UUID（orm.UUIDModel + WithUUIDPK + t.UUID/gen_random_uuid；默认 int64 自增）")
+		cmd.Flags().StringArrayVar(&crudFields, "field", nil,
+			"字段规格：name:type[:size][:min=N][:default=V][:unique][:nullable][:updatable|no-update][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]（type: string/text/int/bigint/bool/decimal/uuid/time/jsonb；decimal 可用 name:decimal[:precision[:scale]]，默认 20,2；action 可选 cascade/restrict/set_null/set_default/no_action；nullable 生成可空列并允许 PATCH 显式 null；敏感列默认不进入 PUT/PATCH 更新，可显式 updatable/no-update 覆盖），可重复或用逗号分隔")
+		cmd.Flags().StringVar(&auth, "auth", "required",
+			"路由认证模式：required（默认，显式注入认证包装）/ none（仅本地学习/原型，生成路由不接收认证包装并带 //rise:auth=none 标记，doctor --security 告警）")
+		cmd.Flags().StringVar(&timestamps, "timestamps", "laravel",
+			"时间戳列预设：laravel（默认 created_at/updated_at/deleted_at）/ tp51（create_time/update_time/delete_time）")
+		return cmd
 	}
-	crudCmd.Flags().BoolVar(&crudUUID, "uuid", false, "主键使用 UUID（orm.UUIDModel + WithUUIDPK + t.UUID/gen_random_uuid；默认 int64 自增）")
-	crudCmd.Flags().StringArrayVar(&crudFields, "field", nil,
-		"字段规格：name:type[:size][:min=N][:default=V][:unique][:nullable][:updatable|no-update][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]（type: string/text/int/bigint/bool/decimal/uuid/time/jsonb；decimal 可用 name:decimal[:precision[:scale]]，默认 20,2；action 可选 cascade/restrict/set_null/set_default/no_action；nullable 生成可空列并允许 PATCH 显式 null；敏感列默认不进入 PUT/PATCH 更新，可显式 updatable/no-update 覆盖），可重复或用逗号分隔")
-	cmds = append(cmds, crudCmd)
+	cmds = append(cmds,
+		resourceCmd("make:resource", "生成资源 CRUD（controller/service/model/validate/migration/routes/测试；--field/--uuid/--auth/--timestamps）"),
+		resourceCmd("make:crud", "生成资源 CRUD 的兼容别名（与 make:resource 共享实现；新项目请使用 make:resource）"),
+	)
+
 	moduleCmd := &cobra.Command{
 		Use:   "make:module <module>",
 		Short: "创建标准模块骨架（controller/service/model/validate/routes）且不修改 bootstrap",
@@ -176,14 +214,32 @@ func makeCommands() []*cobra.Command {
 		},
 	}
 	cmds = append(cmds, moduleCmd)
-	for _, c := range cmds {
-		if c.Name() == "make:module" {
-			continue // 模块标识符由位置参数指定，不注册 --module/--dir，避免默认 api 冲突
-		}
-		// make:* 通用旗标
-		c.Flags().StringVar(&moduleFlag, "module", "", "Go 模块路径（默认读 go.mod）")
-		c.Flags().StringVar(&moduleDirFlag, "dir", "api", "模块标识符（落到 app/<dir>；小写字母开头，仅 a-z0-9_）")
+
+	commandCmd := &cobra.Command{
+		Use:   "make:command <name>",
+		Short: "生成应用自定义命令（app/command/<name>.go，*cobra.Command 构造函数并登记 commands.All()）",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root, err := findRoot()
+			if err != nil {
+				return err
+			}
+			return scaffold.MakeCommand(root, args[0])
+		},
 	}
+	middlewareCmd := &cobra.Command{
+		Use:   "make:middleware <name>",
+		Short: "生成应用自定义中间件（app/http/middleware/<name>.go，func(next risego.Handler) risego.Handler）",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root, err := findRoot()
+			if err != nil {
+				return err
+			}
+			return scaffold.MakeMiddleware(root, args[0])
+		},
+	}
+	cmds = append(cmds, commandCmd, middlewareCmd)
 	return cmds
 }
 
@@ -240,6 +296,8 @@ func doctorCmd() *cobra.Command {
 			// 模板版本绑定
 			ver, _ := os.ReadFile(".risego-version")
 			check("模板版本 .risego-version", cmpVersion(strings.TrimSpace(string(ver)), Version))
+			// 模块注册表与 app/<module>/module.go 一致性（RG20-038/ADR-079）
+			check("模块注册表", checkModuleRegistry())
 			// DB：--database 强制执行（缺失即失败）；未传 flag 时 env 有则查
 			dsn := databaseDSNFromEnv()
 			switch {
@@ -281,9 +339,10 @@ func doctorCmd() *cobra.Command {
 					_, _ = fmt.Fprintln(out, "提示: doctor --config 已按内置模板结构严格校验字段；应用自定义配置类型校验请使用 config:check + ConfigSchemas")
 				}
 			}
-			// --security：.env 权限 + 常见密钥长度（值不打印）
+			// --security：.env 权限 + 常见密钥长度 + --auth=none 路由标记（值不打印）
 			if wantSecurity {
 				check("security (--security)", checkSecurity())
+				check("security auth=none (--security)", checkAuthNoneRoutes())
 			}
 			// --migrate：版本表健康检查（表存在 + 已应用行数/最近 batch——
 			// 完整 per-migration 状态由应用侧 migrate:status 提供，ADR-020）
@@ -323,7 +382,7 @@ func docsCmd() *cobra.Command {
 		Short: "打开文档索引",
 		Run: func(cmd *cobra.Command, args []string) {
 			fmt.Println("文档仓库：risego/docs（01–06 + ADR）")
-			fmt.Println("在线：https://pkg.go.dev/github.com/baibanser/risego")
+			fmt.Println("在线：https://pkg.go.dev/github.com/baibanser/risego/v2")
 		},
 	}
 }

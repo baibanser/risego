@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/baibanser/risego/lang"
+	"github.com/baibanser/risego/v2/lang"
 )
 
 func TestNullTranslator(t *testing.T) {

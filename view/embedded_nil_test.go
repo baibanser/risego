@@ -3,7 +3,7 @@ package view_test
 import (
 	"testing"
 
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/view"
 )
 
 type embeddedBase struct{ Name string }

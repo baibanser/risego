@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/schema"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/schema"
 )
 
 // Migration 迁移接口：每个迁移 MUST 提供 Up 与 Down（文档 04 §8.3）。

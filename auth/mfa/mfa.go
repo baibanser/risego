@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Config TOTP 参数；零值使用默认值（SHA1/HMAC、30s、6 位、±1 窗口）。

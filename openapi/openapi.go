@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Info OpenAPI 文档基础信息。

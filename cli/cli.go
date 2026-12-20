@@ -12,13 +12,13 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/config"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/migrate"
-	"github.com/baibanser/risego/queue"
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/config"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/migrate"
+	"github.com/baibanser/risego/v2/queue"
+	"github.com/baibanser/risego/v2/schedule"
 	"github.com/spf13/cobra"
 )
 
@@ -59,6 +59,9 @@ type Options struct {
 	ConfigSchemas []config.Schema                 // config:check 显式类型化配置校验扩展（ADR-025）
 	Seeder        func(ctx context.Context) error // db:seed
 	Logger        *slog.Logger
+	// Commands 应用自定义命令（RG20-038/ADR-079）：NewRootCommand 追加注册到内置命令树；
+	// nil 或与内置/其他自定义命令重名在 NewRootCommand 构造期 panic（显式配置错误）。
+	Commands []*cobra.Command
 }
 
 // Execute 构建并执行应用命令行（阻塞至命令结束）。
@@ -107,8 +110,18 @@ func NewRootCommand(o Options) *cobra.Command {
 			}
 			w := cmd.OutOrStdout()
 			for _, r := range o.App.RouteList() {
+				var tags []string
 				if r.Name != "" {
-					_, _ = fmt.Fprintf(w, "%-7s %-32s # %s\n", r.Method, r.Pattern, r.Name)
+					tags = append(tags, r.Name)
+				}
+				if r.RouteName != "" {
+					tags = append(tags, "name="+r.RouteName)
+				}
+				if r.MiddlewareCount > 0 {
+					tags = append(tags, fmt.Sprintf("middleware=%d", r.MiddlewareCount))
+				}
+				if len(tags) > 0 {
+					_, _ = fmt.Fprintf(w, "%-7s %-32s # %s\n", r.Method, r.Pattern, strings.Join(tags, " "))
 				} else {
 					_, _ = fmt.Fprintf(w, "%-7s %s\n", r.Method, r.Pattern)
 				}
@@ -397,6 +410,22 @@ func NewRootCommand(o Options) *cobra.Command {
 			return o.Seeder(cmd.Context())
 		},
 	})
+
+	seenCmd := make(map[string]bool, len(root.Commands())+len(o.Commands))
+	for _, c := range root.Commands() {
+		seenCmd[c.Name()] = true
+	}
+	for _, c := range o.Commands {
+		if c == nil {
+			panic("cli: Options.Commands 不能包含 nil 命令")
+		}
+		name := c.Name()
+		if seenCmd[name] {
+			panic(fmt.Sprintf("cli: 自定义命令 %q 与已注册命令重名", name))
+		}
+		seenCmd[name] = true
+		root.AddCommand(c)
+	}
 
 	return root
 }

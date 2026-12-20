@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/tenant"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/tenant"
 )
 
 func codeOf(err error) string {

@@ -3,9 +3,9 @@
 package rbac
 
 import (
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 // Middleware Token 认证 + RBAC 权限装配（替代 TokenAuth 使用）。

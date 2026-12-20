@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 type User struct {
@@ -120,12 +120,16 @@ func TestMetaFloatRejectedD18(t *testing.T) {
 func TestQuerySoftDeleteFilterAndUnscoped(t *testing.T) {
 	fe := &fakeExec{}
 	repo := orm.New[User](fe)
-	_, _ = repo.Query(context.Background()).Where("status", 1).Get(context.Background())
+	if _, err := repo.Query(context.Background()).Where("status", 1).NoLimit().Get(context.Background()); err != nil {
+		t.Fatalf("软删除查询: %v", err)
+	}
 	sql := fe.querySQL[0]
 	if !contains(sql, `("deleted_at" IS NULL)`) {
 		t.Fatalf("软删除过滤应自动追加: %s", sql)
 	}
-	_, _ = repo.Query(context.Background()).Unscoped().Where("status", 1).Get(context.Background())
+	if _, err := repo.Query(context.Background()).Unscoped().Where("status", 1).NoLimit().Get(context.Background()); err != nil {
+		t.Fatalf("Unscoped 查询: %v", err)
+	}
 	if contains(fe.querySQL[1], "deleted_at") {
 		t.Fatalf("Unscoped 应移除软删除过滤: %s", fe.querySQL[1])
 	}
@@ -260,9 +264,9 @@ func TestFindNotFoundUnified(t *testing.T) {
 	}
 }
 
-// CORE-004：ORM 读路径契约——未声明 Limit/Page/NoLimit 的 Get 默认生成
-// LIMIT 0（安全空集），必须显式选择读取范围；First 始终单条 LIMIT 1；
-// NoLimit 显式全量。三者均不得产生重复 LIMIT 子句。
+// CORE-004/ADR-086：ORM 读路径契约——未声明 Limit/Page/NoLimit 的 Get 默认在
+// 构建期返回 invalid_argument（0 SQL）；显式逃生口才恢复 LIMIT 0 安全空集；
+// First 始终单条 LIMIT 1；NoLimit 显式全量。均不得产生重复 LIMIT 子句。
 func TestORMDefaultLimitZeroContract(t *testing.T) {
 	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
 		if contains(sql, "LIMIT 0") {
@@ -277,13 +281,22 @@ func TestORMDefaultLimitZeroContract(t *testing.T) {
 	repo := orm.New[User](fe)
 	ctx := context.Background()
 
-	// 未声明范围：LIMIT 0 → 空集
-	items, err := repo.Query(ctx).Where("status", 1).Get(ctx)
+	// 默认严格（ADR-086）：未声明范围在构建期报错且不执行 SQL
+	if _, err := repo.Query(ctx).Where("status", 1).Get(ctx); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("未声明范围应返回 invalid_argument: %v", err)
+	}
+	if len(fe.querySQL) != 0 {
+		t.Fatalf("构建期错误不应执行 SQL: %v", fe.querySQL)
+	}
+
+	// 显式逃生口：仅恢复 1.x 的 LIMIT 0 安全空集
+	legacy := orm.New[User](fe, orm.WithoutRequireQueryLimit[User]())
+	items, err := legacy.Query(ctx).Where("status", 1).Get(ctx)
 	if err != nil || len(items) != 0 {
-		t.Fatalf("未声明范围应返回空集: %v items=%d", err, len(items))
+		t.Fatalf("逃生口未声明范围应返回空集: %v items=%d", err, len(items))
 	}
 	if !contains(fe.querySQL[0], "LIMIT 0") || strings.Count(fe.querySQL[0], "LIMIT") != 1 {
-		t.Fatalf("默认契约应生成且仅生成一个 LIMIT 0: %s", fe.querySQL[0])
+		t.Fatalf("逃生口契约应生成且仅生成一个 LIMIT 0: %s", fe.querySQL[0])
 	}
 
 	// NoLimit：无 LIMIT 子句，正常读取
@@ -368,7 +381,7 @@ func TestTimestampColumnOverrideADR004(t *testing.T) {
 		orm.WithTimestampColumns[User]("create_time", "update_time"),
 		orm.WithDeletedAtColumn[User]("delete_time"))
 	// 软删除过滤应使用覆盖列名
-	_, _ = repo.Query(context.Background()).Get(context.Background())
+	_, _ = repo.Query(context.Background()).NoLimit().Get(context.Background())
 	if !contains(fe.querySQL[0], `"delete_time" IS NULL`) {
 		t.Fatalf("软删除列覆盖失效（ADR-004）: %s", fe.querySQL[0])
 	}

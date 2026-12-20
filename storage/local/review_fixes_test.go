@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/storage/local"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/storage/local"
 )
 
 // 回归 B-23：真实 symlink 逃逸返回 invalid_argument（结构化判定），缺失返 not_found。

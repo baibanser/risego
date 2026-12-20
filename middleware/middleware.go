@@ -10,9 +10,9 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Recover 恢复 handler 链上的 panic，转 500 包络（S17：堆栈仅进日志）。

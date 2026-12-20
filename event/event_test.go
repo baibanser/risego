@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/event"
-	"github.com/baibanser/risego/internal/testpg"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/event"
+	"github.com/baibanser/risego/v2/internal/testpg"
 )
 
 func openEventDB(t *testing.T) *database.DB {

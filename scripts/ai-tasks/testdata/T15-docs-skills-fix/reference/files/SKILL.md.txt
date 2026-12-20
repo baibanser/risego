@@ -1,0 +1,6 @@
+# docdemo skill
+
+适用版本：v2.0.0+
+
+Declare relations with `WithBelongsTo/WithHasOne/WithHasMany/WithManyToMany` and load with explicit `Preload` (batch IN queries).
+PUT uses `UpdateFields`; PATCH uses `orm.Optional` + `PatchOf` + `UpdatePatch`; validation uses `validate` labels or `FromRulesE`.

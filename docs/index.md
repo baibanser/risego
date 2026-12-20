@@ -10,7 +10,7 @@ TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架。
 ## 快速开始
 
 ```bash
-go install github.com/baibanser/risego/cmd/rise@latest
+go install github.com/baibanser/risego/v2/cmd/rise@latest
 rise new myapp --module myapp   # 默认 minimal（核心层）；--template api|web|admin 为生产/进阶模板
 cd myapp && go mod tidy && go run . serve
 curl http://localhost:8080/api/v1/healthz
@@ -18,9 +18,9 @@ curl http://localhost:8080/api/v1/healthz
 
 分层入门（基础 minimal / 进阶 api|web|admin / 专业 opt-in）见 [快速开始](quickstart.md)；包级边界见 [架构边界与包层级](architecture-boundaries.md)。
 
-AI 开发与验收：可运行示例矩阵见 [examples/README.md](https://github.com/baibanser/risego/blob/main/examples/README.md)，AI 开发任务集与验收脚本见 [AI 开发任务](ai-tasks.md)，正式结果台账见 [AI 任务结果台账](ai-task-ledger.md)（与真实采用台账 [adopters.md](adopters.md) 分开）。
+AI 开发与验收：先读 [AI 项目上下文入口](ai-context.md)（首次阅读清单、使用/贡献路径、稳定 API/禁止项/验证命令）；可运行示例矩阵见 [examples/README.md](https://github.com/baibanser/risego/blob/main/examples/README.md)，AI 开发任务集与验收脚本见 [AI 开发任务](ai-tasks.md)，正式结果台账见 [AI 任务结果台账](ai-task-ledger.md)（与真实采用台账 [adopters.md](adopters.md) 分开）。
 
-详细文档见左侧导航（01–06 规范、模板系统、ADR、性能/安全清单）。
+文档导航：按任务开发看 [按任务指南](guides/README.md)，查 API 条款看 [参考手册](reference/README.md)，从 TP5.1/v1.x 升级看 [迁移与弃用](migration/README.md)；各规范全文见左侧导航（01–06 规范、模板系统、ADR、性能/安全清单）。
 
 模板系统：[总览](template/README.md) · [专项设计](template/design.md)（ADR-022 已采纳；v1.6.0 已交付 M1–M4：语法层、布局继承、过滤器、`Globals`、开发错误页与 `view:check`/`view:list`）。
 
@@ -28,7 +28,7 @@ Starter 模板：`rise new myapp --template minimal|api|web|admin`（`minimal` �
 
 ## 版本
 
-当前：v1.8.2（示例配置文档完善：blog-api config 全量配置项注释/数据库连接池与 JWT audience 配置；含 v1.8.1 DAST 修复与 v1.8.0 治理内容，ADR-062–072）：核心/可选/专业三层边界与默认路径、minimal 默认模板与多模块闭环、CRUD PUT/PATCH/UUID 主键与生成物集成测试/迁移接线、AI 任务集与首轮真实记录、真实组件生命周期联动与持续回归门禁；公开导出 API 兼容（api-surface 仅清理未导出接收者条目，无移除/改名/签名变更）。
+当前：v2.0.0（V2.0 主版本：TP5.1 体验对齐、模块路径 /v2 与 17 项签名兼容裁决；默认严格查询范围、minimal 配置收敛、多模块/Quick Start CRUD 分页、验证 tp 兼容层与实例验证器、模板 L2/分页、Session/Cookie、CLI 生成器、AI 任务集 T01–T15；公开导出 API 相对 v1.8.2 为 0 移除/17 签名变更 major BREAKING，ADR-092 放行；强隔离 AI 复跑与外部采用仍待完成）。
 
 历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 

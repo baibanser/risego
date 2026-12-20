@@ -1,6 +1,6 @@
 package model
 
-import "github.com/baibanser/risego/orm"
+import "github.com/baibanser/risego/v2/orm"
 
 // Order 订单模型；显式表名避免与 SQL 保留字冲突。
 type Order struct {

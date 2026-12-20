@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
 	goredis "github.com/redis/go-redis/v9"
 )
 

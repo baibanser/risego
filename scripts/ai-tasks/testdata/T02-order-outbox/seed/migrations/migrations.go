@@ -1,8 +1,8 @@
 package migrations
 
 import (
-	"github.com/baibanser/risego/migrate"
-	"github.com/baibanser/risego/schema"
+	"github.com/baibanser/risego/v2/migrate"
+	"github.com/baibanser/risego/v2/schema"
 )
 
 // CreateOrders 创建订单表。

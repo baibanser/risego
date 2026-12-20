@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 // RequestTimeout 单请求超时（总纲 §6.3 三层超时之一）：

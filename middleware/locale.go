@@ -3,8 +3,8 @@
 package middleware
 
 import (
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/lang"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/lang"
 )
 
 // Locale 解析请求 locale（v1.1.2 深化）：会话优先，Accept-Language 兜底。

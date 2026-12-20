@@ -21,9 +21,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/lang"
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/lang"
+	"github.com/baibanser/risego/v2/validate"
+	"github.com/baibanser/risego/v2/view"
 )
 
 // ShutdownStage 停机阶段（总纲 §11.5 顺序固定）：
@@ -155,11 +156,12 @@ type App struct {
 	router                *Router
 	encoder               Encoder
 	errorHandler          ErrorHandler
-	templates             *template.Template // ctx.View 使用（WithTemplates 逃生口）
-	viewCfg               *view.Config       // WithViewConfig：view 模板系统配置
-	viewFuncs             template.FuncMap   // WithViewFuncs：与 viewCfg.Funcs 合并
-	views                 *view.Manager      // 构建后的 view 管理器（nil = 未启用）
-	maxUpload             int64              // 请求体/上传大小上限，默认 8MB（v1.7.2 F-05）
+	validator             *validate.Validator // WithValidator：Context.Bind 使用的实例验证器（nil = 包级默认）
+	templates             *template.Template  // ctx.View 使用（WithTemplates 逃生口）
+	viewCfg               *view.Config        // WithViewConfig：view 模板系统配置
+	viewFuncs             template.FuncMap    // WithViewFuncs：与 viewCfg.Funcs 合并
+	views                 *view.Manager       // 构建后的 view 管理器（nil = 未启用）
+	maxUpload             int64               // 请求体/上传大小上限，默认 8MB（v1.7.2 F-05）
 	translator            lang.Translator
 	healthChecks          map[string]HealthCheck
 	trusted               []netip.Prefix // 受信代理网段；空 = 不信任任何代理（S15 默认拒绝）
@@ -201,6 +203,10 @@ func WithDB(db DatabasePinger) Option { return func(a *App) { a.db = db } }
 
 // WithEncoder 自定义包络编码（文档 03 §5.2）。
 func WithEncoder(e Encoder) Option { return func(a *App) { a.encoder = e } }
+
+// WithValidator 注入实例级验证器（RG20-028，ADR-075）：Context.Bind 校验优先使用该实例
+// （实例规则/消息生效）；未配置或传入 nil 时回退 validate.Struct 的包级默认实例。
+func WithValidator(v *validate.Validator) Option { return func(a *App) { a.validator = v } }
 
 // WithErrorHandler 自定义错误映射。
 func WithErrorHandler(h ErrorHandler) Option { return func(a *App) { a.errorHandler = h } }
@@ -392,7 +398,13 @@ func (a *App) Routes(fn func(r *Router)) {
 	a.mu.Unlock()
 	a.router.compile(globalSnapshot)
 	notFoundEntry := &routeEntry{pattern: unmatchedRoutePattern, handler: a.notFoundHandler()}
-	notFoundEntry.compiled = a.compileChain(globalSnapshot, nil, a.notFoundHandler())
+	fallbackHandler := notFoundEntry.handler
+	var fallbackMws []Middleware
+	if a.router.fallbackSet {
+		fallbackHandler = a.router.fallback
+		fallbackMws = a.router.fallbackMws
+	}
+	notFoundEntry.compiled = a.compileChain(globalSnapshot, fallbackMws, fallbackHandler)
 	// P-06：405 中间件链构建期预编译一次，请求期只设置本次 Allow 方法集合。
 	methodNotAllowedEntry := &routeEntry{pattern: methodNotAllowedRoutePattern, handler: a.methodNotAllowedHandler()}
 	methodNotAllowedEntry.compiled = a.compileChain(globalSnapshot, nil, methodNotAllowedEntry.handler)

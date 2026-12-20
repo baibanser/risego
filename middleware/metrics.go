@@ -3,8 +3,8 @@ package middleware
 import (
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/metrics"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/metrics"
 )
 
 // Metrics HTTP 指标中间件（总纲 §11.2）：

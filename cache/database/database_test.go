@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	cachedatabase "github.com/baibanser/risego/cache/database"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/internal/testpg"
+	"github.com/baibanser/risego/v2/cache"
+	cachedatabase "github.com/baibanser/risego/v2/cache/database"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/testpg"
 )
 
 func newCacheStore(t *testing.T) (context.Context, *cachedatabase.Store) {

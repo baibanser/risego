@@ -4,5 +4,5 @@ package templates
 
 import "embed"
 
-//go:embed all:starter all:starter-minimal all:starter-web all:starter-admin all:crud
+//go:embed all:starter all:starter-minimal all:starter-web all:starter-admin all:crud all:module all:simple all:command all:middleware
 var FS embed.FS

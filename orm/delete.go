@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // DeleteByIDs 按主键集合批量删除（v1.4.0 B2）：有软删除列 → UPDATE
@@ -156,6 +156,45 @@ func (r *Repository[T]) Delete(ctx context.Context, id any) error {
 		return err
 	}
 	if n == 0 {
+		return errs.ErrNotFound
+	}
+	if r.hooks.has(hookAfterDelete) && hookTarget != nil {
+		return r.hooks.run(ctx, hookTarget, hookAfterDelete)
+	}
+	return nil
+}
+
+// ForceDelete 按主键物理删除（即使模型启用软删除也执行 DELETE，不附加 deleted_at 过滤），
+// 可清理已软删行；遵守租户 fail-closed 并触发 BeforeDelete/AfterDelete 钩子；0 行返回
+// errs.ErrNotFound。不改变 Delete 对软删除模型的默认软删行为（ADR-077）。
+func (r *Repository[T]) ForceDelete(ctx context.Context, id any) error {
+	database.CheckGuard(ctx, r.exec)
+	tid, terr := r.requireTenant(ctx)
+	if terr != nil {
+		return terr
+	}
+	var hookTarget *T
+	if r.hooks.has(hookBeforeDelete) || r.hooks.has(hookAfterDelete) {
+		m, err := r.Query(ctx).Unscoped().Where(r.meta.pkCol, id).First(ctx)
+		if err != nil {
+			return err
+		}
+		hookTarget = m
+		if err := r.hooks.run(ctx, m, hookBeforeDelete); err != nil {
+			return err
+		}
+	}
+	sql := "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(1)
+	args := []any{id}
+	if r.tenantScoped() {
+		sql += " AND " + r.qIdent(r.tenantCol) + " = " + r.ph(2)
+		args = append(args, tid)
+	}
+	tag, err := r.execSQL(ctx, sql, args...)
+	if err != nil {
+		return wrapDB(err)
+	}
+	if tag.RowsAffected() == 0 {
 		return errs.ErrNotFound
 	}
 	if r.hooks.has(hookAfterDelete) && hookTarget != nil {

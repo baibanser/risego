@@ -3,11 +3,11 @@
 package routes
 
 import (
-	"github.com/baibanser/risego"
-	webcontroller "github.com/baibanser/risego/examples/blog-api/app/web/controller"
-	"github.com/baibanser/risego/middleware"
-	"github.com/baibanser/risego/session"
-	"github.com/baibanser/risego/session/memory"
+	"github.com/baibanser/risego/v2"
+	webcontroller "github.com/baibanser/risego/v2/examples/blog-api/app/web/controller"
+	"github.com/baibanser/risego/v2/middleware"
+	"github.com/baibanser/risego/v2/session"
+	"github.com/baibanser/risego/v2/session/memory"
 )
 
 // RegisterWeb 注册静态资源与文章列表/详情/新建/发布/删除页面路由。

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2/schedule"
 )
 
 // 回归 B-27：RunOnce 立即以当前时间执行首轮，不等默认 1s ticker；已取消 ctx 不执行任务。

@@ -3,8 +3,8 @@ package controller
 import (
 	"strconv"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/paginate"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/paginate"
 
 	"example.com/risego-ai-t01/model"
 	"example.com/risego-ai-t01/service"

@@ -7,12 +7,12 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/baibanser/risego/cache/memory"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/examples/blog-api/app/api/model"
-	"github.com/baibanser/risego/examples/blog-api/app/api/service"
-	"github.com/baibanser/risego/examples/blog-api/app/api/validate"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/cache/memory"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/model"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/service"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/validate"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // 用户完整 CRUD + 详情缓存一致性（PG 集成）：

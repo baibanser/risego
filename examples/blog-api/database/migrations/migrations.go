@@ -2,7 +2,7 @@
 // 编号可用 rise make:migration 生成）。
 package migrations
 
-import "github.com/baibanser/risego/migrate"
+import "github.com/baibanser/risego/v2/migrate"
 
 // All 返回全部迁移，供 cli.Options.Migrations 注入。
 func All() []migrate.Migration {

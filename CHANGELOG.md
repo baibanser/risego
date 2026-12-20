@@ -2,6 +2,35 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.0.0] — V2.0 主版本：TP5.1 体验对齐、模块路径 /v2 与 17 项签名兼容裁决
+
+### Added
+
+- **AI 任务集 2.0（T06–T15）与台账回归规程（ADR-091，RG20-052/053）**：`scripts/ai-tasks/manifest.tsv` 扩展为 15 任务并更新 runner 静态守卫；新增 T06–T15 任务文档与夹具（seed/隐藏验收/参考解），覆盖 CRUD/分页/TP 验证/路由选项与 PATCH/模板 L2/迁移/补测试/PG18 ORM/模块边界/文档修复；`selfcheck --static`/真实 PG `--all` 夹具校准通过（非正式结果）；台账新增失败归因、受影响任务复跑映射、夹具变更记录与按任务类型统计口径，新增 `docs/ai-task-runs/README.md`；受控盲测首轮 T06–T15 × 2 模型 15/20=75%（未达 ≥90% 目标），失败回归 5/5 不计首轮，强隔离完整复跑待执行（不伪造通过率）。
+- **文档信息架构与迁移指南（ADR-090，RG20-055/060/061）**：新增 `docs/migration/tp51-to-risego.md`、`docs/migration/v1-to-v2.md`（含 doctest 编译的 Go 示例，V2.0 交付副本位于 `docs/v2/migration/`）、`docs/migration/README.md`（迁移/弃用/逃生口集中表）、`docs/guides/README.md`（按任务指南）、`docs/reference/README.md`（参考与教程分离）；`mkdocs.yml` 导航按“快速开始/按任务指南/迁移与弃用/AI 开发任务/参考手册”重整；新增 `internal/examplecheck` 示例矩阵与禁用 API 门禁，CI 增加示例编译单测步骤，`examples/blog-api` 改用声明式 `Preload("Comments")` 与 `UpdateFields` 投影更新。
+- **AI 项目上下文入口与 Skills 门禁（ADR-089，RG20-050/051）**：新增 `docs/ai-context.md`（权威/证据优先级、使用与贡献路径、首次阅读清单、稳定 API/推荐/禁止/验证命令、16 Skills 清单与子目录规则地图），从 `AGENTS.md`/`CLAUDE.md`/`README.md`/`llms.txt`/`docs/index.md`/`docs/ai-tasks.md`/`mkdocs.yml` 链接；新增子目录规则 `.agents/skills/AGENTS.md`、`internal/templates/AGENTS.md`；`skillcheck` 新增必需章节与代码围栏校验（说明用 ` ```text `，可执行 ` ```go ` 必须为含 `package` 的完整可编译块），`risego-project` 提供首个可编译 Skill 示例（doctest 10 块），并新增仓库 16 Skills 与文档入口守卫测试。
+- **PostgreSQL 数组映射与 PG18 验证（ADR-088，RG20-032/034）**：`database.Scan`/`QueryAs` 与 ORM 支持 PostgreSQL 数组（`TEXT[]`/`INTEGER[]` 等经 pgx 返回 `[]any`）映射到 Go 切片（如 `[]string`/`[]int32`/`[]int64`），逐元素转换并检查类型/溢出；任一元素失败整体报错且不部分写入；`[]byte` 行为不变。新增真实 PostgreSQL 集成测试：四类关系查询预算/N+1/投影与 `Load*` 降级（`orm/relation_budget_integration_test.go`）、UUID/JSONB/数组/enum/`NUMERIC(38,18)`/DATE/TIMESTAMPTZ/NULL 往返（`database/pg18_types_integration_test.go`、`orm/pg_types_pg18_integration_test.go`）、小连接池并发/保存点/回滚/取消/错误映射（`database/pg18_tx_integration_test.go`）。
+- **分层依赖闭包守卫与默认配置收敛（ADR-087，RG20-010/011）**：`internal/archcheck` 模板 core-only 扫描覆盖全部 `.go.tmpl`，新增按模板叠层合并的传递闭包守卫（Starter 闭包零 optional/professional，`minimal` 不直接依赖 `tenant`/专业能力）；`internal/scaffold/template_files_test.go` 覆盖 minimal 配置唯一、最小 `.env.example`、四模板配置 YAML 可解析、`config.Load` 名称与生成配置一致、`database.yaml` 默认零值加载与 env 覆盖。
+- **查询范围兼容逃生口（ADR-086，RG20-031）**：`database.WithoutRequireQueryLimit()`、`(*database.QueryBuilder).WithoutRequireQueryLimit()`、`orm.WithoutRequireQueryLimit[T]()`；仅恢复 1.x 行为——顶层读查询未声明 `Limit/Page/NoLimit` 时渲染 `LIMIT 0` 安全空集，**不是**无限读取（显式无限读取仍为 `NoLimit()`）；嵌入子查询/CTE/UNION 分支不放宽。
+
+### Changed
+
+- **关系加载查询预算契约（ADR-088，RG20-032）**：`WithHasMany`+`WithHasOne`+`WithManyToMany` 显式 `Preload` 固定为 5 条查询（父 1 + HasMany 1 + HasOne 1 + ManyToMany 中间表/子表各 1），`WithBelongsTo` 为 2 条，不随父行数增长；`Field`+关系仅 `Preload` 保持 `invalid_argument`；`Load*` 保持批量降级路径 1 条查询。
+- **minimal Starter 配置收敛（RG20-011/ADR-087）**：`rise new` 默认 `minimal` 仅生成并读取 `config/database.yaml` 与最小 `.env.example`（`RISEGO_APP_ADDR` 可选、`RISEGO_DATABASE_DSN` 启用数据库/`/readyz`/迁移、连接池 env 可选），不再生成未读取的 `config/{app,auth,cache,log,queue,session}.yaml` 与生产设施 env 变量；`api`/`web`/`admin` 保持完整七件套配置模板。仅影响新生成项目，已有项目不自动改写；无公开 Go API 变更。
+- **BREAKING：查询范围默认严格（ADR-058/064/086，RG20-031）**：`database`（`NewQueryBuilder`/DB/Tx/Compound）与 `orm.Repository.Query` 默认严格——顶层读查询未声明 `Limit`/`Page`/`NoLimit` 在构建期返回 `invalid_argument` 且不执行 SQL，不再默认渲染 `LIMIT 0`。`First`/`Value`/`Count`/`Paginate`/`CursorPaginate`/`Chunk`、ORM 关联预载与显式 `NoLimit()` 放行；`Limit(0)`/非法分页/负数参数继续报错；写操作语义不变。Starter 模板直接使用默认严格，不再显式传 `WithRequireQueryLimit()`。
+- `database.WithRequireQueryLimit()`、`(*database.QueryBuilder).RequireQueryLimit()`、`orm.WithRequireQueryLimit[T]()` 语义调整为“显式要求严格（默认行为）”，用于覆盖逃生口，签名不变。
+
+### Fixed
+
+- **`WithTxGuard` 检测优先级**（ADR-088，RG20-034）：`QueryBuilder` 读/写终结方法在 SQL 构建与严格范围校验前执行事务误用检测；修复默认严格范围（ADR-086）下事务闭包内误用 `db` 被 `invalid_argument` 抢先返回、未按文档 panic 的问题。
+
+### 升级说明（v1.x → V2.0）
+
+- **BREAKING：模块路径与导入**（ADR-092）：module path 升为 `github.com/baibanser/risego/v2`；外部项目更新 `go.mod` 与全部 import 为 `/v2/...`，CLI 改为 `go install github.com/baibanser/risego/v2/cmd/rise@v2.0.0`；相对 v1.8.2 有 17 项签名变更（`cli.Options.Commands`、`Router/Group` 路由方法增加 `...RouteOption`、`Router.Resource`、`RouteInfo` 新字段），放行 ADR 为 `ADR-092`，迁移细节见 `docs/migration/v1-to-v2.md`。
+- 检查所有 `*.Query(ctx)...Get(ctx)` / `db.Table(...).Get(ctx)` / `QueryBuilder.Build()` 调用，显式声明读取范围：单条用 `First`/`Find`/`Value`，分页用 `Page`/`Paginate`，确认需要全量时显式 `NoLimit()`。
+- 过渡期可对旧代码显式使用 `database.WithoutRequireQueryLimit()` / `(*QueryBuilder).WithoutRequireQueryLimit()` / `orm.WithoutRequireQueryLimit[T]()` 恢复 `LIMIT 0` 安全空集；不要将逃生口当作无限查询开关。嵌入子查询/CTE/UNION 分支始终需要显式范围。
+- 详见 `docs/04-数据库与ORM设计规范.md` §0.1/§4.2、`docs/adr/ADR-086-*` 与 `docs/adr/ADR-058/064`。
+
 ## [v1.8.2] — 示例配置文档完善（blog-api config 全量注释）
 
 ### Added

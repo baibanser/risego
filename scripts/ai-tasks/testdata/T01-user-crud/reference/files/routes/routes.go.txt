@@ -1,7 +1,7 @@
 package routes
 
 import (
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 
 	"example.com/risego-ai-t01/controller"
 	"example.com/risego-ai-t01/service"

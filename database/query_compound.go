@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // CompoundQuery UNION / UNION ALL 复合查询（R-13/ADR-045）。
@@ -29,7 +29,7 @@ type CompoundQuery struct {
 	logger            *slog.Logger
 	slowThreshold     time.Duration
 	queryTimeout      time.Duration
-	requireQueryLimit bool
+	allowMissingRange bool // 顶层兼容逃生口，继承首分支（ADR-086；零值严格）
 	table             string
 }
 
@@ -51,7 +51,7 @@ func newCompound(left, right *QueryBuilder, op string) *CompoundQuery {
 	c.ops = []string{"", op}
 	c.q, c.db, c.metrics, c.logger = left.q, left.db, left.metrics, left.logger
 	c.slowThreshold, c.queryTimeout, c.table = left.slowThreshold, left.queryTimeout, left.table
-	c.requireQueryLimit = left.requireQueryLimit
+	c.allowMissingRange = left.allowMissingRange
 	return c
 }
 
@@ -200,7 +200,7 @@ func (c *CompoundQuery) buildSelect(generic bool) (string, []any, error) {
 		r.sb.WriteString(" LIMIT " + strconv.Itoa(c.limit))
 	case c.noLimit:
 	default:
-		if c.requireQueryLimit {
+		if !c.allowMissingRange {
 			return "", nil, queryLimitRequiredErr()
 		}
 		r.sb.WriteString(" LIMIT 0")

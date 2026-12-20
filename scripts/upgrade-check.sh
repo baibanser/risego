@@ -11,9 +11,9 @@ module upgradecheck
 
 go 1.27.0
 
-require github.com/baibanser/risego v0.0.0
+require github.com/baibanser/risego/v2 v2.0.0
 
-replace github.com/baibanser/risego => $ROOT
+replace github.com/baibanser/risego/v2 => $ROOT
 MOD
 cat > main.go <<'GO'
 package main
@@ -23,13 +23,13 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/config"
-	"github.com/baibanser/risego/middleware"
-	"github.com/baibanser/risego/orm"
-	"github.com/baibanser/risego/queue"
-	"github.com/baibanser/risego/session"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/config"
+	"github.com/baibanser/risego/v2/middleware"
+	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/queue"
+	"github.com/baibanser/risego/v2/session"
 )
 
 type User struct {

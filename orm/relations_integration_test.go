@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // R-13/ADR-046：真实 PostgreSQL 验证声明式关系、软删除过滤、事务重绑、Cursor 与 N+1 报告。

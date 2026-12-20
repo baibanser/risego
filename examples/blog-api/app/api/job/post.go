@@ -5,8 +5,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/baibanser/risego/examples/blog-api/app/api/model"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/model"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // SummarizePostJob 文章摘要任务：创建文章后由 queue:work 消费，
@@ -16,6 +16,10 @@ import (
 type SummarizePostJob struct {
 	repo   *orm.Repository[model.Post]
 	PostID int64 `json:"post_id"`
+}
+
+type postSummaryMask struct {
+	Summary bool `db:"summary"`
 }
 
 // NewSummarizePostJob 构造（Dispatch 侧使用）。
@@ -33,5 +37,8 @@ func (j *SummarizePostJob) Handle(ctx context.Context) error {
 		return err
 	}
 	summary := fmt.Sprintf("自动摘要：%s（正文 %d 字）", p.Title, len([]rune(p.Body)))
-	return j.repo.UpdateByID(ctx, p.ID, map[string]any{"summary": summary})
+	p.Summary = summary
+	// 仅更新 summary 列（推荐 UpdateFields 投影更新；不写回其他字段）。
+	_, err = j.repo.UpdateFields(ctx, p.ID, p, orm.FieldsOf[model.Post](&postSummaryMask{Summary: true}))
+	return err
 }

@@ -1,7 +1,7 @@
 // Package model 定义 orders 模块的领域模型。
 package model
 
-import "github.com/baibanser/risego/orm"
+import "github.com/baibanser/risego/v2/orm"
 
 // Order 订单模型（ORM 模型；内存示例路径同样复用该模型）。
 type Order struct {

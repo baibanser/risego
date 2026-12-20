@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/view/internal/tmplerr"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/view/internal/tmplerr"
 )
 
 // 模板错误码（ADR-022、docs/06 §7）。全部按服务端错误处理：

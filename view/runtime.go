@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"math"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,12 @@ func (r *runtime) funcs() template.FuncMap {
 		"__rgValue":        r.value,
 		"__rgDig":          r.dig,
 		"__rgKey":          rgKey,
+		"__rgWindow":       rgWindow,
+		"__rgMod":          rgMod,
+		"__rgIn":           rgIn,
+		"__rgNotIn":        rgNotIn,
+		"__rgBetween":      rgBetween,
+		"__rgNotBetween":   rgNotBetween,
 		"__rgEmpty":        rgEmpty,
 		"__rgPresent":      rgPresent,
 		"__rgDefault":      rgDefault,
@@ -300,6 +307,231 @@ func rgKey(collection, index, val any) any {
 		return n + 1
 	}
 	return index
+}
+
+// rgEntry 是 volist 窗口循环的键值条目（产物模板内部使用）。
+type rgEntry struct {
+	Key   any
+	Value any
+}
+
+// rgMod 计算 mod 属性（0 基循环索引对正整数取模）。
+func rgMod(index, mod int) int {
+	if mod <= 0 || index < 0 {
+		return 0
+	}
+	return index % mod
+}
+
+// rgWindow 按 offset/length 窗口生成循环条目；slice/array 的 Key 为窗口内 1 起序号，
+// map 保持键本身（按基本类型键排序，与模板 range 一致）。无效/空集合返回 nil。
+func rgWindow(collection any, offset, length int) []rgEntry {
+	if collection == nil {
+		return nil
+	}
+	rv := reflect.ValueOf(collection)
+	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	start, end := 0, 0
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array:
+		n := rv.Len()
+		start, end = windowBounds(n, offset, length)
+		if start >= end {
+			return nil
+		}
+		out := make([]rgEntry, 0, end-start)
+		for j := start; j < end; j++ {
+			if !rv.Index(j).CanInterface() {
+				continue
+			}
+			out = append(out, rgEntry{Key: j - start + 1, Value: rv.Index(j).Interface()})
+		}
+		return out
+	case reflect.Map:
+		keys := rv.MapKeys()
+		sort.SliceStable(keys, func(i, j int) bool { return compareMapKeys(keys[i], keys[j]) })
+		n := len(keys)
+		start, end = windowBounds(n, offset, length)
+		if start >= end {
+			return nil
+		}
+		out := make([]rgEntry, 0, end-start)
+		for j := start; j < end; j++ {
+			val := rv.MapIndex(keys[j])
+			if !keys[j].CanInterface() || !val.IsValid() || !val.CanInterface() {
+				continue
+			}
+			out = append(out, rgEntry{Key: keys[j].Interface(), Value: val.Interface()})
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func windowBounds(n, offset, length int) (int, int) {
+	if offset > n {
+		offset = n
+	}
+	start := offset
+	end := n
+	if length >= 0 && start+length < end {
+		end = start + length
+	}
+	return start, end
+}
+
+func compareMapKeys(a, b reflect.Value) bool {
+	for a.Kind() == reflect.Interface || a.Kind() == reflect.Pointer {
+		if a.IsNil() || b.IsNil() {
+			return false
+		}
+		a, b = a.Elem(), b.Elem()
+	}
+	switch a.Kind() {
+	case reflect.String:
+		return a.String() < b.String()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return a.Int() < b.Int()
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return a.Uint() < b.Uint()
+	case reflect.Float32, reflect.Float64:
+		return a.Float() < b.Float()
+	case reflect.Bool:
+		return !a.Bool() && b.Bool()
+	}
+	if a.CanInterface() && b.CanInterface() {
+		return fmt.Sprint(a.Interface()) < fmt.Sprint(b.Interface())
+	}
+	return false
+}
+
+// rgIn 判断 v 是否在集合中：字符串按逗号拆分（TP explode 语义），slice/array/map 取元素，
+// 其余按单元素比较；比较复用 rgEq 的宽松数值/字符串规则。
+func rgIn(v, set any) (bool, error) {
+	items := rgSetItems(set)
+	for _, it := range items {
+		eq, err := rgEq(v, it, false)
+		if err != nil {
+			return false, err
+		}
+		if eq {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func rgNotIn(v, set any) (bool, error) {
+	ok, err := rgIn(v, set)
+	if err != nil {
+		return false, err
+	}
+	return !ok, nil
+}
+
+func rgSetItems(set any) []any {
+	if set == nil {
+		return nil
+	}
+	rv := reflect.ValueOf(set)
+	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+	}
+	switch rv.Kind() {
+	case reflect.String:
+		parts := strings.Split(rv.String(), ",")
+		out := make([]any, 0, len(parts))
+		for _, p := range parts {
+			out = append(out, strings.TrimSpace(p))
+		}
+		return out
+	case reflect.Slice, reflect.Array:
+		out := make([]any, 0, rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			if rv.Index(i).CanInterface() {
+				out = append(out, rv.Index(i).Interface())
+			}
+		}
+		return out
+	case reflect.Map:
+		keys := rv.MapKeys()
+		sort.SliceStable(keys, func(i, j int) bool { return compareMapKeys(keys[i], keys[j]) })
+		out := make([]any, 0, len(keys))
+		for _, k := range keys {
+			val := rv.MapIndex(k)
+			if val.IsValid() && val.CanInterface() {
+				out = append(out, val.Interface())
+			}
+		}
+		return out
+	default:
+		return []any{set}
+	}
+}
+
+// rgBetween 判断 low <= v <= high；边界来自逗号字符串或恰含 2 元素的 slice/array。
+func rgBetween(v, bounds any) (bool, error) {
+	low, high, err := rgBounds(bounds)
+	if err != nil {
+		return false, err
+	}
+	ge, err := rgOrdered(">=")(v, low)
+	if err != nil {
+		return false, err
+	}
+	le, err := rgOrdered("<=")(v, high)
+	if err != nil {
+		return false, err
+	}
+	return ge && le, nil
+}
+
+func rgNotBetween(v, bounds any) (bool, error) {
+	ok, err := rgBetween(v, bounds)
+	if err != nil {
+		return false, err
+	}
+	return !ok, nil
+}
+
+func rgBounds(bounds any) (any, any, error) {
+	if bounds == nil {
+		return nil, nil, errExprType("between 需要两个边界值")
+	}
+	rv := reflect.ValueOf(bounds)
+	for rv.Kind() == reflect.Interface || rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return nil, nil, errExprType("between 需要两个边界值")
+		}
+		rv = rv.Elem()
+	}
+	switch rv.Kind() {
+	case reflect.String:
+		parts := strings.Split(rv.String(), ",")
+		if len(parts) != 2 {
+			return nil, nil, errExprType("between 的值必须包含两个逗号分隔边界")
+		}
+		return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), nil
+	case reflect.Slice, reflect.Array:
+		if rv.Len() != 2 || !rv.Index(0).CanInterface() || !rv.Index(1).CanInterface() {
+			return nil, nil, errExprType("between 的值必须恰好包含两个边界")
+		}
+		return rv.Index(0).Interface(), rv.Index(1).Interface(), nil
+	default:
+		return nil, nil, errExprType(fmt.Sprintf("between 不支持的值类型 %T", bounds))
+	}
 }
 
 func rgEmpty(v any) bool {

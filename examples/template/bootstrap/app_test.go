@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 func TestHomeRenders(t *testing.T) {

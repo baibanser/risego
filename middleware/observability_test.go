@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/cli"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/cli"
+	"github.com/baibanser/risego/v2/middleware"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )

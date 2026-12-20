@@ -8,8 +8,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/baibanser/risego/auth/rbac"
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/auth/rbac"
+	"github.com/baibanser/risego/v2/database"
 )
 
 func pgRBAC(t *testing.T) (context.Context, *rbac.Store) {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/internal/fieldmap"
+	"github.com/baibanser/risego/v2/internal/fieldmap"
 )
 
 type sameValuer string
@@ -184,5 +184,36 @@ func TestIntHelpers(t *testing.T) {
 	}
 	if u, ok := fieldmap.ToUint64(uint32(9)); !ok || u != 9 {
 		t.Fatalf("ToUint64 正常值: %d %v", u, ok)
+	}
+}
+
+func TestSliceElementConversion(t *testing.T) {
+	var strs []string
+	if err := setInto(&strs, []any{"a", "b,c", ""}, fieldmap.Options{}); err != nil || fmt.Sprint(strs) != "[a b,c ]" {
+		t.Fatalf("[]any -> []string 失败: %#v err=%v", strs, err)
+	}
+	var i32 []int32
+	if err := setInto(&i32, []any{int64(1), int(2), int32(3)}, fieldmap.Options{}); err != nil || fmt.Sprint(i32) != "[1 2 3]" {
+		t.Fatalf("[]any -> []int32 失败: %#v err=%v", i32, err)
+	}
+	var i64 []int64
+	if err := setInto(&i64, []int32{4, 5}, fieldmap.Options{}); err != nil || fmt.Sprint(i64) != "[4 5]" {
+		t.Fatalf("[]int32 -> []int64 失败: %#v err=%v", i64, err)
+	}
+	var arr []string
+	if err := setInto(&arr, [2]string{"x", "y"}, fieldmap.Options{}); err != nil || fmt.Sprint(arr) != "[x y]" {
+		t.Fatalf("数组 -> []string 失败: %#v err=%v", arr, err)
+	}
+	// 元素转换失败必须整体报 KindConvert，不留下部分写入。
+	orig := []int8{9}
+	if err := setInto(&orig, []any{int64(1), int64(128)}, fieldmap.Options{}); err == nil || kindOf(t, err) != fieldmap.KindConvert {
+		t.Fatalf("元素溢出应 KindConvert: %v", err)
+	}
+	if len(orig) != 1 || orig[0] != 9 {
+		t.Fatalf("失败时不应部分写入: %#v", orig)
+	}
+	var bad []int
+	if err := setInto(&bad, map[string]int{"a": 1}, fieldmap.Options{}); err == nil || kindOf(t, err) != fieldmap.KindConvert {
+		t.Fatalf("非数组源到 slice 应 KindConvert: %v", err)
 	}
 }

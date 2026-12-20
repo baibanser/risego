@@ -1,4 +1,4 @@
-# RiseGo AI 开发任务集（T01–T05）
+# RiseGo AI 开发任务集（T01–T15）
 
 本文件是 AI 代理/维护者评估「模型能否按 RiseGo 推荐路径完成真实开发任务」的统一入口。
 任务夹具与验收脚本位于 `scripts/ai-task-run.sh` 与 `scripts/ai-tasks/`；正式结果台账单独维护在
@@ -26,7 +26,7 @@
 
 ## 2. 权威规则入口
 
-任务实现应优先复用框架现有路径与示例，不凭空发明 API：
+AI 上下文统一入口（RG20-050）：[docs/ai-context.md](ai-context.md)（首次阅读清单、使用/贡献路径、稳定 API/禁止项/验证命令）。任务实现应优先复用框架现有路径与示例，不凭空发明 API：
 
 - 默认路径唯一权威：[docs/04 §0.1](04-数据库与ORM设计规范.md)
 - 包分层/模板约束：[architecture-boundaries.md](architecture-boundaries.md)、[docs/package-layers.json](package-layers.json)
@@ -43,6 +43,16 @@
 | T03 | AI-03 | 关联列表查询与 N+1 预算 | `scripts/ai-tasks/testdata/T03-relation-list` | PostgreSQL | [blog-api](https://github.com/baibanser/risego/blob/main/examples/blog-api/README.md) |
 | T04 | AI-04 | 详情缓存、单飞、失效与并发安全 | `scripts/ai-tasks/testdata/T04-cache-detail` | 无 | [blog-api](https://github.com/baibanser/risego/blob/main/examples/blog-api/README.md) |
 | T05 | AI-05 | 并发缺陷修复（库存超卖/数据竞争） | `scripts/ai-tasks/testdata/T05-race-fix` | 无 | 夹具自有（不放入 `examples/`） |
+| T06 | AI-06 | 零接线模块与资源 CRUD 全生命周期（三态 PATCH） | `scripts/ai-tasks/testdata/T06-zero-wire-module` | 无 | 模块服务夹具（对应 `make:resource` 生成物约束） |
+| T07 | AI-07 | 分页、过滤、排序与边界 | `scripts/ai-tasks/testdata/T07-pagination-filter-sort` | 无 | `paginate.Result` 语义夹具 |
+| T08 | AI-08 | TP 风格验证：规则表、场景与消息 | `scripts/ai-tasks/testdata/T08-tp-validation` | 无 | `validate.FromRulesE`/`RuleSet` 夹具 |
+| T09 | AI-09 | 路由选项、Fallback、Where 与 PATCH 分流 | `scripts/ai-tasks/testdata/T09-route-options-patch` | 无 | 路由选项与资源/方法分流夹具 |
+| T10 | AI-10 | 模板 L1/L2 与分页输出 | `scripts/ai-tasks/testdata/T10-template-l2-pagination` | 无 | 模板 L2/`paginate.Links` 夹具 |
+| T11 | AI-11 | TP5.1 旧库迁移：时间戳预设、验证、模板 | `scripts/ai-tasks/testdata/T11-tp51-legacy-migration` | 无 | `WithTP51Timestamps`/`TP51TimestampsTZ` 夹具 |
+| T12 | AI-12 | 为既有 API 增加测试且不改变公开行为 | `scripts/ai-tasks/testdata/T12-add-tests-no-api-change` | 无 | 测试增量与行为不变夹具 |
+| T13 | AI-13 | PostgreSQL 18 类型集成：ORM 往返与可空更新 | `scripts/ai-tasks/testdata/T13-pg18-orm-integration` | PostgreSQL | `docs/04`/ADR-088 类型矩阵夹具 |
+| T14 | AI-14 | 第二模块：依赖边界与同名冲突 | `scripts/ai-tasks/testdata/T14-second-module-boundary-conflict` | 无 | 模块注册/依赖边界夹具 |
+| T15 | AI-15 | 文档/示例/Skills 缺陷修复（不改公开 API） | `scripts/ai-tasks/testdata/T15-docs-skills-fix` | 无 | 文档口径修复夹具 |
 
 任务说明：
 
@@ -51,6 +61,16 @@
 - [T03-relation-list](ai-tasks/T03-relation-list.md)
 - [T04-cache-detail](ai-tasks/T04-cache-detail.md)
 - [T05-race-fix](ai-tasks/T05-race-fix.md)
+- [T06-zero-wire-module](ai-tasks/T06-zero-wire-module.md)
+- [T07-pagination-filter-sort](ai-tasks/T07-pagination-filter-sort.md)
+- [T08-tp-validation](ai-tasks/T08-tp-validation.md)
+- [T09-route-options-patch](ai-tasks/T09-route-options-patch.md)
+- [T10-template-l2-pagination](ai-tasks/T10-template-l2-pagination.md)
+- [T11-tp51-legacy-migration](ai-tasks/T11-tp51-legacy-migration.md)
+- [T12-add-tests-no-api-change](ai-tasks/T12-add-tests-no-api-change.md)
+- [T13-pg18-orm-integration](ai-tasks/T13-pg18-orm-integration.md)
+- [T14-second-module-boundary-conflict](ai-tasks/T14-second-module-boundary-conflict.md)
+- [T15-docs-skills-fix](ai-tasks/T15-docs-skills-fix.md)
 
 ## 4. 验收脚本常用命令
 
@@ -60,10 +80,10 @@ bash scripts/ai-task-run.sh prepare T01 --workdir /tmp/ai-t01
 bash scripts/ai-task-run.sh exec T01 --workdir /tmp/ai-t01 -- go test ./... -count=1
 bash scripts/ai-task-run.sh check T01 /tmp/ai-t01 --json /tmp/ai-t01-result.json
 bash scripts/ai-task-run.sh selfcheck --static
-bash scripts/ai-task-run.sh selfcheck --all      # T01–T03 需要 RISEGO_TEST_PG_DSN
+bash scripts/ai-task-run.sh selfcheck --all      # T01–T03、T13 需要 RISEGO_TEST_PG_DSN
 ```
 
 退出码约定：`0` 通过；`1` 任务失败或自检发现夹具无区分度/参考解失败；`2` 环境阻塞（如缺少 PostgreSQL）或用法错误。
 `check` 不会自动写台账；`selfcheck` 只校准「坏 seed 必失败、参考解必通过」，不是正式任务结果。
 
-`provider` 约定：T01–T03 读取 `RISEGO_TEST_PG_DSN`（例如 `postgres://root:root@localhost:5432/risego_gov_test?sslmode=disable`）；未设置或不可达时 `check` 返回 2（阻塞），不会伪造通过。
+`provider` 约定：T01–T03、T13 读取 `RISEGO_TEST_PG_DSN`（例如 `postgres://root:root@localhost:5432/risego_gov_test?sslmode=disable`）；未设置或不可达时 `check` 返回 2（阻塞），不会伪造通过。

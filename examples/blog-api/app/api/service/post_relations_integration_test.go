@@ -7,11 +7,11 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/baibanser/risego/cache/memory"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/examples/blog-api/app/api/model"
-	"github.com/baibanser/risego/examples/blog-api/app/api/service"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/cache/memory"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/model"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/service"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // 文章列表声明式关联：Paged index 按 include 显式 Preload，批量查询避免 N+1；

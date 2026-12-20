@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // ---- v1.4.0 B2：Repository 批量操作 ----

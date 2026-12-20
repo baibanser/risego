@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // F-04：占位符在构建期直接渲染为 PostgreSQL $n；WhereRaw 正确跳过引号/注释/dollar-quoted 中的 ?。
@@ -15,11 +15,12 @@ func TestPlaceholderRendering(t *testing.T) {
 	pgSQL, pgArgs, err := database.NewQueryBuilder("user").
 		Where("id", 1).
 		WhereRaw("note = '?' AND age > ? /* ? */ AND tag = $$?$$", 18).
+		NoLimit().
 		SQL()
 	if err != nil {
 		t.Fatalf("PG SQL: %v", err)
 	}
-	want := `SELECT * FROM "user" WHERE ("id" = $1) AND (note = '?' AND age > $2 /* ? */ AND tag = $$?$$) LIMIT 0`
+	want := `SELECT * FROM "user" WHERE ("id" = $1) AND (note = '?' AND age > $2 /* ? */ AND tag = $$?$$)`
 	if pgSQL != want {
 		t.Fatalf("PG SQL 不符:\n got: %s\nwant: %s", pgSQL, want)
 	}
@@ -28,7 +29,7 @@ func TestPlaceholderRendering(t *testing.T) {
 	}
 
 	// Build 保持 ? 离线形态
-	bSQL, _, err := database.NewQueryBuilder("user").Where("id", 1).WhereRaw("age > ?", 18).Build()
+	bSQL, _, err := database.NewQueryBuilder("user").Where("id", 1).WhereRaw("age > ?", 18).NoLimit().Build()
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -51,20 +52,20 @@ func TestWhereRawPlaceholderCountValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := database.NewQueryBuilder("user").WhereRaw(tc.raw, tc.args...).SQL()
+			_, _, err := database.NewQueryBuilder("user").WhereRaw(tc.raw, tc.args...).NoLimit().SQL()
 			if !errors.Is(err, errs.ErrInvalid) {
 				t.Fatalf("应返回 invalid_argument，实际: %v", err)
 			}
 		})
 	}
 	// R-13/ADR-043：无占位符的静态 WhereRaw 片段无需“凑参数”，直接允许。
-	sqlStatic, argsStatic, err := database.NewQueryBuilder("user").WhereRaw("1=1").SQL()
+	sqlStatic, argsStatic, err := database.NewQueryBuilder("user").WhereRaw("1=1").NoLimit().SQL()
 	if err != nil || len(argsStatic) != 0 || !strings.Contains(sqlStatic, "(1=1)") {
 		t.Fatalf("静态 WhereRaw 片段应允许空参数: sql=%s args=%v err=%v", sqlStatic, argsStatic, err)
 	}
 	// JSONB key exists 使用 jsonb_exists 后不再与占位符冲突
 	sql, args, err := database.NewQueryBuilder("doc").
-		Where("id", 1).WhereJSONKeyExists("meta", "status").SQL()
+		Where("id", 1).WhereJSONKeyExists("meta", "status").NoLimit().SQL()
 	if err != nil || !strings.Contains(sql, `jsonb_exists("meta", $2)`) || len(args) != 2 {
 		t.Fatalf("WhereJSONKeyExists 组合: sql=%s args=%v err=%v", sql, args, err)
 	}
@@ -113,6 +114,7 @@ func TestWritePlaceholdersContinueNumbering(t *testing.T) {
 func TestWhereOrLikeArgs(t *testing.T) {
 	sql, args, err := database.NewQueryBuilder("user").
 		Where("status", 1).WhereOrLike("name", "tom%").
+		NoLimit().
 		Build()
 	if err != nil {
 		t.Fatalf("Build: %v", err)

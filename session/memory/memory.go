@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/session"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/session"
 )
 
 // Store 内存会话驱动（测试/单实例开发用；生产用 session/redis）。

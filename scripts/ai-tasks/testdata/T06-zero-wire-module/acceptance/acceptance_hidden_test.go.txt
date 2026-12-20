@@ -1,0 +1,78 @@
+package bookstore_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"example.com/risego-ai-t06/bookstore"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
+)
+
+func TestAcceptanceBookCRUDLifecycle(t *testing.T) {
+	ctx := context.Background()
+	s := bookstore.NewStore()
+	if _, err := s.Create(ctx, bookstore.Book{Title: "", Author: "a"}); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("空标题 Create 应 invalid_argument: %v", err)
+	}
+	b1, err := s.Create(ctx, bookstore.Book{Title: "Go", Author: "alice", Status: "draft"})
+	if err != nil || b1.ID == 0 || b1.Title != "Go" {
+		t.Fatalf("Create 失败: %+v err=%v", b1, err)
+	}
+	b2, err := s.Create(ctx, bookstore.Book{Title: "SQL", Author: "bob", Status: "draft"})
+	if err != nil || b2.ID == b1.ID {
+		t.Fatalf("第二次 Create 应分配不同 ID: %+v vs %+v err=%v", b1, b2, err)
+	}
+	got, err := s.Get(ctx, b1.ID)
+	if err != nil || got.Title != "Go" || got.Author != "alice" {
+		t.Fatalf("Get 失败: %+v err=%v", got, err)
+	}
+	upd, err := s.Update(ctx, b1.ID, bookstore.Book{Title: "Go 2", Author: "carol", Status: "published"})
+	if err != nil || upd.ID != b1.ID || upd.Title != "Go 2" || upd.Author != "carol" || upd.Status != "published" {
+		t.Fatalf("Update 失败: %+v err=%v", upd, err)
+	}
+	if _, err := s.Update(ctx, 99999, bookstore.Book{Title: "x"}); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("未知 ID Update 应 ErrNotFound: %v", err)
+	}
+	if err := s.Delete(ctx, b2.ID); err != nil {
+		t.Fatalf("Delete 失败: %v", err)
+	}
+	if _, err := s.Get(ctx, b2.ID); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("删除后 Get 应 ErrNotFound: %v", err)
+	}
+	if err := s.Delete(ctx, b2.ID); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("重复 Delete 应 ErrNotFound: %v", err)
+	}
+}
+
+func TestAcceptancePatchTriState(t *testing.T) {
+	ctx := context.Background()
+	s := bookstore.NewStore()
+	b, err := s.Create(ctx, bookstore.Book{Title: "orig", Author: "alice", Status: "draft"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 未设置字段不修改。
+	got, err := s.Patch(ctx, b.ID, bookstore.Patch{})
+	if err != nil || got.Title != "orig" || got.Author != "alice" || got.Status != "draft" {
+		t.Fatalf("空 Patch 不应修改: %+v err=%v", got, err)
+	}
+	// Some 更新指定字段。
+	got, err = s.Patch(ctx, b.ID, bookstore.Patch{Title: orm.Some("new")})
+	if err != nil || got.Title != "new" || got.Author != "alice" || got.Status != "draft" {
+		t.Fatalf("Some 更新失败: %+v err=%v", got, err)
+	}
+	// Author Null 显式清空，其他不变。
+	got, err = s.Patch(ctx, b.ID, bookstore.Patch{Author: orm.Null[string]()})
+	if err != nil || got.Author != "" || got.Title != "new" || got.Status != "draft" {
+		t.Fatalf("Author Null 应清空: %+v err=%v", got, err)
+	}
+	// 非可空字段 Title Null 明确报错。
+	if _, err := s.Patch(ctx, b.ID, bookstore.Patch{Title: orm.Null[string]()}); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("Title Null 应 invalid_argument: %v", err)
+	}
+	if _, err := s.Patch(ctx, 99999, bookstore.Patch{}); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("未知 ID Patch 应 ErrNotFound: %v", err)
+	}
+}

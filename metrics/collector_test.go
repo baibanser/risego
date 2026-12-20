@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/metrics"
+	"github.com/baibanser/risego/v2/metrics"
 )
 
 // v1.7.5：可选周期采集器按配置采集 DB 连接池与队列 Lag；错误队列跳过不 panic。

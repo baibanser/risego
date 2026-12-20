@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 func doRequest(t *testing.T, app *risego.App, method, target, body string) (*http.Response, string) {

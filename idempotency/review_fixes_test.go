@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/idempotency"
+	"github.com/baibanser/risego/v2/idempotency"
 )
 
 // 回归：EnsureTable 空表名报错；nil ctx 归一化为 Background 可正常建表。

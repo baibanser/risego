@@ -9,11 +9,12 @@ import (
 	"os"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/cli"
-	"github.com/baibanser/risego/config"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/cli"
+	"github.com/baibanser/risego/v2/config"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/middleware"
+	commands "{{.Module}}/app/command"
 	"{{.Module}}/database/migrations"
 	"{{.Module}}/routes"
 )
@@ -47,7 +48,7 @@ func New() (*risego.App, *database.DB, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		db = database.New(pool, database.WithRequireQueryLimit())
+		db = database.New(pool) // 默认严格读取范围（ADR-086）
 		opts = append(opts, risego.WithDB(db))
 	}
 	app := risego.New(opts...)
@@ -68,7 +69,7 @@ func New() (*risego.App, *database.DB, error) {
 		})
 	}
 	app.Routes(func(r *risego.Router) {
-		routes.Register(r)
+		registerModules(r, db, routes.RequireAuth)
 	})
 	return app, db, nil
 }
@@ -80,7 +81,7 @@ func Execute() {
 		slog.Error("应用装配失败", "msg", err.Error())
 		os.Exit(1)
 	}
-	if err := cli.Execute(cli.Options{App: app, DB: db, Migrations: migrations.All()}); err != nil {
+	if err := cli.Execute(cli.Options{App: app, DB: db, Migrations: migrations.All(), Commands: commands.All()}); err != nil {
 		os.Exit(1)
 	}
 }

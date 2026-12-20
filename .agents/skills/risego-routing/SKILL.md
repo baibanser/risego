@@ -1,6 +1,6 @@
 # 路由与分组
 
-适用版本：v1.8.2+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 ServeMux 更具体者胜；尾部斜杠默认严格。
@@ -10,9 +10,16 @@ ServeMux 更具体者胜；尾部斜杠默认严格。
 app.Routes(func(r *risego.Router) {
 	r.Group("/api/v1", func(g *risego.Group) {
 		g.Use(middleware.RequestID())
-		g.Get("/users/{id}", ctrl.Show)
+		g.Get("/users/{id}", ctrl.Show,
+			risego.Use(authMW),
+			risego.RouteName("users.show"),
+			risego.Where("id", `\d+`))
 	})
+	r.Fallback(notFoundHandler, risego.Use(fallbackMW))
+	r.Resource("/items", ctrl, risego.Use(authMW), risego.Where("id", `\d+`))
 })
+// 执行顺序：全局 → 父分组 → 子分组 → 路由选项 Use → Handler；Where 命中后校验，不匹配 404
+// Resource 可选 Create/Edit/Patch 动作；PATCH 优先 Patch 否则 Update；Resource 不接受 RouteName
 ```
 
 ## 常见反例

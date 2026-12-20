@@ -6,7 +6,7 @@ import (
 {{if not .UUIDPK}}	"strconv"
 {{end}}{{if .NeedTime}}	"time"
 {{end}}
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 {{if .NeedDecimal}}	"github.com/shopspring/decimal"
 {{end}}	"{{.Module}}/app/{{.ModuleDir}}/model"
 	"{{.Module}}/app/{{.ModuleDir}}/service"

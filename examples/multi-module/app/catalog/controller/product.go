@@ -2,10 +2,10 @@
 package controller
 
 import (
-	"github.com/baibanser/risego"
-	catalogmodel "github.com/baibanser/risego/examples/multi-module/app/catalog/model"
-	catalogservice "github.com/baibanser/risego/examples/multi-module/app/catalog/service"
-	catalogvalidate "github.com/baibanser/risego/examples/multi-module/app/catalog/validate"
+	"github.com/baibanser/risego/v2"
+	catalogmodel "github.com/baibanser/risego/v2/examples/multi-module/app/catalog/model"
+	catalogservice "github.com/baibanser/risego/v2/examples/multi-module/app/catalog/service"
+	catalogvalidate "github.com/baibanser/risego/v2/examples/multi-module/app/catalog/validate"
 )
 
 type productResponse struct {

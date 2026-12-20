@@ -4,19 +4,29 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/baibanser/risego/view/internal/parser"
-	"github.com/baibanser/risego/view/internal/tmplerr"
+	"github.com/baibanser/risego/v2/view/internal/parser"
+	"github.com/baibanser/risego/v2/view/internal/tmplerr"
 )
 
 // xnode 是展开后的节点：保留原始源位置与 include 调用链。
 type xnode struct {
-	pos      parser.Pos
-	text     *parser.TextNode
-	v        *parser.VarNode
-	content  *parser.ContentNode
-	tag      *parser.TagNode
-	children []xnode
-	chain    []string
+	pos         parser.Pos
+	text        *parser.TextNode
+	v           *parser.VarNode
+	content     *parser.ContentNode
+	tag         *parser.TagNode
+	children    []xnode
+	chain       []string
+	includeBind *includeBinding
+}
+
+// includeBinding 是 include var/value 的编译期作用域绑定；
+// value 在进入包含片段时按外层 scope 求值，仅绑定在片段内部。
+type includeBinding struct {
+	name     string
+	rawValue string
+	namePos  parser.Pos
+	valuePos parser.Pos
 }
 
 type compiler struct {
@@ -174,6 +184,47 @@ func (c *compiler) convertTemplate(tpl *Template, nodes []parser.Node, ctx convC
 				if err != nil {
 					return nil, err
 				}
+				varAttr, hasVar := n.Attr("var")
+				valAttr, hasVal := n.Attr("value")
+				if hasVar || hasVal {
+					if !hasVar {
+						return nil, c.errAt(valAttr.Pos, ctx.chain, tmplerr.CodeParseFailed,
+							"{include} 的 value 属性必须与 var 属性成对出现")
+					}
+					if !hasVal {
+						return nil, c.errAt(varAttr.Pos, ctx.chain, tmplerr.CodeParseFailed,
+							"{include} 的 var 属性必须与 value 属性成对出现")
+					}
+					name := strings.TrimSpace(varAttr.Value)
+					if !validIdent(name) || strings.HasPrefix(name, "__") {
+						return nil, c.errAt(varAttr.Pos, ctx.chain, tmplerr.CodeParseFailed,
+							"{include} 的 var 属性 %q 不是合法的变量名", name)
+					}
+					raw := valAttr.Value
+					trimmed := strings.TrimSpace(raw)
+					if strings.HasPrefix(trimmed, ":") {
+						return nil, c.errAt(valAttr.Pos, ctx.chain, tmplerr.CodeParseFailed,
+							"{include} 的 value 只支持字面量或简单变量路径（以 $ 开头）")
+					}
+					if strings.HasPrefix(trimmed, "$") {
+						if _, ok := parsePathAttr(strings.TrimPrefix(trimmed, "$")); !ok {
+							return nil, c.errAt(valAttr.Pos, ctx.chain, tmplerr.CodeParseFailed,
+								"{include} 的 value 不是合法的变量路径 %q", raw)
+						}
+					}
+					out = append(out, xnode{
+						pos:      n.Pos,
+						children: sub,
+						chain:    cloneChain(ctx.chain),
+						includeBind: &includeBinding{
+							name:     name,
+							rawValue: raw,
+							namePos:  varAttr.Pos,
+							valuePos: valAttr.Pos,
+						},
+					})
+					continue
+				}
 				out = append(out, sub...)
 			default:
 				children, err := c.convertTemplate(tpl, n.Body, ctx)
@@ -236,7 +287,7 @@ func replaceContent(nodes []xnode, content []xnode) []xnode {
 			out = append(out, content...)
 			continue
 		}
-		if n.tag != nil && len(n.children) > 0 {
+		if len(n.children) > 0 {
 			nc := n
 			nc.children = replaceContent(n.children, content)
 			out = append(out, nc)
@@ -322,7 +373,7 @@ func (c *compiler) collectOwnBlocks(nodes []xnode) (map[string]blockItem, []stri
 				blocks[name] = blockItem{name: name, node: n}
 				order = append(order, name)
 			}
-			if n.tag != nil && len(n.children) > 0 {
+			if len(n.children) > 0 {
 				if err := walk(n.children); err != nil {
 					return err
 				}
@@ -456,7 +507,7 @@ func (c *compiler) resolveExtendNodes(nodes []xnode, overrides map[string]xnode,
 			out = append(out, children...)
 			continue
 		}
-		if n.tag != nil && len(n.children) > 0 {
+		if len(n.children) > 0 {
 			children, err := c.resolveExtendNodes(n.children, overrides, stack)
 			if err != nil {
 				return nil, err

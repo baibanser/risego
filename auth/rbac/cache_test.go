@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/auth/rbac"
+	"github.com/baibanser/risego/v2/auth/rbac"
 )
 
 // TTL 缓存三段断言（ADR-013 预留优化，v1.3.1）：

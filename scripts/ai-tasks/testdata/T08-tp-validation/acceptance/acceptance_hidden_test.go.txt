@@ -1,0 +1,68 @@
+package signup_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"example.com/risego-ai-t08/signup"
+	"github.com/baibanser/risego/v2/validate"
+)
+
+func fieldErrors(t *testing.T, err error) map[string]validate.FieldError {
+	t.Helper()
+	if err == nil {
+		return map[string]validate.FieldError{}
+	}
+	var ve *validate.Errors
+	if !errors.As(err, &ve) {
+		t.Fatalf("应为 *validate.Errors: %T %v", err, err)
+	}
+	out := map[string]validate.FieldError{}
+	for _, f := range ve.Fields {
+		out[f.Field] = f
+	}
+	return out
+}
+
+func TestAcceptanceCreateTPValidation(t *testing.T) {
+	ctx := context.Background()
+	if err := signup.ValidateCreate(ctx, signup.Input{Username: "alice", Email: "alice@example.com", Role: "editor"}); err != nil {
+		t.Fatalf("合法输入应通过: %v", err)
+	}
+	err := signup.ValidateCreate(ctx, signup.Input{Username: "ab", Email: "bad", Role: "guest"})
+	fe := fieldErrors(t, err)
+	if len(fe) != 3 {
+		t.Fatalf("应返回 3 个字段错误，实际 %v", fe)
+	}
+	for _, f := range []string{"username", "email", "role"} {
+		if _, ok := fe[f]; !ok {
+			t.Fatalf("缺少字段错误 %s: %v", f, fe)
+		}
+	}
+	if fe["username"].Message != "用户名至少3个字符" {
+		t.Fatalf("username.min 自定义消息不符: %+v", fe["username"])
+	}
+	if fe["email"].Message != "邮箱格式不正确" {
+		t.Fatalf("email.email 自定义消息不符: %+v", fe["email"])
+	}
+	if fe["role"].Rule != "oneof" {
+		t.Fatalf("role 应为 oneof（in 规则规范名）: %+v", fe["role"])
+	}
+}
+
+func TestAcceptanceUpdateScene(t *testing.T) {
+	ctx := context.Background()
+	// update 场景忽略 username（即使很短），仅校验 email/role。
+	if err := signup.ValidateUpdate(ctx, signup.Input{Username: "x", Email: "ok@example.com", Role: "viewer"}); err != nil {
+		t.Fatalf("update 应忽略 username: %v", err)
+	}
+	err := signup.ValidateUpdate(ctx, signup.Input{Username: "x", Email: "bad", Role: "viewer"})
+	fe := fieldErrors(t, err)
+	if len(fe) != 1 {
+		t.Fatalf("update 只应报 email 1 项: %v", fe)
+	}
+	if fe["email"].Message != "邮箱格式不正确" {
+		t.Fatalf("update email 消息不符: %+v", fe["email"])
+	}
+}

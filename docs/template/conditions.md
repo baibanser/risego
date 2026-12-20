@@ -29,6 +29,28 @@
 
 真值表（对齐 TP `empty()`）：`nil`、`""`、`0`、`"0"`、`false`、空切片/空数组/空 map 为假，其余为真。
 
+## L2 条件标签（ADR-076）
+
+```html
+{switch name="status"}
+  {case value="1"}草稿
+  {case value="2|3"}已发布或归档
+  {case value="$target"}命中变量
+  {default /}其他
+{/switch}
+
+{compare name="age" value="18" type="egt"}成年{/compare}
+{range name="id" value="1,2,3" type="in"}在列表内{/range}
+{between name="n" value="10,20"}在区间内{/between}
+{notbetween name="n" value="10,20"}不在区间内{/notbetween}
+```
+
+- `switch`：`name` 为数据路径（不带 `$`）；`case`/`default` 只能作为 `switch` 的直接分支，编译为 `if/else if/else`。`case value` 支持字面量、`|` 多值与 `$路径`；`default` 最多一个且之后不能再出现 `case`；至少一个分支。
+- `compare`：`name` 数据路径，`value` 为字面量或 `$路径`，`type` 支持 `eq|neq|gt|egt|lt|elt|equal|notequal`（默认 `eq`）；比较复用受限表达式同一运行时规则。
+- `range`：`name`/`value`/`type`（默认 `in`），`type` 支持 `in|notin|between|notbetween`；`in/notin` 的字面量值为逗号列表，`between/notbetween` 必须恰为两个逗号边界（编译期校验）；`value="$path"` 可为逗号字符串、slice/array 或 map 值集合（运行时校验边界数量/类型）。
+- 语法糖：`{in name=... value=...}...{/in}`、`{notin ...}`、`{between ...}`、`{notbetween ...}` 与对应 `range` 等价。
+- 值属性仅支持字面量或 `$` 简单路径；`:` 动态表达式、函数调用、任意表达式一律编译期 `view.parse_failed`；标签内属性错误定位到属性值位置且不进入错误 `Meta`。
+
 ## 受限表达式
 
 `condition` 属性值是受限表达式，**不会**翻译成 Go 模板语法直接求值，而是编译为对内部函数的调用。

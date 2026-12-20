@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Event 单条审计事件（结构化字段，不含请求/响应正文）。

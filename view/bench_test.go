@@ -5,7 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/view"
 )
 
 func benchManager(b *testing.B, files map[string]string, tune func(*view.Config)) *view.Manager {

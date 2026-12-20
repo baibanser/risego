@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/auth/mfa"
+	"github.com/baibanser/risego/v2/auth/mfa"
 )
 
 var rfcSecret = func() string {

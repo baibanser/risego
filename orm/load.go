@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // LoadBelongsTo 反向关联（多对一）：parents 各持外键 parentFKField（如 "UserID"），

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 func TestSubqueryConditionsAndPlaceholderOrder(t *testing.T) {
@@ -116,9 +116,12 @@ func TestCTEOrderedRenderAndValidation(t *testing.T) {
 		t.Fatalf("CTE 参数顺序应按 SQL 文本顺序: %#v", args)
 	}
 
-	// 顶层默认 LIMIT 0 仍生效
-	if topSQL, _, err := database.NewQueryBuilder("paid_user").With("paid_user", cte1).SQL(); err != nil || !strings.HasSuffix(topSQL, " LIMIT 0") {
-		t.Fatalf("顶层默认 LIMIT 0 不符: %s err=%v", topSQL, err)
+	// 顶层默认严格（ADR-086）；仅显式逃生口恢复 LIMIT 0
+	if _, _, err := database.NewQueryBuilder("paid_user").With("paid_user", cte1).SQL(); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("顶层默认应要求显式范围: %v", err)
+	}
+	if topSQL, _, err := database.NewQueryBuilder("paid_user").WithoutRequireQueryLimit().With("paid_user", cte1).SQL(); err != nil || !strings.HasSuffix(topSQL, " LIMIT 0") {
+		t.Fatalf("逃生口顶层 LIMIT 0 不符: %s err=%v", topSQL, err)
 	}
 
 	// CTE + Clone 隔离

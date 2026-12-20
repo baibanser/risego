@@ -4,10 +4,10 @@ package controller
 import (
 	"time"
 
-	"github.com/baibanser/risego"
-	ordersmodel "github.com/baibanser/risego/examples/multi-module/app/orders/model"
-	ordersservice "github.com/baibanser/risego/examples/multi-module/app/orders/service"
-	ordersvalidate "github.com/baibanser/risego/examples/multi-module/app/orders/validate"
+	"github.com/baibanser/risego/v2"
+	ordersmodel "github.com/baibanser/risego/v2/examples/multi-module/app/orders/model"
+	ordersservice "github.com/baibanser/risego/v2/examples/multi-module/app/orders/service"
+	ordersvalidate "github.com/baibanser/risego/v2/examples/multi-module/app/orders/validate"
 )
 
 type orderResponse struct {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 // RunOnce 执行一轮认领/消费后返回，不等待 ctx 取消。

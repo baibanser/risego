@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/event"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/event"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 var (
@@ -700,5 +700,80 @@ func TestPGQueueGracefulDrainCompletesInFlight(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("在途任务应完成后删除任务行: %d", n)
+	}
+}
+
+// RG20-042：真实 PG 下停机宽限期满取消在途任务并立即重排（不等待长租约过期）。
+type stuckShutdownPayload struct{}
+
+func (stuckShutdownPayload) Name() string                 { return "stuck_shutdown" }
+func (stuckShutdownPayload) Handle(context.Context) error { return nil }
+
+type stuckShutdownRunnable struct {
+	started  chan struct{}
+	canceled chan struct{}
+}
+
+func (j *stuckShutdownRunnable) Name() string { return "stuck_shutdown" }
+func (j *stuckShutdownRunnable) Handle(ctx context.Context) error {
+	close(j.started)
+	<-ctx.Done()
+	close(j.canceled)
+	return ctx.Err()
+}
+
+func TestPGQueueShutdownTimeoutRequeuesInFlight(t *testing.T) {
+	db := qTestDB(t)
+	qReset(t, db)
+	ctx := context.Background()
+	if err := queue.DispatchDB(ctx, db, stuckShutdownPayload{}); err != nil {
+		t.Fatal(err)
+	}
+	job := &stuckShutdownRunnable{started: make(chan struct{}), canceled: make(chan struct{})}
+	w := queue.NewWorker(queue.NewPostgresBackend(db), queue.HandlerRegistry{
+		"stuck_shutdown": func([]byte) (queue.Job, error) { return job, nil },
+	}, queue.WithPollInterval(20*time.Millisecond), queue.WithLease(time.Minute),
+		queue.WithShutdownTimeout(100*time.Millisecond))
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+	select {
+	case <-job.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("任务未开始")
+	}
+	cancel()
+	select {
+	case <-job.canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("停机超时应取消在途任务 ctx")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errs.ErrTimeout) {
+			t.Fatalf("停机超时应返回 timeout 错误: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Worker 未退出")
+	}
+	// 立即重排为 pending：attempts=1、租约与 token 清空（不依赖租约过期）。
+	rows, err := db.Query(ctx, `SELECT status, attempts, lease_until IS NULL, claim_token IS NULL
+FROM "rise_jobs" WHERE name = 'stuck_shutdown'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("重排后的任务行不存在（应 pending 而非归档）")
+	}
+	var status string
+	var attempts int
+	var leaseNull, tokenNull bool
+	if err := rows.Scan(&status, &attempts, &leaseNull, &tokenNull); err != nil {
+		t.Fatal(err)
+	}
+	if status != "pending" || attempts != 1 || !leaseNull || !tokenNull {
+		t.Fatalf("停机超时任务应立即重排 pending/attempts=1/清空租约与 token: status=%s attempts=%d leaseNull=%v tokenNull=%v",
+			status, attempts, leaseNull, tokenNull)
 	}
 }

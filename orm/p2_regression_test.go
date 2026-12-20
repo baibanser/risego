@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 type bareModel struct {
@@ -45,7 +45,7 @@ func TestBareModelNoPhantomColumns(t *testing.T) {
 	ctx := context.Background()
 	fe := &fakeExec{}
 	repo := orm.New[bareModel](fe)
-	if _, err := repo.Query(ctx).Where("name", "a").Get(ctx); err != nil {
+	if _, err := repo.Query(ctx).Where("name", "a").NoLimit().Get(ctx); err != nil {
 		t.Fatal(err)
 	}
 	q := fe.querySQL[0]

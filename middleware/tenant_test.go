@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/middleware"
-	"github.com/baibanser/risego/tenant"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/middleware"
+	"github.com/baibanser/risego/v2/tenant"
 )
 
 func TestTenantFromClaimAndContextIsolation(t *testing.T) {

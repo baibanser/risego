@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/audit"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/audit"
 )
 
 // 回归 B-20：WithApp 在构造期显式绑定 App Shutdown，无需首个请求惰性注册。

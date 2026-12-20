@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // identRe 合法标识符（表名/列名）段规则——与 database.identRe 同一白名单

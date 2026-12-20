@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -93,11 +93,11 @@ type DB struct {
 	metrics            MetricsHook
 	slowQueryThreshold time.Duration
 	queryTimeout       time.Duration // 显式查询超时（WithQueryTimeout；0 = 不强制）
-	requireQueryLimit  bool          // 严格范围模式（WithRequireQueryLimit；默认 false 保持 LIMIT 0 兼容契约）
+	allowMissingRange  bool          // 兼容逃生口（WithoutRequireQueryLimit）；零值 false = 默认严格（ADR-086）
 
 	onCommitExec           *onCommitExecutor // 可选有界 OnCommit 执行器（ADR-025）
 	onCommitOverflow       OnCommitOverflow
-	onCommitOverflowLimit  int // 队列满降级 goroutine 上限（0=不限制；P-14）
+	onCommitOverflowLimit  int // 队列满降级 goroutine 上限（默认 defaultOnCommitOverflowLimit=64；ADR-083）
 	onCommitFailureHandler func(OnCommitFailure)
 }
 
@@ -126,11 +126,20 @@ func WithQueryTimeout(d time.Duration) DBOption {
 	return func(db *DB) { db.queryTimeout = d }
 }
 
-// WithRequireQueryLimit 开启严格读范围模式（ADR-058）：
-// 未声明 Limit/Page/NoLimit 的顶层读查询在构建期返回 invalid_argument（limit_required），
-// 不再默认渲染 LIMIT 0；默认关闭以兼容既有契约。First/Value/Count 不受影响，NoLimit() 显式放行。
+// WithRequireQueryLimit 显式要求严格读范围模式（ADR-058/086，默认行为）：
+// 未声明 Limit/Page/NoLimit 的顶层读查询在构建期返回 invalid_argument。
+// 默认已严格；本选项用于在显式 WithoutRequireQueryLimit 的 DB 上明确恢复严格。
+// First/Value/Count/Paginate/CursorPaginate/NoLimit() 放行。
 func WithRequireQueryLimit() DBOption {
-	return func(db *DB) { db.requireQueryLimit = true }
+	return func(db *DB) { db.allowMissingRange = false }
+}
+
+// WithoutRequireQueryLimit 兼容逃生口（ADR-086）：DB、其事务（含嵌套）与派生
+// Builder 恢复 1.x 行为——顶层读查询未声明 Limit/Page/NoLimit 时渲染 LIMIT 0
+// 返回安全空集；不生成无 LIMIT 查询，明确不限行数请用 NoLimit()。嵌入子查询/
+// CTE/UNION 分支仍要求显式范围。
+func WithoutRequireQueryLimit() DBOption {
+	return func(db *DB) { db.allowMissingRange = true }
 }
 
 // buildPoolConfig 解析 DSN 并应用文档约定的连接池默认值（20/2/30m）。
@@ -249,7 +258,7 @@ func (db *DB) Table(name string) *QueryBuilder {
 	b.metrics = db.metrics
 	b.logger = db.logger
 	b.queryTimeout = db.queryTimeout
-	b.requireQueryLimit = db.requireQueryLimit
+	b.allowMissingRange = db.allowMissingRange
 	if db.slowQueryThreshold > 0 {
 		b.slowThreshold = db.slowQueryThreshold
 	}

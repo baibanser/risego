@@ -131,7 +131,11 @@ func FuzzParser(f *testing.F) {
 	seeds := []string{
 		``, `{$x}`, `{$a.b.c|default="x"}`, `{if condition="$a == 1"}a{elseif condition="$b" /}b{else /}c{/if}`,
 		`{volist name="xs" id="v" key="k"}{$v}{/volist}`, `{foreach name="xs" item="v"}{$v}{/foreach}`,
-		`{include file="p" /}`, `{layout name="l" /}<p>x</p>{__CONTENT__}`,
+		`{volist name="xs" id="v" offset="1" length="2" mod="2" empty="none"}{$v}{/volist}`,
+		`{switch name="s"}{case value="1|2"}A{default /}B{/switch}`,
+		`{compare name="n" value="1"}c{/compare}`, `{range name="n" value="1,2" type="in"}r{/range}`,
+		`{in name="n" value="1"}i{/in}`, `{between name="n" value="1,2"}b{/between}`,
+		`{include file="p" /}`, `{include file="p" var="title" value="$x" /}`, `{layout name="l" /}<p>x</p>{__CONTENT__}`,
 		`{extend name="b" /}{block name="t"}x{/block}`, `{literal}{$x}{/literal}`,
 		`<style>.a{color:red}</style>{{ .X }}`, `{present name="x"}p{/present}`,
 	}

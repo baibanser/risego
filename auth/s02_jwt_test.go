@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 func signHS256ForTest(secret []byte, payload string) string {

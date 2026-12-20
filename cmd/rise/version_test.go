@@ -115,7 +115,7 @@ func TestVersionInstallDocsConsistency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取 README.md: %v", err)
 	}
-	want := "go install github.com/baibanser/risego/cmd/rise@" + Version
+	want := "go install github.com/baibanser/risego/v2/cmd/rise@" + Version
 	if !strings.Contains(string(raw), want) {
 		t.Fatalf("README.md 缺少安装版本声明 %q", want)
 	}

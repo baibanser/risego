@@ -16,9 +16,9 @@ usage() {
   cat <<'EOF'
 用法：
   bash scripts/ai-task-run.sh list
-  bash scripts/ai-task-run.sh prepare <T01..T05> --workdir DIR
-  bash scripts/ai-task-run.sh exec <T01..T05> --workdir DIR -- <command...>
-  bash scripts/ai-task-run.sh check <T01..T05> DIR [--json FILE]
+  bash scripts/ai-task-run.sh prepare <T01..T15> --workdir DIR
+  bash scripts/ai-task-run.sh exec <T01..T15> --workdir DIR -- <command...>
+  bash scripts/ai-task-run.sh check <T01..T15> DIR [--json FILE]
   bash scripts/ai-task-run.sh selfcheck --static
   bash scripts/ai-task-run.sh selfcheck --all
 
@@ -82,8 +82,8 @@ text = text.replace("__RISEGO_ROOT__", root)
 open(path, "w", encoding="utf-8").write(text)
 PY
   (cd "$dir" && GOTOOLCHAIN=local go mod edit \
-    -require=github.com/baibanser/risego@v0.0.0 \
-    -replace="github.com/baibanser/risego=$ROOT") || return 1
+    -require=github.com/baibanser/risego/v2@v2.0.0 \
+    -replace="github.com/baibanser/risego/v2=$ROOT") || return 1
   if [[ ! -f "$dir/go.sum" && -f "$ROOT/go.sum" ]]; then
     cp "$ROOT/go.sum" "$dir/go.sum" || return 1
   fi
@@ -227,7 +227,7 @@ cmd_prepare() {
     esac
   done
   if [[ -z "$id" || -z "$workdir" ]]; then
-    err "用法: prepare <T01..T05> --workdir DIR"
+    err "用法: prepare <T01..T15> --workdir DIR"
     return 2
   fi
   load_task "$id" || { err "未知任务: $id"; return 2; }
@@ -279,7 +279,7 @@ cmd_exec() {
     esac
   done
   if [[ -z "$id" || -z "$workdir" || ${#run_cmd[@]} -eq 0 ]]; then
-    err "用法: exec <T01..T05> --workdir DIR -- <command...>"
+    err "用法: exec <T01..T15> --workdir DIR -- <command...>"
     return 2
   fi
   load_task "$id" || { err "未知任务: $id"; return 2; }
@@ -465,7 +465,7 @@ cmd_check() {
     esac
   done
   if [[ -z "$id" || -z "$workdir" ]]; then
-    err "用法: check <T01..T05> DIR [--json FILE]"
+    err "用法: check <T01..T15> DIR [--json FILE]"
     return 2
   fi
   check_task "$id" "$workdir" "$json"
@@ -561,8 +561,8 @@ selfcheck_static() {
       fi
     fi
   done <"$MANIFEST"
-  if [[ "$count" -ne 5 ]]; then
-    err "selfcheck: manifest 应有 5 个任务，实际 $count"
+  if [[ "$count" -ne 15 ]]; then
+    err "selfcheck: manifest 应有 15 个任务，实际 $count"
     fail=1
   fi
   if [[ "$fail" -ne 0 ]]; then

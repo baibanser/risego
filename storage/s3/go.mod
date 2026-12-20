@@ -7,7 +7,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.30
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
 	github.com/aws/smithy-go v1.30.0
-	github.com/baibanser/risego v1.4.0
+	github.com/baibanser/risego/v2 v2.0.0
 )
 
 require (
@@ -27,4 +27,4 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1 // indirect
 )
 
-replace github.com/baibanser/risego => ../..
+replace github.com/baibanser/risego/v2 => ../..

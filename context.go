@@ -17,10 +17,10 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/session"
-	"github.com/baibanser/risego/tenant"
-	"github.com/baibanser/risego/validate"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/session"
+	"github.com/baibanser/risego/v2/tenant"
+	"github.com/baibanser/risego/v2/validate"
 )
 
 // Context 是请求级上下文（文档 03 §4）：
@@ -444,6 +444,9 @@ func (c *Context) Bind(dst any) error {
 		if err := decodeForm(c.query(), dst); err != nil {
 			return errs.ErrInvalid.WithCause(err).WithMessage("查询参数解析失败")
 		}
+	}
+	if c.app != nil && c.app.validator != nil {
+		return c.app.validator.Struct(dst)
 	}
 	return validate.Struct(dst)
 }

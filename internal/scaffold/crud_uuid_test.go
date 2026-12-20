@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/internal/scaffold"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/scaffold"
 )
 
 // --uuid：生成 UUID 主键 CRUD（orm.UUIDModel + WithUUIDPK + t.UUID/func default + ParamUUID）。

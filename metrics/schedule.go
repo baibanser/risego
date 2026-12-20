@@ -4,7 +4,7 @@ package metrics
 import (
 	"context"
 
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2/schedule"
 )
 
 // ScheduleRecorder 调度执行记录 → risego_schedule_runs_total。

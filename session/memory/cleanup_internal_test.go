@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/session"
+	"github.com/baibanser/risego/v2/session"
 )
 
 // 过期间条目（含未被访问的）应由惰性清扫删除，避免内存持续增长。

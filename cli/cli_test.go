@@ -3,16 +3,18 @@ package cli_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/cli"
-	"github.com/baibanser/risego/config"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/cli"
+	"github.com/baibanser/risego/v2/config"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/view"
+	"github.com/spf13/cobra"
 )
 
 func testApp() *risego.App {
@@ -41,6 +43,27 @@ func TestRouteList(t *testing.T) {
 	}
 	if !strings.Contains(out, "POST") || !strings.Contains(out, "/api/v1/users") {
 		t.Fatalf("route:list 缺少 users: %q", out)
+	}
+}
+
+// ADR-074：route:list 展示路由名与路由级中间件数量。
+func TestRouteListOptionsMetadata(t *testing.T) {
+	mw := func(next risego.Handler) risego.Handler { return next }
+	app := risego.New()
+	app.Routes(func(r *risego.Router) {
+		r.Get("/users/{id}", func(c *risego.Context) error { return c.NoContent() },
+			risego.RouteName("users.show"), risego.Use(mw, mw))
+	})
+	root := cli.NewRootCommand(cli.Options{App: app})
+	root.SetArgs([]string{"route:list"})
+	var sb strings.Builder
+	root.SetOut(&sb)
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	out := sb.String()
+	if !strings.Contains(out, "name=users.show") || !strings.Contains(out, "middleware=2") {
+		t.Fatalf("route:list 应展示路由名与中间件数量: %q", out)
 	}
 }
 
@@ -311,5 +334,56 @@ func TestConfigCheckOutputClarity(t *testing.T) {
 	}
 	if !strings.Contains(sb3.String(), "1 个类型化 Schema") {
 		t.Fatalf("Schema 输出应包含类型化数量: %q", sb3.String())
+	}
+}
+
+// RG20-038：Options.Commands 追加应用自定义命令，内置命令不受影响。
+func TestOptionsCommands(t *testing.T) {
+	var ran []string
+	custom := &cobra.Command{
+		Use:  "hello <name>",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ran = append(ran, args[0])
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "hello "+args[0])
+			return err
+		},
+	}
+	root := cli.NewRootCommand(cli.Options{App: testApp(), Commands: []*cobra.Command{custom}})
+	root.SetArgs([]string{"hello", "risego"})
+	var sb strings.Builder
+	root.SetOut(&sb)
+	if err := root.Execute(); err != nil {
+		t.Fatalf("自定义命令执行失败: %v", err)
+	}
+	if len(ran) != 1 || ran[0] != "risego" || !strings.Contains(sb.String(), "hello risego") {
+		t.Fatalf("自定义命令输出不符: %q ran=%v", sb.String(), ran)
+	}
+	// 内置命令仍可用。
+	out, err := runCLI(t, cli.Options{App: testApp(), Commands: []*cobra.Command{custom}}, "route:list")
+	if err != nil || !strings.Contains(out, "/api/v1/healthz") {
+		t.Fatalf("内置命令受自定义命令影响: %v %q", err, out)
+	}
+}
+
+// RG20-038：自定义命令 nil/重名在构造期 panic（显式配置错误）。
+func TestOptionsCommandsPanics(t *testing.T) {
+	cases := []struct {
+		name string
+		opts []*cobra.Command
+	}{
+		{"nil", []*cobra.Command{nil}},
+		{"builtin conflict", []*cobra.Command{{Use: "route:list"}}},
+		{"duplicate custom", []*cobra.Command{{Use: "hello"}, {Use: "hello"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("应 panic")
+				}
+			}()
+			_ = cli.NewRootCommand(cli.Options{Commands: tc.opts})
+		})
 	}
 }

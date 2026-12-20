@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Store 会话存储接口（P4 解耦边界）。
@@ -102,6 +102,9 @@ func (c Config) withDefaults() Config {
 //   - SameSite 仅接受 Strict / Lax / None；None 必须配 Secure（浏览器规则）
 //   - 本地 HTTP 开发：显式改用非 __Host- 名称并关闭 Secure（见 README 已知限制）
 func (c Config) Validate() error {
+	if err := (&http.Cookie{Name: c.CookieName, Value: "x", Path: c.Path, Domain: c.Domain}).Valid(); err != nil { //nolint:gosec // 仅用于 Cookie.Valid 名称/路径/域检验，不写出响应头
+		return errs.NewError("invalid_argument", "session 配置非法: "+err.Error())
+	}
 	if strings.HasPrefix(c.CookieName, "__Host-") {
 		if !c.Secure {
 			return errs.NewError("invalid_argument",
@@ -118,6 +121,10 @@ func (c Config) Validate() error {
 	} else if !c.Secure && !c.AllowInsecure {
 		return errs.NewError("invalid_argument",
 			"session 配置非法: 非 __Host- Cookie 关闭 Secure 必须显式设置 AllowInsecure=true（仅本地 HTTP 开发）")
+	}
+	if strings.HasPrefix(c.CookieName, "__Secure-") && !c.Secure {
+		return errs.NewError("invalid_argument",
+			"session 配置非法: __Secure- 前缀 Cookie 必须开启 Secure")
 	}
 	switch c.SameSite {
 	case "Strict", "Lax":
@@ -177,9 +184,10 @@ type Session struct {
 	loaded        bool
 	destroyed     bool
 	dirty         bool
-	dataChanged   bool  // 业务数据被修改（区别于仅 LastSeen 续期）
-	cookieChanged bool  // 需要下发 Set-Cookie（新建/Regenerate）
-	version       int64 // VersionedStore 读取到的版本号；新会话为 0
+	dataChanged   bool                // 业务数据被修改（区别于仅 LastSeen 续期）
+	cookieChanged bool                // 需要下发 Set-Cookie（新建/Regenerate）
+	version       int64               // VersionedStore 读取到的版本号；新会话为 0
+	removed       map[string]struct{} // 本次请求 Delete/Pull/Clear 的键（CAS 冲突合并时删除，防止复活）
 }
 
 // lastSeenRefreshEvery 纯读取续期落库的最小间隔（v1.7.4：避免每请求写存储）。
@@ -196,6 +204,74 @@ func (s *Session) DataChanged() bool { return s != nil && s.dataChanged }
 func (s *Session) Set(key string, v any) {
 	s.ensure()
 	s.data.Values[key] = v
+	delete(s.removed, key)
+	s.dirty = true
+	s.dataChanged = true
+}
+
+// Has 报告当前会话数据是否包含 key（不区分 nil 值与缺失）。
+func (s *Session) Has(key string) bool {
+	if s == nil || s.data == nil {
+		return false
+	}
+	_, ok := s.data.Values[key]
+	return ok
+}
+
+// Delete 删除会话键（仅当键存在时标记脏状态；不存在为 no-op）。
+func (s *Session) Delete(key string) {
+	if s == nil || s.data == nil {
+		return
+	}
+	if _, ok := s.data.Values[key]; !ok {
+		return
+	}
+	delete(s.data.Values, key)
+	if s.removed == nil {
+		s.removed = map[string]struct{}{}
+	}
+	s.removed[key] = struct{}{}
+	s.dirty = true
+	s.dataChanged = true
+}
+
+// Pull 取出并删除会话键；键不存在返回 (nil, false)。
+func (s *Session) Pull(key string) (any, bool) {
+	if s == nil || s.data == nil {
+		return nil, false
+	}
+	v, ok := s.data.Values[key]
+	if !ok {
+		return nil, false
+	}
+	delete(s.data.Values, key)
+	if s.removed == nil {
+		s.removed = map[string]struct{}{}
+	}
+	s.removed[key] = struct{}{}
+	s.dirty = true
+	s.dataChanged = true
+	return v, true
+}
+
+// Clear 清空当前会话用户数据与 Flash 数据并标记变更；保留会话 ID 与 CSRF 令牌
+// （销毁会话用 Destroy）；CAS 冲突合并时按本次删除键移除旧值，不复活已清空数据。
+func (s *Session) Clear() {
+	if s == nil || s.destroyed {
+		return
+	}
+	if s.data != nil {
+		for k := range s.data.Values {
+			if k == "_csrf" {
+				continue
+			}
+			delete(s.data.Values, k)
+			if s.removed == nil {
+				s.removed = map[string]struct{}{}
+			}
+			s.removed[k] = struct{}{}
+		}
+	}
 	s.dirty = true
 	s.dataChanged = true
 }
@@ -267,6 +343,7 @@ func (s *Session) CSRFToken() string {
 	}
 	t := newID()
 	s.data.Values["_csrf"] = t
+	delete(s.removed, "_csrf")
 	s.dirty = true
 	s.dataChanged = true
 	return t
@@ -366,6 +443,7 @@ func (s *Session) Flash(key string, v any) {
 		s.data.Values[flashNewKey] = m
 	}
 	m[key] = v
+	delete(s.removed, flashNewKey)
 	s.dirty = true
 	s.dataChanged = true
 }
@@ -434,6 +512,7 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 		}
 		w.Header().Add("Set-Cookie", cfg.DeleteCookieHeader())
 		s.dirty = false
+		s.removed = nil
 		return nil
 	}
 	if s.id == "" {
@@ -467,10 +546,21 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 		s.oldID = ""
 	}
 	if s.cookieChanged {
+		if err := validateSessionCookieID(cfg, s.id); err != nil {
+			return err
+		}
 		w.Header().Add("Set-Cookie", cfg.SetCookieHeader(s.id, cfg.AbsoluteTimeout))
 		s.cookieChanged = false
 	}
 	s.dirty = false
+	s.removed = nil
+	return nil
+}
+
+func validateSessionCookieID(cfg Config, id string) error {
+	if err := (&http.Cookie{Name: cfg.CookieName, Value: id, Path: cfg.Path, Domain: cfg.Domain}).Valid(); err != nil { //nolint:gosec // 仅用于 Cookie.Valid 检验会话 ID 可安全写入，不直接写出响应头
+		return errs.NewError("invalid_argument", "session: 会话 ID 无法写入 Cookie: "+err.Error())
+	}
 	return nil
 }
 
@@ -514,6 +604,10 @@ func (s *Session) saveVersioned(ctx context.Context, vs VersionedStore, now time
 				continue
 			}
 			merged.Values[k] = v
+		}
+		// 本次请求显式 Delete/Pull/Clear 的键覆盖最新快照（不复活已删除数据）
+		for k := range s.removed {
+			delete(merged.Values, k)
 		}
 		// 本次请求消费的 old Flash 失效
 		delete(merged.Values, flashOldKey)

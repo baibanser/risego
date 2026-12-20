@@ -4,12 +4,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/examples/blog-api/app/api/model"
-	"github.com/baibanser/risego/examples/blog-api/app/api/service"
-	"github.com/baibanser/risego/examples/blog-api/app/api/validate"
-	"github.com/baibanser/risego/paginate"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/model"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/service"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/validate"
+	"github.com/baibanser/risego/v2/paginate"
 )
 
 // PostResponse 响应 DTO（总纲 §7.3：不直接编码 Model）。

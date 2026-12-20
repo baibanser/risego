@@ -6,8 +6,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/view"
 )
 
 func codeOf(t *testing.T, err error) string {

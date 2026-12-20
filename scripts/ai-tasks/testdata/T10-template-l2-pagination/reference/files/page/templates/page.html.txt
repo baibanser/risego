@@ -1,0 +1,6 @@
+<h1>{switch name="status"}{case value="1"}草稿{case value="2|3"}已发布或归档{default}未知{/switch}</h1>
+{present name="items"}
+<ul>{volist name="items" id="it"}<li>{$it.name}</li>{/volist}</ul>
+{include file="partials/badge" var="count" value="5" /}
+{/present}
+{{ pagination .Pagination }}

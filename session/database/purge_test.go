@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/session"
-	sessiondatabase "github.com/baibanser/risego/session/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/session"
+	sessiondatabase "github.com/baibanser/risego/v2/session/database"
 )
 
 // seedSession 写入一条指定时间戳的会话记录（Save 直接落库 CreatedAt/LastSeen）。

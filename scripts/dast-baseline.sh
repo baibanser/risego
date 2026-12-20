@@ -19,7 +19,7 @@ go build -o "$TMP/rise" ./cmd/rise
 (cd "$TMP" && "$TMP/rise" new app --module dastapp --template api >/dev/null)
 PROJ="$TMP/app"
 cd "$PROJ"
-go mod edit -replace "github.com/baibanser/risego=$ROOT"
+go mod edit -replace "github.com/baibanser/risego/v2=$ROOT"
 go mod tidy >/dev/null 2>&1
 go build -o "$TMP/server" .
 

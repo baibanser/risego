@@ -10,8 +10,8 @@ import (
 	"reflect"
 	"sync"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Bus 事件总线。

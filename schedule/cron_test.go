@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/cache/memory"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/cache/memory"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 func TestParseCronValid(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/baibanser/risego/examples/blog-api/bootstrap"
+	"github.com/baibanser/risego/v2/examples/blog-api/bootstrap"
 )
 
 func main() {

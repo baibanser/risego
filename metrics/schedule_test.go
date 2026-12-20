@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/metrics"
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2/metrics"
+	"github.com/baibanser/risego/v2/schedule"
 )
 
 // ScheduleRecorder：调度执行记录桥接 Prometheus 计数器。

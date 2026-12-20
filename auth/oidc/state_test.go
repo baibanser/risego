@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/auth/oidc"
+	"github.com/baibanser/risego/v2/auth/oidc"
 )
 
 // v1.7.9：LoginState 生成、绑定 key 单次消费、错误 state/过期/重放拒绝。

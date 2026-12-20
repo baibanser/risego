@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // LoginState 一次 OIDC 授权码登录流程的服务器端状态（v1.7.9）：

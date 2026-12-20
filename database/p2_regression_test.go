@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/metrics"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/metrics"
 )
 
 // P2-04：InsertAll 空 map / 行键不一致返回 invalid_argument 且不产生部分写入。

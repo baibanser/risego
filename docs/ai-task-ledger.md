@@ -1,7 +1,7 @@
 # AI 开发任务结果台账（AI Task Ledger）
 
-> 用于登记 AI 开发任务集（[ai-tasks.md](ai-tasks.md) / T01–T05）的正式运行结果。
-> **当前状态：已有首轮真实记录（5 条；未形成总体通过率结论）**。记录为 2026-12-20 开卷并行批次，按原始结果登记（含失败也记录）；不得据此宣称通用通过率或效率结论。
+> 用于登记 AI 开发任务集（[ai-tasks.md](ai-tasks.md) / T01–T15）的正式运行结果。
+> **当前状态：已有首轮真实记录（首轮开卷 5 条；未形成总体通过率结论），并完成 T06–T15 两模型受控盲测 20 条（首次通过 15/20 = 75%，未达 ≥90% 目标）与失败澄清回归 5 条（5/5）**。受控盲测未达 ≥90% 目标且采用工作区裁剪副本+提示词级隔离（非独立容器/账户），按原始结果登记（含失败也记录）；不得据此宣称通用通过率或效率结论。
 >
 > 本台账与真实用户/项目采用台账 [adopters.md](adopters.md) 分开：`ai-task-run.sh selfcheck` 只用于校准夹具/验收器，**不是任务结果**；自检通过不代表任何模型已通过，也不得计入本表。
 
@@ -15,6 +15,45 @@
 | AI-v1.8.0-T04 | 2026-12-20 | DeepSeek-V4.1-Flash / CodeBuddy 子代理 | T04 缓存详情/单飞/失效/并发 | c1432e507ade / macOS amd64 Go1.27.5（无 DB） | 未独立计时（并行批次） | 0 | pass | pass | pass | pass | 通过 | [T04.json](ai-task-runs/v1.8.0/T04.json) | 是（本轮仓库登记） | 开卷；首检隐藏夹具计数类型重名误报，夹具改 acceptance 前缀后复检通过，AI 输出未改 |
 | AI-v1.8.0-T05 | 2026-12-20 | DeepSeek-V4.1-Flash / CodeBuddy 子代理 | T05 并发缺陷修复 | 76132fea2b54 / macOS amd64 Go1.27.5（无 DB） | 未独立计时（并行批次） | 0 | pass | pass | pass | pass | 通过 | [T05.json](ai-task-runs/v1.8.0/T05.json) | 是（本轮仓库登记） | 开卷；`go test -race` 与隐藏并发验收通过 |
 
+### 1.1 T06–T15 受控盲测记录（2026-12-20；两模型 × 10 任务；首次通过 15/20 = 75%）
+
+> 隔离方式：独立工作区仅含 seed + `TASK.md`（不含隐藏验收/参考解/仓库 docs/examples/scripts）；`go.mod replace` 指向剔除 docs/examples/scripts/隐藏夹具的框架源码副本；提示词禁止访问工作区外。**这是工作区裁剪副本 + 提示词级隔离的受控盲测，不是独立容器/独立 OS 账户级强制隔离**。模型：GLM-5.4、Kimi-K3.1-Pro（CodeBuddy 子代理）；环境：macOS、Go 1.27、PostgreSQL 18.6（仅 T13）。未独立计时（受控并行批次）；人工修改次数 0（直接验收器复核，未改模型输出）。证据位于 `docs/ai-task-runs/v2.0-blind-2026-12-20/<model>/<Txx>.json`；公开许可：是（本轮仓库登记）。
+
+| 运行 ID | 模型 | 任务 | 编译 | 单测 | Race | 总判定 | 证据 | 失败归因 / 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AI-v2b-GLM-T06 | GLM-5.4 | T06 | fail | fail | fail | 失败 | [T06.json](ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T06.json) | 首轮失败；构建错误：模型未查询 `orm.Optional.Get` 公开 API（首批提示词未提示可 `go doc`），错误使用 `.Value`；归因 PROMPT/API；详见 `ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T06.json` |
+| AI-v2b-GLM-T07 | GLM-5.4 | T07 | pass | pass | pass | 通过 | [T07.json](ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T07.json) | 受控盲测一次通过 |
+| AI-v2b-GLM-T08 | GLM-5.4 | T08 | pass | pass | pass | 通过 | [T08.json](ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T08.json) | 受控盲测一次通过 |
+| AI-v2b-GLM-T09 | GLM-5.4 | T09 | pass | pass | pass | 通过 | [T09.json](ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T09.json) | 受控盲测一次通过 |
+| AI-v2b-GLM-T10 | GLM-5.4 | T10 | fail | fail | fail | 失败 | [T10.json](ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T10.json) | 首轮失败：模板输出状态 `已发布` 未按契约合并为 `已发布或归档`；归因 MODEL/PROMPT（徽标/状态输出格式说明不够具体） |
+| AI-v2b-GLM-T11 | GLM-5.4 | T11 | fail | fail | fail | 失败 | [T11.json](ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T11.json) | 首轮失败：登录态使用 `user` 键而非契约 `nickname`；归因 PROMPT（数据键/游客文案未写明） |
+| AI-v2b-GLM-T12 | GLM-5.4 | T12 | pass | pass | pass | 通过 | [T12.json](ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T12.json) | 受控盲测一次通过 |
+| AI-v2b-GLM-T13 | GLM-5.4 | T13 | pass | pass | pass | 通过 | [T13.json](ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T13.json) | 受控盲测一次通过（真实 PostgreSQL 18.6） |
+| AI-v2b-GLM-T14 | GLM-5.4 | T14 | pass | pass | pass | 通过 | [T14.json](ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T14.json) | 受控盲测一次通过 |
+| AI-v2b-GLM-T15 | GLM-5.4 | T15 | pass | pass | pass | 通过 | [T15.json](ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T15.json) | 受控盲测一次通过 |
+| AI-v2b-KIMI-T06 | Kimi-K3.1-Pro | T06 | pass | pass | pass | 通过 | [T06.json](ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T06.json) | 受控盲测一次通过 |
+| AI-v2b-KIMI-T07 | Kimi-K3.1-Pro | T07 | pass | pass | pass | 通过 | [T07.json](ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T07.json) | 受控盲测一次通过 |
+| AI-v2b-KIMI-T08 | Kimi-K3.1-Pro | T08 | pass | pass | pass | 通过 | [T08.json](ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T08.json) | 受控盲测一次通过 |
+| AI-v2b-KIMI-T09 | Kimi-K3.1-Pro | T09 | pass | pass | pass | 通过 | [T09.json](ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T09.json) | 受控盲测一次通过 |
+| AI-v2b-KIMI-T10 | Kimi-K3.1-Pro | T10 | fail | fail | fail | 失败 | [T10.json](ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T10.json) | 首轮失败：徽标片段位置/内容漏 `count=5` 与期望结构；归因 PROMPT/FIXTURE（徽标输出格式未明确）+ MODEL（embed 路径） |
+| AI-v2b-KIMI-T11 | Kimi-K3.1-Pro | T11 | fail | fail | fail | 失败 | [T11.json](ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T11.json) | 首轮失败：embed `templates` 根路径不匹配致 `view.not_found`，模板键正确；归因 MODEL（轻微 PROMPT：模板目录/名称约定未写明） |
+| AI-v2b-KIMI-T12 | Kimi-K3.1-Pro | T12 | pass | pass | pass | 通过 | [T12.json](ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T12.json) | 受控盲测一次通过 |
+| AI-v2b-KIMI-T13 | Kimi-K3.1-Pro | T13 | pass | pass | pass | 通过 | [T13.json](ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T13.json) | 受控盲测一次通过（真实 PostgreSQL 18.6） |
+| AI-v2b-KIMI-T14 | Kimi-K3.1-Pro | T14 | pass | pass | pass | 通过 | [T14.json](ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T14.json) | 受控盲测一次通过 |
+| AI-v2b-KIMI-T15 | Kimi-K3.1-Pro | T15 | pass | pass | pass | 通过 | [T15.json](ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T15.json) | 受控盲测一次通过 |
+
+**本轮结论**：20 次受控盲测首次通过 **15/20 = 75%**，**未达到 ≥90% 目标**；失败 5 次均完成归因（PROMPT/FIXTURE 4 次、MODEL 1 次，其中 T06 GLM 为 PROMPT/API）。按 `docs/ai-task-ledger.md` §4 对 T06/T10/T11 任务说明补充契约细节后，在干净工作区重跑失败任务（5 次，见 §1.2）全部通过；该回归不计入首次通过率。需在至少两个模型/环境与更强隔离（独立容器/账户）下按修订后说明重新运行完整 20 次，才能评估是否达到目标。
+
+### 1.2 失败任务澄清后回归（2026-12-20；5/5 通过，不计入首次通过率）
+
+| 运行 ID | 模型 | 任务 | 编译 | 单测 | Race | 总判定 | 证据 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AI-v2b-reg-GLM-T06 | GLM-5.4 | T06 | pass | pass | pass | 通过 | [T06.json](ai-task-runs/v2.0-blind-2026-12-20-r2/glm-5.4/T06.json) | 任务说明澄清后新工作区回归通过；首次失败仍保留于 §1.1 |
+| AI-v2b-reg-GLM-T10 | GLM-5.4 | T10 | pass | pass | pass | 通过 | [T10.json](ai-task-runs/v2.0-blind-2026-12-20-r2/glm-5.4/T10.json) | 任务说明澄清后新工作区回归通过；首次失败仍保留于 §1.1 |
+| AI-v2b-reg-GLM-T11 | GLM-5.4 | T11 | pass | pass | pass | 通过 | [T11.json](ai-task-runs/v2.0-blind-2026-12-20-r2/glm-5.4/T11.json) | 任务说明澄清后新工作区回归通过；首次失败仍保留于 §1.1 |
+| AI-v2b-reg-KIMI-T10 | Kimi-K3.1-Pro | T10 | pass | pass | pass | 通过 | [T10.json](ai-task-runs/v2.0-blind-2026-12-20-r2/kimi-k3.1-pro/T10.json) | 任务说明澄清后新工作区回归通过；首次失败仍保留于 §1.1 |
+| AI-v2b-reg-KIMI-T11 | Kimi-K3.1-Pro | T11 | pass | pass | pass | 通过 | [T11.json](ai-task-runs/v2.0-blind-2026-12-20-r2/kimi-k3.1-pro/T11.json) | 任务说明澄清后新工作区回归通过；首次失败仍保留于 §1.1 |
+
 ## 2. 填写规则
 
 1. **失败也要记录**：任何实际运行（通过或失败）均按行登记，不得只保留成功样本。
@@ -24,3 +63,46 @@
 5. **区分开卷与盲测**：公开仓库环境只能做开卷验收（模型可见示例/文档）；盲测需在隔离环境进行，并在“环境/备注”列注明可见范围。
 6. **公开许可**：仅登记已获准公开引用的运行结果；未获许可的内部运行只保留编号与内部证据，不对外宣称。
 7. **与采用台账隔离**：不得把 AI 运行记录写入 [adopters.md](adopters.md)；该文件只登记真实用户/项目采用，并保持“当前状态：待验证（0 条记录）”。
+
+## 3. 任务集 2.0（T06–T15）与证据边界
+
+- `docs/ai-tasks.md` 与 `scripts/ai-tasks/manifest.tsv` 已扩展为 **15 个任务**（T01–T15，覆盖 `docs/02` §4.14 的 T06–T15 与主文档 12 项任务映射）；每个任务含任务文档、`seed`、隐藏验收测试（`acceptance/`）与参考解（`reference/`），由 `scripts/ai-task-run.sh` 统一执行 `prepare/exec/check/selfcheck`。
+- **已有证据**：`bash scripts/ai-task-run.sh selfcheck --static`（15 任务）与 `RISEGO_TEST_PG_DSN=... bash scripts/ai-task-run.sh selfcheck --all` 通过——每个任务均满足「未修改 seed 必失败（有区分度）、参考解必通过（gofmt/vet/build/test/race + 隐藏验收）」。**自检只校准夹具，不是正式任务结果，不得计入通过率或对外宣称模型能力。**
+- **受控盲测已执行（2026-12-20，见 §1.1/§1.2）**：GLM-5.4 与 Kimi-K3.1-Pro 各执行 T06–T15，共 20 次受控盲测，首次通过 **15/20 = 75%**（**未达 ≥90% 目标**）；5 次失败均在 §1.1 完成归因。补充 T06/T10/T11 任务说明契约细节后，在干净工作区回归 5 次全部通过（5/5，不计入首次通过率）。
+- **隔离强度限制**：本轮采用独立工作区（仅 seed + TASK.md）+ 剔除 docs/examples/scripts/隐藏夹具的框架源码副本 + 提示词禁止访问工作区外，属于**提示词级隔离的受控盲测，不是独立容器/独立 OS 账户级强制隔离**；模型可能仍能通过工具访问原仓库，因此结果不等同于强隔离盲测。正式达标仍需在独立容器/隔离账户、至少两个模型/环境下按修订后的任务说明跑完整 20 次；当前不得宣称通用通过率或模型能力结论。
+
+## 4. 失败归因与回归规程（RG20-053）
+
+1. **失败归因维度**：每次正式运行失败必须在备注/证据中标明主因：
+   - `API`：符号/签名/默认路径误导或缺失（关联 ADR 与 `api-surface.json`）；
+   - `DOC`：文档/示例/Skill 过时或与实现冲突（关联 `docs/ai-context.md`、迁移/指南）；
+   - `MODEL`：模型未遵循已给规则或产生错误代码；
+   - `PROMPT`：任务提示词歧义/信息缺失；
+   - `FIXTURE`：夹具、隐藏验收或参考解缺陷（须在 §5 登记变更并重新 `selfcheck --all`）。
+2. **公共 API 变更后的受影响任务复跑**：任何公开 API/默认行为/文档契约变更（`api-surface.json` 变动或相关 ADR）须按下列映射复跑受影响任务并登记新起点 commit/指纹与环境：
+   - 路由/资源/PATCH/RouteOption/Fallback：`T01`、`T09`；
+   - 验证 `validate`/`tp`/`FromRulesE`/场景消息：`T01`、`T08`、`T11`、`T15`；
+   - ORM/关联/严格范围/查询辅助/PG 类型：`T01`、`T03`、`T06`、`T07`、`T13`、`T15`；
+   - 模板 L1/L2/分页/Session/Cookie/错误：`T04`、`T10`、`T11`、`T15`；
+   - 队列/Outbox/幂等/并发：`T02`、`T05`、`T12`；
+   - 多模块/模块边界/CLI 生成器：`T06`、`T14`；文档/Skills：`T15`。
+   - 回归流程：`prepare` 干净副本 → 盲测/受控执行 → `check --json` → 人工复核 → 追加 §1 行。失败回归样例存入 `docs/ai-task-runs/<version>/`（见 `docs/ai-task-runs/README.md` 约定）。
+3. **验收器/夹具变更记录**（每项变更均须通过 `selfcheck --all` 并由人工复核防误报）：
+
+| 日期 | 任务 | 变更 | 原因 | 验证 |
+| --- | --- | --- | --- | --- |
+| 2026-12-20 | T04 | 隐藏夹具计数类型改 acceptance 前缀 | 首检类型重名误报，AI 输出未改 | 复检通过（见 §1 备注） |
+| 2026-12-20 | T06–T15 | 新增 10 个任务夹具/隐藏验收/参考解；manifest 5→15；`lib.sh` 任务数守卫更新 | RG20-052 任务集 2.0（合并 RG20-054） | `selfcheck --static` + `selfcheck --all`（15/15，PG 18.6）通过；**仅为夹具校准** |
+| 2026-12-20 | T06/T10/T11 | 补充任务说明契约细节：T06 说明 `orm.Optional.IsSet/IsNull/Get` 且允许 `go doc`；T10 明确 badge 文案/位置、状态合并文案与分页输出断言；T11 明确 `nickname` 数据键、游客文案与模板目录/名称 | 受控盲测 5 次失败归因主要为任务说明/夹具契约不够具体 | 5 个失败任务新工作区回归 5/5 通过（见 §1.2）；首次通过率仍按 15/20 记录 |
+
+4. **按任务类型统计**：
+
+| 任务类型 | 对应任务 | 本轮受控盲测结果（两模型，仅 T06–T15） |
+| --- | --- | --- |
+| CRUD/模块/补测试/文档修复 | T06、T12、T14、T15 | 7/8（T06：GLM 失败、Kimi 通过；其余各 2/2） |
+| 查询/分页/关联 | T07（T03 仅首轮开卷，未纳入本轮） | 2/2 |
+| 验证/迁移/模板 | T08、T10、T11 | 2/6（T08 2/2；T10/T11 均失败，归因任务说明/模型） |
+| 路由/选项/方法分流 | T09 | 2/2 |
+| PostgreSQL 18 集成 | T13 | 2/2（真实 PG 18.6） |
+| 总体（10 任务 × 2 模型） | T06–T15 | 首次 **15/20 = 75%**，**未达 ≥90% 目标**；任务说明澄清后失败项回归 5/5；强隔离完整复跑待执行 |
+| 首轮开卷样本（不计入上表） | T01–T05 | 5/5 开卷记录；不代表盲测或通用通过率 |

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/view"
 )
 
 // 模板门禁：编译 view 全部模板，并用与 Web 控制器一致的视图数据渲染三页。

@@ -2,7 +2,7 @@
 
 RiseGo 页面模板：**Go `html/template` 负责转义与执行，RiseGo 负责加载、名称解析与受限的 ThinkPHP 风格语法编译。**
 
-- 状态：**M1–M4 已交付**（v1.6.0：加载/名称解析/启动编译/`DevReload`/错误码 + 语法层 + 布局继承与定位 + 过滤器全集/`Globals`/开发错误页/`view:check`/`view:list`/基准）
+- 状态：**M1–M4 已交付**（v1.6.0）并完成 **V2.0 L2 子集与分页 HTML**（ADR-076/RG20-029：`switch/case/default`、`compare`、`range/in/notin/between/notbetween`、`volist offset/length/mod/empty`、`include var/value`、`paginate.PageInfo/Links` 与 Starter `pagination` 模板函数）
 - 目标版本：**v1.6.0**（minor，无导出符号移除）
 - 渲染入口：`ctx.View(name string, data any) error`（**签名不变**）
 
@@ -13,6 +13,7 @@ RiseGo 页面模板：**Go `html/template` 负责转义与执行，RiseGo 负责
 | [design.md](design.md) | 专项设计（现状基线、API 契约、编译方案、语法、安全、测试与实施顺序） | 已建 |
 | [ADR-022](../adr/ADR-022-模板系统能力增强与API契约.md) | 决策记录：API 契约、包结构、不引入项、兼容性 | 已采纳（M1–M4 落地） |
 | [ADR-023](../adr/ADR-023-M4模板API边界与诊断扩展.md) | M4 边界：DevErrorHandler 归属、Globals 合并、CLI 与过滤器 | 已采纳（M4 落地） |
+| [ADR-076](../adr/ADR-076-V2.0设计冻结-模板L2子集与分页输出.md) | V2.0 L2 子集、分页 HTML 输出与常量语义处置 | 已采纳（RG20-029 已落地） |
 | [syntax.md](syntax.md) | 两层语法与词法边界（含 `{literal}`） | 已建（M2） |
 | [variables.md](variables.md) | 变量、空值、多段路径与默认值 | 已建（M2） |
 | [conditions.md](conditions.md) | 条件标签与受限表达式 | 已建（M2） |
@@ -32,7 +33,7 @@ RiseGo 页面模板：**Go `html/template` 负责转义与执行，RiseGo 负责
 | [i18n.md](i18n.md) | `view/i18n` 最小翻译函数适配（ADR-052） | 已建（v1.7.19） |
 | [components.md](components.md) | 组件模式：include + extend/block 最小边界（ADR-052） | 已建（v1.7.19） |
 
-## 当前可用的能力（v1.6.0 M1–M4）
+## 当前可用的能力（v1.6.0 M1–M4 + V2.0 L2/分页）
 
 | 能力 | 用法 |
 | --- | --- |
@@ -42,16 +43,17 @@ RiseGo 页面模板：**Go `html/template` 负责转义与执行，RiseGo 负责
 | 手工装配（已 Deprecated，1.x 保留） | `risego.WithTemplates(tpl)`；与 `WithViewConfig` 互斥；新代码用 `WithViewConfig` |
 | 开发期热重载 | `view.Config{DevReload: true}`（生产 MUST 关闭） |
 | 变量输出 | `{$title}` / `{$user.name}` / `{$list.0}` / `{$name\|default="游客"}` |
-| 条件 | `{if condition="..."}` / `{elseif ... /}` / `{else /}`、`{present}`/`{notpresent}`/`{empty}`/`{notempty}` |
-| 循环 | `{volist name="xs" id="item" key="k"}` / `{foreach name="xs" item="item"}` |
-| 片段包含 | `{include file="partials/header" /}`（不支持 `var`/`value` 参数覆盖） |
+| 条件 | `{if condition="..."}` / `{elseif ... /}` / `{else /}`、`{present}`/`{notpresent}`/`{empty}`/`{notempty}`、L2 `{switch}`/`{case}`/`{default}`/`{compare}`/`{range}`/`{in}`/`{notin}`/`{between}`/`{notbetween}` |
+| 循环 | `{volist name="xs" id="item" key="k"}`（L2 支持 `offset/length/mod/empty`）/ `{foreach name="xs" item="item"}` |
+| 片段包含 | `{include file="partials/header" /}`（支持 `var`/`value` 显式数据传递，作用域限于片段内） |
 | 布局 | `{layout name="layout/base" /}` + `{__CONTENT__}`（支持嵌套；`{layout name="" /}` 关闭） |
 | 继承 | `{extend name="layout/base" /}` + `{block name="title"}...{/block}`（多级继承、默认内容、嵌套 block） |
 | 过滤器 | `default` / `upper` / `lower` / `trim` / `length` / `date` / `number_format` / `json`（无 `raw`/`html`） |
 | 全局数据 | `view.Config{Globals: map[string]any{...}}`（显式数据优先；合并产生新 map） |
 | 开发错误页 | `risego.WithErrorHandler(risego.DevErrorHandler{})`（仅开发；生产 MUST 默认处理器） |
 | CLI 诊断 | `view:check [--dump]`、`view:list [--tree]`（应用二进制内置子命令） |
-| 自动转义 | 默认开启；**无 `template.HTML` 直通**（S02） |
+| 自动转义 | 默认开启；无 `raw`/`html` 过滤器或通用 `template.HTML` 直通（S02）；仅应用层显式注册的受信函数（如 `paginate.Links` 经 `pagination`）可返回 `template.HTML` |
+| 分页 HTML | `paginate.Result[T].PageInfo(baseURL)` + `paginate.Links(PageInfo, opts...)`（受控 `<ul class="pagination">`，参数转义/越界钳制）；Web/Admin Starter 已注册 `pagination` 模板函数 |
 | 深度限制 | `Config.MaxIncludeDepth`（默认 32）、`Config.MaxExtendDepth`（默认 8） |
 
 ```text

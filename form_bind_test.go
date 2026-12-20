@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // ---- fillForm 直测（v1.4.0 A1 类型矩阵）----

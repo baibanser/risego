@@ -44,7 +44,7 @@ NR == 1 && $1 == "mode:" { next }  # profile 头行（v1.4.0 C3 后续：mode �
 END {
   for (p in maxc) {
     file=substr(p,1,index(p,":")-1)
-    sub(/^github.com\/baibanser\/risego\//,"",file)
+    sub(/^github\.com\/baibanser\/risego(\/v2)?\//,"",file)
     if (file ~ /\//) pkg=substr(file,1,index(file,"/")-1); else pkg="risego"
     if (st[p] > 0) { tot[pkg]+=st[p]; cov[pkg]+= (maxc[p]>0 ? st[p] : 0) }
   }
@@ -58,7 +58,7 @@ while IFS=$'\t' read -r pkg min; do
   [[ -z "${pkg// }" ]] && continue
   cur=$(awk -v p="$pkg" '$1==p {print $2}' /tmp/coverage-pkg.txt)
   if [[ -z "$cur" ]]; then
-    echo "✗ $pkg: profile 中无该包（代码被删或包名变更？请核对 $BASELINE）"
+    echo "✗ $pkg: profile 中无该包（代码被删或包名变更？请核对 ${BASELINE}）"
     failed=1
     continue
   fi

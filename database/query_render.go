@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // renderCtx 单条最终 SQL 的共享渲染上下文（R-13）：
@@ -162,10 +162,10 @@ func (b *QueryBuilder) renderSelect(r *renderCtx, embedded bool) error {
 			return errs.NewError("invalid_argument",
 				"database: 嵌入子查询必须显式声明 Limit/Page/NoLimit（避免默认 LIMIT 0 静默空集）")
 		}
-		if b.requireQueryLimit {
+		if !b.allowMissingRange {
 			return queryLimitRequiredErr()
 		}
-		r.sb.WriteString(" LIMIT 0") // 未声明 Limit/Page/NoLimit 的顶层读查询默认安全空集
+		r.sb.WriteString(" LIMIT 0") // 显式兼容逃生口：1.x 默认安全空集（ADR-086）
 	}
 	if b.lockClause != "" {
 		r.sb.WriteString(" " + b.lockClause)

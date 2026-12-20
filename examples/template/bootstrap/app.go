@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/cli"
-	"github.com/baibanser/risego/examples/template/app/controller"
-	"github.com/baibanser/risego/middleware"
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/cli"
+	"github.com/baibanser/risego/v2/examples/template/app/controller"
+	"github.com/baibanser/risego/v2/middleware"
+	"github.com/baibanser/risego/v2/view"
 )
 
 // New 构造应用：启用模板系统（Globals + 自定义函数 + 布局/片段目录）。

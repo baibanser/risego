@@ -9,9 +9,9 @@ package rbac
 import (
 	"context"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/schema"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/schema"
 )
 
 // EnsureTables 幂等创建 RBAC 四表（ADR-013 表约定；DDL 经 schema.Builder 渲染）。

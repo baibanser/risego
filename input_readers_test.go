@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 func strictReadersTestApp() *risego.App {

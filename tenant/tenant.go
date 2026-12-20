@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // ID 租户标识（安全字符集，长度 1..128 字节）。

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/baibanser/risego/view/internal/tmplerr"
+	"github.com/baibanser/risego/v2/view/internal/tmplerr"
 )
 
 // TokenKind 是词法单元类型。
@@ -33,7 +33,7 @@ type Token struct {
 	Raw   string // Text 为文本；Var/Tag 为花括号内内容；EndTag 为标签名
 }
 
-// 封闭的 RiseGo 标签集合（design.md §4.3）。
+// 封闭的 RiseGo 标签集合（design.md §4.3；L1 + ADR-076 L2 子集）。
 var tagWhitelist = map[string]bool{
 	"if": true, "elseif": true, "else": true,
 	"volist": true, "foreach": true, "include": true,
@@ -42,6 +42,7 @@ var tagWhitelist = map[string]bool{
 	"present": true, "notpresent": true,
 	"empty": true, "notempty": true,
 	"compare": true, "range": true,
+	"in": true, "notin": true, "between": true, "notbetween": true,
 }
 
 // BlockTags 是需要闭合标签的块级标签。
@@ -49,11 +50,8 @@ var BlockTags = map[string]bool{
 	"if": true, "present": true, "notpresent": true,
 	"empty": true, "notempty": true,
 	"volist": true, "foreach": true, "block": true,
-}
-
-var unsupportedTags = map[string]bool{
-	"switch": true, "case": true, "default": true,
-	"compare": true, "range": true,
+	"switch": true, "compare": true, "range": true,
+	"in": true, "notin": true, "between": true, "notbetween": true,
 }
 
 type locator struct {

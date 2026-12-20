@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 // TestAccessLogErrorCode v1.4.0 E4：next 返回 *errs.Error 时 access 日志

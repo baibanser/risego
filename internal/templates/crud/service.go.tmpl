@@ -6,10 +6,10 @@ import (
 	"context"
 {{if .NeedTime}}	"time"
 {{end}}
-	"github.com/baibanser/risego/database"
-{{if not .HasUpdatable}}	"github.com/baibanser/risego/errs"
-{{end}}	"github.com/baibanser/risego/orm"
-	"github.com/baibanser/risego/paginate"
+	"github.com/baibanser/risego/v2/database"
+{{if not .HasUpdatable}}	"github.com/baibanser/risego/v2/errs"
+{{end}}	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/paginate"
 {{if .NeedDecimal}}	"github.com/shopspring/decimal"
 {{end}}	"{{.Module}}/app/{{.ModuleDir}}/model"
 )
@@ -26,8 +26,11 @@ func new{{.Name}}Repo(exec database.Executor) *orm.Repository[model.{{.Name}}] {
 {{if .Relations}}	return orm.New[model.{{.Name}}](exec,
 {{range .Relations}}		orm.WithBelongsTo[model.{{$.Name}}, model.{{.TargetType}}]("{{.FieldName}}", "{{.FKField}}", "{{.RefColumn}}", orm.New[model.{{.TargetType}}](exec)),
 {{end}}{{if .UUIDPK}}		orm.WithUUIDPK[model.{{.Name}}](),
+{{end}}{{if .TP51Timestamps}}		// TP5.1 时间戳列：create_time / update_time / delete_time（ADR-078）
+		orm.WithTP51Timestamps[model.{{.Name}}](),
 {{end}}	)
-{{else if .UUIDPK}}	return orm.New[model.{{.Name}}](exec, orm.WithUUIDPK[model.{{.Name}}]())
+{{else if .UUIDPK}}	return orm.New[model.{{.Name}}](exec, orm.WithUUIDPK[model.{{.Name}}](){{if .TP51Timestamps}}, orm.WithTP51Timestamps[model.{{.Name}}](){{end}})
+{{else if .TP51Timestamps}}	return orm.New[model.{{.Name}}](exec, orm.WithTP51Timestamps[model.{{.Name}}]())
 {{else}}	return orm.New[model.{{.Name}}](exec)
 {{end}}}
 

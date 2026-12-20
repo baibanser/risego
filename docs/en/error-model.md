@@ -1,6 +1,6 @@
 # Error Model
 
-One error type across the framework (`github.com/baibanser/risego/errs`):
+One error type across the framework (`github.com/baibanser/risego/v2/errs`):
 
 ```text
 type Error struct {

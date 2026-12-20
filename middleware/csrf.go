@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // CSRF CSRF 中间件（S03，总纲 §6.4 的关键规则）：

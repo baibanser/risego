@@ -1,0 +1,27 @@
+package page
+
+import (
+	"html/template"
+	"strings"
+
+	"github.com/baibanser/risego/v2/paginate"
+	"github.com/baibanser/risego/v2/view"
+)
+
+// Render 使用 view 渲染 templates/page.html，并显式注册分页模板函数。
+func Render(data any) (string, error) {
+	m, err := view.New(view.Config{
+		Directory: "templates",
+		Funcs: template.FuncMap{
+			"pagination": func(p paginate.PageInfo) template.HTML { return paginate.Links(p) },
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	if err := m.Render(&sb, "page", data); err != nil {
+		return "", err
+	}
+	return sb.String(), nil
+}

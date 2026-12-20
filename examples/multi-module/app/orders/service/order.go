@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	ordersmodel "github.com/baibanser/risego/examples/multi-module/app/orders/model"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	ordersmodel "github.com/baibanser/risego/v2/examples/multi-module/app/orders/model"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // Catalog 定义 orders 依赖的商品目录接口（由 bootstrap 注入 catalog 服务实现，

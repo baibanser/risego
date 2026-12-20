@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 // TestSentinelReexportIdentity 根包哨兵与 errs 哨兵必须是同一实例

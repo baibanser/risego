@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/schema"
+	"github.com/baibanser/risego/v2/schema"
 )
 
 func stmts(t *testing.T, fn func(b *schema.Builder)) []string {

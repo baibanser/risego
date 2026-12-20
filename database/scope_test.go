@@ -6,12 +6,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 func buildTestSQL(t *testing.T, b *database.QueryBuilder) (string, []any) {
 	t.Helper()
+	if !b.HasExplicitLimit() {
+		b.NoLimit() // SQL 形状用例显式不限行；默认严格由 query_range_default_test 覆盖
+	}
 	sql, args, err := b.Build()
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -86,7 +89,7 @@ func TestScopeWhereUpdateDeleteCountAndClone(t *testing.T) {
 	// Clone 深拷贝作用域条件：向副本追加条件不影响原构造器。
 	cl = b.Clone()
 	cl.Where("x", 1)
-	if got, _ := buildTestSQL(t, b); got != `SELECT * FROM "orders" WHERE ("id" = ?) AND ("tenant_id" = ?) LIMIT 0` {
+	if got, _ := buildTestSQL(t, b); got != `SELECT * FROM "orders" WHERE ("id" = ?) AND ("tenant_id" = ?)` {
 		t.Fatalf("Clone 修改污染原构造器: %s", got)
 	}
 	if got, _ := buildTestSQL(t, cl); !strings.Contains(got, `("x" = ?)`) || !strings.Contains(got, `("tenant_id" = ?)`) {

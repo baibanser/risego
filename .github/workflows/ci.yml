@@ -48,6 +48,10 @@ jobs:
           version: v2.16.0 # DEV-002：固定版本（支持 Go 1.27；latest 会随上游漂移）
       - name: Unit tests
         run: go test ./... -count=1
+      - name: 官方示例质量门禁（示例矩阵/推荐 API 守卫 + 示例编译单测）
+        run: |
+          go test ./internal/examplecheck -count=1
+          go test -short ./examples/... -count=1
       - name: Race detector
         run: go test -race ./... -count=1
       - name: Coverage report + threshold（棘轮防回归）
@@ -90,6 +94,7 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           API_SURFACE_ALLOW_REMOVALS: ${{ vars.API_SURFACE_ALLOW_REMOVALS }}
+          API_SURFACE_BREAKING_ADR: ${{ vars.API_SURFACE_BREAKING_ADR }}
       - name: Build matrix
         run: go build ./...
       - name: Plugin module（storage/s3）build & test

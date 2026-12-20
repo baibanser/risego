@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/internal/scaffold"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/scaffold"
 )
 
 // R-06：make:crud 字段规格动态生成 model/migration/validate/service/controller/test。
@@ -426,7 +426,7 @@ func TestMakeCRUDAllSensitiveUpdateFields(t *testing.T) {
 		t.Fatalf("全部敏感字段不应进入 Update DTO:\n%s", val)
 	}
 	svc := readFile(t, filepath.Join(root, "app", "api", "service", "secret.go"))
-	if !strings.Contains(svc, `"github.com/baibanser/risego/errs"`) || !strings.Contains(svc, "无可更新字段") ||
+	if !strings.Contains(svc, `"github.com/baibanser/risego/v2/errs"`) || !strings.Contains(svc, "无可更新字段") ||
 		!strings.Contains(svc, "func (s *SecretService) Patch") {
 		t.Fatalf("无可更新字段时应生成安全失败实现:\n%s", svc)
 	}

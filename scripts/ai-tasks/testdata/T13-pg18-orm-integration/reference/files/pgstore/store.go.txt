@@ -1,0 +1,41 @@
+package pgstore
+
+import (
+	"context"
+	"time"
+
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
+)
+
+type Item struct {
+	ID     int64          `db:"id"`
+	Tags   []string       `db:"tags"`
+	Meta   map[string]any `db:"meta"`
+	Amount string         `db:"amount"`
+	At     time.Time      `db:"at"`
+	Note   *string        `db:"note"`
+}
+
+func (Item) TableName() string { return "ai_t13_items" }
+
+type noteMask struct {
+	Note bool `db:"note"`
+}
+
+type Store struct{ repo *orm.Repository[Item] }
+
+func New(db *database.DB) *Store { return &Store{repo: orm.New[Item](db)} }
+
+func (s *Store) Save(ctx context.Context, it *Item) error {
+	return s.repo.Create(ctx, it)
+}
+
+func (s *Store) Get(ctx context.Context, id int64) (*Item, error) {
+	return s.repo.Find(ctx, id)
+}
+
+func (s *Store) SetNote(ctx context.Context, id int64, note *string) error {
+	_, err := s.repo.UpdateFields(ctx, id, &Item{Note: note}, orm.FieldsOf[Item](&noteMask{Note: true}))
+	return err
+}

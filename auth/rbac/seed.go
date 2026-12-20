@@ -5,7 +5,7 @@ import (
 	"context"
 	"sort"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 // SeedDefaults 按角色→权限映射播种（幂等；重复执行不产生重复行）。

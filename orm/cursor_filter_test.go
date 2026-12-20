@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 type CursorItem struct {
@@ -170,7 +170,8 @@ func TestBuilderCursorPaginateSQLClonesBuilder(t *testing.T) {
 	b := repo.Query(context.Background()).
 		Join("other", database.On("orm_cursor_item.id", "=", "other.item_id")).
 		Where("tenant_id", 7).
-		OrderBy("name", database.Desc)
+		OrderBy("name", database.Desc).
+		NoLimit() // 原 Builder 自查显式范围；CursorPaginate 在克隆上自带 limit
 	if _, err := b.CursorPaginate(context.Background(), "", 5); err != nil {
 		t.Fatalf("CursorPaginate: %v", err)
 	}

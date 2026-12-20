@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/session"
-	"github.com/baibanser/risego/session/memory"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/session"
+	"github.com/baibanser/risego/v2/session/memory"
 )
 
 // v1.7.0（ADR-025）：Memory VersionedStore CAS 与过期/销毁语义。

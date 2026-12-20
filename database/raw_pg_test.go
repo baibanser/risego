@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // F-04：真库执行 WhereRaw 字面量 ? 与占位符数量校验。

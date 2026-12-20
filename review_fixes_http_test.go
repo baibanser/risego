@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 // 回归 B-17：Download/Static 直写 ServeContent 的状态码（206/304/416）同步到 Response.Status。

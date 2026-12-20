@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // ---- v1.4.0 B1：Builder 透传补齐（docs/04 §5.3「同名同义」）----
@@ -18,6 +18,7 @@ func TestBuilderJoinSQL(t *testing.T) {
 		Join("post", database.On("user.id", "=", "post.user_id")).
 		LeftJoin("comment", database.On("user.id", "=", "comment.user_id")).
 		Where("status", 1).
+		NoLimit().
 		Get(context.Background())
 	if err != nil {
 		t.Fatalf("Join 查询: %v", err)
@@ -54,6 +55,7 @@ func TestBuilderJSONPathSQL(t *testing.T) {
 		WhereJSONPath("meta", "$.status", "=", "active").
 		OrJSONContains("meta", []string{"a"}).
 		WhereJSONKeyExists("meta", "level").
+		NoLimit().
 		Get(context.Background())
 	if err != nil {
 		t.Fatalf("JSON 查询: %v", err)
@@ -76,14 +78,14 @@ func TestBuilderWhereRawStaticAndBound(t *testing.T) {
 	fe := &fakeExec{}
 	repo := orm.New[User](fe)
 	// R-13/ADR-043：WhereRaw 无占位符静态片段允许空参数
-	if _, err := repo.Query(context.Background()).WhereRaw("1=1").Get(context.Background()); err != nil {
+	if _, err := repo.Query(context.Background()).WhereRaw("1=1").NoLimit().Get(context.Background()); err != nil {
 		t.Fatalf("WhereRaw 静态片段应允许空参数: %v", err)
 	}
 	if !contains(fe.querySQL[0], "(1=1)") {
 		t.Fatalf("WhereRaw 静态片段 SQL 缺失: %s", fe.querySQL[0])
 	}
 	// 绑定参数正常
-	if _, err := repo.Query(context.Background()).WhereRaw("age > ?", 18).Get(context.Background()); err != nil {
+	if _, err := repo.Query(context.Background()).WhereRaw("age > ?", 18).NoLimit().Get(context.Background()); err != nil {
 		t.Fatalf("WhereRaw 绑定参数: %v", err)
 	}
 	if !contains(fe.querySQL[1], "age > ") {
@@ -99,6 +101,7 @@ func TestBuilderOrVariantsSQL(t *testing.T) {
 		WhereOrIn("id", 7, 8).
 		WhereOrLike("username", "%li%").
 		WhereOrBetween("age", 1, 9).
+		NoLimit().
 		Get(context.Background())
 	if err != nil {
 		t.Fatalf("Or 系查询: %v", err)

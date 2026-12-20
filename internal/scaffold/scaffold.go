@@ -15,8 +15,8 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/internal/templates"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/templates"
 )
 
 // Field CRUD 生成字段（模板渲染用；内部包不纳入 api-surface）。
@@ -65,13 +65,19 @@ type Data struct {
 	IsAdmin       bool   // admin：额外 /admin 页面
 	Fields        []Field
 	Relations     []Relation
-	HasValidation bool // 任一字段带校验规则（生成 validate_test 用）
-	UUIDPK        bool // 主键为 UUID（orm.UUIDModel + WithUUIDPK + schema.UUID/gen_random_uuid）
+	HasValidation bool   // 任一字段带校验规则（生成 validate_test 用）
+	UUIDPK        bool   // 主键为 UUID（orm.UUIDModel + WithUUIDPK + schema.UUID/gen_random_uuid）
+	AuthNone      bool   // --auth=none：路由不接收认证包装并带 //rise:auth=none 标记（仅本地原型）
+	Timestamps    string // "laravel"（默认 created_at/updated_at/deleted_at）/ "tp51"（create_time/update_time/delete_time）
+	CommandName   string // make:command/make:middleware 派生的 Go 导出名
+	CommandUse    string // make:command 命令 Use / make:middleware 展示名
 }
 
-// CRUDOptions 生成器可选行为（不改变默认 int64 主键；--uuid 显式开启 UUID 主键）。
+// CRUDOptions 生成器可选行为（默认 int64 主键、auth=required、laravel 时间戳）。
 type CRUDOptions struct {
-	UUIDPK bool
+	UUIDPK     bool   // --uuid：UUID 主键
+	AuthNone   bool   // --auth=none：路由不接入认证包装并带 //rise:auth=none 标记（仅本地原型）
+	Timestamps string // --timestamps：""/"laravel" 默认列名；"tp51" 生成 create_time/update_time/delete_time
 }
 
 func (d Data) hasGoType(typ string) bool {
@@ -97,6 +103,17 @@ func (d Data) IDLiteral() string {
 		return `"00000000-0000-0000-0000-000000000001"`
 	}
 	return "123"
+}
+
+// TP51Timestamps 是否使用 TP5.1 时间/软删除列名（--timestamps=tp51）。
+func (d Data) TP51Timestamps() bool { return d.Timestamps == "tp51" }
+
+// SoftDeleteColumn 软删除列名（tp51 为 delete_time，默认 deleted_at）。
+func (d Data) SoftDeleteColumn() string {
+	if d.TP51Timestamps() {
+		return "delete_time"
+	}
+	return "deleted_at"
 }
 
 // NeedDecimal 模板按需引入 decimal 包。
@@ -315,28 +332,120 @@ func render(tmpl string, data Data) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// normalizeTemplate 归一化 Starter 模板名并校验（空值默认 minimal）。
+func normalizeTemplate(templateName string) (string, error) {
+	if templateName == "" {
+		return TemplateMinimal, nil
+	}
+	switch templateName {
+	case TemplateMinimal, TemplateAPI, TemplateWeb, TemplateAdmin:
+		return templateName, nil
+	default:
+		return "", errs.NewError("invalid_argument",
+			"rise new: 未知模板 "+templateName+"（可选 minimal / api / web / admin）")
+	}
+}
+
+// templateOverlays 返回模板叠加层（按顺序覆盖基础 starter 文件）。
+func templateOverlays(templateName string) []string {
+	switch templateName {
+	case TemplateMinimal:
+		return []string{"starter-minimal"}
+	case TemplateWeb:
+		return []string{"starter-web"}
+	case TemplateAdmin:
+		return []string{"starter-web", "starter-admin"}
+	default:
+		return nil
+	}
+}
+
+// minimalOmittedConfigs minimal 模板不生成/不加载的配置模板（RG20-011，ADR-087）。
+// minimal bootstrap 只读取 config/database.yaml；其余设施属于 api/web/admin 进阶层，
+// 避免生成未被读取的配置文件误导新项目。
+var minimalOmittedConfigs = []string{
+	"config/app.yaml",
+	"config/auth.yaml",
+	"config/cache.yaml",
+	"config/log.yaml",
+	"config/queue.yaml",
+	"config/session.yaml",
+}
+
+func isMinimalOmittedConfig(rel string) bool {
+	for _, omitted := range minimalOmittedConfigs {
+		if rel == omitted {
+			return true
+		}
+	}
+	return false
+}
+
+// renderProjectFiles 在内存中渲染指定 Starter 模板的全部文件（按相对路径排序）。
+// 供 NewProject 落盘与测试直接校验文件集/配置/依赖闭包（不写磁盘）。
+func renderProjectFiles(module, version, templateName string) ([]genFile, error) {
+	if module == "" {
+		return nil, errs.NewError("invalid_argument", "rise new: 模块路径不能为空")
+	}
+	tpl, err := normalizeTemplate(templateName)
+	if err != nil {
+		return nil, err
+	}
+	data := Data{
+		Module:   module,
+		Version:  version,
+		Template: tpl,
+		IsWeb:    tpl == TemplateWeb || tpl == TemplateAdmin,
+		IsAdmin:  tpl == TemplateAdmin,
+	}
+	filesByRel := make(map[string][]byte)
+	for _, sub := range append([]string{"starter"}, templateOverlays(tpl)...) {
+		if err := walkTemplates(sub, func(rel, content string) error {
+			out, rerr := render(content, data)
+			if rerr != nil {
+				return rerr
+			}
+			cleanRel := filepath.ToSlash(filepath.Clean(strings.TrimSuffix(rel, ".tmpl")))
+			// 仅过滤基础 starter 层：minimal 不继承未读取的进阶层配置模板；
+			// 叠加层若显式提供同名配置仍可覆盖/引入（ADR-087）。
+			if tpl == TemplateMinimal && sub == "starter" && isMinimalOmittedConfig(cleanRel) {
+				return nil
+			}
+			filesByRel[cleanRel] = out
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	for _, d := range placeholderDirs {
+		rel := filepath.ToSlash(filepath.Join(d, ".gitkeep"))
+		if _, ok := filesByRel[rel]; !ok {
+			filesByRel[rel] = []byte{}
+		}
+	}
+	rels := make([]string, 0, len(filesByRel))
+	for rel := range filesByRel {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	files := make([]genFile, 0, len(rels))
+	for _, rel := range rels {
+		files = append(files, genFile{rel: rel, out: filesByRel[rel]})
+	}
+	return files, nil
+}
+
 // NewProject 生成 Starter 项目（总纲 §12.2 rise new）。
-// templateName：minimal（默认，核心层入门）/ api（生产设施）/ web / admin——
-// web 与 admin 叠加 templates 渲染、静态资源与首页；admin 额外生成 /admin 页面。
+// templateName：minimal（默认，核心层入门，仅生成 config/database.yaml 与最小 .env.example）/
+// api（生产设施）/ web / admin——web 与 admin 叠加模板渲染、静态资源与首页；
+// admin 额外生成 /admin 页面。
 func NewProject(root, module, version, templateName string) error {
 	if module == "" {
 		return errs.NewError("invalid_argument", "rise new: 模块路径不能为空")
 	}
-	if templateName == "" {
-		templateName = TemplateMinimal
-	}
-	var overlays []string
-	switch templateName {
-	case TemplateMinimal:
-		overlays = []string{"starter-minimal"}
-	case TemplateAPI:
-	case TemplateWeb:
-		overlays = []string{"starter-web"}
-	case TemplateAdmin:
-		overlays = []string{"starter-web", "starter-admin"}
-	default:
-		return errs.NewError("invalid_argument",
-			"rise new: 未知模板 "+templateName+"（可选 minimal / api / web / admin）")
+	tpl, err := normalizeTemplate(templateName)
+	if err != nil {
+		return err
 	}
 	if _, err := os.Stat(root); err == nil {
 		entries, _ := os.ReadDir(root)
@@ -344,37 +453,15 @@ func NewProject(root, module, version, templateName string) error {
 			return errs.NewError("invalid_argument", "rise new: 目标目录非空: "+root)
 		}
 	}
-	if err := os.MkdirAll(root, 0o755); err != nil { //nolint:gosec // 生成用户项目骨架目录需常规 0755 权限
-		return errs.Wrap(err, "internal_error", "rise new: 创建目录失败")
+	files, err := renderProjectFiles(module, version, tpl)
+	if err != nil {
+		return err
 	}
-	data := Data{
-		Module:   module,
-		Version:  version,
-		Template: templateName,
-		IsWeb:    templateName == TemplateWeb || templateName == TemplateAdmin,
-		IsAdmin:  templateName == TemplateAdmin,
-	}
-	for _, sub := range append([]string{"starter"}, overlays...) {
-		err := walkTemplates(sub, func(rel, content string) error {
-			out, rerr := render(content, data)
-			if rerr != nil {
-				return rerr
-			}
-			target := filepath.Join(root, strings.TrimSuffix(rel, ".tmpl"))
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // 生成用户项目源码目录需常规 0755 权限
-				return errs.Wrap(err, "internal_error", "rise new: 创建目录失败")
-			}
-			return os.WriteFile(target, out, 0o644) //nolint:gosec // 生成用户项目源码文件需常规 0644 权限
-		})
-		if err != nil {
-			return err
-		}
-	}
-	if err := createPlaceholderDirs(root); err != nil {
+	if err := writeGeneratedFiles(root, files); err != nil {
 		return err
 	}
 	fmt.Printf("已生成 %s（模块 %s，版本 %s，模板 %s）\n下一步：\n  cd %s\n  go mod tidy\n  go run . serve\n",
-		root, module, version, templateName, root)
+		root, module, version, tpl, root)
 	return nil
 }
 
@@ -388,23 +475,6 @@ var placeholderDirs = []string{
 	"public", "view",
 	"storage/app", "storage/logs",
 	"tests",
-}
-
-// createPlaceholderDirs 创建约定占位目录（幂等）。
-func createPlaceholderDirs(root string) error {
-	for _, d := range placeholderDirs {
-		p := filepath.Join(root, filepath.FromSlash(d))
-		if err := os.MkdirAll(p, 0o755); err != nil { //nolint:gosec // 生成用户项目占位目录需常规 0755 权限
-			return errs.Wrap(err, "internal_error", "rise new: 创建占位目录失败")
-		}
-		gitkeep := filepath.Join(p, ".gitkeep")
-		if _, err := os.Stat(gitkeep); os.IsNotExist(err) {
-			if err := os.WriteFile(gitkeep, []byte(""), 0o644); err != nil { //nolint:gosec // .gitkeep 为常规可读占位文件
-				return errs.Wrap(err, "internal_error", "rise new: 写入 .gitkeep 失败")
-			}
-		}
-	}
-	return nil
 }
 
 // walkTemplates 遍历内嵌子树（rel 为子树内相对路径）。
@@ -1000,16 +1070,38 @@ func MakeCRUD(root, module, moduleDir, name string, fieldSpecs ...string) error 
 	return MakeCRUDWithOptions(root, module, moduleDir, name, CRUDOptions{}, fieldSpecs...)
 }
 
-// MakeCRUDWithOptions 带显式生成选项的 CRUD 生成（当前仅 --uuid 主键；默认行为与 MakeCRUD 一致）。
+// MakeCRUDWithOptions 带显式生成选项的资源/CRUD 生成（--uuid、--auth=none、--timestamps=tp51）；
+// 默认行为与 MakeCRUD 一致（int64 主键、auth=required、laravel 时间戳列）。
 func MakeCRUDWithOptions(root, module, moduleDir, name string, opts CRUDOptions, fieldSpecs ...string) error {
 	if err := validateStructName(name); err != nil {
 		return err
+	}
+	timestamps := opts.Timestamps
+	switch timestamps {
+	case "", "laravel":
+		timestamps = "laravel"
+	case "tp51":
+	default:
+		return errs.NewError("invalid_argument",
+			fmt.Sprintf("make:resource: --timestamps 仅支持 laravel|tp51，得到 %q", opts.Timestamps))
 	}
 	dir, err := normalizeModuleDir(moduleDir)
 	if err != nil {
 		return err
 	}
 	moduleDir = dir
+	if err := validateModulePackageName(moduleDir); err != nil {
+		return err
+	}
+	if err := checkResourceRouteConflict(root, moduleDir, parseName(name)); err != nil {
+		return err
+	}
+	if module == "" {
+		module, err = projectModulePath(root)
+		if err != nil {
+			return err
+		}
+	}
 	fields, err := parseFields(fieldSpecs)
 	if err != nil {
 		return err
@@ -1019,13 +1111,15 @@ func MakeCRUDWithOptions(root, module, moduleDir, name string, opts CRUDOptions,
 		return err
 	}
 	data := Data{
-		Module:    module,
-		Name:      name,
-		Table:     parseName(name),
-		ModuleDir: moduleDir,
-		Fields:    fields,
-		Relations: relations,
-		UUIDPK:    opts.UUIDPK,
+		Module:     module,
+		Name:       name,
+		Table:      parseName(name),
+		ModuleDir:  moduleDir,
+		Fields:     fields,
+		Relations:  relations,
+		UUIDPK:     opts.UUIDPK,
+		AuthNone:   opts.AuthNone,
+		Timestamps: timestamps,
 	}
 	for _, f := range fields {
 		if f.CreateValidateTag != "" {
@@ -1068,32 +1162,79 @@ func MakeCRUDWithOptions(root, module, moduleDir, name string, opts CRUDOptions,
 	if err != nil {
 		return err
 	}
-	if regMode == "create" {
-		files = append(files, genFile{rel: regRel, out: regContent})
-	}
-	if err := writeGeneratedFiles(root, files); err != nil {
+	modFile, modUpd, modSkipped, err := prepareModuleEntry(root, module, moduleDir, &moduleResource{Name: name, AuthNone: opts.AuthNone})
+	if err != nil {
 		return err
+	}
+	mgFile, mgUpd, err := prepareModulesGen(root, module, moduleDir)
+	if err != nil {
+		return err
+	}
+	cfgFile, err := prepareModuleConfig(root, moduleDir)
+	if err != nil {
+		return err
+	}
+	newFiles := make([]genFile, 0, len(files)+4)
+	newFiles = append(newFiles, files...)
+	updates := make([]genUpdate, 0, 3)
+	if modFile != nil {
+		newFiles = append(newFiles, *modFile)
+	}
+	if modUpd != nil {
+		updates = append(updates, *modUpd)
+	}
+	if mgFile != nil {
+		newFiles = append(newFiles, *mgFile)
+	}
+	if mgUpd != nil {
+		updates = append(updates, *mgUpd)
+	}
+	if cfgFile != nil {
+		newFiles = append(newFiles, *cfgFile)
+	}
+	if regMode == "create" {
+		newFiles = append(newFiles, genFile{rel: regRel, out: regContent})
 	}
 	if regMode == "update" {
 		target, terr := safeProjectPath(root, regRel)
 		if terr != nil {
 			return terr
 		}
-		if werr := writeFileAtomic(target, regContent); werr != nil {
-			for _, f := range files {
-				if t, e := safeProjectPath(root, f.rel); e == nil {
-					_ = os.Remove(t)
-				}
-			}
-			return werr
+		old, rerr := os.ReadFile(target) //nolint:gosec // target 由 safeProjectPath 限定在项目根内
+		if rerr != nil {
+			return errs.Wrap(rerr, "internal_error", "rise: 读取迁移清单失败: "+regRel)
 		}
+		updates = append(updates, genUpdate{rel: regRel, old: old, out: regContent})
+	}
+	if err := writeGeneratedTransaction(root, newFiles, updates); err != nil {
+		return err
 	}
 	if regMode == "legacy" {
 		fmt.Printf("提示：%s 缺少 rise:generated 标记区，未自动登记 Migration%sCreate；请手工加入 migrations.All()。\n", regRel, name)
 	}
-	fmt.Printf("已生成 %s CRUD（migration %s_create_%s）；模块路由位于 %s/app/%s/routes/%s.go。\n接线（bootstrap/app.go 显式调用，生成器不修改 bootstrap）：svc := service.New%sService(db); ctrl := controller.New%sController(svc); app.Routes -> r.Group(\"/api/v1\") -> see %s/app/%s/routes/%s.go 顶部完整片段（含 routes 包别名与 rootroutes.RequireAuth）\n",
-		name, num, data.Table, module, moduleDir, data.Table, name, name, module, moduleDir, data.Table)
+	if modSkipped {
+		if opts.AuthNone {
+			fmt.Printf("提示：%s 已存在且非生成文件，未修改；请手工实现 Register 并调用 moduleRoutes.Register%sRoutes(g, ctrl)（或在模块入口登记），否则路由不会自动生效。\n", moduleEntryRel(moduleDir), name)
+		} else {
+			fmt.Printf("提示：%s 已存在且非生成文件，未修改；请手工实现 Register 并调用 moduleRoutes.Register%sRoutes(g, ctrl, auth)（或在模块入口登记），否则路由不会自动生效。\n", moduleEntryRel(moduleDir), name)
+		}
+	}
+	if !bootstrapCallsRegisterModules(root) {
+		fmt.Printf("提示：bootstrap/app.go 未调用 registerModules；已生成/维护 %s 与 %s，请在 app.Routes 中改为 registerModules(r, db, routes.RequireAuth)（新项目模板已自动接线）。\n", moduleEntryRel(moduleDir), modulesGenRel)
+	}
+	if opts.AuthNone {
+		fmt.Printf("警告：--auth=none 仅限本地学习/原型，禁止生产使用；%s 路由未接入认证包装（文件头 //rise:auth=none，doctor --security 会告警）。默认请使用 --auth=required。\n", name)
+	}
+	fmt.Printf("已生成 %s 资源 CRUD（auth=%s, timestamps=%s；migration %s_create_%s）；已自动维护 %s 与 %s（不修改 bootstrap/app.go 或根 routes）。路由位于 %s/app/%s/routes/%s.go。\n",
+		name, authLabel(opts.AuthNone), timestamps, num, data.Table, moduleEntryRel(moduleDir), modulesGenRel, module, moduleDir, data.Table)
 	return nil
+}
+
+func authLabel(authNone bool) string {
+	if authNone {
+		return "none"
+	}
+	return "required"
 }
 
 const (
@@ -1199,7 +1340,7 @@ func MakeMigration(root, name string) (string, error) {
 
 package migrations
 
-import "github.com/baibanser/risego/schema"
+import "github.com/baibanser/risego/v2/schema"
 
 // Migration{{.Number}}_{{.Name}} {{.Name}}
 type Migration{{.Number}}_{{.Name}} struct{}
@@ -1244,12 +1385,19 @@ func MakeModule(root, moduleDir string) error {
 	if moduleDir == "common" {
 		return errs.NewError("invalid_argument", "make:module: common 为共享层保留名，不支持作为业务模块生成")
 	}
-	data := Data{ModuleDir: moduleDir}
+	if err := validateModulePackageName(moduleDir); err != nil {
+		return err
+	}
+	modulePath, err := projectModulePath(root)
+	if err != nil {
+		return err
+	}
+	data := Data{Module: modulePath, ModuleDir: moduleDir}
 	docOut, err := render(`// Code generated by rise. DO NOT EDIT.
 
 // Package routes 聚合 app/{{.ModuleDir}} 模块的资源路由。
-// 资源路由文件由 rise make:crud <Name> --dir {{.ModuleDir}} 生成到本目录，
-// 由应用装配层在 bootstrap 中显式调用并传入认证包装（starter 为 routes.RequireAuth）。
+// 资源路由文件由 rise make:resource <Name> --dir {{.ModuleDir}} 生成到本目录；
+// 由 bootstrap/modules_gen.go 显式注册（生成器自动维护）。
 package routes
 
 const moduleDir = "{{.ModuleDir}}"
@@ -1274,19 +1422,19 @@ func TestModuleSkeleton(t *testing.T) {
 	}
 	readmeOut, err := render(`# app/{{.ModuleDir}} 模块
 
-本目录由 rise make:module {{.ModuleDir}} 生成标准骨架；生成器不会自动修改 bootstrap/app.go 或根 routes/*.go。
+本目录由 rise make:module {{.ModuleDir}} 生成标准骨架；生成器会自动创建并维护 app/{{.ModuleDir}}/module.go 与 bootstrap/modules_gen.go 标记区（不修改 bootstrap/app.go 或根 routes/*.go）。
 
 ## 目录
 
 - controller/、service/、model/、validate/：模块内业务分层
-- routes/：资源路由包（package routes）；运行 rise make:crud <Name> --dir {{.ModuleDir}} 将资源路由生成到本目录
+- routes/：资源路由包（package routes）；运行 rise make:resource <Name> --dir {{.ModuleDir}} 将资源路由生成到本目录
 
 ## 边界
 
 - 模块内依赖方向：controller -> service/validate/model；service -> model/app/common；routes -> controller；validate/model 仅依赖框架/标准库。
 - 模块间不要直接 import 其他模块的 controller/service/model/validate；业务协作通过接口抽象 + bootstrap 注入，共享内容放 app/common。
 - 路由注册函数显式接收认证包装参数（starter 根 routes 包导出 RequireAuth），不依赖根 routes 私有 helper。
-- 模块配置约定：“config/{{.ModuleDir}}.yaml” 由模块自行定义类型并在 bootstrap 显式 “config.Load[...]("{{.ModuleDir}}")”；env 为 “RISEGO_<MODULE大写>_<Go字段名大写>”（如 billing → RISEGO_BILLING_...）；与全局配置不隐式合并。
+- 模块配置：已生成占位 “config/{{.ModuleDir}}.yaml”（仅注释，不覆盖已有配置）；由模块自行定义类型并在 bootstrap 显式 “config.Load[...]("{{.ModuleDir}}")”；env 为 “RISEGO_<MODULE大写>_<Go字段名大写>”（如 billing → RISEGO_BILLING_...）；与全局配置不隐式合并。
 - “bootstrap/module_boundary_test.go” 自动校验跨模块与模块内依赖方向；生成资源后运行 “go test ./bootstrap”。
 
 ## 接线示例
@@ -1298,7 +1446,7 @@ import (
     "example.com/yourmodule/app/{{.ModuleDir}}/controller"
     "example.com/yourmodule/app/{{.ModuleDir}}/service"
     rootroutes "example.com/yourmodule/routes"
-    "github.com/baibanser/risego"
+    "github.com/baibanser/risego/v2"
 )
 
 svc := service.New<Name>Service(db)
@@ -1313,7 +1461,19 @@ app.Routes(func(r *risego.Router) {
 	if err != nil {
 		return err
 	}
-	targets := make([]genFile, 0, 8)
+	moduleOut, err := renderModuleEntry(modulePath, moduleDir, nil)
+	if err != nil {
+		return err
+	}
+	mgFile, mgUpd, err := prepareModulesGen(root, modulePath, moduleDir)
+	if err != nil {
+		return err
+	}
+	cfgFile, err := prepareModuleConfig(root, moduleDir)
+	if err != nil {
+		return err
+	}
+	targets := make([]genFile, 0, 11)
 	for _, sub := range []string{"controller", "service", "model", "validate", "routes"} {
 		rel := fmt.Sprintf("app/%s/%s/.gitkeep", moduleDir, sub)
 		target, err := safeProjectPath(root, rel)
@@ -1331,16 +1491,31 @@ app.Routes(func(r *risego.Router) {
 		genFile{rel: fmt.Sprintf("app/%s/routes/doc.go", moduleDir), out: docOut},
 		genFile{rel: fmt.Sprintf("app/%s/routes/routes_test.go", moduleDir), out: testOut},
 		genFile{rel: fmt.Sprintf("app/%s/README.md", moduleDir), out: readmeOut},
+		genFile{rel: moduleEntryRel(moduleDir), out: moduleOut},
 	)
-	if err := writeGeneratedFiles(root, targets); err != nil {
+	updates := make([]genUpdate, 0, 1)
+	if mgFile != nil {
+		targets = append(targets, *mgFile)
+	}
+	if mgUpd != nil {
+		updates = append(updates, *mgUpd)
+	}
+	if cfgFile != nil {
+		targets = append(targets, *cfgFile)
+	}
+	if err := writeGeneratedTransaction(root, targets, updates); err != nil {
 		return err
 	}
-	fmt.Printf("已创建模块 %s 骨架（app/%s/...）；生成资源：rise make:crud <Name> --dir %s；请在 bootstrap 中显式接线并传入认证包装（routes.RequireAuth）\n",
-		moduleDir, moduleDir, moduleDir)
+	if !bootstrapCallsRegisterModules(root) {
+		fmt.Printf("提示：bootstrap/app.go 未调用 registerModules；已生成/维护 %s 与 %s，请在 app.Routes 中改为 registerModules(r, db, routes.RequireAuth)（新项目模板已自动接线）。\n", moduleEntryRel(moduleDir), modulesGenRel)
+	}
+	fmt.Printf("已创建模块 %s 骨架（app/%s/...，含 module.go 并登记到 %s）；生成资源：rise make:resource <Name> --dir %s（自动维护模块入口与注册表，不修改 bootstrap/app.go/根 routes）\n",
+		moduleDir, moduleDir, modulesGenRel, moduleDir)
 	return nil
 }
 
-// MakeSimple 生成单项骨架（make:model/service/controller/validate 复用 crud 模板）。
+// MakeSimple 生成可独立编译的单项最小骨架（make:model/service/controller/validate）；
+// 模板不引用同层其他生成文件；完整 CRUD 请使用 MakeCRUDWithOptions / rise make:resource。
 func MakeSimple(root, module, moduleDir, name, tmpl string) error {
 	if err := validateStructName(name); err != nil {
 		return err
@@ -1350,16 +1525,7 @@ func MakeSimple(root, module, moduleDir, name, tmpl string) error {
 		return err
 	}
 	moduleDir = dir
-	fields, err := parseFields(nil)
-	if err != nil {
-		return err
-	}
-	data := Data{Module: module, Name: name, Table: parseName(name), ModuleDir: moduleDir, Fields: fields}
-	for _, f := range fields {
-		if f.CreateValidateTag != "" {
-			data.HasValidation = true
-		}
-	}
+	data := Data{Module: module, Name: name, Table: parseName(name), ModuleDir: moduleDir}
 	content, err := templatesRead(tmpl)
 	if err != nil {
 		return err
@@ -1379,20 +1545,20 @@ func MakeSimple(root, module, moduleDir, name, tmpl string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("已生成", target)
+	fmt.Printf("已生成 %s（最小骨架；完整 CRUD 请使用 rise make:resource <Name> --dir %s）\n", target, moduleDir)
 	return nil
 }
 
-// tmplRelPath 模板 → 项目内相对路径（随 --dir 模块目录生成）。
+// tmplRelPath 单项模板 → 项目内相对路径（随 --dir 模块目录生成）。
 func tmplRelPath(tmpl, moduleDir, table string) string {
 	switch tmpl {
-	case "crud/model.go.tmpl":
+	case "simple/model.go.tmpl":
 		return fmt.Sprintf("app/%s/model/%s.go", moduleDir, table)
-	case "crud/service.go.tmpl":
+	case "simple/service.go.tmpl":
 		return fmt.Sprintf("app/%s/service/%s.go", moduleDir, table)
-	case "crud/controller.go.tmpl":
+	case "simple/controller.go.tmpl":
 		return fmt.Sprintf("app/%s/controller/%s.go", moduleDir, table)
-	case "crud/validate.go.tmpl":
+	case "simple/validate.go.tmpl":
 		return fmt.Sprintf("app/%s/validate/%s.go", moduleDir, table)
 	}
 	return ""

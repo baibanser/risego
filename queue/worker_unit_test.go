@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/metrics"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/metrics"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 // ---- fake Backend（脚本化，不碰 DB） ----

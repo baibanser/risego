@@ -1,0 +1,40 @@
+package signup
+
+import (
+	"context"
+
+	"github.com/baibanser/risego/v2/validate"
+)
+
+type Input struct {
+	Username string
+	Email    string
+	Role     string
+}
+
+func rules() *validate.RuleSet {
+	rs, err := validate.FromRulesE(map[string]string{
+		"username": "require|min:3|max:16",
+		"email":    "require|email",
+		"role":     "require|in:admin,editor,viewer",
+	})
+	if err != nil {
+		panic(err)
+	}
+	return rs.Messages(map[string]string{
+		"username.min": "用户名至少3个字符",
+		"email.email":  "邮箱格式不正确",
+	})
+}
+
+func data(in Input) map[string]any {
+	return map[string]any{"username": in.Username, "email": in.Email, "role": in.Role}
+}
+
+func ValidateCreate(ctx context.Context, in Input) error {
+	return rules().ValidateMap(data(in))
+}
+
+func ValidateUpdate(ctx context.Context, in Input) error {
+	return rules().Scene("update").Only("email", "role").ValidateMap(data(in))
+}

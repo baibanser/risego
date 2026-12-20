@@ -1,0 +1,1 @@
+{present name="nickname"}<p>你好，{$nickname}</p>{/present}{notpresent name="nickname"}<p>游客</p>{/notpresent}

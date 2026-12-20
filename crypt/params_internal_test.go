@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // v1.7.9：零值 Params 不再 panic，按安全默认归一化。

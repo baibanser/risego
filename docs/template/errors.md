@@ -23,8 +23,10 @@
 | `view.expr_type` | 表达式类型不匹配（如非数字字符串与数字字面量比较、非法有序比较） | 检查条件表达式两侧类型 |
 | `view.filter_type` | 过滤器类型不匹配（`upper`/`length`/`date`/`number_format`/`json` 等收到不支持的类型或序列化失败） | 检查变量实际类型与 [filters.md](filters.md) 的类型要求 |
 
-开发环境可装配 `risego.WithErrorHandler(risego.DevErrorHandler{})` 查看 HTML 错误页（文件/行列/片段/调用链，
-全部 HTML 转义）；生产 MUST 使用默认处理器，仅返回 `code`/`message`。
+开发环境可装配 `risego.WithErrorHandler(risego.DevErrorHandler{})` 查看转义 HTML 错误页：包含 `request_id`（若已写入）、
+路由模板/方法/路径、HTTP 状态、错误码、验证字段、完整 `cause` 链与文件/行列/片段/包含链；非 `view.*` 错误保持默认
+JSON 包络与状态码，并在顶层附加 `debug`（request_id/路由/路径/方法/状态/错误码/验证字段/cause）。流式已 commit 后不覆盖
+响应。生产 MUST 使用默认处理器，仅返回 `code`/`message`，不泄漏 SQL/堆栈/内部路径。
 
 ## 定位格式
 

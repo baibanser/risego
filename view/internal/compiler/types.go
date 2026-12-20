@@ -3,8 +3,8 @@
 package compiler
 
 import (
-	"github.com/baibanser/risego/view/internal/parser"
-	"github.com/baibanser/risego/view/internal/tmplerr"
+	"github.com/baibanser/risego/v2/view/internal/parser"
+	"github.com/baibanser/risego/v2/view/internal/tmplerr"
 )
 
 // Template 是编译器的输入单元：一个已解析的模板文件。

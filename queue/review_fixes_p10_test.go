@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 // 回归 P-10：PG RetryFailed 单语句 CTE 批量重投，保留元数据、重复/缺失 ID 只移动一次。

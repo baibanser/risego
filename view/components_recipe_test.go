@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/view"
 )
 
 // ADR-052：组件最小兼容方案 = include 可复用片段 + extend/block 布局槽位，继续保持自动转义。

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // SEC-002：Cookie 安全配置边界测试。

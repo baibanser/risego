@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/view"
 )
 
 func writeViewFile(t *testing.T, root, name, body string) {

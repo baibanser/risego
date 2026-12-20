@@ -11,17 +11,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/cache/memory"
-	"github.com/baibanser/risego/database"
-	apicontroller "github.com/baibanser/risego/examples/blog-api/app/api/controller"
-	"github.com/baibanser/risego/examples/blog-api/app/api/model"
-	"github.com/baibanser/risego/examples/blog-api/app/api/service"
-	"github.com/baibanser/risego/examples/blog-api/database/migrations"
-	"github.com/baibanser/risego/examples/blog-api/routes"
-	"github.com/baibanser/risego/internal/testpg"
-	"github.com/baibanser/risego/migrate"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/cache/memory"
+	"github.com/baibanser/risego/v2/database"
+	apicontroller "github.com/baibanser/risego/v2/examples/blog-api/app/api/controller"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/model"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/service"
+	"github.com/baibanser/risego/v2/examples/blog-api/database/migrations"
+	"github.com/baibanser/risego/v2/examples/blog-api/routes"
+	"github.com/baibanser/risego/v2/internal/testpg"
+	"github.com/baibanser/risego/v2/migrate"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // 官方 blog-api 端到端 PG 集成：用户完整 CRUD（校验/唯一冲突/软删除/缓存失效）

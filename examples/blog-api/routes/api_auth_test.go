@@ -5,10 +5,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
-	apicontroller "github.com/baibanser/risego/examples/blog-api/app/api/controller"
-	"github.com/baibanser/risego/examples/blog-api/routes"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
+	apicontroller "github.com/baibanser/risego/v2/examples/blog-api/app/api/controller"
+	"github.com/baibanser/risego/v2/examples/blog-api/routes"
 )
 
 // 公开只读：GET /api/v1/posts 与 /posts/{id} 不进入 authMW；其余 API 仍先经认证。

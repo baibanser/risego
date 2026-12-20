@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/view"
 )
 
 func TestLocationExtractsTemplateError(t *testing.T) {

@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/examples/blog-api/app/api/model"
-	"github.com/baibanser/risego/examples/blog-api/app/api/validate"
-	"github.com/baibanser/risego/orm"
-	"github.com/baibanser/risego/paginate"
+	"github.com/baibanser/risego/v2/cache"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/model"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/validate"
+	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/paginate"
 )
 
 const userDetailCacheTTL = time.Minute

@@ -3,9 +3,9 @@ package orm_test
 import (
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/metrics"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/metrics"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // v1.7.5：ORM 读写路径经 ObservedExecutor 纳入 DB 指标观测。

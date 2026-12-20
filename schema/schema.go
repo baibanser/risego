@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Builder 收集一段迁移的 DDL 语句（顺序执行）。
@@ -538,6 +538,15 @@ func (t *Table) TimestampsTZ() {
 // SoftDeletesTZ deleted_at（软删除，可空）。
 func (t *Table) SoftDeletesTZ() {
 	t.add(colDef{name: "deleted_at", sqlType: "TIMESTAMPTZ", nullable: true})
+}
+
+// TP51TimestampsTZ 追加 TP5.1 时间戳/软删除预设列（ADR-078）：
+// create_time/update_time TIMESTAMPTZ NOT NULL DEFAULT now() 与可空 delete_time。
+// 仅迁移定义期显式调用；不修改 TimestampsTZ/SoftDeletesTZ 默认列名，不提供全局配置。
+func TP51TimestampsTZ(t *Table) {
+	t.TimestampTZNow("create_time")
+	t.TimestampTZNow("update_time")
+	t.TimestampTZ("delete_time").Nullable()
 }
 
 // PrimaryKey 复合主键（表级约束；单列自增主键用 BigIncrements/Increments）。

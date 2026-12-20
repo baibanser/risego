@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/metrics"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/metrics"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 type lagBackend struct{}

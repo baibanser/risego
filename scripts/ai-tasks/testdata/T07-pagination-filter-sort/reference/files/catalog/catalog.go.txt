@@ -1,0 +1,88 @@
+package catalog
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/paginate"
+)
+
+type Item struct {
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	Category string `json:"category"`
+	Price    int    `json:"price"`
+}
+
+type Query struct {
+	Keyword  string
+	Category string
+	Sort     string
+	Desc     bool
+	Page     int
+	PerPage  int
+}
+
+func List(items []Item, q Query) (*paginate.Result[Item], error) {
+	if q.Page < 1 || q.PerPage < 1 || q.PerPage > 100 {
+		return nil, errs.ErrInvalid.WithMeta("reason", "Page/PerPage 必须 >=1 且 PerPage<=100")
+	}
+	sortKey := q.Sort
+	if sortKey == "" {
+		sortKey = "id"
+	}
+	if sortKey != "id" && sortKey != "name" && sortKey != "price" {
+		return nil, errs.ErrInvalid.WithMeta("reason", "Sort 仅支持 id/name/price")
+	}
+	filtered := make([]Item, 0, len(items))
+	kw := strings.ToLower(q.Keyword)
+	for _, it := range items {
+		if kw != "" && !strings.Contains(strings.ToLower(it.Name), kw) {
+			continue
+		}
+		if q.Category != "" && it.Category != q.Category {
+			continue
+		}
+		filtered = append(filtered, it)
+	}
+	sort.SliceStable(filtered, func(i, j int) bool {
+		a, b := filtered[i], filtered[j]
+		if sortKey == "name" {
+			if a.Name != b.Name {
+				if q.Desc {
+					return a.Name > b.Name
+				}
+				return a.Name < b.Name
+			}
+			return a.ID < b.ID
+		}
+		if sortKey == "price" {
+			if a.Price != b.Price {
+				if q.Desc {
+					return a.Price > b.Price
+				}
+				return a.Price < b.Price
+			}
+			return a.ID < b.ID
+		}
+		if q.Desc {
+			return a.ID > b.ID
+		}
+		return a.ID < b.ID
+	})
+	total := int64(len(filtered))
+	start := (q.Page - 1) * q.PerPage
+	if start >= len(filtered) {
+		return &paginate.Result[Item]{Items: []Item{}, Total: total, Page: q.Page, PerPage: q.PerPage}, nil
+	}
+	end := start + q.PerPage
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	pageItems := append([]Item(nil), filtered[start:end]...)
+	if pageItems == nil {
+		pageItems = []Item{}
+	}
+	return &paginate.Result[Item]{Items: pageItems, Total: total, Page: q.Page, PerPage: q.PerPage}, nil
+}

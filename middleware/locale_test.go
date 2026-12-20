@@ -5,8 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 // Locale：Accept-Language 解析 → ctx.Locale()；无会话时不 panic。

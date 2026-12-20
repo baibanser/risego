@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/baibanser/risego/event"
+	"github.com/baibanser/risego/v2/event"
 )
 
 type cowEvent struct{ N int }

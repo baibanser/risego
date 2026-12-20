@@ -2,9 +2,9 @@
 package validate
 
 import (
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/orm"
-	rvalidate "github.com/baibanser/risego/validate"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
+	rvalidate "github.com/baibanser/risego/v2/validate"
 )
 
 // CreateUserRequest POST /api/v1/users。

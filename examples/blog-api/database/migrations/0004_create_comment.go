@@ -1,6 +1,6 @@
 package migrations
 
-import "github.com/baibanser/risego/schema"
+import "github.com/baibanser/risego/v2/schema"
 
 // MigrationCreateComment 创建 comment 表（post 一对多评论；按 post_id 建索引）。
 type MigrationCreateComment struct{}

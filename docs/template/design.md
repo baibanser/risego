@@ -24,7 +24,7 @@
 | `docs/03-API设计规范.md` §5.1（响应方法签名表） | 本文是 `View` 语义的**细化**，不改签名；落地后需在 §12 签名状态总表追加新公开 API |
 | `docs/02-总体架构设计规范.md` §9（仓库结构） | 本文新建 `view/` 包，需**撤销**该节“`view/` 未建独立包”的偏差记录 |
 | `docs/05-实施与质量验收规范.md` §8（兼容政策）/§5（doctest） | 本文所有 API 变更走 §8 流程；示例代码受 doctest 约束 |
-| `docs/security-checklist.md` S02 | 本文维持“无 `template.HTML` 直通”，不改写 S02 语义 |
+| `docs/security-checklist.md` S02 | 本文维持“无通用的 `template.HTML` 直通”；V2.0/ADR-076 的唯一受控例外是应用层显式注册的 `paginate.Links` 等受信展示函数 |
 | `AGENTS.md` 强制规则 2/7 | 错误一律 `*errs.Error`；公开 API 变更附 ADR |
 
 ---
@@ -39,7 +39,7 @@ RiseGo 的定位是：保留 ThinkPHP 5.1 简洁、易用的开发体验，同�
 
 1. 保留 `ctx.View(name, data)` 这一唯一渲染入口，不新增平行入口。
 2. 补齐 loader / 名称解析 / 布局继承 / 空值语义 / 错误定位等真实缺口。
-3. 保持默认自动转义与“无 `template.HTML` 直通”的安全结论（S02）。
+3. 保持默认自动转义与“无通用 `template.HTML` 直通”的安全结论（S02）；V2.0 仅对显式注册的受控分页输出开放 `template.HTML`。
 4. 不为了兼容 PHP 而引入任意代码执行。
 
 ### 1.1 范围
@@ -519,7 +519,7 @@ Go 的原生行为与“缺失变量输出空值”冲突，必须显式处理�
 
 - 路径相对模板根目录，经 §8.2 的安全校验。
 - 编译期内联展开，共享当前数据上下文。
-- **首期不支持参数覆盖**（`var`/`value`）；如需不同数据，改用具名模板 + `{{ template }}` 或由控制器准备子数据集。此为明确的能力边界，不留在“待定”。
+- **V2.0/ADR-076**：支持 `var`/`value` 显式数据传递（仅字面量或 `$` 简单路径，作用域限于片段内）；其余未列明属性仍忽略。
 
 ### 7.5 layout
 
@@ -563,7 +563,7 @@ Go 的原生行为与“缺失变量输出空值”冲突，必须显式处理�
 
 ### 7.8 辅助标签（P2）
 
-`switch` / `case` / `default` / `compare` / `range` 作为第二阶段实现，语义在实现前必须先补文档。
+`switch` / `case` / `default` / `compare` / `range` 与 `in/notin/between/notbetween` 已按 V2.0/ADR-076 实现，语义见 `syntax.md`、`conditions.md`、`loops.md`、`include.md`。
 
 `{load}` **不实现**：它同时可能表示“输出 URL”“插入资源标签”“登记依赖”三种语义，与 include 混淆，收益低于歧义成本。
 
@@ -679,7 +679,7 @@ V1.0 的 `Dependency` 结构、Snapshot V1/V2 生命周期图属于本阶段，*
 - HTML 渲染 MUST 使用 `html/template`，MUST NOT 使用 `text/template`。
 - 上下文覆盖：HTML 文本、属性、URL、JS、CSS。
 - MUST NOT 用 `html.EscapeString()` 代替上下文感知转义。
-- 维持 `security-checklist.md:6` 的结论：**不提供 `template.HTML` 直通**。
+- 维持 `security-checklist.md:6` 的结论：**不提供通用 `template.HTML` 直通**；V2.0 起仅 `paginate.Links` 经应用层显式注册的受信 `pagination` 函数返回受控 `template.HTML`。
 
 ### 10.2 边界表
 
@@ -700,7 +700,7 @@ V1.0 的 `Dependency` 结构、Snapshot V1/V2 生命周期图属于本阶段，*
 
 **首期不提供 `raw` 过滤器，不导出 `SafeHTML` 类型。**
 
-理由：S02 以“无 `template.HTML` 直通”为验收结论；引入 `raw` 等于打开转义旁路，且模板层无法判断内容是否可信。业务如确有富文本需求，应在**数据层**清洗后以 `template.HTML` 传入（该类型来自标准库，不新增框架 API），并在业务代码处评审。
+理由：S02 以“无通用 `template.HTML` 直通”为验收结论；引入 `raw` 等于打开转义旁路，且模板层无法判断内容是否可信。分页输出由受控 `paginate.Links` 生成；业务如确有富文本需求，仍应在数据层清洗后按既有安全边界评审，不新增 `raw` 过滤器。
 
 若未来确需框架级支持，必须：新增 ADR → 改写 S02 结论与用例 → 提供显式 API（如 `view.TrustedHTML`）并禁止字符串到 `SafeHTML` 的通用转换。
 

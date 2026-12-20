@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/schema"
+	"github.com/baibanser/risego/v2/schema"
 )
 
 // ADR-070：TimestampTZNow 输出裸 now() 默认值；Column.Default 对普通字符串加引号（函数名不会自动原样渲染）。

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 type fakePinger struct{ err error }

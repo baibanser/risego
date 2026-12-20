@@ -8,8 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // TableDDL 幂等记录表（每个业务库按需执行或纳入迁移）。

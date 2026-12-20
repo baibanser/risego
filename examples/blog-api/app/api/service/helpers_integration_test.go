@@ -6,10 +6,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/examples/blog-api/database/migrations"
-	"github.com/baibanser/risego/internal/testpg"
-	"github.com/baibanser/risego/migrate"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/examples/blog-api/database/migrations"
+	"github.com/baibanser/risego/v2/internal/testpg"
+	"github.com/baibanser/risego/v2/migrate"
 )
 
 func openBlogTestDB(t *testing.T) *database.DB {

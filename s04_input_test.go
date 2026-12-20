@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 func multipartUploadBody(t *testing.T, field, filename, content string) (string, *bytes.Buffer) {

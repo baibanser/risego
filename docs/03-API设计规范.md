@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 03 |
-| 版本 | 1.8.2（现行，随框架版本更新） |
+| 版本 | 2.0.0（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 《RiseGo Framework 建设方案》§2（决策 D01–D22）、§4、§5、§6、§7.2 |
 | 关联文档 | 02《总体架构设计规范》、04《数据库与 ORM 设计规范》、06《错误模型与错误码规范》 |
@@ -108,14 +108,29 @@ type Context struct {
 | `App() *App` | 只读访问 App；**MUST NOT 用于获取 DB 等应用级依赖**（App 持有 DB 仅供框架内部 migrate/healthz 使用，业务依赖经 bootstrap 注入，见文档 02 §6） | 已定 |
 | `RequestID() string` | 本次请求 ID（中间件生成） | 已定 |
 | `Logger() *slog.Logger` | 已附带 `request_id`/`trace_id` 字段的 logger | 已定（v1.4.0 E1 兑现：Trace 中间件 SetTraceID 同步 logger） |
-| `Session() *session.Session` | 会话（M5 实装，签名不变；路线图 M5 为 Session/Cookie/CSRF 收口点） | 已定 |
+| `Session() *session.Session` | 会话（M5 实装，签名不变；v2.0 新增 `Has/Delete/Pull/Clear` 便利方法，`Clear` 保留会话 ID 与 CSRF 令牌，销毁用 `Destroy`；ADR-082） | 已定 |
 | `Locale() string` | 当前 locale | 已定 |
 | `User() any` | 当前认证用户；未认证返回 `nil`（M5 实装，签名不变） | 已定 |
 | `TenantID() tenant.ID` | 当前请求租户（`middleware.TenantFromClaim`/`RequireTenant` 装配；每请求重置，未为空）；跨层隔离以标准 `context.Context` 的 `tenant.FromContext/Require` 为准（ADR-048） | 已定（v1.7.18 增量） |
 | `SetTenantID(id tenant.ID)` | 由框架中间件/自定义认证装配租户；同时应写入 `tenant.WithID(c.Context, id)` | 已定（v1.7.18 增量） |
 | `ResponseCommitted() bool` | 流式响应是否已 commit | 已定 |
+| `SetCookie(name, value string, opts ...CookieOption)` | 写入缓冲 `Response.Header().Add("Set-Cookie", ...)`（RG20-045/ADR-082）；默认 `HttpOnly=true`、`SameSite=Lax`、`Path=/`、`Secure=true`；本地 HTTP 仅显式 `WithInsecure`/`WithSecure(false)`；非法名称/值/属性/`__Host-`/`__Secure-`/`SameSite=None` 规则在写入前 panic；流式已 commit 后 no-op | 已定（v2.0） |
+| `ClearCookie(name string, opts ...CookieOption)` | 写入过期 Cookie（`MaxAge=-1`/过期头，渲染为 `Max-Age=0` + `Expires=Thu, 01 Jan 1970 00:00:00 GMT`），沿用同次选项属性；同样缓冲写出与安全校验 | 已定（v2.0） |
 
-**MUST NOT 提供**：`ctx.DB()`、`ctx.Cache()`、`ctx.Queue()` 等应用级依赖访问器（D03、总纲 §5.3）。
+Cookie 选项（ADR-082）：
+
+```text
+type CookieOption func(*cookieOptions)
+func WithMaxAge(d time.Duration) CookieOption   // <=0 生成过期 Cookie；正数向上取整到秒
+func WithPath(path string) CookieOption         // 默认 "/"；须以 "/" 开头且无非法字符
+func WithDomain(domain string) CookieOption
+func WithSecure(secure bool) CookieOption       // 默认 true
+func WithHttpOnly(httpOnly bool) CookieOption   // 默认 true
+func WithSameSite(mode http.SameSite) CookieOption // 仅 Lax/Strict/None；None 须 Secure
+func WithInsecure() CookieOption                 // 仅本地 HTTP 开发显式逃生口；__Host-/__Secure- 仍拒绝
+```
+
+**MUST NOT 提供**：`ctx.DB()`、`ctx.Cache()`、`ctx.Queue()` 等应用级依赖访问器（D03、总纲 §5.3）；全局 `Cookie::`/`Session::` Facade 或点路径作用域（ADR-082）。
 
 ### 4.3 生命周期规则
 
@@ -207,6 +222,8 @@ func Wrap(err error, code, message string) *errs.Error               // 已定
 
 `DefaultErrorHandler` 的映射表与「生产响应永不泄漏内部信息」硬性要求见文档 06 §5。
 
+`DevErrorHandler`（仅开发环境显式装配，零值可用）：`view.*` 错误渲染转义 HTML 错误页，展示 `request_id`、路由模板/方法/路径、状态码、错误码、验证字段、完整 `cause` 链与定位信息；非 `view.*` 错误保持上述 `DefaultErrorHandler` 包络与状态码语义并在 JSON 顶层附加 `debug`（`request_id`/`route`/`method`/`path`/`status`/`code`/`fields`/`cause`）；流式已 commit 后不覆盖响应；生产环境 MUST NOT 装配（ADR-023/080，RG20-044 已实现）。TP5.1 Hook 到中间件/`event.Bus`/`orm.Hooks`/`OnShutdown` 的 10 项固定映射见文档 02 §7.1，不新增通用 Hook/Behavior 总线。
+
 ---
 
 ## 7. Router 与 Group
@@ -234,9 +251,9 @@ func Name(s string) GroupOption                // 分组名（v1 用于 route:li
 3. 优先级由 `ServeMux`「更具体者胜」决定，框架不自定义排序（已定）。
 4. 尾部斜杠默认严格匹配（`/a` 与 `/a/` 严格区分，405 判定同样保持）；`WithTrailingSlashRedirect()` 仅在去尾斜杠后的路径存在已注册路由时重定向：GET/HEAD 用 301、其他方法用 308（保留方法语义）；重定向目标拒绝 `//host`、反斜杠与控制字符等站外/畸形形式，否则返回 404 包络（ADR-040）。
 5. 命名路由与 URL 反向生成 v1.1（P1）；`{path...}` 多段通配反向生成保留 `/` 分段、逐段转义并拒绝 `.`/`..`/空段（ADR-040）；路由缓存 v2（P2）。
-6. 资源路由 `r.Resource("/users", ctrl)` v1.1；v1 由 `rise make:crud` 展开为显式路由（已定）。生成路由位于 `app/<moduleDir>/routes/<resource>.go`，导出 `Register<Name>Routes(g *risego.Group, ctrl *controller.<Name>Controller, auth func(risego.Handler) risego.Handler)`，显式传入认证包装（starter 为 `routes.RequireAuth`），不依赖根 `routes` 私有 helper；`make:crud` 生成 GET 列表/详情、POST、PUT 完整更新与 DELETE 路由与对应 Controller/Service/Validate 链路；PATCH 三态 DTO（`orm.Optional[T]`：缺键不更新、显式 `null` 仅 `:nullable` 字段允许、提交值更新）及生成 `Validate()` 投影校验已由生成器支持（ADR-060），`ctx.Bind` 的 JSON/表单路径支持 Optional 三态反序列化。分组支持 `Group.Head/Options/Group/Static`（嵌套 `Group.Group` 继承父前缀与当前父中间件快照，执行顺序 父→子→路由）；分组前缀须 `/` 开头、禁止 `//` 并自动去尾斜杠；`Static` 不允许根/空前缀，`/prefix/` 与 `/prefix` 一致尝试 `index.html`（ADR-040）。
+6. 资源路由 `r.Resource("/users", ctrl, opts...)` v2.0（ADR-074）：核心 `ResourceHandler` 五方法 Index/Store/Show/Update/Destroy 不变，按实现的方法集注册；另支持可选动作 `Create`（GET prefix/create）、`Edit`（GET prefix/{id}/edit）、`Patch`（PATCH prefix/{id}：实现 Patch 走 Patch，否则回落 Update）；PUT 走 Update。Resource 接受 `opts ...RouteOption`（`Use` 应用于全部资源路由；`Where` 仅作用于含对应参数的路由；`RouteName` 不适用于资源并在注册期 panic）。v1 由 `rise make:resource`（`make:crud` 兼容别名）展开为显式路由（已定；`--auth=required|none` 默认 required，`--auth=none` 仅本地原型并带 `//rise:auth=none` 标记；`--timestamps=laravel|tp51` 默认 laravel，tp51 使用 `orm.WithTP51Timestamps`/`schema.TP51TimestampsTZ`）。生成路由位于 `app/<moduleDir>/routes/<resource>.go`，导出 `Register<Name>Routes(g *risego.Group, ctrl *controller.<Name>Controller, auth func(risego.Handler) risego.Handler)`，显式传入认证包装（starter 为 `routes.RequireAuth`），不依赖根 `routes` 私有 helper；`make:resource` 生成 GET 列表/详情、POST、PUT 完整更新与 DELETE 路由与对应 Controller/Service/Validate 链路；PATCH 三态 DTO（`orm.Optional[T]`：缺键不更新、显式 `null` 仅 `:nullable` 字段允许、提交值更新）及生成 `Validate()` 投影校验已由生成器支持（ADR-060），`ctx.Bind` 的 JSON/表单路径支持 Optional 三态反序列化。分组支持 `Group.Head/Options/Group/Static`（嵌套 `Group.Group` 继承父前缀与当前父中间件快照，执行顺序 父→子→路由）；分组前缀须 `/` 开头、禁止 `//` 并自动去尾斜杠；`Static` 不允许根/空前缀，`/prefix/` 与 `/prefix` 一致尝试 `index.html`（ADR-040）。
 7. `r.Static("/assets", "./public")`：内部 `http.FileServer` 包路径规范化 + 符号链接拒绝（S11）（已定）。
-8. `HEAD` 自动由 `GET` 路由承接并丢弃 body；`Group.Head/Options` 可显式注册；`OPTIONS` 在启用 CORS 中间件时自动响应（已定）。路由级中间件仍不支持（由全局/分组承担，ADR-040）；注册只能在 `App.Routes` 阶段，构建后注册/修改 panic。
+8. `HEAD` 自动由 `GET` 路由承接并丢弃 body；`Group.Head/Options` 可显式注册；`OPTIONS` 在启用 CORS 中间件时自动响应（已定）。路由级选项 v2.0（ADR-074）：`Router/Group` 的 `Get/Post/Put/Patch/Delete/Head/Options` 支持 `opts ...RouteOption`——`Use(...)` 路由级中间件（执行顺序 全局 → 父分组 → 子分组 → 路由选项 → Handler，逆序收尾）、`RouteName(name)` 命名路由（与 `Named` 共用名称表，重复名称注册期 panic，`App.RouteURL`/`Router.URL` 反向生成）、`Where(param, pattern)` 参数约束（在 ServeMux 命中后、实际 Handler 前完整匹配校验；不匹配返回现有 `not_found` 404 包络且不进入 Handler，全局/分组/路由中间件仍执行到校验点；**不改变 ServeMux 匹配优先级/回退**；非法正则注册期 panic）；`Router.Fallback(h, opts...)` 设置未匹配路径处理器（全局中间件仍生效，可选 `Use`；405 仍走 405 不走 Fallback；RouteName/Where 不适用于 Fallback）。注册只能在 `App.Routes` 阶段，构建后注册/修改 panic；`route:list` 展示路由名/分组/执行链中间件数量。
 
 ---
 
@@ -313,18 +330,46 @@ type FieldError struct {
 	Message string
 }
 
-// 已定：TP 字符串规则适配器（兼容层）
-type Rules map[string]string // 例：{"username": "require|min:3|max:30"}
-func FromRules(rules Rules) RuleSet
+func Struct(dst any) error // validate 标签（go-playground/validator v10）+ tp 标签回退
+
+// TP 兼容层（推荐入口 FromRulesE）
+type RuleSet struct{ /* 内部规则字段/场景/消息；导出 API 不可变 */ }
+func FromRulesE(rules map[string]string) (*RuleSet, error) // 未支持/未知规则返回错误
+func FromRules(rules map[string]string) *RuleSet           // Deprecated：未知规则仍 panic，仅迁移兼容
+func (rs *RuleSet) Scene(name string) *RuleSet
+func (rs *RuleSet) Only(fields ...string) *RuleSet
+func (rs *RuleSet) Append(field, rule string) *RuleSet
+func (rs *RuleSet) Remove(field string, rules ...string) *RuleSet
+func (rs *RuleSet) Messages(messages map[string]string) *RuleSet
+func (rs *RuleSet) ValidateMap(data map[string]any) error
+
+// 实例级验证器（RG20-028）
+type RuleFunc func(ctx context.Context, value any, param string, data map[string]any) error
+type Validator struct{ /* 实例私有规则/消息；New 后不可变，可并发复用 */ }
+func New(opts ...Option) *Validator
+func WithRule(name string, fn RuleFunc) Option          // 实例级自定义规则（含 unique/requireCallback）
+func WithMessages(messages map[string]string) Option    // 实例级消息（field.rule / rule）
+func (v *Validator) Struct(dst any) error
+func (v *Validator) ValidateMap(ctx context.Context, rules map[string]string, data map[string]any) error
+// 根包选项：func WithValidator(v *validate.Validator) Option（ctx.Bind 优先使用注入实例）
 ```
 
 契约：
 
-1. 权威实现 `go-playground/validator/v10` + struct tag `validate:"..."`；字符串规则经 `FromRules` 翻译为同一套校验，共用 `*validate.Errors`（D08）。
-2. TP 规则映射表（`require→required`、`min/max→字符串长度语义` 等）在 M1 实现时冻结并纳入文档 06 附录（已定）。
-3. 支持规则集：required、长度、数值范围、email、uuid、手机号（可配正则）、url、regexp、confirmed、in、自定义验证器注册、中英消息（已定；`validate.Only` 场景 API 尚未实现，需要按场景区分时由调用方组合 `FromRules`/`Struct`）。
-4. 两套写法 MUST NOT 产生两套错误 JSON。
-5. 校验错误字段名（`Field`）与消息前缀解析顺序：`json` 标签名 → `form` 标签名 → Go 字段名（去 tag 选项；空值与 `-` 回退）；`FromRules`/`ValidateMap` 继续使用规则 map 的 key（R-04）。
+1. 主路径为 `go-playground/validator/v10` 的 `validate:"..."` 结构体标签；TP 兼容路径为 `tp:"..."` 标签与 `FromRulesE`/`ValidateMap`。两者共用 `*validate.Errors`、422 `invalid_argument` 错误映射与 `data.fields` 字段明细（内部 `WithMeta("fields")`）、字段名解析 `json → form → Go`（空值/`-` 回退）；两套写法 MUST NOT 产生两套错误 JSON。
+2. `Struct` 对同一字段同时存在 `validate` 与 `tp` 时 **`validate` 优先**：存在 `validate` 标签（含 `validate:"-"`、空标签）即跳过 `tp`；仅无 `validate` 标签的顶层导出字段执行 `tp` 规则。`tp` 标签畸形/未支持规则按静态配置错误 fail-fast panic；跨字段规则按字段 Go/json/form 名解析。
+3. 已实现 TP 规则（`require` 兼容别名 `required`；`in` 等价 `oneof`；`eq` 兼容 `same`/`=`；`gt/egt/lt/elt` 兼容 `>`/`>=`/`<`/`<=`；`regex` 兼容 `regexp`）：
+   - 必填/格式/类型：`require`、`number`、`integer`、`float`、`boolean`、`email`、`array`、`accepted`、`alpha`、`alphaNum`、`alphaDash`、`chs`、`chsAlpha`、`chsAlphaNum`、`chsDash`、`url`、`ip`（默认 IPv4，`ip:ipv4`/`ip:ipv6`）、`mobile`、`idCard`、`zip`、`macAddr`、`activeUrl`（仅域名/URL/IP 语法校验，不执行隐式 DNS 网络查询）、`in`、`notIn`、`between`、`notBetween`、`length`、`max`、`min`。
+   - 比较/日期/格式：`confirm`、`different`、`eq`、`egt`、`gt`、`elt`、`lt`、`date`、`dateFormat`（PHP `Y,y,m,n,d,j,H,h,g,i,s,T` 子集，不支持相对日期）、`regex`、`after`、`before`、`afterWith`、`beforeWith`。
+   - 条件必填/实例规则：`requireIf`、`requireWith`；`requireCallback`、`unique` 仅可经实例级 `WithRule` 注入回调使用（见第 5 条）。
+   - 语义要点：普通规则对 `nil`/空字符串跳过（`require*` 始终执行）；`require` 的 Go 空值判定为 nil/空串/false/数值 0/零长集合/零值时间；`length/max/min` 对字符串按 rune 数、slice/map/array 按元素数；`idCard` 做结构校验不验校验码、`zip` 精确 6 位数字；默认返回全部字段错误（每字段首个失败规则），不提供 TP“遇错即停”开关。以上与 TP/PHP 运行时（`filter_var`、`strtotime`、宽松比较等）的差异已在 `validate/tp_test.go` 与迁移说明中冻结。
+4. 场景/消息/兼容：`RuleSet.Scene` 返回带标签的独立副本，裁剪由链式 `Only/Append/Remove` 显式表达（方法全部不可变，原对象可并发复用）；`Remove` 空规则列表移除整字段、否则按规范名/别名移除指定规则；`Messages` 支持 `field.rule`/`rule` 两级键与 `:attribute/:rule/:1/:2` 占位符，优先级为字段级 > 规则级 > 内置中文消息 > fallback；`Append` 非法规则 fail-fast panic。`FromRulesE` 为推荐入口；`FromRules` 保留签名但标 Deprecated/迁移专用（未知规则仍 panic，保留既有错误关键词）。旧 6 条规则 `FieldError.Rule` 保持 `required/min/max/email/url/oneof`，新规则使用规范 TP 规则名。
+5. **实例验证器（RG20-028 已实现）**：`validate.New(WithRule(...), WithMessages(...))` 构造实例级不可变验证器（`New` 后只读、可并发复用，无包级可变注册表/`RegisterRule`）；`Validator.Struct` 与 `Validator.ValidateMap(ctx, rules, data)` 支持 `tp` 标签/规则串引用实例规则并应用实例消息（`field.rule`/`rule` 两级键 + `:attribute/:rule/:1/:2` 占位符，同时覆盖 `validate` 标签错误）；根包 `WithValidator(v)` 使 `ctx.Bind` 优先使用注入实例，未配置或传 nil 回退 `validate.Struct` 默认实例；多 App/多实例并行互不影响。
+   - 回调契约：`RuleFunc(ctx, value, param, data)` 返回 nil 通过；返回普通 error 作为字段校验失败（默认消息取错误文本，实例消息优先）；返回 `*errs.Error` 或 `context.Canceled/context.DeadlineExceeded` 视为系统错误向上传播（不包装为字段错误，`ctx.Bind` 映射为对应错误而非 422 `data.fields`）；`ValidateMap` 透传 ctx，`Struct` 使用 `context.Background()`；回调收到 data 浅拷贝（只读约定）。
+   - 空值语义仍适用：普通自定义规则对 nil/空串跳过，`require*` 前缀规则（含 `requireCallback`）始终执行。
+   - `unique`、`requireCallback` 必须经实例 `WithRule` 注入（`validate` 不 import `database`/`orm`，`unique` 由应用层闭包携带 DB/ctx）：`FromRulesE` 与未注入实例执行该规则返回 `invalid_argument`，默认实例遇到含未注入规则的 `tp` 标签按静态配置错误 fail-fast panic；`WithRule` 空名/非法字符/覆盖内置规则/重复注册/nil 回调构造期 panic。
+6. **未纳入核心验证器**：`behavior`、上传类 `file/image/fileExt/fileMime/fileSize`、请求上下文 `allowIp/denyIp/method/expire/token` 不进入核心验证器（由上传层/中间件/CSRF 承担）；`{load}` 等模板内容不属本节。未列出的规则不得在文档或示例中宣称已支持。
+7. `FromRules`/`ValidateMap` 继续使用规则 map 的 key（R-04）；`Struct` 字段名按 `json → form → Go` 解析。
 
 ---
 
@@ -384,7 +429,7 @@ func (s *User) Create(ctx context.Context, in CreateUserInput) (*model.User, err
 
 ## 12. API 签名状态总表
 
-M0 退出标准核对依据。共 50 个签名/契约项：**已定 50，待定 0**。延迟实装项（M2/M5/M7）均已在标注列注明，签名本身不变。
+M0 退出标准核对依据。共 52 个签名/契约项：**已定 52，待定 0**。延迟实装项（M2/M5/M7）均已在标注列注明，签名本身不变。
 
 | # | 签名/契约 | 状态 | 备注 |
 | --- | --- | --- | --- |
@@ -402,7 +447,7 @@ M0 退出标准核对依据。共 50 个签名/契约项：**已定 50，待定 
 | 31 | `Bind` 与单一来源规则 | 已定 | §8.1 |
 | 32–36 | 强类型读取器 ×5 组 | 已定 | §8.2 |
 | 37–40 | 兼容层 `Input/All/Only/Except` | 已定 | §8.4、ADR-006 |
-| 41 | `Errors/FieldError/FromRules` | 已定 | §9 |
+| 41 | `Errors/FieldError/FromRules/FromRulesE` | 已定 | §9 |
 | 42 | TP 规则映射表 | 已定 | §9.2（M1 实现时冻结明细） |
 | 43 | `Middleware` 签名与 6 条契约 | 已定 | §10 |
 | 44 | `WrapHTTP`（ToHTTPHandler 经 ADR-016 移除） | 已定（修订） | §10.4 |
@@ -412,6 +457,8 @@ M0 退出标准核对依据。共 50 个签名/契约项：**已定 50，待定 
 | 48 | `WithViewConfig` / `WithViewFuncs` / `view.Config` / `view.Renderer` | 已定（v1.6.0 M1–M4 实装） | §5.1、ADR-022 |
 | 49 | `DevErrorHandler` / `App.ViewManager` / `view.TemplateInfo` / `view.ErrorLocation` / `view.Location` / `Manager.Check`·`Templates`·`Compiled` / `view:check`·`view:list` | 已定（v1.6.0 M4 实装） | ADR-023 |
 | 50 | `(*Context).ServeHTTP(h http.Handler)`（直写标准库 handler） | 已定（v1.7.7） | §5.1、§10.4、ADR-031 |
+| 51 | 分页 HTML：`paginate.PageInfo` / `(*Result[T]).PageInfo(baseURL)` / `paginate.Links(PageInfo, ...LinkOption)` / `LinkOption` / `WithPageParam` / `WithPrevNextLabels` | 已定（V2.0/ADR-076 实装） | docs/04 §6、paginate/links.go；受控 `template.HTML` 输出，`view` 不依赖 `paginate` |
+| 52 | ORM 查询/软删除/Scope 辅助：`(*Builder[T]).Value/Column/Chunk/OnlyTrashed/Scope`、`orm.Scope[T]`、`(*Repository[T]).ForceDelete`、`(*database.QueryBuilder).ScopeWhereCompare` | 已定（V2.0/ADR-077 实装） | docs/04 §0.1/§4.1/§5.10/§6；显式增量便利入口，不改变默认路径/软删/范围语义 |
 
 ---
 
@@ -432,8 +479,8 @@ M0 退出标准核对依据。共 50 个签名/契约项：**已定 50，待定 
 package apidoc
 
 import (
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Show 是文档 03 §3.2 Controller 方法形态的可编译版本。

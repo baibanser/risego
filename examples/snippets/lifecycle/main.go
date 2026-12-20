@@ -4,9 +4,9 @@ package lifecycle
 import (
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/queue"
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/queue"
+	"github.com/baibanser/risego/v2/schedule"
 )
 
 // ShutdownConfig 返回进程内同用 Queue/Scheduler 时的显式预算。

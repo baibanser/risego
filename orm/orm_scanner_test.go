@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // ---- v1.4.0 B3：自定义类型 sql.Scanner 读取支持 ----

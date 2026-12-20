@@ -1,6 +1,6 @@
 package model
 
-import "github.com/baibanser/risego/orm"
+import "github.com/baibanser/risego/v2/orm"
 
 // User 作者模型。
 type User struct {

@@ -10,20 +10,24 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/cli"
-	"github.com/baibanser/risego/config"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/metrics"
-	"github.com/baibanser/risego/middleware"
-	"github.com/baibanser/risego/session"
-	"github.com/baibanser/risego/session/memory"
-	sessionredis "github.com/baibanser/risego/session/redis"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/cli"
+	"github.com/baibanser/risego/v2/config"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/metrics"
+	"github.com/baibanser/risego/v2/middleware"
+	"github.com/baibanser/risego/v2/session"
+	"github.com/baibanser/risego/v2/session/memory"
+	sessionredis "github.com/baibanser/risego/v2/session/redis"
 {{- if .IsWeb}}
-	"github.com/baibanser/risego/view"
+	"html/template"
+
+	"github.com/baibanser/risego/v2/paginate"
+	"github.com/baibanser/risego/v2/view"
 {{- end}}
+	commands "{{.Module}}/app/command"
 	"{{.Module}}/database/migrations"
 	"{{.Module}}/routes"
 	goredis "github.com/redis/go-redis/v9"
@@ -165,13 +169,16 @@ func New() (*risego.App, *database.DB, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		db = database.New(pool, database.WithRequireQueryLimit())
+		db = database.New(pool) // 默认严格读取范围（ADR-086）
 		opts = append(opts, risego.WithDB(db))
 	}
 {{- if .IsWeb}}
 	// 页面模板：view 下按相对路径命名（index/index → index/index.html）。
 	// 配置或模板语法错误在 New 期 panic（启动即失败），见 docs/template/。
-	opts = append(opts, risego.WithViewConfig(view.Config{Directory: "view"}))
+	// pagination 模板函数由应用层显式组合 paginate.Links（view 不依赖 paginate）。
+	opts = append(opts, risego.WithViewConfig(view.Config{Directory: "view"}), risego.WithViewFuncs(template.FuncMap{
+		"pagination": func(p paginate.PageInfo) template.HTML { return paginate.Links(p) },
+	}))
 {{- end}}
 	app := risego.New(opts...)
 	if err := initTracing(app); err != nil {
@@ -244,7 +251,7 @@ func New() (*risego.App, *database.DB, error) {
 				return nil
 			})
 		}
-		routes.Register(r)
+		registerModules(r, db, routes.RequireAuth)
 {{- if .IsWeb}}
 		routes.RegisterWeb(r)
 {{- end}}
@@ -260,7 +267,7 @@ func Execute() {
 		slog.Error("应用装配失败", "msg", err.Error())
 		os.Exit(1)
 	}
-	if err := cli.Execute(cli.Options{App: app, DB: db, Migrations: migrations.All()}); err != nil {
+	if err := cli.Execute(cli.Options{App: app, DB: db, Migrations: migrations.All(), Commands: commands.All()}); err != nil {
 		os.Exit(1)
 	}
 }

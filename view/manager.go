@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/view/internal/compiler"
-	"github.com/baibanser/risego/view/internal/parser"
-	"github.com/baibanser/risego/view/internal/tmplerr"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/view/internal/compiler"
+	"github.com/baibanser/risego/v2/view/internal/parser"
+	"github.com/baibanser/risego/v2/view/internal/tmplerr"
 )
 
 // Renderer 是根包依赖的最小接口：只产生渲染结果，不接触 HTTP 生命周期。

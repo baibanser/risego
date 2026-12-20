@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // releaseFailQuerier 在 RELEASE SAVEPOINT 时返回错误，验证 release 失败不合并回调。

@@ -1,6 +1,6 @@
 # 可观测与运维
 
-适用版本：v1.8.2+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 Starter 日志按 config/log.yaml 以 slog JSON/Text 装配；metrics.Metrics 导出冻结 Prometheus 指标；
@@ -29,3 +29,6 @@ app.Use(middleware.RequestID(), middleware.AccessLog(slog.Default()),
 go test ./metrics ./middleware ./cmd/rise ./internal/scaffold
 go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
 ```
+
+## 参考
+- `docs/01–06` 规范、`docs/adr/`、`CHANGELOG.md`；本 Skill 的公开符号由 skillcheck 对照 `api-surface.json` 校验。

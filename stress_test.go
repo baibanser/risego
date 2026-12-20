@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 // TestStressHTTP 短程端到端压测/soak：统计 loopback 服务的 QPS / p50 / p95 / p99。

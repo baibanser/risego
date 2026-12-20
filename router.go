@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Router 是路由注册器（D02）：自研适配层，底层复用 Go 1.22+ ServeMux。
@@ -19,6 +19,9 @@ type Router struct {
 	named       map[string]map[string]*routeEntry   // pattern → method → entry（route:list 用）
 	namedRoutes map[string]namedRoute               // name → method+pattern（URL 反向生成）
 	methodIndex map[int]map[string][]indexedPattern // 段数 → 首段字面量（""通配）→ 预编译 pattern（405 判定索引）
+	fallback    Handler                             // Fallback 处理器（未匹配路径；ADR-074）
+	fallbackMws []Middleware                        // Fallback 自身 Use 选项中间件
+	fallbackSet bool
 }
 
 // namedRoute 已命名路由信息。
@@ -35,11 +38,13 @@ const (
 )
 
 type routeEntry struct {
-	pattern  string
-	handler  Handler
-	mws      []Middleware
-	group    string  // 分组名（v1.4.0：GroupOption.Name → route:list 展示）
-	compiled Handler // Routes 构建期预编译的 全局+路由 中间件链（P-02）
+	pattern   string
+	handler   Handler
+	mws       []Middleware
+	group     string // 分组名（v1.4.0：GroupOption.Name → route:list 展示）
+	routeName string // RouteName/Named 路由名（route:list 展示）
+	wheres    []routeWhere
+	compiled  Handler // Routes 构建期预编译的 全局+路由 中间件链（P-02）
 }
 
 // Group 路由分组（文档 03 §7.1）。
@@ -130,7 +135,7 @@ func normalizePattern(p string) string {
 }
 
 // register 注册路由；冲突由 ServeMux 在注册期 panic（文档 03 §7.2.2）。
-func (r *Router) register(method, pattern string, h Handler, mws []Middleware, group string) {
+func (r *Router) register(method, pattern string, h Handler, mws []Middleware, group string) *routeEntry {
 	r.ensureMutable()
 	if h == nil {
 		panic(fmt.Sprintf("router: 路由 %s %s 注册了 nil handler", method, pattern))
@@ -164,9 +169,38 @@ func (r *Router) register(method, pattern string, h Handler, mws []Middleware, g
 	r.mux.HandleFunc(method+" "+muxPattern, func(w http.ResponseWriter, req *http.Request) {
 		r.app.runRoute(w, req, entry)
 	})
+	return entry
 }
 
-// registerNamed 注册带名称的路由（Named builder 调用）。
+// registerRoute 统一处理 RouteOption（Use/RouteName/Where）并注册路由。
+func (r *Router) registerRoute(method, pattern string, h Handler, baseMws []Middleware, group string, ro routeOptions) *routeEntry {
+	r.ensureMutable()
+	if ro.name != "" && r.namedRoutes != nil {
+		if _, dup := r.namedRoutes[ro.name]; dup {
+			panic(fmt.Sprintf("router: 命名路由重复: %q", ro.name))
+		}
+	}
+	mws := make([]Middleware, 0, len(baseMws)+len(ro.mws))
+	mws = append(mws, baseMws...)
+	mws = append(mws, ro.mws...)
+	if len(mws) == 0 {
+		mws = nil
+	}
+	entry := r.register(method, pattern, h, mws, group)
+	if len(ro.wheres) > 0 {
+		entry.wheres = append([]routeWhere(nil), ro.wheres...)
+	}
+	if ro.name != "" {
+		if r.namedRoutes == nil {
+			r.namedRoutes = map[string]namedRoute{}
+		}
+		r.namedRoutes[ro.name] = namedRoute{Method: method, Pattern: entry.pattern}
+		entry.routeName = ro.name
+	}
+	return entry
+}
+
+// registerNamed 注册带名称的路由（Named builder 与 RouteName 选项共用同一名称表）。
 func (r *Router) registerNamed(name, method, pattern string, h Handler, mws []Middleware) {
 	r.ensureMutable()
 	if r.namedRoutes == nil {
@@ -175,9 +209,7 @@ func (r *Router) registerNamed(name, method, pattern string, h Handler, mws []Mi
 	if _, dup := r.namedRoutes[name]; dup {
 		panic(fmt.Sprintf("router: 命名路由重复: %q", name))
 	}
-	p := normalizePattern(pattern)
-	r.namedRoutes[name] = namedRoute{Method: method, Pattern: p}
-	r.register(method, p, h, mws, "")
+	r.registerRoute(method, pattern, h, mws, "", routeOptions{name: name})
 }
 
 // NamedRouteBuilder 命名路由链式注册器。
@@ -304,24 +336,60 @@ func safeLocalRedirectPath(loc string) bool {
 	return true
 }
 
-func (r *Router) handle(method, pattern string, h Handler) {
-	r.register(method, pattern, h, nil, "")
+func (r *Router) handle(method, pattern string, h Handler, opts ...RouteOption) {
+	r.registerRoute(method, pattern, h, nil, "", parseRouteOptions(opts))
 }
 
-func (g *Group) handle(method, pattern string, h Handler) {
+func (g *Group) handle(method, pattern string, h Handler, opts ...RouteOption) {
 	g.router.ensureMutable()
-	g.router.register(method, joinGroupPath(g.prefix, pattern), h, g.mws, g.name)
+	ro := parseRouteOptions(opts)
+	g.router.registerRoute(method, joinGroupPath(g.prefix, pattern), h, g.mws, g.name, ro)
 }
 
 // ---- Router 公开方法 ----
 
-func (r *Router) Get(p string, h Handler)     { r.handle(http.MethodGet, p, h) }
-func (r *Router) Post(p string, h Handler)    { r.handle(http.MethodPost, p, h) }
-func (r *Router) Put(p string, h Handler)     { r.handle(http.MethodPut, p, h) }
-func (r *Router) Patch(p string, h Handler)   { r.handle(http.MethodPatch, p, h) }
-func (r *Router) Delete(p string, h Handler)  { r.handle(http.MethodDelete, p, h) }
-func (r *Router) Head(p string, h Handler)    { r.handle(http.MethodHead, p, h) }
-func (r *Router) Options(p string, h Handler) { r.handle(http.MethodOptions, p, h) }
+func (r *Router) Get(p string, h Handler, opts ...RouteOption) {
+	r.handle(http.MethodGet, p, h, opts...)
+}
+func (r *Router) Post(p string, h Handler, opts ...RouteOption) {
+	r.handle(http.MethodPost, p, h, opts...)
+}
+func (r *Router) Put(p string, h Handler, opts ...RouteOption) {
+	r.handle(http.MethodPut, p, h, opts...)
+}
+func (r *Router) Patch(p string, h Handler, opts ...RouteOption) {
+	r.handle(http.MethodPatch, p, h, opts...)
+}
+func (r *Router) Delete(p string, h Handler, opts ...RouteOption) {
+	r.handle(http.MethodDelete, p, h, opts...)
+}
+func (r *Router) Head(p string, h Handler, opts ...RouteOption) {
+	r.handle(http.MethodHead, p, h, opts...)
+}
+func (r *Router) Options(p string, h Handler, opts ...RouteOption) {
+	r.handle(http.MethodOptions, p, h, opts...)
+}
+
+// Fallback 设置未匹配路径处理器（MISS；ADR-074）。全局中间件仍作用于 Fallback；
+// Fallback 可选 Use 中间件（RouteName/Where 不适用于 Fallback，显式 panic）；
+// 路径命中但方法不符仍返回 405 不走 Fallback。
+func (r *Router) Fallback(h Handler, opts ...RouteOption) {
+	r.ensureMutable()
+	if h == nil {
+		panic("router: Fallback handler 不能为 nil")
+	}
+	if r.fallbackSet {
+		panic("router: Fallback 重复注册")
+	}
+	ro := parseRouteOptions(opts)
+	validateFallbackOptions(ro)
+	r.fallback = h
+	r.fallbackMws = append([]Middleware(nil), ro.mws...)
+	if len(r.fallbackMws) == 0 {
+		r.fallbackMws = nil
+	}
+	r.fallbackSet = true
+}
 
 // Group 创建分组；执行顺序 = 全局 → 分组（父到子）→ 路由。
 // Name 选项（v1.4.0 落地）：分组名经 RouteInfo.Name 在 route:list 展示。
@@ -360,9 +428,11 @@ func (r *Router) newGroup(basePrefix string, parentMws []Middleware, prefix stri
 
 // RouteInfo route:list 输出行。
 type RouteInfo struct {
-	Method  string
-	Pattern string
-	Name    string // 分组名（GroupOption.Name；未分组为空）
+	Method          string
+	Pattern         string
+	Name            string // 分组名（GroupOption.Name；未分组为空）
+	RouteName       string // 命名路由名称（Named 或 RouteName 选项）
+	MiddlewareCount int    // 分组 + 路由级中间件数量
 }
 
 // RouteList 返回全部已注册路由（app route:list 用，D14）。
@@ -370,7 +440,13 @@ func (r *Router) RouteList() []RouteInfo {
 	out := make([]RouteInfo, 0, len(r.named))
 	for pattern, methods := range r.named {
 		for method, entry := range methods {
-			out = append(out, RouteInfo{Method: method, Pattern: pattern, Name: entry.group})
+			out = append(out, RouteInfo{
+				Method:          method,
+				Pattern:         pattern,
+				Name:            entry.group,
+				RouteName:       entry.routeName,
+				MiddlewareCount: len(entry.mws),
+			})
 		}
 	}
 	sortSlice(out, func(i, j int) bool {
@@ -408,26 +484,44 @@ type (
 	resourceShower    interface{ Show(*Context) error }
 	resourceUpdater   interface{ Update(*Context) error }
 	resourceDestroyer interface{ Destroy(*Context) error }
+	resourcePatcher   interface{ Patch(*Context) error }
+	resourceCreator   interface{ Create(*Context) error }
+	resourceEditor    interface{ Edit(*Context) error }
 )
 
-// Resource 注册 RESTful 资源路由（文档 03 §7.2.6，v1.4.0 子集注册）：
-// GET prefix（Index）、POST prefix（Store）、GET prefix/{id}（Show）、
-// PUT/PATCH prefix/{id}（Update）、DELETE prefix/{id}（Destroy）。
-//
-// ctrl 传具体实现（建议指针，指针接收者方法需传指针）；**仅注册实现了
-// 的方法**——未实现的方法不注册，请求将命中 405 包络（Allow 头列出
-// 可用方法）。全部五方法均未实现 → 注册期 panic（快速失败）。
-// 注意：参数为 any（接口参数下具体类型必然实现全部五方法，无法区分
-// 占位与真实实现）；零方法集或签名不符 → 注册期报错。
-func (r *Router) Resource(prefix string, ctrl any) {
+// Resource 注册 RESTful 资源路由（ADR-074/ADR-079）：
+// 核心 5 方法：GET prefix（Index）、POST prefix（Store）、GET prefix/{id}（Show）、
+// PUT/PATCH prefix/{id}（Update）、DELETE prefix/{id}（Destroy）；新增可选动作
+// Create（GET prefix/create）、Edit（GET prefix/{id}/edit）、Patch（PATCH prefix/{id}：
+// 实现 Patch 走 Patch，否则回落 Update）。按实现的方法集注册，未实现动作不注册并落入
+// 405 包络；零动作注册期 panic。opts 支持 Use/Where（应用于适用的资源路由；RouteName
+// 不适用并显式 panic；Where 仅作用于含该参数的 item 路由）。
+func (r *Router) Resource(prefix string, ctrl any, opts ...RouteOption) {
+	r.ensureMutable()
+	ro := parseRouteOptions(opts)
+	if ro.name != "" {
+		panic("router: Resource 不支持 RouteName 选项（请用显式路由命名）")
+	}
 	p := strings.TrimSuffix(prefix, "/")
 	registered := 0
 	reg := func(method, pattern string, h Handler) {
+		route := ro
+		if len(ro.wheres) > 0 {
+			route.wheres = make([]routeWhere, 0, len(ro.wheres))
+			for _, w := range ro.wheres {
+				if patternHasParam(pattern, w.param) {
+					route.wheres = append(route.wheres, w)
+				}
+			}
+		}
 		registered++
-		r.handle(method, pattern, h)
+		r.registerRoute(method, pattern, h, nil, "", route)
 	}
 	if h, ok := ctrl.(resourceIndexer); ok {
 		reg(http.MethodGet, p, h.Index)
+	}
+	if h, ok := ctrl.(resourceCreator); ok {
+		reg(http.MethodGet, p+"/create", h.Create)
 	}
 	if h, ok := ctrl.(resourceStorer); ok {
 		reg(http.MethodPost, p, h.Store)
@@ -435,15 +529,22 @@ func (r *Router) Resource(prefix string, ctrl any) {
 	if h, ok := ctrl.(resourceShower); ok {
 		reg(http.MethodGet, p+"/{id}", h.Show)
 	}
+	if h, ok := ctrl.(resourceEditor); ok {
+		reg(http.MethodGet, p+"/{id}/edit", h.Edit)
+	}
 	if h, ok := ctrl.(resourceUpdater); ok {
 		reg(http.MethodPut, p+"/{id}", h.Update)
+	}
+	if h, ok := ctrl.(resourcePatcher); ok {
+		reg(http.MethodPatch, p+"/{id}", h.Patch)
+	} else if h, ok := ctrl.(resourceUpdater); ok {
 		reg(http.MethodPatch, p+"/{id}", h.Update)
 	}
 	if h, ok := ctrl.(resourceDestroyer); ok {
 		reg(http.MethodDelete, p+"/{id}", h.Destroy)
 	}
 	if registered == 0 {
-		panic(fmt.Sprintf("router: Resource %s 的控制器未实现任何 ResourceHandler 方法（Index/Store/Show/Update/Destroy）", p))
+		panic(fmt.Sprintf("router: Resource %s 的控制器未实现任何资源动作方法（Index/Store/Show/Update/Destroy/Create/Edit/Patch）", p))
 	}
 }
 
@@ -606,12 +707,16 @@ func (r *Router) buildMethodIndex() {
 	r.methodIndex = idx
 }
 
-// compile 构建期预编译全部路由的中间件链并建立 405 索引（v1.7.4 P-02/P-03）。
+// compile 构建期预编译全部路由的中间件链（含 Where 参数约束）并建立 405 索引（ADR-074）。
 func (r *Router) compile(global []Middleware) {
 	r.buildMethodIndex()
 	for _, methods := range r.named {
 		for _, entry := range methods {
-			entry.compiled = r.app.compileChain(global, entry.mws, entry.handler)
+			h := entry.handler
+			if len(entry.wheres) > 0 {
+				h = r.app.whereGuard(entry.wheres, h)
+			}
+			entry.compiled = r.app.compileChain(global, entry.mws, h)
 		}
 	}
 }
@@ -624,13 +729,27 @@ func (g *Group) Use(mw ...Middleware) {
 
 // ---- Group 公开方法 ----
 
-func (g *Group) Get(p string, h Handler)     { g.handle(http.MethodGet, p, h) }
-func (g *Group) Post(p string, h Handler)    { g.handle(http.MethodPost, p, h) }
-func (g *Group) Put(p string, h Handler)     { g.handle(http.MethodPut, p, h) }
-func (g *Group) Patch(p string, h Handler)   { g.handle(http.MethodPatch, p, h) }
-func (g *Group) Delete(p string, h Handler)  { g.handle(http.MethodDelete, p, h) }
-func (g *Group) Head(p string, h Handler)    { g.handle(http.MethodHead, p, h) }
-func (g *Group) Options(p string, h Handler) { g.handle(http.MethodOptions, p, h) }
+func (g *Group) Get(p string, h Handler, opts ...RouteOption) {
+	g.handle(http.MethodGet, p, h, opts...)
+}
+func (g *Group) Post(p string, h Handler, opts ...RouteOption) {
+	g.handle(http.MethodPost, p, h, opts...)
+}
+func (g *Group) Put(p string, h Handler, opts ...RouteOption) {
+	g.handle(http.MethodPut, p, h, opts...)
+}
+func (g *Group) Patch(p string, h Handler, opts ...RouteOption) {
+	g.handle(http.MethodPatch, p, h, opts...)
+}
+func (g *Group) Delete(p string, h Handler, opts ...RouteOption) {
+	g.handle(http.MethodDelete, p, h, opts...)
+}
+func (g *Group) Head(p string, h Handler, opts ...RouteOption) {
+	g.handle(http.MethodHead, p, h, opts...)
+}
+func (g *Group) Options(p string, h Handler, opts ...RouteOption) {
+	g.handle(http.MethodOptions, p, h, opts...)
+}
 
 // Group 创建子分组：继承父分组前缀与当前父分组中间件快照（执行顺序 父→子→路由）。
 func (g *Group) Group(prefix string, fn func(sub *Group), opts ...GroupOption) *Group {

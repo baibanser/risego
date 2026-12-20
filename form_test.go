@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 // form.go：POST form 解析（Post/PostInt64/PostBool）。

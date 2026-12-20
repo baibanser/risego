@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RiseGo AI 开发任务验收脚本（T01–T05）。
+# RiseGo AI 开发任务验收脚本（T01–T15）。
 # 用法：bash scripts/ai-task-run.sh <list|prepare|exec|check|selfcheck> ...
 # 退出码：0 通过 / 1 任务失败或自检失败 / 2 环境阻塞或用法错误。
 set -euo pipefail

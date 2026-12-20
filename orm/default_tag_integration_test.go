@@ -5,7 +5,7 @@ package orm_test
 import (
 	"testing"
 
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // R-05：真实 PostgreSQL 下 Create 的 default 标签语义（零值省略 + RETURNING 回填），Save 可显式清零。

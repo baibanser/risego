@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/baibanser/risego/v2/internal/scaffold"
+	"github.com/spf13/cobra"
 )
 
 func TestDefaultModuleNameAndReadModulePath(t *testing.T) {
@@ -183,5 +186,133 @@ func TestNewCmdAndMakeCommandsGenerate(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "app", "common", "README.md")); !os.IsNotExist(err) {
 		t.Fatalf("common 保留名不应生成模块 README: %v", err)
+	}
+}
+
+func scaffoldNewTestProject(work string) error {
+	return scaffold.NewProject(filepath.Join(work, "proj"), "example.com/proj", Version, scaffold.TemplateMinimal)
+}
+
+// RG20-038：make:resource 选项（--auth/--timestamps）、make:crud 兼容别名、
+// make:command / make:middleware 命令入口与参数校验。
+func TestMakeResourceOptionsAndCommandMiddleware(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	if err := scaffoldNewTestProject(work); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(work, "proj")
+	t.Chdir(root)
+
+	find := func(name string) *cobra.Command {
+		t.Helper()
+		for _, c := range makeCommands() {
+			if c.Name() == name {
+				return c
+			}
+		}
+		t.Fatalf("未找到命令 %s", name)
+		return nil
+	}
+	resCmd := find("make:resource")
+	if f := resCmd.Flags().Lookup("auth"); f == nil || f.DefValue != "required" {
+		t.Fatalf("make:resource --auth 默认应为 required: %v", f)
+	}
+	if f := resCmd.Flags().Lookup("timestamps"); f == nil || f.DefValue != "laravel" {
+		t.Fatalf("make:resource --timestamps 默认应为 laravel: %v", f)
+	}
+	crudCmd := find("make:crud")
+	if f := crudCmd.Flags().Lookup("auth"); f == nil || f.DefValue != "required" {
+		t.Fatalf("make:crud 兼容别名应共享 --auth 默认: %v", f)
+	}
+
+	resCmd.SetArgs([]string{"Article", "--dir", "billing", "--auth=none", "--timestamps=tp51", "--field", "title:string:64,code:string:32:unique"})
+	if err := resCmd.Execute(); err != nil {
+		t.Fatalf("make:resource --auth=none --timestamps=tp51: %v", err)
+	}
+	route, err := os.ReadFile(filepath.Join(root, "app", "billing", "routes", "article.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(route), "//rise:auth=none\n") || strings.Contains(string(route), "auth func(risego.Handler) risego.Handler") {
+		t.Fatalf("--auth=none 路由内容不符:\n%s", route)
+	}
+	mig, err := os.ReadFile(filepath.Join(root, "database", "migrations", "0001_create_article.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mig), "create_time") || !strings.Contains(string(mig), `Where("delete_time IS NULL")`) {
+		t.Fatalf("--timestamps=tp51 迁移不符:\n%s", mig)
+	}
+	mod, _ := os.ReadFile(filepath.Join(root, "app", "billing", "module.go"))
+	if !strings.Contains(string(mod), "moduleRoutes.RegisterArticleRoutes(g, moduleController.NewArticleController(moduleService.NewArticleService(db)))") {
+		t.Fatalf("auth=none 模块入口不应传 auth:\n%s", mod)
+	}
+	mg, _ := os.ReadFile(filepath.Join(root, "bootstrap", "modules_gen.go"))
+	if !strings.Contains(string(mg), `mod_billing "example.com/proj/app/billing"`) {
+		t.Fatalf("模块注册表未登记 billing:\n%s", mg)
+	}
+
+	// make:crud 兼容别名共享实现（默认 required + laravel）。
+	alias := find("make:crud")
+	alias.SetArgs([]string{"Legacy", "--dir", "billing"})
+	if err := alias.Execute(); err != nil {
+		t.Fatalf("make:crud 别名: %v", err)
+	}
+	legacyRoute, err := os.ReadFile(filepath.Join(root, "app", "billing", "routes", "legacy.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(legacyRoute), "//rise:auth=none") || !strings.Contains(string(legacyRoute), "auth func(risego.Handler) risego.Handler") {
+		t.Fatalf("make:crud 默认应 required:\n%s", legacyRoute)
+	}
+
+	// 非法 --auth / --timestamps 在写入前拒绝。
+	badAuth := find("make:resource")
+	badAuth.SetArgs([]string{"BadAuth", "--auth", "optional"})
+	if err := badAuth.Execute(); err == nil {
+		t.Fatal("非法 --auth 应报错")
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "api", "routes", "bad_auth.go")); !os.IsNotExist(err) {
+		t.Fatalf("非法 --auth 不应生成文件: %v", err)
+	}
+	badTS := find("make:resource")
+	badTS.SetArgs([]string{"BadTS", "--timestamps", "mysql"})
+	if err := badTS.Execute(); err == nil {
+		t.Fatal("非法 --timestamps 应报错")
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "api", "routes", "bad_t_s.go")); !os.IsNotExist(err) {
+		t.Fatalf("非法 --timestamps 不应生成文件: %v", err)
+	}
+
+	// make:command 生成并登记；make:middleware 生成标准中间件。
+	cmd := find("make:command")
+	cmd.SetArgs([]string{"ping"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("make:command ping: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "command", "ping.go")); err != nil {
+		t.Fatalf("make:command 未生成命令: %v", err)
+	}
+	reg, _ := os.ReadFile(filepath.Join(root, "app", "command", "commands.go"))
+	if !strings.Contains(string(reg), "NewPingCommand(),") {
+		t.Fatalf("commands.All() 未登记 ping:\n%s", reg)
+	}
+	mw := find("make:middleware")
+	mw.SetArgs([]string{"Audit"})
+	if err := mw.Execute(); err != nil {
+		t.Fatalf("make:middleware Audit: %v", err)
+	}
+	mwRaw, err := os.ReadFile(filepath.Join(root, "app", "http", "middleware", "audit.go"))
+	if err != nil || !strings.Contains(string(mwRaw), "func Audit(next risego.Handler) risego.Handler") {
+		t.Fatalf("make:middleware 生成物不符: %v\n%s", err, mwRaw)
+	}
+	// 非法名称在写入前拒绝。
+	for _, name := range []string{"make:command", "make:middleware"} {
+		bad := find(name)
+		bad.SetArgs([]string{"../evil"})
+		if err := bad.Execute(); err == nil {
+			t.Fatalf("%s 非法名称应报错", name)
+		}
 	}
 }

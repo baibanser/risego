@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/metrics"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/metrics"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 // metricsOKJob 无状态成功任务（不复用依赖指针的 okJob）。

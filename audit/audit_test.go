@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/audit"
-	"github.com/baibanser/risego/auth"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/audit"
+	"github.com/baibanser/risego/v2/auth"
 )
 
 type memSink struct{ events []audit.Event }

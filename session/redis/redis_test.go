@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/session"
-	redisdrv "github.com/baibanser/risego/session/redis"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/session"
+	redisdrv "github.com/baibanser/risego/v2/session/redis"
 	goredis "github.com/redis/go-redis/v9"
 )
 

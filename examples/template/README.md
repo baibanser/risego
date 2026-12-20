@@ -23,7 +23,8 @@ go run ./examples/template view:check --dump  # 输出编译产物（排障）
 ```
 
 开发环境可把 `risego.WithErrorHandler(risego.DevErrorHandler{})` 装配到 `New` 中，
-模板错误会返回带文件/行列/片段的 HTML 错误页（生产 MUST 使用默认处理器）。
+模板错误会返回带 request_id/路由/状态/验证字段/cause 链与文件/行列/片段的转义 HTML 错误页；
+非 view 错误保留默认 JSON 包络并附顶层 `debug`（生产 MUST 使用默认处理器）。
 
 ## 对应 AI 任务
 

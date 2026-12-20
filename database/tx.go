@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -70,7 +70,7 @@ func (db *DB) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 	if err != nil {
 		return wrapDBMessage(err, "database: 开启事务失败")
 	}
-	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, requireQueryLimit: db.requireQueryLimit, onCommitExec: db.onCommitExec}
+	t := &Tx{q: pgxSessionAdapter{s: tx}, pt: tx, depth: 1, logger: db.logger, metrics: db.metrics, slowThreshold: db.slowQueryThreshold, queryTimeout: db.queryTimeout, allowMissingRange: db.allowMissingRange, onCommitExec: db.onCommitExec}
 	state := &txState{}
 	runCtx := context.WithValue(ctx, txStateKey{}, state)
 	if err := t.run(runCtx, fn); err != nil {
@@ -129,13 +129,11 @@ func (tx *Tx) fireOnCommit() {
 			if logger == nil {
 				logger = slog.Default()
 			}
-			switch {
-			case tx.onCommitExec.overflow == OnCommitOverflowSync:
+			switch tx.onCommitExec.overflow {
+			case OnCommitOverflowSync:
 				logger.Warn("OnCommit 有界队列已满，回调降级为同步执行（不丢弃）", "delivery", "in-process")
-			case tx.onCommitExec.overflowLimit > 0:
-				logger.Warn("OnCommit 有界队列已满，回调降级执行（溢出 goroutine 上限受控，不丢弃）", "delivery", "in-process")
 			default:
-				logger.Warn("OnCommit 有界队列已满，回调降级为独立 goroutine 执行（不丢弃）", "delivery", "in-process")
+				logger.Warn("OnCommit 有界队列已满，回调降级执行（溢出 goroutine 上限受控，达到上限时内联执行，不丢弃）", "delivery", "in-process")
 			}
 		}
 		return
@@ -195,7 +193,7 @@ type Tx struct {
 	slowThreshold     time.Duration
 	queryTimeout      time.Duration
 	onCommit          []func() error
-	requireQueryLimit bool
+	allowMissingRange bool // 兼容逃生口（ADR-086；零值严格）
 
 	onCommitExec *onCommitExecutor // 可选有界执行器（ADR-025；嵌套 tx 继承）
 }
@@ -238,7 +236,7 @@ func (tx *Tx) Table(name string) *QueryBuilder {
 	b.metrics = tx.metrics
 	b.logger = tx.logger
 	b.queryTimeout = tx.queryTimeout
-	b.requireQueryLimit = tx.requireQueryLimit
+	b.allowMissingRange = tx.allowMissingRange
 	if tx.slowThreshold > 0 {
 		b.slowThreshold = tx.slowThreshold
 	}
@@ -364,7 +362,7 @@ func (tx *Tx) Transaction(ctx context.Context, fn func(ctx context.Context, tx *
 		state.markBroken(werr)
 		return werr
 	}
-	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, queryTimeout: tx.queryTimeout, requireQueryLimit: tx.requireQueryLimit, onCommitExec: tx.onCommitExec}
+	inner := &Tx{q: tx.q, pt: tx.pt, depth: tx.depth + 1, logger: tx.logger, metrics: tx.metrics, slowThreshold: tx.slowThreshold, queryTimeout: tx.queryTimeout, allowMissingRange: tx.allowMissingRange, onCommitExec: tx.onCommitExec}
 	runCtx := context.WithValue(ctx, txStateKey{}, state)
 	// v1.7.7 P1-02：内层闭包 panic 时 inner.run 只对 depth>1 做空 abort 后重抛；
 	// 此处必须回滚到本层 SAVEPOINT 并丢弃本层回调，否则外层 recover 吞掉 panic

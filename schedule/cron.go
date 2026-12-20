@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // cronSpec 标准 5 字段 cron 表达式（分 时 日 月 周；仅支持 * , - /）。

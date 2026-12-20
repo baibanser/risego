@@ -3,7 +3,7 @@
 //
 // 用法：
 //
-//	import decimalpg "github.com/baibanser/risego/database/decimal"
+//	import decimalpg "github.com/baibanser/risego/v2/database/decimal"
 //	pool, err := database.Open(ctx, database.Options{DSN: dsn, AfterConnect: decimalpg.Register})
 //
 // 注册后 NUMERIC 列扫描返回 decimal.Decimal，orm setValue 同型直通（零改动）。

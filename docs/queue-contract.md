@@ -36,7 +36,7 @@
 | 重试退避 | `Fail` 按 attempts/max_attempts 重排：5s 起步 ×2，封顶 10min |
 | 归档 | 达到 MaxAttempts（默认 5）→ `rise_failed_jobs`（PG 单条 CTE 原子归档；Redis Lua）；`RetryFailed` 还原 attempts=0 并保留 max/priority（Redis 单条 Lua 原子重建失败列表）；Redis 失败列表 `LTRIM` 保留最新 10000 条 |
 | Handler 超时 | worker 以租约时长派生 ctx——**Handle 应尊重 ctx 取消**（长任务超租约将被重投，需幂等） |
-| 优雅停机（v1.7.11） | Worker 收到停机信号后停止认领新任务，在 `WithShutdownTimeout`（默认 30s，`d<=0` 非法）宽限期内等待在途任务完成（任务 ctx 不随停机信号立即取消，续租继续）；宽限期满取消任务 ctx，通过 `FailClaimed`/`Fail` 按 `attempts+1` 立即重排（不再等待租约过期）；Handler MUST 尊重 ctx，否则停机将继续等待其返回 |
+| 优雅停机（v1.7.11；V2.0/ADR-084） | Worker 收到停机信号后停止认领新任务；`WithShutdownTimeout`（默认 30s，`d<=0` 非法）从停机信号开始计时，覆盖清理与在途任务等待。宽限期内等待在途任务完成（任务 ctx 不随停机信号立即取消，续租继续）；已认领未派发任务按原 attempts 立即重排，共享单次 5s 预算（耗尽后剩余任务依赖租约过期重投）。宽限期满取消在途任务 ctx，通过 `FailClaimed`/`Fail` 按 `attempts+1` 立即重排（不再等待租约过期）；续期协程在任务收尾前取消并 join。Handler MUST 尊重 ctx，否则停机将继续等待其返回 |
 | Redis 原子性（v1.6.1） | Enqueue（unique + 写入）/Claim（弹出 + 写 token + 登记 running）/Complete/Fail/promote/RetryFailed 均为单条 Lua 脚本，消除崩溃丢任务窗口 |
 | 批量认领与收尾（v1.7.19 复核，ADR-054） | 可选 `queue.BatchClaimer.ClaimBatch(ctx, lease, limit)`：PG 单条 `FOR UPDATE SKIP LOCKED LIMIT` 批量认领、Redis 合并 promote+认领为单次 Lua 批量弹出；Worker 按空闲 worker 数调用，未实现后端保持逐条 `Claim` 兼容；PG `RetryFailed` 为单条 CTE（`id = ANY($1)`）原子迁移并保留元数据；Worker `complete`/`fail` 使用 5s 独立超时 |
 | Redis 任务 ID（v1.7.2） | 计数器键 `rise:jobs:seq` 由 `enqueueLua` 内 `INCR` 分配（多实例/重启唯一）；unique 冲突不消耗序号；首次使用若 seq 键不存在从旧 data/failed 数字 ID 校准；`RetryFailed` 复用旧 ID 后将 seq 推进到最大重投 ID |
@@ -44,8 +44,9 @@
 ## 4. 失败管理
 
 - `Worker.Failed(ctx, limit)` / `RetryFailed(ctx, ids)`：查询与重放。
-- 未注册 handler / payload 还原失败：直接判死入档（不重试）。
-- panic：worker recover → 视为失败走重试（失败矩阵 #8）。
+- 未注册 handler / payload 还原失败：直接判死入档（不重试）；构造器 panic 或返回 nil Job 同样按还原失败入档并记录 `queue.process` span `risego.queue.result=failed` + Error（V2.0/ADR-084），worker 继续处理后续任务。
+- `queue.Dispatch` / `DispatchTx`：`MaxAttempts <= 0` 在投递前返回 `invalid_argument`（默认 5）；`Worker.WithLogger(nil)` 启动校验返回 `invalid_argument`。
+- panic：Handler `Handle` panic 由 worker recover → 视为失败走重试（失败矩阵 #8）。
 
 ## 5. 可观测性
 

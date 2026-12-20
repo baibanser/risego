@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/cache"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Store cache PostgreSQL 驱动。

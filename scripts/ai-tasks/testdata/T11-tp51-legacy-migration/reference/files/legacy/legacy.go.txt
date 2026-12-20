@@ -1,0 +1,47 @@
+package legacy
+
+import (
+	"context"
+	"strings"
+
+	"github.com/baibanser/risego/v2/schema"
+	"github.com/baibanser/risego/v2/validate"
+	"github.com/baibanser/risego/v2/view"
+)
+
+func SchemaSQL() []string {
+	b := schema.NewBuilder()
+	b.Create("legacy_orders", func(t *schema.Table) {
+		t.BigIncrements("id")
+		schema.TP51TimestampsTZ(t)
+		t.String("title", 80)
+	})
+	return b.Statements()
+}
+
+func rules() *validate.RuleSet {
+	rs, err := validate.FromRulesE(map[string]string{
+		"title": "require|max:64",
+		"email": "require|email",
+	})
+	if err != nil {
+		panic(err)
+	}
+	return rs
+}
+
+func Validate(ctx context.Context, data map[string]any) error {
+	return rules().ValidateMap(data)
+}
+
+func Render(data any) (string, error) {
+	m, err := view.New(view.Config{Directory: "templates"})
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	if err := m.Render(&sb, "page", data); err != nil {
+		return "", err
+	}
+	return sb.String(), nil
+}

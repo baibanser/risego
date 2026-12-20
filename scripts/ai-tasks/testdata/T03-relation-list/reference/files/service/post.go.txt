@@ -3,9 +3,9 @@ package service
 import (
 	"context"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/orm"
-	"github.com/baibanser/risego/paginate"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/paginate"
 
 	"example.com/risego-ai-t03/model"
 )

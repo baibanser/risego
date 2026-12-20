@@ -5,7 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/view"
 )
 
 func renderSrc(t *testing.T, files map[string]string, name string, data any, tune func(*view.Config)) (string, error) {

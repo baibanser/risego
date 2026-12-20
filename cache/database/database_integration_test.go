@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	cachedatabase "github.com/baibanser/risego/cache/database"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	cachedatabase "github.com/baibanser/risego/v2/cache/database"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 func pgCacheStore(t *testing.T) (context.Context, *cachedatabase.Store) {

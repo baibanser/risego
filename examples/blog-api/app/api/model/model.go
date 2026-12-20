@@ -2,7 +2,7 @@
 // D20：snake_case 单数——User→user、Post→post、Comment→comment）。
 package model
 
-import "github.com/baibanser/risego/orm"
+import "github.com/baibanser/risego/v2/orm"
 
 // User 用户。
 type User struct {

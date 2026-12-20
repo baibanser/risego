@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // ---- Principal 与 Policy ----

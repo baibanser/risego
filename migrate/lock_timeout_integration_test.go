@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // v1.7.9：PG advisory lock 等待超时参数化（只约束拿锁阶段）。

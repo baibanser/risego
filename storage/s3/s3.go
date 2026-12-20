@@ -19,8 +19,8 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/storage"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/storage"
 )
 
 // 默认预签名有效期。

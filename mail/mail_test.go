@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/mail"
+	"github.com/baibanser/risego/v2/mail"
 )
 
 // P3-6：邮件头字段拒绝 CR/LF，防头注入。

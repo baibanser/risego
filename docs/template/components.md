@@ -38,5 +38,5 @@ ctx.View("order/index", data)
 ## 3. 安全与限制
 
 - 所有输出继续经 `html/template` 自动转义，不存在 `template.HTML` 直通（S02）；不要把“模板函数返回 HTML 字符串”当作组件方案（会被转义或破坏安全边界）。
-- `{include}` 是编译期内联，不支持 `var`/`value` 参数覆盖；嵌套深度受 `MaxIncludeDepth`/`MaxExtendDepth` 限制，循环引用编译期报 `view.cycle`。
+- `{include}` 是编译期内联，支持 `var`/`value` 显式数据传递（作用域限于片段内，V2.0/ADR-076）；嵌套深度受 `MaxIncludeDepth`/`MaxExtendDepth` 限制，循环引用编译期报 `view.cycle`。
 - 不支持动态组件名、props/插槽随意组合、运行时局部作用域注册；需要参数化组件时优先由 Go 控制器构造数据，或按 v2 设计流程另行评估。

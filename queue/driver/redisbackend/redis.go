@@ -25,8 +25,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/queue"
 	goredis "github.com/redis/go-redis/v9"
 )
 

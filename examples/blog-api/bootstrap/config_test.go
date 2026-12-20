@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/config"
+	"github.com/baibanser/risego/v2/config"
 )
 
 // 示例配置文件的全部字段应可被 bootstrap 的 Config 结构严格加载并保持预期默认/示例值。

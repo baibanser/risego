@@ -1,0 +1,99 @@
+package bookstore
+
+import (
+	"context"
+
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
+)
+
+type Book struct {
+	ID     int64  `db:"id" json:"id"`
+	Title  string `db:"title" json:"title"`
+	Author string `db:"author" json:"author"`
+	Status string `db:"status" json:"status"`
+}
+
+type Patch struct {
+	Title  orm.Optional[string] `json:"title"`
+	Author orm.Optional[string] `json:"author"`
+	Status orm.Optional[string] `json:"status"`
+}
+
+type Store struct {
+	books  map[int64]Book
+	nextID int64
+}
+
+func NewStore() *Store {
+	return &Store{books: map[int64]Book{}, nextID: 1}
+}
+
+func (s *Store) Create(ctx context.Context, b Book) (Book, error) {
+	if b.Title == "" {
+		return Book{}, errs.ErrInvalid.WithMeta("reason", "title 不能为空")
+	}
+	b.ID = s.nextID
+	s.nextID++
+	s.books[b.ID] = b
+	return b, nil
+}
+
+func (s *Store) Get(ctx context.Context, id int64) (Book, error) {
+	b, ok := s.books[id]
+	if !ok {
+		return Book{}, errs.ErrNotFound
+	}
+	return b, nil
+}
+
+func (s *Store) Update(ctx context.Context, id int64, b Book) (Book, error) {
+	if b.Title == "" {
+		return Book{}, errs.ErrInvalid.WithMeta("reason", "title 不能为空")
+	}
+	if _, ok := s.books[id]; !ok {
+		return Book{}, errs.ErrNotFound
+	}
+	b.ID = id
+	s.books[id] = b
+	return b, nil
+}
+
+func (s *Store) Patch(ctx context.Context, id int64, p Patch) (Book, error) {
+	b, ok := s.books[id]
+	if !ok {
+		return Book{}, errs.ErrNotFound
+	}
+	if p.Title.IsSet() {
+		if p.Title.IsNull() {
+			return Book{}, errs.ErrInvalid.WithMeta("reason", "title 不可为空")
+		}
+		v, _ := p.Title.Get()
+		b.Title = v
+	}
+	if p.Status.IsSet() {
+		if p.Status.IsNull() {
+			return Book{}, errs.ErrInvalid.WithMeta("reason", "status 不可为空")
+		}
+		v, _ := p.Status.Get()
+		b.Status = v
+	}
+	if p.Author.IsSet() {
+		if p.Author.IsNull() {
+			b.Author = ""
+		} else {
+			v, _ := p.Author.Get()
+			b.Author = v
+		}
+	}
+	s.books[id] = b
+	return b, nil
+}
+
+func (s *Store) Delete(ctx context.Context, id int64) error {
+	if _, ok := s.books[id]; !ok {
+		return errs.ErrNotFound
+	}
+	delete(s.books, id)
+	return nil
+}

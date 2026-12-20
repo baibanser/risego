@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	"github.com/baibanser/risego/cache/memory"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2/cache"
+	"github.com/baibanser/risego/v2/cache/memory"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/schedule"
 )
 
 type rec struct {

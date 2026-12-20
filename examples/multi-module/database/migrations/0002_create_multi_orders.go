@@ -1,6 +1,6 @@
 package migrations
 
-import "github.com/baibanser/risego/schema"
+import "github.com/baibanser/risego/v2/schema"
 
 // MigrationCreateMultiOrders 创建 orders 模块订单表（商品名快照，不跨模块建外键）。
 type MigrationCreateMultiOrders struct{}

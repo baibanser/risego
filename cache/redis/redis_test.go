@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/baibanser/risego/cache"
-	redisdrv "github.com/baibanser/risego/cache/redis"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/cache"
+	redisdrv "github.com/baibanser/risego/v2/cache/redis"
+	"github.com/baibanser/risego/v2/errs"
 	goredis "github.com/redis/go-redis/v9"
 )
 

@@ -43,10 +43,25 @@ func TestDocumentationConsistencyGuards(t *testing.T) {
 		t.Fatalf("README ADR 索引未覆盖最大 ADR-0%d", maxADR)
 	}
 
-	// Starter .env.example 使用 config.Load 的 canonical 变量名。
+	// Starter .env.example 使用 config.Load 的 canonical 变量名（RG20-011/ADR-087：
+	// minimal 独立使用最小环境变量示例，不混入生产设施变量）。
 	envEx := read("internal/templates/starter/.env.example.tmpl")
 	if !strings.Contains(envEx, "RISEGO_DATABASE_DSN") {
 		t.Fatalf("starter .env.example 缺少 canonical RISEGO_DATABASE_DSN")
+	}
+	envMin := read("internal/templates/starter-minimal/.env.example.tmpl")
+	for _, want := range []string{"RISEGO_APP_ADDR=:8080", "RISEGO_DATABASE_DSN", "RISEGO_DATABASE_MAXCONNS", "RISEGO_DATABASE_MINCONNS"} {
+		if !strings.Contains(envMin, want) {
+			t.Fatalf("minimal .env.example 缺少 %q", want)
+		}
+	}
+	for _, bad := range []string{"METRICS_TOKEN", "RISEGO_AUTH_SECRET", "REDIS_ADDR", "OTEL_EXPORTER_OTLP_ENDPOINT"} {
+		if strings.Contains(envMin, bad) {
+			t.Fatalf("minimal .env.example 不应包含生产设施变量 %q", bad)
+		}
+	}
+	if readmeMin := read("internal/templates/starter-minimal/README.md.tmpl"); !strings.Contains(readmeMin, "config/database.yaml") || !strings.Contains(readmeMin, "RISEGO_DATABASE_DSN") {
+		t.Fatalf("minimal README 模板应说明仅生成 config/database.yaml 与 RISEGO_DATABASE_DSN")
 	}
 
 	// 过时/矛盾表述不得回归。
@@ -74,7 +89,7 @@ func TestDocumentationConsistencyGuards(t *testing.T) {
 		{"README.md", "", "恢复码"},
 		{"internal/templates/starter/.env.example.tmpl", "", "RISEGO_APP_ADDR=:8080"},
 		{"docs/04-数据库与ORM设计规范.md", "", "1..100"},
-		{"README.md", "", "ADR-001…072"},
+		{"README.md", "", "ADR-001…092"},
 		{"docs/adr/README.md", "", "ADR-071"},
 		{"README.md", "队列满丢弃", "docs/adopters.md"},
 		{"README.md", "队列满时丢弃", "docs/pg-advanced.md"},
@@ -101,7 +116,7 @@ func TestDocumentationConsistencyGuards(t *testing.T) {
 		{"docs/idempotency.md", "", "tenant.Scope"},
 		{"docs/02-总体架构设计规范.md", "", "tenant"},
 		{"docs/02-总体架构设计规范.md", "", "make:module"},
-		{"docs/04-数据库与ORM设计规范.md", "", "WithRequireQueryLimit"},
+		{"docs/04-数据库与ORM设计规范.md", "", "WithoutRequireQueryLimit"},
 		{"docs/04-数据库与ORM设计规范.md", "", "WithTenantExempt"},
 		{"docs/04-数据库与ORM设计规范.md", "", "WithTenantManyToMany"},
 		{"docs/04-数据库与ORM设计规范.md", "", "WithGlobalManyToMany"},
@@ -138,7 +153,7 @@ func TestDocumentationConsistencyGuards(t *testing.T) {
 		{"README.md", "queue.Dispatch(ctx, db", ""},
 		{"README.md", "queue.NewWorker(db", ""},
 		{"README.md", "47 个签名", ""},
-		{"README.md", "", "50 个签名"},
+		{"README.md", "51 个签名", "52 个签名"},
 		{"docs/en/quick-start.md", "RegisterUserRoutes(g, ctrl)", ""},
 		{"docs/en/routing.md", "middleware.Auth(", ""},
 		{"docs/en/orm.md", `Where("status", 1).Get(ctx)`, ""},
@@ -336,23 +351,23 @@ func TestArchitectureBoundariesAndDefaultPaths(t *testing.T) {
 		}
 	}
 	cases := map[string][]string{
-		"docs/02-总体架构设计规范.md":                          {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/quickstart.md", "config/<module>.yaml", "module_boundary_test.go", "WithShutdownConfig", "WithShutdownTimeout", "StageScheduler", "StageQueue", "严格小于", "queue:work", "schedule:run"},
-		"docs/04-数据库与ORM设计规范.md":                       {"默认路径总表（R5）", "默认声明式写法（R5，ADR-070）", "UpdateFields", "UpdatePatch", "DispatchTx", "Preload", "WithRequireQueryLimit", "WithTimestampColumns", "TimestampTZNow", "create_time", "controller/<table>_test.go", "--uuid", "ADR-071", "ParamUUID", "migrations.All()", "service/<table>_integration_test.go"},
+		"docs/02-总体架构设计规范.md":                          {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/quickstart.md", "config/<module>.yaml", "module_boundary_test.go", "WithShutdownConfig", "WithShutdownTimeout", "StageScheduler", "StageQueue", "严格小于", "queue:work", "schedule:run", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
+		"docs/04-数据库与ORM设计规范.md":                       {"默认路径总表（R5）", "默认声明式写法（R5，ADR-070）", "UpdateFields", "UpdatePatch", "DispatchTx", "Preload", "WithoutRequireQueryLimit", "WithTimestampColumns", "TimestampTZNow", "create_time", "controller/<table>_test.go", "--uuid", "ADR-071", "ParamUUID", "migrations.All()", "service/<table>_integration_test.go", "WithDeletedAtColumn", "make:resource", "--timestamps=tp51", "WithTP51Timestamps", "TP51TimestampsTZ"},
 		"docs/01-产品需求与总体规划.md":                         {"docs/ai-tasks.md", "docs/ai-task-ledger.md", "AI 任务效率", "目标（待验证）"},
-		"docs/05-实施与质量验收规范.md":                         {"ai-tasks.md", "ai-task-ledger.md", "examples/blog-api", "scripts/ai-task-run.sh", "T01", "已有首轮真实记录", "mkdocs build --strict", "lifecycle_integration_test.go", "F-14", "F-15", "selfcheck --static", "selfcheck --all", "TestLifecycle", "ADR-071", "--uuid"},
-		"docs/quickstart.md":                           {"minimal", "api", "WithRequireQueryLimit", "docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "module_boundary_test.go", "rootroutes.RequireAuth", "ai-tasks.md", "examples/README.md"},
+		"docs/05-实施与质量验收规范.md":                         {"ai-tasks.md", "ai-task-ledger.md", "examples/blog-api", "scripts/ai-task-run.sh", "T01", "已有首轮真实记录", "mkdocs build --strict", "lifecycle_integration_test.go", "F-14", "F-15", "selfcheck --static", "selfcheck --all", "TestLifecycle", "ADR-071", "--uuid", "make:resource", "make:command", "make:middleware", "commands.All()", "--auth=none"},
+		"docs/quickstart.md":                           {"minimal", "api", "WithoutRequireQueryLimit", "docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "module_boundary_test.go", "rootroutes.RequireAuth", "ai-tasks.md", "examples/README.md", "make:resource", "make:command", "make:middleware", "--auth=none", "--timestamps=tp51"},
 		"docs/index.md":                                {"quickstart.md", "minimal", "ai-tasks.md", "ai-task-ledger.md"},
 		"docs/en/quick-start.md":                       {"minimal", "api", "rootroutes.RequireAuth"},
 		"mkdocs.yml":                                   {"quickstart.md", "ai-tasks.md", "ai-task-ledger.md", "T05-race-fix.md"},
-		"README.md":                                    {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "minimal", "module_boundary_test.go", "config/<module>.yaml", "ADR-001…072", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "WithShutdownConfig", "WithShutdownTimeout", "StageScheduler", "StageQueue", "严格小于"},
-		"AGENTS.md":                                    {"docs/package-layers.json", "docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "docs/ai-tasks.md", "examples/README.md", "docs/ai-task-ledger.md", "仅依赖标准库与 `errs`", "DispatchTx", "UpdateFields", "ctx.Input", "Load*", "WithTemplates", "UUIDModel", "scripts/ai-task-run.sh", "生命周期与资源关闭", "WithShutdownTimeout", "StageScheduler", "StageQueue", "--uuid", "ADR-071"},
-		"llms.txt":                                     {"docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "v1.8.2", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "UpdateFields", "UpdateChanged", "RISEGO_<MODULE大写>_<Go字段名大写>", "Load*", "ctx.Input", "UUIDModel", "mkdocs build --strict", "Lifecycle", "WithShutdownTimeout", "--uuid", "ADR-071"},
+		"README.md":                                    {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "minimal", "module_boundary_test.go", "config/<module>.yaml", "ADR-001…092", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "WithShutdownConfig", "WithShutdownTimeout", "StageScheduler", "StageQueue", "严格小于", "make:resource", "make:command", "make:middleware", "--auth=none"},
+		"AGENTS.md":                                    {"docs/package-layers.json", "docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "docs/ai-tasks.md", "examples/README.md", "docs/ai-task-ledger.md", "仅依赖标准库与 `errs`", "DispatchTx", "UpdateFields", "ctx.Input", "Load*", "WithTemplates", "UUIDModel", "scripts/ai-task-run.sh", "生命周期与资源关闭", "WithShutdownTimeout", "StageScheduler", "StageQueue", "--uuid", "ADR-071", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
+		"llms.txt":                                     {"docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "v2.0.0", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "UpdateFields", "UpdateChanged", "RISEGO_<MODULE大写>_<Go字段名大写>", "Load*", "ctx.Input", "UUIDModel", "mkdocs build --strict", "Lifecycle", "WithShutdownTimeout", "--uuid", "ADR-071", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
 		"docs/release-checklist.md":                    {"doctest -strict ./docs ./examples ./README.md .agents/skills", "TestLifecycle", "selfcheck --static", "selfcheck --all"},
 		"docs/template/design.md":                      {"doctest -strict ./docs ./examples ./README.md .agents/skills"},
 		".agents/skills/risego-observability/SKILL.md": {"doctest -strict ./docs ./examples ./README.md .agents/skills"},
-		"internal/templates/starter/README.md.tmpl":    {"module_boundary_test.go", "rootroutes.RequireAuth", "config/<module>.yaml", "WithRequireQueryLimit", "Preload", "--uuid", "WithUUIDPK", "migrations.All()"},
+		"internal/templates/starter/README.md.tmpl":    {"module_boundary_test.go", "rootroutes.RequireAuth", "config/<module>.yaml", "WithoutRequireQueryLimit", "Preload", "--uuid", "WithUUIDPK", "migrations.All()", "make:resource", "make:command", "make:middleware", "--auth=none", "WithTP51Timestamps", "TP51TimestampsTZ"},
 		".agents/skills/risego-orm/SKILL.md":           {"默认路径总表（R5）", "UpdateFields", "UpdatePatch", "WithTimestampColumns", "TimestampTZNow", "Load*"},
-		".agents/skills/risego-project/SKILL.md":       {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/04-数据库与ORM设计规范.md", "minimal", "docs/quickstart.md", "module_boundary_test.go", "config/<module>.yaml", "rootroutes.RequireAuth", "CRUD 生成物", "docs/template/ai-rules.md", "--uuid", "ADR-071"},
+		".agents/skills/risego-project/SKILL.md":       {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/04-数据库与ORM设计规范.md", "minimal", "docs/quickstart.md", "module_boundary_test.go", "config/<module>.yaml", "rootroutes.RequireAuth", "CRUD 生成物", "docs/template/ai-rules.md", "--uuid", "ADR-071", "make:resource", "make:command", "make:middleware", "--auth=none"},
 		".agents/skills/risego-queue/SKILL.md":         {"queue-contract.md", "DispatchTx", "DispatchDB"},
 		".agents/skills/risego-deployment/SKILL.md":    {"WithShutdownConfig", "WithShutdownTimeout", "StageScheduler", "StageQueue", "严格小于", "queue:work", "schedule:run"},
 	}
@@ -454,6 +469,16 @@ func TestAITasksAndExamplesIndex(t *testing.T) {
 		"docs/ai-tasks/T03-relation-list.md",
 		"docs/ai-tasks/T04-cache-detail.md",
 		"docs/ai-tasks/T05-race-fix.md",
+		"docs/ai-tasks/T06-zero-wire-module.md",
+		"docs/ai-tasks/T07-pagination-filter-sort.md",
+		"docs/ai-tasks/T08-tp-validation.md",
+		"docs/ai-tasks/T09-route-options-patch.md",
+		"docs/ai-tasks/T10-template-l2-pagination.md",
+		"docs/ai-tasks/T11-tp51-legacy-migration.md",
+		"docs/ai-tasks/T12-add-tests-no-api-change.md",
+		"docs/ai-tasks/T13-pg18-orm-integration.md",
+		"docs/ai-tasks/T14-second-module-boundary-conflict.md",
+		"docs/ai-tasks/T15-docs-skills-fix.md",
 		"scripts/ai-task-run.sh",
 		"scripts/ai-tasks/lib.sh",
 		"scripts/ai-tasks/manifest.tsv",
@@ -472,6 +497,16 @@ func TestAITasksAndExamplesIndex(t *testing.T) {
 		{"T03", "docs/ai-tasks/T03-relation-list.md", []string{"Preload", "TrackNPlusOne", "N+1", "查询数"}},
 		{"T04", "docs/ai-tasks/T04-cache-detail.md", []string{"cache.Remember", "单飞", "错误不缓存", "失效"}},
 		{"T05", "docs/ai-tasks/T05-race-fix.md", []string{"Reserve", "超卖", "并发", "race"}},
+		{"T06", "docs/ai-tasks/T06-zero-wire-module.md", []string{"bookstore.Store", "Patch", "orm.Optional", "errs.ErrNotFound"}},
+		{"T07", "docs/ai-tasks/T07-pagination-filter-sort.md", []string{"catalog.List", "paginate.Result", "Sort", "PerPage", "errs.ErrInvalid"}},
+		{"T08", "docs/ai-tasks/T08-tp-validation.md", []string{"FromRulesE", "ValidateCreate", "ValidateUpdate", "validate.Errors", "场景"}},
+		{"T09", "docs/ai-tasks/T09-route-options-patch.md", []string{"Fallback", "Where", "PATCH", "405"}},
+		{"T10", "docs/ai-tasks/T10-template-l2-pagination.md", []string{"Render", "switch", "pagination", "volist", "include"}},
+		{"T11", "docs/ai-tasks/T11-tp51-legacy-migration.md", []string{"TP51TimestampsTZ", "create_time", "FromRulesE", "present/notpresent"}},
+		{"T12", "docs/ai-tasks/T12-add-tests-no-api-change.md", []string{"pricing", "Subtotal", "Discount", "表驱动", "不得修改"}},
+		{"T13", "docs/ai-tasks/T13-pg18-orm-integration.md", []string{"pgstore.Store", "TEXT[]", "JSONB", "SetNote", "RISEGO_TEST_PG_DSN"}},
+		{"T14", "docs/ai-tasks/T14-second-module-boundary-conflict.md", []string{"modreg.Registry", "ErrConflict", "CheckImport", "BasePath"}},
+		{"T15", "docs/ai-tasks/T15-docs-skills-fix.md", []string{"README.md", "SKILL.md", "WithViewConfig", "UpdateFields", "FromRulesE"}},
 	}
 	index := read("docs/ai-tasks.md")
 	examples := read("examples/README.md")
@@ -486,7 +521,10 @@ func TestAITasksAndExamplesIndex(t *testing.T) {
 				t.Fatalf("%s 缺少关键词 %q", tk.doc, want)
 			}
 		}
-		alias := "AI-0" + strconv.Itoa(i+1)
+		alias := "AI-" + strconv.Itoa(i+1)
+		if i+1 < 10 {
+			alias = "AI-0" + strconv.Itoa(i+1)
+		}
 		if !strings.Contains(index, tk.id) || !strings.Contains(index, alias) {
 			t.Fatalf("docs/ai-tasks.md 未索引 %s/%s", tk.id, alias)
 		}
@@ -639,12 +677,12 @@ func TestDocumentationSnippetsAndWithTemplatesDeprecation(t *testing.T) {
 		t.Fatal("WithTemplates 缺少 Deprecated 注释")
 	}
 	checks := map[string][]string{
-		"AGENTS.md":               {"WithTemplates` 已标 Deprecated"},
-		"llms.txt":                {"WithTemplates` is Deprecated"},
+		"AGENTS.md":               {"WithTemplates` 已标 Deprecated", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
+		"llms.txt":                {"WithTemplates` is Deprecated", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
 		"docs/template/api.md":    {"Deprecated"},
 		"docs/template/README.md": {"Deprecated"},
-		"docs/05-实施与质量验收规范.md":    {"examples/snippets", "示意片段", "不宣称全量编译"},
-		"README.md":               {"examples/snippets/lifecycle"},
+		"docs/05-实施与质量验收规范.md":    {"examples/snippets", "示意片段", "不宣称全量编译", "make:resource", "make:command", "make:middleware", "commands.All()", "--auth=none"},
+		"README.md":               {"examples/snippets/lifecycle", "make:resource", "make:command", "make:middleware", "--auth=none"},
 		"docs/adr/README.md":      {"ADR-072"},
 	}
 	for rel, wants := range checks {
@@ -671,4 +709,279 @@ func pad3(n int) string {
 		s = "0" + s
 	}
 	return s
+}
+
+// RG20-038：CLI 生成器文档不得再宣称 --auth=none 尚未实现，且需说明诊断/安全标记。
+func TestCLIGeneratorDocsTruthful(t *testing.T) {
+	root := filepath.Join("..", "..")
+	for _, rel := range []string{
+		"docs/quickstart.md", "README.md", "internal/templates/starter/README.md.tmpl",
+		"internal/templates/starter-minimal/README.md.tmpl", ".agents/skills/risego-project/SKILL.md",
+	} {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("读取 %s: %v", rel, err)
+		}
+		text := string(raw)
+		if strings.Contains(text, "make:resource --auth=none` 尚未实现") ||
+			strings.Contains(text, "make:resource --auth=none 尚未实现") {
+			t.Fatalf("%s 仍宣称 --auth=none 尚未实现", rel)
+		}
+		for _, want := range []string{"make:resource", "--auth=none", "//rise:auth=none"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s 缺少 RG20-038 契约说明 %q", rel, want)
+			}
+		}
+	}
+	// app 模板 starter/minimal 需显式把 commands.All() 注入 cli.Options.Commands。
+	for _, rel := range []string{
+		"internal/templates/starter/bootstrap/app.go.tmpl",
+		"internal/templates/starter-minimal/bootstrap/app.go.tmpl",
+	} {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("读取 %s: %v", rel, err)
+		}
+		if !strings.Contains(string(raw), "Commands: commands.All()") {
+			t.Fatalf("%s 未注入 cli.Options.Commands: commands.All()", rel)
+		}
+	}
+}
+
+// RG20-043/045：Session/Cookie 便利 API 与安全默认文档守卫。
+func TestSessionCookieDocsAndSecurityDefaults(t *testing.T) {
+	root := filepath.Join("..", "..")
+	read := func(rel string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("读取 %s: %v", rel, err)
+		}
+		return string(raw)
+	}
+	for rel, wants := range map[string][]string{
+		"README.md":                                    {"SetCookie", "ClearCookie", "WithInsecure", "Has", "Clear"},
+		"docs/03-API设计规范.md":                           {"SetCookie", "ClearCookie", "CookieOption", "WithInsecure", "Has/Delete/Pull/Clear", "HttpOnly", "SameSite=None", "__Host-"},
+		"docs/05-实施与质量验收规范.md":                         {"SetCookie", "ClearCookie", "Has/Delete/Pull/Clear", "WithInsecure", "session-cookie-audit.md"},
+		".agents/skills/risego-cache-session/SKILL.md": {"SetCookie", "ClearCookie", "WithInsecure", "Has", "Clear"},
+	} {
+		text := read(rel)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s 缺少 RG20-043/045 文档契约 %q", rel, want)
+			}
+		}
+	}
+	// 已落地文档不得再宣称 Session/Cookie 便利 API 未实现。
+	for _, rel := range []string{"docs/03-API设计规范.md", "README.md", "docs/adr/ADR-082-V2.0设计冻结-Session与Cookie便利API.md"} {
+		if text := read(rel); strings.Contains(text, "无写入/清除通用助手") && rel == "docs/03-API设计规范.md" {
+			t.Fatalf("%s 仍宣称无 Cookie 写入助手", rel)
+		}
+	}
+	// 源码/测试覆盖安全默认与临时文件无敏感输出。
+	for _, rel := range []string{"cookie.go", "cookie_test.go", "session/convenience_test.go", "middleware/session_buffer_test.go", "docs/v2/audit/session-cookie-audit.md"} {
+		if rel == "docs/v2/audit/session-cookie-audit.md" {
+			continue // 审计文档位于仓库外工作区
+		}
+		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
+			t.Fatalf("缺少 %s: %v", rel, err)
+		}
+	}
+}
+
+// RG20-044：10 个 TP Hook 固定映射与 DevErrorHandler 调试文档守卫。
+func TestHookMappingAndDevErrorDocs(t *testing.T) {
+	root := filepath.Join("..", "..")
+	read := func(rel string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("读取 %s: %v", rel, err)
+		}
+		return string(raw)
+	}
+	doc02 := read("docs/02-总体架构设计规范.md")
+	for _, hook := range []string{
+		"app_init", "app_dispatch", "app_begin", "module_init", "action_begin",
+		"view_filter", "app_end", "log_write", "response_send", "response_end",
+	} {
+		if !strings.Contains(doc02, "| `"+hook+"` |") {
+			t.Fatalf("docs/02 §7.1 缺少 TP Hook %s 映射行", hook)
+		}
+	}
+	for _, want := range []string{
+		"bootstrap.New", "Router.Fallback", "app/<module>/module.go", "slog.Handler",
+		"Stream`/`SSE", "AccessLog", "不新增通用 Hook/Behavior/标签总线",
+		"不提供 `Hook::add/listen`", "DevErrorHandler", "request_id", "cause",
+	} {
+		if !strings.Contains(doc02, want) {
+			t.Fatalf("docs/02 §7.1 Hook/调试映射缺少 %q", want)
+		}
+	}
+	for rel, wants := range map[string][]string{
+		"docs/03-API设计规范.md":                     {"DevErrorHandler", "request_id", "cause", "debug", "已实现"},
+		"docs/05-实施与质量验收规范.md":                   {"RG20-044", "app_init", "response_end", "DevErrorHandler", "debug"},
+		"README.md":                              {"DevErrorHandler", "request_id", "cause", "不新增通用 Hook/Behavior 总线"},
+		".agents/skills/risego-request/SKILL.md": {"DevErrorHandler", "不新增通用 Hook/Behavior 总线", "app_init", "response_end"},
+	} {
+		text := read(rel)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s 缺少 RG20-044 契约 %q", rel, want)
+			}
+		}
+	}
+	// 主文档不得宣称已提供通用 Hook/Behavior 总线或 Trace 调试工具栏。
+	for _, forbidden := range []string{"提供 Hook::add", "实现 Trace 调试工具栏", "新增通用 Hook 总线"} {
+		if strings.Contains(doc02, forbidden) {
+			t.Fatalf("docs/02 出现越界声明 %q", forbidden)
+		}
+	}
+}
+
+// RG20-050/051：AI 项目上下文统一入口、子目录规则与 Skills 资产清单守卫。
+// 防止 AGENTS/README/llms/ai-context/Skills 入口漂移，并强制新 Skill 登记到统一入口。
+func TestAIContextEntryAndSkillRegistry(t *testing.T) {
+	root := filepath.Join("..", "..")
+	read := func(rel string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("读取 %s: %v", rel, err)
+		}
+		return string(b)
+	}
+
+	ctxDoc := read("docs/ai-context.md")
+	for _, want := range []string{
+		"权威与能力证据优先级", "使用与贡献分离", "首次阅读清单",
+		"稳定 API", "禁止/降级项", "验证命令",
+		"docs/04-数据库与ORM设计规范.md", "docs/architecture-boundaries.md",
+		"api-surface.json", "docs/ai-tasks.md", "docs/ai-task-ledger.md",
+		".agents/skills/AGENTS.md", "internal/templates/AGENTS.md",
+	} {
+		if !strings.Contains(ctxDoc, want) {
+			t.Fatalf("docs/ai-context.md 缺少 %q", want)
+		}
+	}
+	// 所有 Skills 目录必须登记在 ai-context 清单中。
+	entries, err := os.ReadDir(filepath.Join(root, ".agents", "skills"))
+	if err != nil {
+		t.Fatalf("读取 .agents/skills: %v", err)
+	}
+	skillCount := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		skillCount++
+		if !strings.Contains(ctxDoc, "`"+e.Name()+"`") {
+			t.Fatalf("docs/ai-context.md 未登记 Skill %q", e.Name())
+		}
+	}
+	if skillCount < 16 {
+		t.Fatalf("Skills 数量异常: %d", skillCount)
+	}
+
+	// 各入口必须指向统一 AI 上下文入口，且子目录规则指向根规则/权威文档。
+	checks := map[string][]string{
+		"AGENTS.md":                    {"docs/ai-context.md", "首次阅读清单", "使用框架"},
+		"CLAUDE.md":                    {"AGENTS.md", "docs/ai-context.md"},
+		"README.md":                    {"docs/ai-context.md"},
+		"docs/index.md":                {"ai-context.md"},
+		"docs/ai-tasks.md":             {"ai-context.md"},
+		"llms.txt":                     {"docs/ai-context.md"},
+		"mkdocs.yml":                   {"ai-context.md"},
+		".agents/skills/AGENTS.md":     {"AGENTS.md", "docs/ai-context.md", "skillcheck", "doctest", "package"},
+		"internal/templates/AGENTS.md": {"AGENTS.md", "docs/architecture-boundaries.md", "closure_test.go", "core"},
+	}
+	for rel, wants := range checks {
+		text := read(rel)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s 缺少 AI 上下文/规则入口标记 %q", rel, want)
+			}
+		}
+	}
+}
+
+// RG20-055/060/061：文档信息架构（按任务指南/参考/迁移与弃用）、迁移指南与
+// Quick Start 无断点入口守卫。
+func TestDocInformationArchitectureAndMigrationHubs(t *testing.T) {
+	root := filepath.Join("..", "..")
+	read := func(rel string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("读取 %s: %v", rel, err)
+		}
+		return string(b)
+	}
+	for _, rel := range []string{
+		"docs/guides/README.md",
+		"docs/reference/README.md",
+		"docs/migration/README.md",
+		"docs/migration/tp51-to-risego.md",
+		"docs/migration/v1-to-v2.md",
+	} {
+		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
+			t.Fatalf("缺少文档信息架构/迁移交付文件 %s: %v", rel, err)
+		}
+	}
+
+	index := read("docs/index.md")
+	for _, want := range []string{"guides/README.md", "reference/README.md", "migration/README.md", "ai-context.md"} {
+		if !strings.Contains(index, want) {
+			t.Fatalf("docs/index.md 缺少文档枢纽链接 %q", want)
+		}
+	}
+	nav := read("mkdocs.yml")
+	for _, want := range []string{"guides/README.md", "reference/README.md", "migration/README.md", "migration/tp51-to-risego.md", "migration/v1-to-v2.md"} {
+		if !strings.Contains(nav, want) {
+			t.Fatalf("mkdocs.yml 导航缺少 %q", want)
+		}
+	}
+	quick := read("docs/quickstart.md")
+	for _, want := range []string{"rise new", "make:resource", "migrate", "serve", "curl", "guides/README.md", "reference/README.md", "migration/README.md"} {
+		if !strings.Contains(quick, want) {
+			t.Fatalf("docs/quickstart.md 缺少无断点步骤或入口 %q", want)
+		}
+	}
+
+	guides := read("docs/guides/README.md")
+	for _, want := range []string{"从零搭建并完成 CRUD", "多模块", "ORM 读写", "关联查询", "验证", "路由、中间件", "模板页面", "Session / Cookie", "队列、Outbox", "配置、CLI", "测试与文档门禁", "AI 代理"} {
+		if !strings.Contains(guides, want) {
+			t.Fatalf("docs/guides/README.md 未按任务组织入口，缺少 %q", want)
+		}
+	}
+	ref := read("docs/reference/README.md")
+	for _, want := range []string{"01-产品需求与总体规划.md", "04-数据库与ORM设计规范.md", "03-API设计规范.md", "api-surface.json", "package-layers.json", "guides/README.md", "教程"} {
+		if !strings.Contains(ref, want) {
+			t.Fatalf("docs/reference/README.md 缺少参考/教程分离标记 %q", want)
+		}
+	}
+	mig := read("docs/migration/README.md")
+	for _, want := range []string{"tp51-to-risego.md", "v1-to-v2.md", "../template/migration-thinkphp51.md", "WithTemplates", "FromRules", "WithoutRequireQueryLimit", "--auth=none", "WithViewConfig", "清退"} {
+		if !strings.Contains(mig, want) {
+			t.Fatalf("docs/migration/README.md 缺少迁移/弃用集中条目 %q", want)
+		}
+	}
+	tp := read("docs/migration/tp51-to-risego.md")
+	for _, want := range []string{"FromRulesE", "WithTP51Timestamps", "TP51TimestampsTZ", "WithoutRequireQueryLimit", "NoLimit", "Where", "Patch", "present/notpresent", "WithViewConfig", "WithTemplates", "make:resource", "make:crud", "SetCookie", "检查清单"} {
+		if !strings.Contains(tp, want) {
+			t.Fatalf("TP5.1 迁移指南缺少关键迁移主题 %q", want)
+		}
+	}
+	v12 := read("docs/migration/v1-to-v2.md")
+	for _, want := range []string{"LIMIT 0", "WithoutRequireQueryLimit", "minimal", "RouteOption", "FromRulesE", "WithTP51Timestamps", "SetCookie", "make:resource", "升级检查清单"} {
+		if !strings.Contains(v12, want) {
+			t.Fatalf("v1.x→v2.0 迁移指南缺少关键变更 %q", want)
+		}
+	}
+	for _, rel := range []string{"docs/ai-context.md", "README.md", "llms.txt"} {
+		text := read(rel)
+		if !strings.Contains(text, "docs/migration/") && !strings.Contains(text, "migration/README.md") && !strings.Contains(text, "migration/tp51-to-risego.md") {
+			t.Fatalf("%s 未链接迁移/弃用入口", rel)
+		}
+	}
 }

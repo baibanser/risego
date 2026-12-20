@@ -3,7 +3,7 @@ package view
 import (
 	"errors"
 
-	"github.com/baibanser/risego/view/internal/tmplerr"
+	"github.com/baibanser/risego/v2/view/internal/tmplerr"
 )
 
 // ErrorLocation 是模板编译/展开错误的源定位信息（只读诊断 API）。

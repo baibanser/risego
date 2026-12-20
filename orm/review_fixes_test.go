@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // 回归 B-11：First 克隆 Builder 并清分页，不污染原 Builder；Paginate 同样不污染。
@@ -41,7 +41,7 @@ func TestFirstAndPaginateDoNotMutateBuilder(t *testing.T) {
 		return rowsOf([]string{"id", "username", "email", "status", "created_at", "updated_at", "deleted_at"}, nil), nil
 	}}
 	repo2 := orm.New[User](fe2)
-	pb := repo2.Query(ctx)
+	pb := repo2.Query(ctx).NoLimit()
 	res, err := pb.Paginate(ctx, 2, 10)
 	if err != nil || res.Total != 3 || len(res.Items) != 0 {
 		t.Fatalf("Paginate: %+v %v", res, err)

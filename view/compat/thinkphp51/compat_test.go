@@ -8,8 +8,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/view"
 )
 
 func renderText(t *testing.T, files map[string]string, name string, data any, tune func(*view.Config)) (string, error) {
@@ -82,7 +82,7 @@ func TestThinkPHP51Compat(t *testing.T) {
 			want: `[a] [b] `,
 		},
 		{
-			// TP: {include file="partials/header" /}（RiseGo 首期不支持 var/value 参数覆盖）
+			// TP: {include file="partials/header" /}（V2.0 支持 var/value 显式数据传递）
 			name: "include 片段",
 			files: map[string]string{
 				"a.html":               `{include file="partials/header" /}<main>{$body}</main>`,
@@ -152,10 +152,24 @@ func TestThinkPHP51UnsupportedAndBoundaries(t *testing.T) {
 			t.Fatalf("期望 %s，得到 %s", view.CodeParseFailed, ee.Code)
 		}
 	})
-	t.Run("不支持 switch 等 P2 标签", func(t *testing.T) {
-		_, err := renderText(t, map[string]string{"a.html": `{switch name="x"}{/switch}`}, "a", nil, nil)
-		if err == nil {
-			t.Fatal("P2 标签应报错")
+	t.Run("L2 标签 switch/compare/range 与 volist/include 扩展", func(t *testing.T) {
+		files := map[string]string{
+			"a.html": `{switch name="status"}{case value="1"}one{case value="2|3"}two-three{default /}other{/switch}|` +
+				`{compare name="n" value="5" type="eq"}eq{/compare}|` +
+				`{range name="n" value="1,10" type="between"}between{/range}|` +
+				`{volist name="xs" id="v" key="k" offset="1" length="2" mod="2"}{$k}:{$v}:{$mod};{/volist}|` +
+				`{include file="p" var="title" value="Override" /}`,
+			"p.html": `{$title}`,
+		}
+		got, err := renderText(t, files, "a", map[string]any{
+			"status": 2, "n": 5, "xs": []string{"a", "b", "c"}, "title": "Root",
+		}, nil)
+		if err != nil {
+			t.Fatalf("Render: %v", err)
+		}
+		want := `two-three|eq|between|1:b:0;2:c:1;|Override`
+		if got != want {
+			t.Fatalf("L2 输出 = %q，期望 %q", got, want)
 		}
 	})
 	t.Run("不支持 {load}（按普通文本处理而非标签）", func(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 type pgTypeModel struct {

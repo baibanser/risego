@@ -1,6 +1,6 @@
 # Controller 与响应
 
-适用版本：v1.8.2+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 缓冲响应模型（D09）：返回 error 丢弃缓冲；Stream/SSE 一旦 commit 不可回退。

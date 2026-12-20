@@ -15,50 +15,69 @@ theme:
 nav:
   - 首页: index.md
   - 快速开始: quickstart.md
+  - 按任务指南: guides/README.md
+  - 迁移与弃用:
+      - 迁移总览: migration/README.md
+      - TP5.1 → RiseGo: migration/tp51-to-risego.md
+      - v1.x → v2.0: migration/v1-to-v2.md
   - AI 开发任务:
+      - AI 上下文入口: ai-context.md
       - 总入口: ai-tasks.md
       - T01 用户完整 CRUD: ai-tasks/T01-user-crud.md
       - T02 订单 + Outbox: ai-tasks/T02-order-outbox.md
       - T03 关联列表: ai-tasks/T03-relation-list.md
       - T04 详情缓存: ai-tasks/T04-cache-detail.md
       - T05 并发修复: ai-tasks/T05-race-fix.md
+      - T06 零接线模块: ai-tasks/T06-zero-wire-module.md
+      - T07 分页过滤排序: ai-tasks/T07-pagination-filter-sort.md
+      - T08 TP 验证: ai-tasks/T08-tp-validation.md
+      - T09 路由选项与 PATCH: ai-tasks/T09-route-options-patch.md
+      - T10 模板 L2 与分页: ai-tasks/T10-template-l2-pagination.md
+      - T11 TP5.1 旧库迁移: ai-tasks/T11-tp51-legacy-migration.md
+      - T12 增补测试: ai-tasks/T12-add-tests-no-api-change.md
+      - T13 PG18 ORM 集成: ai-tasks/T13-pg18-orm-integration.md
+      - T14 模块边界与冲突: ai-tasks/T14-second-module-boundary-conflict.md
+      - T15 文档/Skills 修复: ai-tasks/T15-docs-skills-fix.md
       - 任务结果台账: ai-task-ledger.md
-  - 总体规划: 01-产品需求与总体规划.md
-  - 架构设计: 02-总体架构设计规范.md
-  - 架构边界与包层级: architecture-boundaries.md
-  - API 设计: 03-API设计规范.md
-  - 数据库与 ORM: 04-数据库与ORM设计规范.md
-  - 实施与验收: 05-实施与质量验收规范.md
-  - 错误模型: 06-错误模型与错误码规范.md
-  - 模板系统:
-      - 总览: template/README.md
-      - 专项设计: template/design.md
-      - 架构与流水线: template/architecture.md
-      - 配置: template/configuration.md
-      - API 与诊断: template/api.md
-      - 语法与词法: template/syntax.md
-      - 变量与空值: template/variables.md
-      - 条件与表达式: template/conditions.md
-      - 循环: template/loops.md
-      - include: template/include.md
-      - 布局: template/layout.md
-      - 继承: template/inheritance.md
-      - 模板函数: template/functions.md
-      - 过滤器: template/filters.md
-      - 错误码与排查: template/errors.md
-      - TP5.1 迁移对照: template/migration-thinkphp51.md
-      - AI 规则: template/ai-rules.md
-      - 可运行示例: template/examples.md
-  - 性能基线: performance.md
-  - 覆盖率: coverage.md
-  - 安全清单: security-checklist.md
-  - 队列契约: queue-contract.md
-  - 幂等处理规范: idempotency.md
-  - 发布清单: release-checklist.md
-  - 验收审计: audit-2026-12-12.md
-  - 治理审计（2026-12-17）: audit-2026-12-17.md
-  - 能力复核与整改（2026-12-18）: audit-2026-12-18.md
-  - ADR 索引: adr/README.md
+      - 运行证据约定: ai-task-runs/README.md
+  - 参考手册:
+      - 参考总览: reference/README.md
+      - 总体规划: 01-产品需求与总体规划.md
+      - 架构设计: 02-总体架构设计规范.md
+      - 架构边界与包层级: architecture-boundaries.md
+      - API 设计: 03-API设计规范.md
+      - 数据库与 ORM: 04-数据库与ORM设计规范.md
+      - 实施与验收: 05-实施与质量验收规范.md
+      - 错误模型: 06-错误模型与错误码规范.md
+      - 模板系统:
+          - 总览: template/README.md
+          - 专项设计: template/design.md
+          - 架构与流水线: template/architecture.md
+          - 配置: template/configuration.md
+          - API 与诊断: template/api.md
+          - 语法与词法: template/syntax.md
+          - 变量与空值: template/variables.md
+          - 条件与表达式: template/conditions.md
+          - 循环: template/loops.md
+          - include: template/include.md
+          - 布局: template/layout.md
+          - 继承: template/inheritance.md
+          - 模板函数: template/functions.md
+          - 过滤器: template/filters.md
+          - 错误码与排查: template/errors.md
+          - TP5.1 迁移对照: template/migration-thinkphp51.md
+          - AI 规则: template/ai-rules.md
+          - 可运行示例: template/examples.md
+      - 性能基线: performance.md
+      - 覆盖率: coverage.md
+      - 安全清单: security-checklist.md
+      - 队列契约: queue-contract.md
+      - 幂等处理规范: idempotency.md
+      - 发布清单: release-checklist.md
+      - 验收审计: audit-2026-12-12.md
+      - 治理审计（2026-12-17）: audit-2026-12-17.md
+      - 能力复核与整改（2026-12-18）: audit-2026-12-18.md
+      - ADR 索引: adr/README.md
   - English:
       - Overview: en/index.md
       - Quick Start: en/quick-start.md

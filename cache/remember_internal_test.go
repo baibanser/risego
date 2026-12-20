@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // simpleStore 包内测试用最小 Store（不依赖 cache/memory，避免包循环）。

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 type deadlineRecordBackend struct {

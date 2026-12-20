@@ -11,7 +11,8 @@ PostgreSQL + 泛型 ORM 的可选后端与 `-tags integration` 集成测试。
 examples/multi-module/
 ├── main.go
 ├── config/
-│   ├── catalog.yaml        # 模块级配置约定示例（RISEGO_CATALOG_* 覆盖）
+│   ├── catalog.yaml        # catalog 模块配置示例（RISEGO_CATALOG_* 覆盖）
+│   ├── orders.yaml         # orders 模块独立配置示例（RISEGO_ORDERS_* 覆盖）
 │   └── database.yaml       # 可选 PostgreSQL 配置示例
 ├── bootstrap/
 │   ├── app.go              # 唯一显式装配点：New（内存）/ NewWithDB（ORM）
@@ -87,8 +88,8 @@ type CatalogConfig struct {
 cfg, err := config.Load[CatalogConfig]("catalog", config.WithDir("config"))
 ~~~
 
-- 环境变量覆盖按 Go 字段名大写：`RISEGO_CATALOG_CURRENCY` / `RISEGO_CATALOG_REFRESH_AFTER`；嵌套字段用 `_` 连接。
-- 模块配置与全局基础设施配置（`database.yaml`/`auth.yaml` 等）不隐式合并；未知 YAML 字段在 `config.Load` 启动期报错。
+- 环境变量覆盖按 Go 字段名大写：`RISEGO_CATALOG_CURRENCY` / `RISEGO_CATALOG_REFRESHAFTER`、`RISEGO_ORDERS_DEFAULTQUANTITY`（Go 字段名整体大写；嵌套字段用 `_` 连接）。
+- 每个模块使用独立 `config/<module>.yaml`（示例含 `catalog.yaml` 与 `orders.yaml`）与独立 env 前缀（`RISEGO_CATALOG_*` / `RISEGO_ORDERS_*`），互不串扰；与全局基础设施配置（`database.yaml`/`auth.yaml` 等）不隐式合并；未知 YAML 字段在 `config.Load` 启动期报错。
 
 接口：
 

@@ -11,7 +11,7 @@ import (
 	"html/template"
 	"strings"
 
-	"github.com/baibanser/risego/lang"
+	"github.com/baibanser/risego/v2/lang"
 )
 
 // Funcs 返回可注册到 view.Config.Funcs 的模板函数映射。

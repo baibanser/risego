@@ -14,8 +14,8 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/storage"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/storage"
 )
 
 // Store 本地驱动。rootFS 经 os.Root 绑定根目录，所有文件操作在根目录约束内完成，

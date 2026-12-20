@@ -1,0 +1,49 @@
+package legacy_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"example.com/risego-ai-t11/legacy"
+	"github.com/baibanser/risego/v2/validate"
+)
+
+func TestAcceptanceTP51SchemaAndValidation(t *testing.T) {
+	stmts := legacy.SchemaSQL()
+	sql := strings.Join(stmts, "\n")
+	if len(stmts) == 0 {
+		t.Fatal("SchemaSQL 不应为空")
+	}
+	for _, want := range []string{"create_time", "update_time", "delete_time"} {
+		if !strings.Contains(sql, want) {
+			t.Fatalf("旧库 DDL 应使用 TP5.1 时间戳列 %q:\n%s", want, sql)
+		}
+	}
+	for _, bad := range []string{"created_at", "updated_at", "deleted_at"} {
+		if strings.Contains(sql, bad) {
+			t.Fatalf("TP5.1 预设不应生成默认列 %q:\n%s", bad, sql)
+		}
+	}
+	ctx := context.Background()
+	if err := legacy.Validate(ctx, map[string]any{"title": "ok", "email": "ok@example.com"}); err != nil {
+		t.Fatalf("合法输入应通过: %v", err)
+	}
+	err := legacy.Validate(ctx, map[string]any{"title": strings.Repeat("x", 65), "email": "bad"})
+	var ve *validate.Errors
+	if !errors.As(err, &ve) || len(ve.Fields) != 2 {
+		t.Fatalf("应返回 title/email 两个字段错误: %T %v", err, err)
+	}
+}
+
+func TestAcceptanceTemplatePresentNotPresent(t *testing.T) {
+	html, err := legacy.Render(map[string]any{"nickname": "<b>小明</b>"})
+	if err != nil || !strings.Contains(html, "&lt;b&gt;小明&lt;/b&gt;") || strings.Contains(html, "游客") {
+		t.Fatalf("登录态渲染不符: err=%v html=%s", err, html)
+	}
+	html, err = legacy.Render(map[string]any{})
+	if err != nil || !strings.Contains(html, "游客") {
+		t.Fatalf("游客态渲染不符: err=%v html=%s", err, html)
+	}
+}

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/queue"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"

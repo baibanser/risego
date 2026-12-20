@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/auth/oidc"
+	"github.com/baibanser/risego/v2/auth/oidc"
 )
 
 type mockIdP struct {

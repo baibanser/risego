@@ -113,8 +113,8 @@ package obsdoc
 import (
 	"context"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 type User struct {
@@ -222,7 +222,7 @@ sink 写入失败只记录错误日志，不覆盖业务响应。
 - v1.7.11：异步队列在首次非跳过请求时绑定当前 `App` 的 `Shutdown` `StageFlush` 自动排空；sink 与 observer 的 panic 被隔离为 `error`（worker 继续处理后续事件），关闭后事件安全丢弃并记日志；observer 可能被请求 goroutine 与 worker 并发调用，须并发安全。
 - v1.7.19 复核整改（ADR-054）：`audit.WithApp(app)` 在构造期显式绑定该 `App` 的 Shutdown 排空（推荐；未指定时保留首请求惰性绑定单 App 兼容，多 App 请各用独立 middleware）。
 - `Tx.OnCommit` v1.7.9 起默认有界执行器（2 worker/256 队列），R-07/ADR-042 起队列满降级为独立 goroutine 执行并记 Warn（不丢弃、不阻塞提交路径，`WaitOnCommit`/`Close` 仍等待）；ADR-050 新增 `WithOnCommitOverflow(OnCommitOverflowSync)` 显式同步降级、`WithOnCommitFailureHandler` + `Tx.OnCommitError` 记录 `OnCommit 回调失败/panic` 与 `Overflow` 摘要（handler 可能并发调用，须并发安全）；`event.WithErrorHandler` 观测事务后事件异步监听失败/panic（同步 `Dispatch` 不变）。进程崩溃仍可能丢失未执行回调，关键事件用 `queue.DispatchTx`。
-- v1.7.19 复核整改（ADR-054）：可选 `database.WithOnCommitOverflowLimit(n)` 限制队列满降级 goroutine 并发上限，达到上限时溢出回调在当前提交路径内联执行（不丢弃、不新增 goroutine）；Worker `complete`/`fail` 收尾 DB 写使用 `WithoutCancel` + 5s 独立超时；`queue.BatchClaimer` 让 Worker 按空闲数批量认领（PG/Redis 内置实现），`RetryFailed` PG 单 CTE 批量重投、Redis Claim 单次 Lua 合并 promote；`schedule:run` 停机排空与 cron 槽位缓存见 ADR-053/054。
+- v1.7.19 复核整改（ADR-054）；V2.0 加固（ADR-083）：`database.WithOnCommitOverflowLimit(n)` 限制队列满降级 goroutine 并发上限；V2.0 默认上限 64（n>0 显式，n<=0 回退默认 64），达到上限时溢出回调在当前提交路径内联执行（不丢弃、不新增 goroutine、可能短暂阻塞该提交）；Worker `complete`/`fail` 收尾 DB 写使用 `WithoutCancel` + 5s 独立超时；`queue.BatchClaimer` 让 Worker 按空闲数批量认领（PG/Redis 内置实现），`RetryFailed` PG 单 CTE 批量重投、Redis Claim 单次 Lua 合并 promote；`schedule:run` 停机排空与 cron 槽位缓存见 ADR-053/054。
 
 ## 8. v1.7.15 增补（ADR-038/ADR-039）
 
@@ -237,6 +237,7 @@ sink 写入失败只记录错误日志，不覆盖业务响应。
 
 ### 队列指标 result 语义（测试锁定）
 - `risego_queue_jobs_total` 与 `risego_queue_job_duration_seconds`：`done`（成功）、`retry`（未达上限失败并重排）、`failed`（达到 `MaxAttempts` 归档或未知处理器/payload 还原失败等不可重试终态错误，两条分支均记录 duration）；投递侧 `enqueued`/`enqueue_failed`。
+- V2.0/ADR-084：未知处理器、payload 还原失败、构造器 panic/nil Job 的 `queue.process` span 同样标记 `risego.queue.result=failed` 与 Error 状态（旧实现仅写指标）；续期协程在任务收尾前取消并 join；停机宽限期从停机信号开始计时，未派发任务批量重排共享单次 5s 预算（预算耗尽后依赖租约过期重投）。
 - 终态失败不再记 `retry`；监控面板/告警请按该语义聚合。
 
 ### 运维 CLI 与快照

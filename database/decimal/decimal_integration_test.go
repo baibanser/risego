@@ -8,8 +8,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	decimalpg "github.com/baibanser/risego/database/decimal"
+	"github.com/baibanser/risego/v2/database"
+	decimalpg "github.com/baibanser/risego/v2/database/decimal"
 	"github.com/shopspring/decimal"
 )
 

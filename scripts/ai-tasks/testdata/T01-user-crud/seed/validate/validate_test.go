@@ -3,7 +3,7 @@ package validate
 import (
 	"testing"
 
-	rvalidate "github.com/baibanser/risego/validate"
+	rvalidate "github.com/baibanser/risego/v2/validate"
 )
 
 func TestCreateUserRequestRules(t *testing.T) {

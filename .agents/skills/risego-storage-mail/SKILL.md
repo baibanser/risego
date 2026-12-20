@@ -1,6 +1,6 @@
 # 文件存储与邮件
 
-适用版本：v1.8.2+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 storage.Store 抽象本地与 S3 驱动；WithMaxBytes 限制对象大小；mail/smtp 支持 TLS/STARTTLS、MIME 与瞬时失败重试。
@@ -31,3 +31,6 @@ m, err := smtp.NewWithPolicy(mail.SMTPConfig{
 go test ./storage/... ./mail/...
 (cd storage/s3 && go test ./...)
 ```
+
+## 参考
+- `docs/01–06` 规范、`docs/adr/`、`CHANGELOG.md`；本 Skill 的公开符号由 skillcheck 对照 `api-surface.json` 校验。

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 // 回归 B-01/B-05（真实 PostgreSQL）：行锁 + First 可执行；Count 对 Distinct/GroupBy/Having

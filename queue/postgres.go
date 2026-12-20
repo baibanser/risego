@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // PostgresBackend PostgreSQL 队列驱动（D13 默认）。

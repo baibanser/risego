@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // 回归 P-09：到期小根堆清理不会因覆盖旧条目而误删新值，且堆能清理已过期项。

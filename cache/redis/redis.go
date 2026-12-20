@@ -6,8 +6,8 @@ import (
 	"encoding/hex"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/cache"
+	"github.com/baibanser/risego/v2/errs"
 	goredis "github.com/redis/go-redis/v9"
 )
 

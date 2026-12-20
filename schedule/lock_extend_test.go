@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	"github.com/baibanser/risego/cache/memory"
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2/cache"
+	"github.com/baibanser/risego/v2/cache/memory"
+	"github.com/baibanser/risego/v2/schedule"
 )
 
 // fakeLocker 可控的 LockStore + LockExtender：记录续期次数，可注入续期失败。

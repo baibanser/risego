@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 func TestWhereJSONPath(t *testing.T) {
@@ -110,7 +110,7 @@ func TestWhereJSONContains(t *testing.T) {
 }
 
 func TestWhereJSONKeyExists(t *testing.T) {
-	sql, args, err := database.NewQueryBuilder("doc").WhereJSONKeyExists("meta", "status").SQL()
+	sql, args, err := database.NewQueryBuilder("doc").WhereJSONKeyExists("meta", "status").NoLimit().SQL()
 	if err != nil {
 		t.Fatalf("SQL: %v", err)
 	}

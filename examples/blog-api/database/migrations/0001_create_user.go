@@ -1,6 +1,6 @@
 package migrations
 
-import "github.com/baibanser/risego/schema"
+import "github.com/baibanser/risego/v2/schema"
 
 // MigrationCreateUser 创建 user 表（D20：snake_case 单数表名）。
 type MigrationCreateUser struct{}

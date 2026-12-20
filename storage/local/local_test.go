@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/storage"
-	"github.com/baibanser/risego/storage/local"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/storage"
+	"github.com/baibanser/risego/v2/storage/local"
 )
 
 func TestLocalRoundTrip(t *testing.T) {

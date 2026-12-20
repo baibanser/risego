@@ -41,6 +41,21 @@ Go 原生动作：
 {if condition="hasPrefix($user.role, 'admin')"}管理员{/if}
 ```
 
+## 受控 HTML 模板函数（分页）
+
+`view` 保持默认自动转义，不提供 `raw`/`html` 过滤器或通用 `template.HTML` 直通；应用层可显式注册返回 `template.HTML` 的受信展示函数，必须只生成自身受控结构并对全部动态值转义。标准示例为 Web/Admin Starter 注册的 `pagination`：
+
+```text
+import "html/template"
+import "github.com/baibanser/risego/v2/paginate"
+
+risego.WithViewFuncs(template.FuncMap{
+    "pagination": func(p paginate.PageInfo) template.HTML { return paginate.Links(p) },
+})
+```
+
+模板中经 `{{ pagination .Pagination }}` 调用（数据来自 `paginate.Result[T].PageInfo(baseURL)` 或手动构造的 `paginate.PageInfo`）；`paginate.Links` 默认页码参数 `page`、文案 `上一页`/`下一页`，支持 `WithPageParam`/`WithPrevNextLabels`，越界页码钳制到 `[1, LastPage]`，URL/查询参数/文案全部转义并保留非页码查询参数。`view` 不依赖 `paginate`，`paginate` 也不依赖 `view`。
+
 ## 与过滤器、Go 内置函数的关系
 
 - 过滤器语法 `{$x|upper}` 编译为内部 `__rg*` 函数（见 [filters.md](filters.md)），与用户函数名互不冲突。

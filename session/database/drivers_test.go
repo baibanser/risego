@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	cachedatabase "github.com/baibanser/risego/cache/database"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/internal/testpg"
-	"github.com/baibanser/risego/session"
-	sessiondatabase "github.com/baibanser/risego/session/database"
+	cachedatabase "github.com/baibanser/risego/v2/cache/database"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/testpg"
+	"github.com/baibanser/risego/v2/session"
+	sessiondatabase "github.com/baibanser/risego/v2/session/database"
 )
 
 func openSessionTestDB(t *testing.T) (context.Context, *database.DB) {

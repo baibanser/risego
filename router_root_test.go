@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 // 根路由 GET / 必须精确匹配 "/"，不得兜底未匹配路径（ServeMux 尾部斜杠子树语义回归）。

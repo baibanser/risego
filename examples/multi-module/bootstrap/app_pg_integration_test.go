@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/examples/multi-module/database/migrations"
-	"github.com/baibanser/risego/internal/testpg"
-	"github.com/baibanser/risego/migrate"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/examples/multi-module/database/migrations"
+	"github.com/baibanser/risego/v2/internal/testpg"
+	"github.com/baibanser/risego/v2/migrate"
 )
 
 func TestMultiModuleORMWithPostgres(t *testing.T) {
@@ -22,7 +22,7 @@ func TestMultiModuleORMWithPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("打开测试库失败: %v", err)
 	}
-	db := database.New(pool, database.WithRequireQueryLimit())
+	db := database.New(pool) // 默认严格读取范围（ADR-086）
 	t.Cleanup(db.Close)
 	if err := migrate.NewRunner(db, nil).Migrate(ctx, migrations.All()); err != nil {
 		t.Fatalf("Migrate: %v", err)

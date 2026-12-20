@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // OnCommitConfig 有界 OnCommit 回调执行器配置（v1.7.0，ADR-025；v1.7.9 起默认启用）。
@@ -16,8 +16,9 @@ type OnCommitConfig struct {
 }
 
 const (
-	defaultOnCommitWorkers = 2
-	defaultOnCommitQueue   = 256
+	defaultOnCommitWorkers       = 2
+	defaultOnCommitQueue         = 256
+	defaultOnCommitOverflowLimit = 64 // V2.0（ADR-083）：默认限制溢出 goroutine 并发，超限内联执行，禁止无界扩张
 )
 
 // OnCommitOverflow 队列满时的溢出策略（ADR-050）。
@@ -47,7 +48,7 @@ type onCommitExecutor struct {
 	pending         int
 	idle            chan struct{}
 	overflow        OnCommitOverflow
-	overflowLimit   int // 显式溢出 goroutine 并发上限（0=不限制）
+	overflowLimit   int // 队列满降级 goroutine 并发上限（<=0 回退默认上限；ADR-083 起不再允许无界）
 	overflowRunning int // 当前由队列满降级启动的 goroutine 数（e.mu 保护）
 	failureHandler  func(OnCommitFailure)
 	logger          *slog.Logger
@@ -62,12 +63,15 @@ func newOnCommitExecutor(cfg OnCommitConfig) *onCommitExecutor {
 	if size <= 0 {
 		size = defaultOnCommitQueue
 	}
-	return &onCommitExecutor{workers: workers, size: size}
+	return &onCommitExecutor{workers: workers, size: size, overflowLimit: defaultOnCommitOverflowLimit}
 }
 
 func (e *onCommitExecutor) configure(overflow OnCommitOverflow, handler func(OnCommitFailure), logger *slog.Logger, overflowLimit int) {
 	if e == nil {
 		return
+	}
+	if overflowLimit <= 0 {
+		overflowLimit = defaultOnCommitOverflowLimit
 	}
 	e.overflow = overflow
 	e.failureHandler = handler
@@ -116,28 +120,28 @@ func (e *onCommitExecutor) submit(task func(overflow bool)) bool {
 			run()
 			return true
 		}
-		// 显式溢出 goroutine 上限：达到上限时改为当前提交路径内联执行
-		// （不丢弃、不新增 goroutine，可能短暂阻塞该提交路径）。
-		if e.overflowLimit > 0 {
-			e.mu.Lock()
-			if e.overflowRunning >= e.overflowLimit {
-				e.mu.Unlock()
-				run()
-				return true
-			}
-			e.overflowRunning++
+		// 溢出 goroutine 并发上限（V2.0/ADR-083 起默认 64，n<=0 回退默认值）：
+		// 达到上限时改为当前提交路径内联执行（不丢弃、不新增 goroutine，可能短暂阻塞该提交路径）。
+		limit := e.overflowLimit
+		if limit <= 0 {
+			limit = defaultOnCommitOverflowLimit
+		}
+		e.mu.Lock()
+		if e.overflowRunning >= limit {
 			e.mu.Unlock()
-			go func() {
-				defer func() {
-					e.mu.Lock()
-					e.overflowRunning--
-					e.mu.Unlock()
-				}()
-				run()
-			}()
+			run()
 			return true
 		}
-		go run()
+		e.overflowRunning++
+		e.mu.Unlock()
+		go func() {
+			defer func() {
+				e.mu.Lock()
+				e.overflowRunning--
+				e.mu.Unlock()
+			}()
+			run()
+		}()
 		return true
 	}
 }
@@ -183,15 +187,15 @@ func WithOnCommitOverflow(mode OnCommitOverflow) DBOption {
 	return func(d *DB) { d.onCommitOverflow = mode }
 }
 
-// WithOnCommitOverflowLimit 显式限制队列满时降级 goroutine 的并发上限（P-14，默认 0=不限制）。
-// 达到上限时溢出回调改为在当前提交路径内联同步执行（不丢弃、不再新增 goroutine，可能短暂阻塞提交）；
-// n <= 0 表示不限制，保持默认“不丢弃、不阻塞”语义。
+// WithOnCommitOverflowLimit 限制队列满时降级 goroutine 的并发上限（V2.0/ADR-083）。
+// 默认上限 64；n > 0 使用显式上限；n <= 0 回退默认上限（不再允许无界扩张）。
+// 达到上限时溢出回调改为在当前提交路径内联同步执行（不丢弃、不再新增 goroutine，可能短暂阻塞提交）。
 func WithOnCommitOverflowLimit(n int) DBOption {
 	return func(d *DB) {
 		if n > 0 {
 			d.onCommitOverflowLimit = n
 		} else {
-			d.onCommitOverflowLimit = 0
+			d.onCommitOverflowLimit = defaultOnCommitOverflowLimit
 		}
 	}
 }

@@ -2,7 +2,7 @@
 
 展示 RiseGo 全栈能力端到端：**Migration → Seed → route → controller →
 bind/validate → service → orm → 响应/错误包络**，外加 **Web MVC 页面
-（列表/搜索/分页/详情/新建/删除 + 评论预载 + 缓存总数）**、**RBAC（ADR-013）**、
+（列表/搜索/分页/详情/新建/删除 + 声明式评论 `Preload` + 缓存总数）**、**RBAC（ADR-013）**、
 **用户完整 CRUD（PUT/PATCH/DELETE + PATCH 三态校验）与详情缓存（`cache.Remember` + 写路径失效）**、
 **文章列表声明式关联（`?include=author,comments` 按需 `Preload`，避免 N+1）**
 与 **Transactional Outbox（创建文章与 `post.summarize` 任务 `DispatchTx`
@@ -78,7 +78,7 @@ go run ./examples/blog-api queue:work
 | GET | `/` | 文章列表：`kw` 标题搜索、分页（5 条/页）、站点总数（缓存 60 秒） |
 | GET | `/post/new` | 新建文章表单 |
 | POST | `/post` | 表单绑定 + 校验（标题 ≤100、正文 ≥10）→ 事务写入 + Outbox 派发摘要任务 → 跳转详情 |
-| GET | `/post/{id}` | 文章详情 + 评论列表（`orm.LoadHasMany` 一次 IN 查询预载） |
+| GET | `/post/{id}` | 文章详情 + 评论列表（声明式 `Comments` + 显式 `Preload("Comments")` 一次批量查询） |
 | POST | `/post/{id}/delete` | 软删除（写 `deleted_at`）并失效总数缓存 |
 
 - 示例数据含 12 篇文章（每页 5 篇 → 3 页，可测试翻页）与数量不等的评论，可直接看到评论列表与空评论分支。

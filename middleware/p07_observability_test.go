@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/metrics"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/metrics"
+	"github.com/baibanser/risego/v2/middleware"
 	"io"
 )
 

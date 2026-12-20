@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/middleware"
-	"github.com/baibanser/risego/session"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/middleware"
+	"github.com/baibanser/risego/v2/session"
 )
 
 // alwaysConflictVersionedStore 始终返回版本冲突的会话存储（F-06 回归用）。

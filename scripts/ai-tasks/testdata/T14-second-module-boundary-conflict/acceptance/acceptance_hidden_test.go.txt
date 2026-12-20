@@ -1,0 +1,66 @@
+package modreg_test
+
+import (
+	"errors"
+	"testing"
+
+	"example.com/risego-ai-t14/modreg"
+	"github.com/baibanser/risego/v2/errs"
+)
+
+func TestAcceptanceModuleRegistryConflict(t *testing.T) {
+	r := modreg.NewRegistry()
+	if err := r.Register(modreg.Module{Name: "catalog", BasePath: "/api/v1/products"}); err != nil {
+		t.Fatalf("注册 catalog 失败: %v", err)
+	}
+	if err := r.Register(modreg.Module{Name: "orders", BasePath: "/api/v1/orders"}); err != nil {
+		t.Fatalf("注册 orders 失败: %v", err)
+	}
+	if err := r.Register(modreg.Module{Name: "orders", BasePath: "/api/v1/payments"}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("同名模块应 conflict: %v", err)
+	}
+	if err := r.Register(modreg.Module{Name: "billing", BasePath: "/api/v1/orders"}); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("相同 BasePath 路由冲突应 conflict: %v", err)
+	}
+	if err := r.Register(modreg.Module{Name: "", BasePath: "/api/v1/x"}); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("空模块名应 invalid_argument: %v", err)
+	}
+	if err := r.Register(modreg.Module{Name: "billing", BasePath: "api/v1/billing"}); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("BasePath 未以 / 开头应 invalid_argument: %v", err)
+	}
+	// 冲突失败不得污染注册表：billing 可用合法路径注册。
+	if err := r.Register(modreg.Module{Name: "billing", BasePath: "/api/v1/billing"}); err != nil {
+		t.Fatalf("冲突后合法注册失败: %v", err)
+	}
+}
+
+func TestAcceptanceModuleImportBoundary(t *testing.T) {
+	r := modreg.NewRegistry()
+	if err := r.Register(modreg.Module{Name: "catalog", BasePath: "/api/v1/products"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Register(modreg.Module{Name: "orders", BasePath: "/api/v1/orders"}); err != nil {
+		t.Fatal(err)
+	}
+	bad := []string{
+		"example.com/app/app/orders/service",
+		"example.com/app/app/orders/model",
+		"example.com/app/app/orders",
+	}
+	for _, p := range bad {
+		if err := r.CheckImport("catalog", p); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("跨模块内部依赖 %s 应 invalid_argument: %v", p, err)
+		}
+	}
+	ok := []string{
+		"example.com/app/app/catalog/service",
+		"example.com/app/app/common/service",
+		"github.com/baibanser/risego/v2/orm",
+		"example.com/app/app/orders_shared", // 非独立模块段（orders_shared != orders）
+	}
+	for _, p := range ok {
+		if err := r.CheckImport("catalog", p); err != nil {
+			t.Fatalf("允许的依赖 %s 不应报错: %v", p, err)
+		}
+	}
+}

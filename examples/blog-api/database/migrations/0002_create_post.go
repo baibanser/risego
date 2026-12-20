@@ -1,6 +1,6 @@
 package migrations
 
-import "github.com/baibanser/risego/schema"
+import "github.com/baibanser/risego/v2/schema"
 
 // MigrationCreatePost 创建 post 表（summary 由 post.summarize 异步任务回填）。
 type MigrationCreatePost struct{}

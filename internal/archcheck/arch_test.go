@@ -104,7 +104,7 @@ func TestForbiddenImportPathFixtures(t *testing.T) {
 	forbidden := []string{
 		"example.com/app/app/api/service",
 		"example.com/app/api",
-		"github.com/baibanser/risego/examples/blog-api/app",
+		"github.com/baibanser/risego/v2/examples/blog-api/app",
 		"app",
 	}
 	for _, p := range forbidden {
@@ -113,8 +113,8 @@ func TestForbiddenImportPathFixtures(t *testing.T) {
 		}
 	}
 	allowed := []string{
-		"github.com/baibanser/risego/errs",
-		"github.com/baibanser/risego/database",
+		"github.com/baibanser/risego/v2/errs",
+		"github.com/baibanser/risego/v2/database",
 		"example.com/apps/service",
 		"example.com/service/internal/core",
 	}

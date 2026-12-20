@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/storage"
-	"github.com/baibanser/risego/storage/local"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/storage"
+	"github.com/baibanser/risego/v2/storage/local"
 )
 
 // v1.7.15：WithMaxBytes 超限拒绝且不遗留半成品；文件 0600 / 子目录 0700。

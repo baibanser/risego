@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/cli"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/cli"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 type soakOKJob struct{}

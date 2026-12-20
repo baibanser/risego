@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/auth"
+	"github.com/baibanser/risego/v2/auth"
 )
 
 // FuzzTokenParse 确保 JWT 解析对任意字节串不 panic（错误模型返回 error）。

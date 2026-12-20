@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Store 存储接口（P4 解耦边界）。

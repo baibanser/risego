@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/config"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/config"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 type databaseCfg struct {

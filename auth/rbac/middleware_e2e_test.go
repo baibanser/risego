@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/auth/rbac"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/auth/rbac"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 // rbac.Middleware + RequirePermission 全链路 e2e（ADR-013 §2 零配置打通）。

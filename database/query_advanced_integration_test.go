@@ -5,7 +5,7 @@ package database_test
 import (
 	"testing"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 // R-13/ADR-045：真实 PostgreSQL 验证子查询条件、非递归 CTE、窗口表达式与 UNION/UNION ALL。

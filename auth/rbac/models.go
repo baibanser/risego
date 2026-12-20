@@ -2,7 +2,7 @@
 package rbac
 
 import (
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // Role 角色（表 roles；软删除后其授权在查询层排除）。

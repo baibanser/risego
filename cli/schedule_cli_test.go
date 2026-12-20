@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/cli"
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2/cli"
+	"github.com/baibanser/risego/v2/schedule"
 )
 
 func TestScheduleRunOnceFlag(t *testing.T) {

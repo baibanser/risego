@@ -1,6 +1,6 @@
 package migrations
 
-import "github.com/baibanser/risego/schema"
+import "github.com/baibanser/risego/v2/schema"
 
 // MigrationCreateCatalogProducts 创建 catalog 模块商品表。
 type MigrationCreateCatalogProducts struct{}

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -95,7 +95,7 @@ type QueryBuilder struct {
 	perPage           int
 	hasLimit          bool
 	fullOK            bool
-	requireQueryLimit bool
+	allowMissingRange bool // 兼容逃生口：true 时顶层缺失范围渲染 LIMIT 0（零值严格，ADR-086）
 	err               error
 }
 
@@ -274,6 +274,38 @@ func (b *QueryBuilder) ScopeWhere(col string, val any) *QueryBuilder {
 		return b
 	}
 	b.scopes = append(b.scopes, cond{conn: "AND", kind: condCmp, col: c, op: "=", val: val})
+	return b
+}
+
+// ScopeWhereCompare 添加强制作用域比较条件（AND 组合，位于全部用户条件括号之外，
+// 因此 WhereOr/WhereOrGroup 无法绕过）。op 白名单：=, <>, >, >=, <, <=；val == nil 时
+// 仅 = → IS NULL、<> → IS NOT NULL。若代码需要从行级隔离或 keyset 中排除条件，请改用
+// 其他查询路径；本方法不接受原生 SQL 片段与任意运算符。
+func (b *QueryBuilder) ScopeWhereCompare(col, op string, val any) *QueryBuilder {
+	c := b.checkIdent("列", col)
+	if b.err != nil {
+		return b
+	}
+	op = strings.TrimSpace(op)
+	switch op {
+	case "=", "<>", ">", ">=", "<", "<=":
+	default:
+		return b.fail(errs.NewError("invalid_argument",
+			"ScopeWhereCompare 运算符仅支持 =, <>, >, >=, <, <=: "+op))
+	}
+	if val == nil {
+		switch op {
+		case "=":
+			b.scopes = append(b.scopes, cond{conn: "AND", kind: condNull, col: c, op: "IS NULL"})
+		case "<>":
+			b.scopes = append(b.scopes, cond{conn: "AND", kind: condNull, col: c, op: "IS NOT NULL"})
+		default:
+			return b.fail(errs.NewError("invalid_argument",
+				"ScopeWhereCompare nil 值仅支持运算符 = 或 <>"))
+		}
+		return b
+	}
+	b.scopes = append(b.scopes, cond{conn: "AND", kind: condCmp, col: c, op: op, val: val})
 	return b
 }
 
@@ -636,10 +668,19 @@ func (b *QueryBuilder) HasExplicitLimit() bool {
 	return b.page > 0 || (b.hasLimit && b.limit > 0) || b.noLimit
 }
 
-// RequireQueryLimit 开启严格范围模式（ADR-058）：未声明 Limit/Page/NoLimit 的读查询
-// 在构建期返回 invalid_argument，不再默认渲染 LIMIT 0。
+// RequireQueryLimit 显式要求严格范围模式（ADR-058/086，默认行为）：未声明
+// Limit/Page/NoLimit 的顶层读查询在构建期返回 invalid_argument；可直接覆盖
+// WithoutRequireQueryLimit 的兼容状态。
 func (b *QueryBuilder) RequireQueryLimit() *QueryBuilder {
-	b.requireQueryLimit = true
+	b.allowMissingRange = false
+	return b
+}
+
+// WithoutRequireQueryLimit 兼容逃生口（ADR-086）：仅对当前顶层读查询恢复 1.x
+// 行为——未声明 Limit/Page/NoLimit 时渲染 LIMIT 0 返回安全空集，不生成无 LIMIT
+// 查询；明确不限行数请使用 NoLimit()。嵌入子查询/CTE/UNION 分支不放宽。
+func (b *QueryBuilder) WithoutRequireQueryLimit() *QueryBuilder {
+	b.allowMissingRange = true
 	return b
 }
 
@@ -829,6 +870,7 @@ func sqlOp(sql string) string {
 
 // Get 取多行（TP select() 心智的对应物，ADR-002）。
 func (b *QueryBuilder) Get(ctx context.Context) ([]map[string]any, error) {
+	b.guardCheck(ctx)
 	sql, args, err := b.SQL()
 	if err != nil {
 		return nil, err
@@ -843,6 +885,7 @@ func (b *QueryBuilder) Get(ctx context.Context) ([]map[string]any, error) {
 
 // First 取单行；未命中返回 errs.ErrNotFound（与 orm.Find 语义一致）。
 func (b *QueryBuilder) First(ctx context.Context) (map[string]any, error) {
+	b.guardCheck(ctx)
 	sql, args, err := b.limitOne()
 	if err != nil {
 		return nil, err
@@ -866,6 +909,7 @@ func (b *QueryBuilder) First(ctx context.Context) (map[string]any, error) {
 // 普通查询保留调用方 OrderBy；仅 DISTINCT/DISTINCT ON 时清空排序，避免 PG 要求
 // 排序列出现在选择列表（Value 将选列替换为单列）。
 func (b *QueryBuilder) Value(ctx context.Context, col string) (any, error) {
+	b.guardCheck(ctx)
 	sel := b.clone()
 	sel.selects = []selectItem{{text: sel.checkIdent("列", col)}}
 	if sel.distinct {
@@ -913,6 +957,7 @@ func (b *QueryBuilder) limitOne() (string, []any, error) {
 // 含 DISTINCT/GROUP BY/HAVING 时用外层 count(*) 包裹原查询，使计数与结果集行数一致；
 // 普通查询保持 SELECT count(*) FROM ... 的既有 SQL 形态。
 func (b *QueryBuilder) Count(ctx context.Context) (int64, error) {
+	b.guardCheck(ctx)
 	if b.err != nil {
 		return 0, b.err
 	}
@@ -979,6 +1024,7 @@ func (b *QueryBuilder) Count(ctx context.Context) (int64, error) {
 
 // Insert 写入单行，返回受影响行数。
 func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, error) {
+	b.guardCheck(ctx)
 	if b.err != nil {
 		return 0, b.err
 	}
@@ -1017,6 +1063,7 @@ func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, 
 
 // InsertGetID 用 INSERT ... RETURNING id（ADR-005：连接池下 lastval/lastInsertId 不可靠）。
 func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (int64, error) {
+	b.guardCheck(ctx)
 	if b.err != nil {
 		return 0, b.err
 	}
@@ -1030,7 +1077,6 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 		return 0, errs.NewError("invalid_argument", "InsertGetID 数据不能为空")
 	}
 	// P2-06：与 Row/Exec 路径一致走 TxGuard 与观测。
-	b.guardCheck(ctx)
 	if b.err != nil {
 		return 0, b.err
 	}
@@ -1069,6 +1115,7 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 
 // Update 空条件 MUST panic，逃生口 AllowFullTable()（文档 04 §4.2）。
 func (b *QueryBuilder) Update(ctx context.Context, data map[string]any) (int64, error) {
+	b.guardCheck(ctx)
 	if b.err != nil {
 		return 0, b.err
 	}
@@ -1112,6 +1159,7 @@ func (b *QueryBuilder) Update(ctx context.Context, data map[string]any) (int64, 
 
 // Delete 空条件 MUST panic（与 TP5.1 delete without condition 异常同构）。
 func (b *QueryBuilder) Delete(ctx context.Context) (int64, error) {
+	b.guardCheck(ctx)
 	if b.err != nil {
 		return 0, b.err
 	}

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/orm"
-	"github.com/baibanser/risego/tenant"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/tenant"
 )
 
 type tnCall struct {
@@ -201,7 +201,7 @@ func TestTenantReadFailClosedAndScope(t *testing.T) {
 	}
 
 	ctxA := ctxForTenant("tenant-a")
-	if _, err := repo.Query(ctxA).Where("status", 1).WhereOr("status", 2).Get(ctxA); err != nil {
+	if _, err := repo.Query(ctxA).Where("status", 1).WhereOr("status", 2).NoLimit().Get(ctxA); err != nil {
 		t.Fatalf("合法租户 Get: %v", err)
 	}
 	q := e.lastQuery()

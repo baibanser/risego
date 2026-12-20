@@ -1,0 +1,49 @@
+package pricing_test
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"example.com/risego-ai-t12/pricing"
+)
+
+func TestAcceptanceBehaviorUnchanged(t *testing.T) {
+	if got := pricing.Subtotal(250, 3); got != 750 {
+		t.Fatalf("Subtotal(250,3)=%d want 750", got)
+	}
+	if pricing.Subtotal(-1, 3) != 0 || pricing.Subtotal(100, 0) != 0 {
+		t.Fatal("非法输入 Subtotal 应为 0")
+	}
+	if got := pricing.Discount(1000, 15); got != 850 {
+		t.Fatalf("Discount(1000,15)=%d want 850", got)
+	}
+	if got := pricing.Discount(999, 10); got != 899 {
+		t.Fatalf("Discount(999,10)=%d want 899（四舍五入）", got)
+	}
+	if pricing.Discount(1000, 150) != 0 || pricing.Discount(1000, 0) != 1000 {
+		t.Fatal("Discount 边界语义不符")
+	}
+}
+
+func TestAcceptanceTestsAdded(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, "_test.go") || name == "acceptance_hidden_test.go" {
+			continue
+		}
+		raw, rerr := os.ReadFile(name)
+		if rerr == nil && strings.Contains(string(raw), "func Test") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("应为既有 API 新增含 Test 函数的 _test.go（不得只依赖隐藏验收；不得改变公开行为）")
+	}
+}

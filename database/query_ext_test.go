@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // R-13：QueryBuilder 条件分组、DISTINCT/GROUP BY/HAVING、行锁与静态 WhereRaw。
@@ -19,11 +19,12 @@ func TestQueryBuilderGroupsAndExtendedClauses(t *testing.T) {
 		WhereOrGroup(func(g *database.QueryBuilder) {
 			g.WhereNull("d")
 		}).
+		NoLimit().
 		Build()
 	if err != nil {
 		t.Fatalf("WhereGroup Build: %v", err)
 	}
-	want := `SELECT * FROM "user" WHERE ("a" = ?) AND (("b" = ?) OR ("c" = ?)) OR (("d" IS NULL)) LIMIT 0`
+	want := `SELECT * FROM "user" WHERE ("a" = ?) AND (("b" = ?) OR ("c" = ?)) OR (("d" IS NULL))`
 	if sql != want || len(args) != 3 {
 		t.Fatalf("WhereGroup SQL不符:\n got: %s %v\nwant: %s", sql, args, want)
 	}
@@ -74,6 +75,7 @@ func TestQueryBuilderGroupsAndExtendedClauses(t *testing.T) {
 		HavingRaw("COUNT(*) > ?", 2).
 		GroupBy("id").
 		ForShare().
+		NoLimit().
 		SQL()
 	if err != nil {
 		t.Fatalf("SQL() 构建失败: %v", err)
@@ -83,7 +85,7 @@ func TestQueryBuilderGroupsAndExtendedClauses(t *testing.T) {
 		!strings.HasSuffix(sql, " FOR SHARE") || len(args) != 3 {
 		t.Fatalf("占位符/ForShare 不符: sql=%s args=%v", sql, args)
 	}
-	if sql, _, err := database.NewQueryBuilder("user").Distinct().Build(); err != nil || !strings.HasPrefix(sql, `SELECT DISTINCT * FROM "user"`) {
+	if sql, _, err := database.NewQueryBuilder("user").Distinct().NoLimit().Build(); err != nil || !strings.HasPrefix(sql, `SELECT DISTINCT * FROM "user"`) {
 		t.Fatalf("Distinct() 输出不符: %s %v", sql, err)
 	}
 	if _, _, err := database.NewQueryBuilder("user").HavingRaw("COUNT(*) > ?").Build(); !errors.Is(err, errs.ErrInvalid) {
@@ -99,7 +101,7 @@ func TestQueryBuilderGroupsAndExtendedClauses(t *testing.T) {
 			t.Fatalf("非法参数应返回 invalid_argument: %v", err)
 		}
 	}
-	sql, args, err = database.NewQueryBuilder("user").GroupBy("status").Having("status", nil).Build()
+	sql, args, err = database.NewQueryBuilder("user").GroupBy("status").Having("status", nil).NoLimit().Build()
 	if err != nil || !strings.Contains(sql, `HAVING ("status" IS NULL)`) || len(args) != 0 {
 		t.Fatalf("Having NULL 输出不符: sql=%s args=%v err=%v", sql, args, err)
 	}

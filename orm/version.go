@@ -6,8 +6,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // WithVersionColumn 声明仓储的乐观锁版本列（ADR-049）。

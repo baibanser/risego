@@ -1,7 +1,7 @@
 package routes
 
 import (
-	"github.com/baibanser/risego/openapi"
+	"github.com/baibanser/risego/v2/openapi"
 )
 
 // OpenAPI 登记 blog-api 的 /api/v1 路由文档（显式声明，不反射推导 handler 入参出参）。

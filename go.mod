@@ -1,4 +1,4 @@
-module github.com/baibanser/risego
+module github.com/baibanser/risego/v2
 
 go 1.27.0
 

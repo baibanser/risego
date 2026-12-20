@@ -1,0 +1,66 @@
+package modreg
+
+import (
+	"strings"
+
+	"github.com/baibanser/risego/v2/errs"
+)
+
+type Module struct {
+	Name     string
+	BasePath string
+}
+
+type Registry struct {
+	byName map[string]Module
+	byPath map[string]string
+}
+
+func NewRegistry() *Registry {
+	return &Registry{byName: map[string]Module{}, byPath: map[string]string{}}
+}
+
+func (r *Registry) Register(m Module) error {
+	if r.byName == nil {
+		r.byName = map[string]Module{}
+		r.byPath = map[string]string{}
+	}
+	if m.Name == "" || !strings.HasPrefix(m.BasePath, "/") || len(m.BasePath) < 2 {
+		return errs.ErrInvalid.WithMeta("reason", "模块名不能为空且 BasePath 必须以 / 开头")
+	}
+	if _, dup := r.byName[m.Name]; dup {
+		return errs.ErrConflict.WithMeta("reason", "模块名重复: "+m.Name)
+	}
+	if owner, dup := r.byPath[m.BasePath]; dup && owner != m.Name {
+		return errs.ErrConflict.WithMeta("reason", "路由基础路径冲突: "+m.BasePath)
+	}
+	r.byName[m.Name] = m
+	r.byPath[m.BasePath] = m.Name
+	return nil
+}
+
+func (r *Registry) CheckImport(fromModule, importPath string) error {
+	if fromModule == "" || importPath == "" {
+		return nil
+	}
+	marker := "/app/"
+	i := strings.LastIndex(importPath, marker)
+	if i < 0 {
+		return nil
+	}
+	rest := importPath[i+len(marker):]
+	if rest == "common" || strings.HasPrefix(rest, "common/") {
+		return nil
+	}
+	seg := rest
+	if j := strings.IndexByte(seg, '/'); j >= 0 {
+		seg = seg[:j]
+	}
+	if seg == "" || seg == fromModule {
+		return nil
+	}
+	if _, ok := r.byName[seg]; ok {
+		return errs.ErrInvalid.WithMeta("reason", "禁止 import 其他模块内部包: "+importPath)
+	}
+	return nil
+}

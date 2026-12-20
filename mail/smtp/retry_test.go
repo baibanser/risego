@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/mail"
+	"github.com/baibanser/risego/v2/mail"
 )
 
 type smtpBehavior struct {

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // UUID 主键模型全生命周期（ADR-011，PostgreSQL）。

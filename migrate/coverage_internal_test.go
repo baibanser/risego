@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/internal/testpg"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/internal/testpg"
 )
 
 // 回归：ensureTable / ensureChecksumColumn 的错误分支显式返回（关闭连接池）。

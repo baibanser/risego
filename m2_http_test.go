@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 func m2App(t *testing.T, dir string, tpl *template.Template) *risego.App {

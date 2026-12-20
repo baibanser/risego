@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 // R-12：Recover 写出 500 后仍将错误返回外层，AccessLog 可记录 error_code。

@@ -2,8 +2,8 @@
 package routes
 
 import (
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/examples/multi-module/app/catalog/controller"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/examples/multi-module/app/catalog/controller"
 )
 
 // RegisterProductRoutes 注册商品路由；auth 由应用装配层显式传入（如 routes.RequireAuth）。

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Forever 显式永久常量：Set 传此值表示不过期。

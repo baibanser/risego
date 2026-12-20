@@ -41,7 +41,7 @@ func (c *UserController) Create(ctx *risego.Context) error {
 }
 ```
 
-ThinkPHP string rules work through the adapter: `validate.FromRules(map[string]string{"username": "require|min:3"})`.
+ThinkPHP string rules work through the adapter: `validate.FromRulesE(map[string]string{"username": "require|min:3"})` (returns an explicit error for unsupported rules; the legacy `FromRules` wrapper panics on error and is retained for compatibility only).
 
 ## Responses
 

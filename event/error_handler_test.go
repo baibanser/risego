@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/event"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/event"
 )
 
 // ADR-050：DispatchAfterCommit 异步监听失败/panic 可通过 WithErrorHandler 观察，

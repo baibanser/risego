@@ -5,7 +5,7 @@
 // re-export 清单内，仍经 errs 包使用。
 package risego
 
-import "github.com/baibanser/risego/errs"
+import "github.com/baibanser/risego/v2/errs"
 
 // 框架通用错误哨兵（文档 03 §6 已定清单）。
 var (

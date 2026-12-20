@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/examples/blog-api/app/api/service"
-	"github.com/baibanser/risego/examples/blog-api/app/api/validate"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/service"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/validate"
 )
 
 // UserController 用户模块。

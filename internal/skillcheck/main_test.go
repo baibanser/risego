@@ -24,19 +24,24 @@ const testSurface = `[
   {"package":"middleware","funcs":["Recover","RequestID"]}
 ]`
 
+// withSections 为符号/版本类测试补齐必需章节（结构门禁由独立用例覆盖）。
+func withSections(skill string) string {
+	return skill + "\n\n## 模块用途\n测试用途\n\n## 正确 API\n测试示例\n\n## 常见反例\n无\n\n## 参考\n测试参考\n"
+}
+
 func setup(t *testing.T, skill string) (skillsDir, surfacePath string) {
 	t.Helper()
 	dir := t.TempDir()
 	skillsDir = filepath.Join(dir, ".agents", "skills")
 	surfacePath = filepath.Join(dir, "api-surface.json")
 	writeFile(t, surfacePath, testSurface)
-	writeFile(t, filepath.Join(skillsDir, "risego-queue", "SKILL.md"), skill)
+	writeFile(t, filepath.Join(skillsDir, "risego-queue", "SKILL.md"), withSections(skill))
 	return skillsDir, surfacePath
 }
 
 // TestCheckValid 合法引用 + 版本满足下限 → 无问题。
 func TestCheckValid(t *testing.T) {
-	dir, surfacePath := setup(t, "适用版本：v1.4.0+（ risego）\n\n```go\nqueue.WithTraceID(tid)\n```\n")
+	dir, surfacePath := setup(t, "适用版本：v1.4.0+（ risego）\n\n```text\nqueue.WithTraceID(tid)\n```\n")
 	issues, refs, files, err := check(dir, surfacePath, "v1.4.0")
 	if err != nil {
 		t.Fatal(err)
@@ -178,12 +183,111 @@ func TestCheckRequiresSignatureEntry(t *testing.T) {
 	skills := filepath.Join(dir, ".agents", "skills")
 	surface := filepath.Join(dir, "api-surface.json")
 	writeFile(t, surface, `[{"package":"queue","funcs":["Dispatch","WithTraceID"],"types":["Backend"],"methods":["*Backend.Enqueue"],"signatures":{"func:WithTraceID":"WithTraceID(string) (string)","method:*Backend.Enqueue":"(*Backend) Enqueue(context.Context, Job)"}}]`)
-	writeFile(t, filepath.Join(skills, "risego-queue", "SKILL.md"), "适用版本：v1.8.0+\n\nqueue.WithTraceID(id)\nqueue.Dispatch(job)\n*queue.Backend.Enqueue(ctx, job)\n")
+	writeFile(t, filepath.Join(skills, "risego-queue", "SKILL.md"), withSections("适用版本：v1.8.0+\n\nqueue.WithTraceID(id)\nqueue.Dispatch(job)\n*queue.Backend.Enqueue(ctx, job)\n"))
 	issues, _, _, err := check(skills, surface, "v1.8.0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(issues) != 1 || !strings.Contains(issues[0], "缺少签名条目") {
 		t.Fatalf("缺少 signatures 条目应报错一次，实际: %v", issues)
+	}
+}
+
+func TestCheckRequiredSectionsAndFences(t *testing.T) {
+	dir := t.TempDir()
+	skills := filepath.Join(dir, ".agents", "skills")
+	surface := filepath.Join(dir, "api-surface.json")
+	writeFile(t, surface, testSurface)
+
+	// 缺少必需章节（仅有版本与符号）。
+	writeFile(t, filepath.Join(skills, "risego-queue", "SKILL.md"), "适用版本：v1.4.0+\n\n`queue.WithTraceID`\n")
+	issues, _, _, err := check(skills, surface, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"缺少「## 模块用途」章节", "缺少「## 正确 API」章节", "缺少「## 常见反例」章节", "缺少「## 参考」章节"} {
+		found := false
+		for _, it := range issues {
+			if strings.Contains(it, want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("应报告 %q，实际: %v", want, issues)
+		}
+	}
+}
+
+func TestCheckCodeFenceSeparation(t *testing.T) {
+	dir := t.TempDir()
+	skills := filepath.Join(dir, ".agents", "skills")
+	surface := filepath.Join(dir, "api-surface.json")
+	writeFile(t, surface, testSurface)
+
+	// 合法：text 说明块 + 完整可编译 go 示例（package 声明）。
+	valid := "适用版本：v1.8.0+\n\n## 模块用途\n测试\n\n## 正确 API\n```text\n伪代码片段\n```\n```go\npackage example\n\nimport queue \"example/queue\"\n\nfunc Use() { queue.WithTraceID(\"x\") }\n```\n\n## 常见反例\n无\n\n## 参考\n测试\n"
+	writeFile(t, filepath.Join(skills, "risego-queue", "SKILL.md"), valid)
+	if issues, _, _, err := check(skills, surface, ""); err != nil || len(issues) != 0 {
+		t.Fatalf("合法 text + 完整 go 示例应通过: issues=%v err=%v", issues, err)
+	}
+
+	// 非法：go 块无 package 声明。
+	badGo := strings.Replace(valid, "package example\n\n", "", 1)
+	writeFile(t, filepath.Join(skills, "risego-queue", "SKILL.md"), badGo)
+	issues, _, _, err := check(skills, surface, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0], "go 代码块须为完整可编译包") {
+		t.Fatalf("缺 package 的 go 块应报错: %v", issues)
+	}
+
+	// 非法：未标注语言的围栏。
+	badLang := strings.Replace(valid, "```text", "```", 1)
+	writeFile(t, filepath.Join(skills, "risego-queue", "SKILL.md"), badLang)
+	issues, _, _, err = check(skills, surface, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0], "代码块必须标注语言") {
+		t.Fatalf("未标注语言代码块应报错: %v", issues)
+	}
+
+	// 非法：未闭合围栏。
+	unclosed := "适用版本：v1.8.0+\n\n## 模块用途\n测试\n\n## 正确 API\n```text\n未闭合\n\n## 常见反例\n无\n\n## 参考\n测试\n"
+	writeFile(t, filepath.Join(skills, "risego-queue", "SKILL.md"), unclosed)
+	issues, _, _, err = check(skills, surface, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, it := range issues {
+		if strings.Contains(it, "代码块未闭合") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("未闭合代码块应报错: %v", issues)
+	}
+}
+
+// TestRepositorySkillsCurrent 对仓库真实 Skills 与 API Surface 执行同一门禁
+// （不依赖 CLI 版本参数；版本下限由 CI skillcheck -version 校验）。
+func TestRepositorySkillsCurrent(t *testing.T) {
+	root := filepath.Join("..", "..")
+	skills := filepath.Join(root, ".agents", "skills")
+	surface := filepath.Join(root, "api-surface.json") + "," + filepath.Join(root, "storage", "s3", "api-surface.json")
+	issues, refs, files, err := check(skills, surface, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 0 {
+		t.Fatalf("仓库 Skills 应通过结构与符号门禁:\n%s", strings.Join(issues, "\n"))
+	}
+	if files != 16 {
+		t.Fatalf("Skills 数量=%d，应同步更新文档与门禁清单（当前 16）", files)
+	}
+	if refs == 0 {
+		t.Fatal("未扫描到任何符号引用")
 	}
 }

@@ -5,14 +5,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 type Direction = database.Direction // 测试用别名
 
 func build(t *testing.T, b *database.QueryBuilder) (string, []any) {
 	t.Helper()
+	if !b.HasExplicitLimit() {
+		// SQL 形状用例只关心条件/子句拼接，显式声明不限行；默认严格/逃生口由专门用例覆盖（ADR-086）。
+		b.NoLimit()
+	}
 	sql, args, err := b.Build()
 	if err != nil {
 		t.Fatalf("Build 失败: %v", err)
@@ -104,10 +108,22 @@ func TestNoLimitOmitsClause(t *testing.T) {
 	}
 }
 
-func TestDefaultSafeLimitZero(t *testing.T) {
-	sql, _ := build(t, database.NewQueryBuilder("user"))
-	if !strings.Contains(sql, "LIMIT 0") {
-		t.Fatalf("未声明 Limit/Page/NoLimit 的读查询应默认 LIMIT 0: %s", sql)
+func TestDefaultStrictRangeAndLegacyOptOut(t *testing.T) {
+	// V2.0 默认严格（ADR-086）：未声明范围在构建期报错，不再静默返回 LIMIT 0。
+	if _, _, err := database.NewQueryBuilder("user").Build(); !errors.Is(err, errs.ErrInvalid) ||
+		!strings.Contains(err.Error(), "严格范围模式") {
+		t.Fatalf("默认应拒绝缺失范围的读查询: %v", err)
+	}
+	// 显式逃生口只恢复 1.x 的 LIMIT 0 安全空集，不生成无 LIMIT 查询。
+	b := database.NewQueryBuilder("user").WithoutRequireQueryLimit()
+	sql, args, err := b.Build()
+	if err != nil || !strings.Contains(sql, "LIMIT 0") || len(args) != 0 {
+		t.Fatalf("逃生口应恢复 LIMIT 0: err=%v sql=%s", err, sql)
+	}
+	// 逃生口上显式 NoLimit/Limit 仍按显式范围渲染。
+	sql, _, err = database.NewQueryBuilder("user").WithoutRequireQueryLimit().NoLimit().Build()
+	if err != nil || strings.Contains(sql, "LIMIT") {
+		t.Fatalf("逃生口 + NoLimit 不应带 LIMIT: err=%v sql=%s", err, sql)
 	}
 }
 
@@ -151,7 +167,7 @@ func TestWhereBetweenReversed(t *testing.T) {
 }
 
 func TestWhereRawStaticFragmentAllowed(t *testing.T) {
-	sql, args, err := database.NewQueryBuilder("user").WhereRaw("age > 18").Build()
+	sql, args, err := database.NewQueryBuilder("user").WhereRaw("age > 18").NoLimit().Build()
 	if err != nil {
 		t.Fatalf("WhereRaw 静态片段应允许无绑定参数: %v", err)
 	}
@@ -199,9 +215,15 @@ func TestRequireQueryLimitStrictMode(t *testing.T) {
 	if _, _, err := database.NewQueryBuilder("user").RequireQueryLimit().Build(); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("Builder RequireQueryLimit 应拒绝缺失范围: %v", err)
 	}
-	sql, _, err := database.NewQueryBuilder("user").Build()
+	if _, _, err := database.NewQueryBuilder("user").Build(); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("默认应严格拒绝缺失范围: %v", err)
+	}
+	sql, _, err := database.NewQueryBuilder("user").WithoutRequireQueryLimit().Build()
 	if err != nil || !strings.Contains(sql, "LIMIT 0") {
-		t.Fatalf("默认模式应保持既有 LIMIT 0 契约: %v %s", err, sql)
+		t.Fatalf("显式逃生口应恢复 LIMIT 0: %v %s", err, sql)
+	}
+	if _, _, err := database.NewQueryBuilder("user").WithoutRequireQueryLimit().RequireQueryLimit().Build(); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("RequireQueryLimit 应覆盖逃生口: %v", err)
 	}
 }
 

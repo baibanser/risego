@@ -264,7 +264,38 @@ func check(skillsDir, surfacePath, maxVersion string) (issues []string, refs, fi
 		}
 		lines := strings.Split(string(raw), "\n")
 		declared := false
+		requiredSections := []string{"模块用途", "正确 API", "常见反例", "参考"}
+		sectionSeen := map[string]bool{}
+		inFence, fenceLang, hasPackage, fenceStart := false, "", false, 0
 		for i, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "```") {
+				if !inFence {
+					inFence = true
+					fenceLang = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(trimmed, "```")))
+					hasPackage = false
+					fenceStart = i + 1
+					if fenceLang == "" {
+						issues = append(issues, fmt.Sprintf("%s:%d: 代码块必须标注语言（说明用 ```text；可执行 Go 示例用 ```go 且含 package）", path, i+1))
+					}
+				} else {
+					if fenceLang == "go" && !hasPackage {
+						issues = append(issues, fmt.Sprintf("%s:%d: go 代码块须为完整可编译包（包含 package 声明）；说明性片段请标注 ```text", path, fenceStart))
+					}
+					inFence, fenceLang = false, ""
+				}
+			} else if inFence {
+				if fenceLang == "go" && strings.HasPrefix(trimmed, "package ") {
+					hasPackage = true
+				}
+			} else if strings.HasPrefix(trimmed, "## ") {
+				heading := strings.TrimSpace(strings.TrimPrefix(trimmed, "## "))
+				for _, req := range requiredSections {
+					if heading == req || strings.HasPrefix(heading, req+"（") || strings.HasPrefix(heading, req+" ") {
+						sectionSeen[req] = true
+					}
+				}
+			}
 			if m := versionRe.FindStringSubmatch(line); m != nil {
 				declared = true
 				if hasMax {
@@ -294,8 +325,16 @@ func check(skillsDir, surfacePath, maxVersion string) (issues []string, refs, fi
 				}
 			}
 		}
+		if inFence {
+			issues = append(issues, fmt.Sprintf("%s:%d: 代码块未闭合", path, fenceStart))
+		}
 		if !declared {
 			issues = append(issues, fmt.Sprintf("%s: 缺少「适用版本：vX.Y.Z」声明", path))
+		}
+		for _, req := range requiredSections {
+			if !sectionSeen[req] {
+				issues = append(issues, fmt.Sprintf("%s: 缺少「## %s」章节", path, req))
+			}
 		}
 		return nil
 	})

@@ -8,8 +8,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Save 主键为零值 → 插入（Create 全语义含钩子）；否则全字段更新

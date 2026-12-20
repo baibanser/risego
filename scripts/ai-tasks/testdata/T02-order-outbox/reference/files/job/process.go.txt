@@ -3,7 +3,7 @@ package job
 import (
 	"context"
 
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/orm"
 
 	"example.com/risego-ai-t02/model"
 )

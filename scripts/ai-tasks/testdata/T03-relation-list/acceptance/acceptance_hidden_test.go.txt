@@ -8,9 +8,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/migrate"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/migrate"
+	"github.com/baibanser/risego/v2/orm"
 
 	"example.com/risego-ai-t03/migrations"
 	"example.com/risego-ai-t03/model"

@@ -1,208 +1,208 @@
 {
   "version": 1,
-  "module": "github.com/baibanser/risego",
+  "module": "github.com/baibanser/risego/v2",
   "surfaces": [
     "api-surface.json",
     "storage/s3/api-surface.json"
   ],
   "layers": {
     "core": [
-      "github.com/baibanser/risego",
-      "github.com/baibanser/risego/auth",
-      "github.com/baibanser/risego/cache",
-      "github.com/baibanser/risego/cli",
-      "github.com/baibanser/risego/config",
-      "github.com/baibanser/risego/database",
-      "github.com/baibanser/risego/errs",
-      "github.com/baibanser/risego/lang",
-      "github.com/baibanser/risego/metrics",
-      "github.com/baibanser/risego/middleware",
-      "github.com/baibanser/risego/migrate",
-      "github.com/baibanser/risego/orm",
-      "github.com/baibanser/risego/paginate",
-      "github.com/baibanser/risego/queue",
-      "github.com/baibanser/risego/schedule",
-      "github.com/baibanser/risego/schema",
-      "github.com/baibanser/risego/session",
-      "github.com/baibanser/risego/session/memory",
-      "github.com/baibanser/risego/session/redis",
-      "github.com/baibanser/risego/tenant",
-      "github.com/baibanser/risego/validate",
-      "github.com/baibanser/risego/view"
+      "github.com/baibanser/risego/v2",
+      "github.com/baibanser/risego/v2/auth",
+      "github.com/baibanser/risego/v2/cache",
+      "github.com/baibanser/risego/v2/cli",
+      "github.com/baibanser/risego/v2/config",
+      "github.com/baibanser/risego/v2/database",
+      "github.com/baibanser/risego/v2/errs",
+      "github.com/baibanser/risego/v2/lang",
+      "github.com/baibanser/risego/v2/metrics",
+      "github.com/baibanser/risego/v2/middleware",
+      "github.com/baibanser/risego/v2/migrate",
+      "github.com/baibanser/risego/v2/orm",
+      "github.com/baibanser/risego/v2/paginate",
+      "github.com/baibanser/risego/v2/queue",
+      "github.com/baibanser/risego/v2/schedule",
+      "github.com/baibanser/risego/v2/schema",
+      "github.com/baibanser/risego/v2/session",
+      "github.com/baibanser/risego/v2/session/memory",
+      "github.com/baibanser/risego/v2/session/redis",
+      "github.com/baibanser/risego/v2/tenant",
+      "github.com/baibanser/risego/v2/validate",
+      "github.com/baibanser/risego/v2/view"
     ],
     "optional": [
-      "github.com/baibanser/risego/cache/database",
-      "github.com/baibanser/risego/cache/memory",
-      "github.com/baibanser/risego/cache/redis",
-      "github.com/baibanser/risego/crypt",
-      "github.com/baibanser/risego/database/decimal",
-      "github.com/baibanser/risego/event",
-      "github.com/baibanser/risego/mail",
-      "github.com/baibanser/risego/mail/smtp",
-      "github.com/baibanser/risego/queue/driver/redisbackend",
-      "github.com/baibanser/risego/schedule/pgrecorder",
-      "github.com/baibanser/risego/session/database",
-      "github.com/baibanser/risego/storage",
-      "github.com/baibanser/risego/storage/local",
-      "github.com/baibanser/risego/view/i18n",
+      "github.com/baibanser/risego/v2/cache/database",
+      "github.com/baibanser/risego/v2/cache/memory",
+      "github.com/baibanser/risego/v2/cache/redis",
+      "github.com/baibanser/risego/v2/crypt",
+      "github.com/baibanser/risego/v2/database/decimal",
+      "github.com/baibanser/risego/v2/event",
+      "github.com/baibanser/risego/v2/mail",
+      "github.com/baibanser/risego/v2/mail/smtp",
+      "github.com/baibanser/risego/v2/queue/driver/redisbackend",
+      "github.com/baibanser/risego/v2/schedule/pgrecorder",
+      "github.com/baibanser/risego/v2/session/database",
+      "github.com/baibanser/risego/v2/storage",
+      "github.com/baibanser/risego/v2/storage/local",
+      "github.com/baibanser/risego/v2/view/i18n",
       "github.com/baibanser/risego/storage/s3"
     ],
     "professional": [
-      "github.com/baibanser/risego/audit",
-      "github.com/baibanser/risego/auth/mfa",
-      "github.com/baibanser/risego/auth/oidc",
-      "github.com/baibanser/risego/auth/rbac",
-      "github.com/baibanser/risego/idempotency",
-      "github.com/baibanser/risego/openapi",
-      "github.com/baibanser/risego/plugin"
+      "github.com/baibanser/risego/v2/audit",
+      "github.com/baibanser/risego/v2/auth/mfa",
+      "github.com/baibanser/risego/v2/auth/oidc",
+      "github.com/baibanser/risego/v2/auth/rbac",
+      "github.com/baibanser/risego/v2/idempotency",
+      "github.com/baibanser/risego/v2/openapi",
+      "github.com/baibanser/risego/v2/plugin"
     ]
   },
   "surface_exempt": {
-    "github.com/baibanser/risego/queue/driver/redisbackend": "api-surface 当前仅扫描深度 2（顶层与一层子包）；该公开包由独立测试与编译保证，后续评估递归扫描后再纳入 surface"
+    "github.com/baibanser/risego/v2/queue/driver/redisbackend": "api-surface 当前仅扫描深度 2（顶层与一层子包）；该公开包由独立测试与编译保证，后续评估递归扫描后再纳入 surface"
   },
   "symbol_exceptions": [
     {
-      "package": "github.com/baibanser/risego",
+      "package": "github.com/baibanser/risego/v2",
       "symbol": "WithViewConfig",
       "layer": "optional",
       "default": "off",
       "reason": "模板系统按需启用；API starter 不配置，web/admin starter 显式使用"
     },
     {
-      "package": "github.com/baibanser/risego",
+      "package": "github.com/baibanser/risego/v2",
       "symbol": "WithViewFuncs",
       "layer": "optional",
       "default": "off",
       "reason": "模板函数按需注入；默认无模板"
     },
     {
-      "package": "github.com/baibanser/risego",
+      "package": "github.com/baibanser/risego/v2",
       "symbol": "WithTemplates",
       "layer": "optional",
       "default": "off",
       "reason": "ADR-072：WithTemplates 已 Deprecated（1.x 保留的手工模板装配逃生口，v2.0 清退候选），不是默认路径"
     },
     {
-      "package": "github.com/baibanser/risego",
+      "package": "github.com/baibanser/risego/v2",
       "symbol": "WithHealthChecks",
       "layer": "optional",
       "default": "off",
       "reason": "额外健康检查按需注册；默认只启用内置端点"
     },
     {
-      "package": "github.com/baibanser/risego/middleware",
+      "package": "github.com/baibanser/risego/v2/middleware",
       "symbol": "TenantFromClaim",
       "layer": "professional",
       "default": "off",
       "reason": "多租户隔离能力，starter 不默认接线"
     },
     {
-      "package": "github.com/baibanser/risego/middleware",
+      "package": "github.com/baibanser/risego/v2/middleware",
       "symbol": "RequireTenant",
       "layer": "professional",
       "default": "off",
       "reason": "多租户请求校验，需显式启用"
     },
     {
-      "package": "github.com/baibanser/risego/middleware",
+      "package": "github.com/baibanser/risego/v2/middleware",
       "symbol": "RequirePermissionWithPolicy",
       "layer": "professional",
       "default": "off",
       "reason": "RBAC/策略授权按需接入，默认不装配"
     },
     {
-      "package": "github.com/baibanser/risego/middleware",
+      "package": "github.com/baibanser/risego/v2/middleware",
       "symbol": "RedisRateLimit",
       "layer": "optional",
       "default": "off",
       "reason": "需要 Redis 的分布式限流；starter 默认使用内存限流"
     },
     {
-      "package": "github.com/baibanser/risego/database",
-      "symbol": "WithRequireQueryLimit",
+      "package": "github.com/baibanser/risego/v2/database",
+      "symbol": "WithoutRequireQueryLimit",
       "layer": "optional",
       "default": "off",
-      "reason": "严格读取范围模式 opt-in；库默认保持 LIMIT 0 兼容（ADR-058/ADR-064）"
+      "reason": "1.x 兼容逃生口（DBOption 与 (*QueryBuilder) 方法）：仅恢复顶层 LIMIT 0 安全空集，非无限读取；库默认严格（ADR-086）"
     },
     {
-      "package": "github.com/baibanser/risego/database",
+      "package": "github.com/baibanser/risego/v2/database",
       "symbol": "WithOnCommitOverflowLimit",
       "layer": "optional",
       "default": "off",
       "reason": "OnCommit 溢出策略高级配置，默认有界执行器不变"
     },
     {
-      "package": "github.com/baibanser/risego/orm",
-      "symbol": "WithRequireQueryLimit",
+      "package": "github.com/baibanser/risego/v2/orm",
+      "symbol": "WithoutRequireQueryLimit",
       "layer": "optional",
       "default": "off",
-      "reason": "仓储级严格读取范围 opt-in"
+      "reason": "仓储级 1.x 兼容逃生口：仅恢复顶层 LIMIT 0 安全空集，非无限读取；ORM 默认严格（ADR-086）"
     },
     {
-      "package": "github.com/baibanser/risego/orm",
+      "package": "github.com/baibanser/risego/v2/orm",
       "symbol": "WithTenantColumn",
       "layer": "professional",
       "default": "off",
       "reason": "多租户行级隔离按需启用，默认不过滤"
     },
     {
-      "package": "github.com/baibanser/risego/orm",
+      "package": "github.com/baibanser/risego/v2/orm",
       "symbol": "WithTenantExempt",
       "layer": "professional",
       "default": "off",
       "reason": "租户关系 fail-closed 的显式例外声明"
     },
     {
-      "package": "github.com/baibanser/risego/orm",
+      "package": "github.com/baibanser/risego/v2/orm",
       "symbol": "WithTenantManyToMany",
       "layer": "professional",
       "default": "off",
       "reason": "多租户中间表隔离显式策略"
     },
     {
-      "package": "github.com/baibanser/risego/orm",
+      "package": "github.com/baibanser/risego/v2/orm",
       "symbol": "WithGlobalManyToMany",
       "layer": "professional",
       "default": "off",
       "reason": "全局中间表显式例外策略"
     },
     {
-      "package": "github.com/baibanser/risego/orm",
+      "package": "github.com/baibanser/risego/v2/orm",
       "symbol": "WithNPlusOneThreshold",
       "layer": "optional",
       "default": "off",
       "reason": "N+1 诊断阈值按需配置"
     },
     {
-      "package": "github.com/baibanser/risego/auth",
+      "package": "github.com/baibanser/risego/v2/auth",
       "symbol": "WithKeyID",
       "layer": "professional",
       "default": "off",
       "reason": "JWT 密钥轮换标识按需配置"
     },
     {
-      "package": "github.com/baibanser/risego/auth",
+      "package": "github.com/baibanser/risego/v2/auth",
       "symbol": "WithVerificationKey",
       "layer": "professional",
       "default": "off",
       "reason": "多密钥验签轮换按需配置"
     },
     {
-      "package": "github.com/baibanser/risego/auth",
+      "package": "github.com/baibanser/risego/v2/auth",
       "symbol": "WithRevocationCheck",
       "layer": "professional",
       "default": "off",
       "reason": "JWT 吊销检查按需启用"
     },
     {
-      "package": "github.com/baibanser/risego/metrics",
+      "package": "github.com/baibanser/risego/v2/metrics",
       "symbol": "NewCollector",
       "layer": "optional",
       "default": "off",
       "reason": "周期采集器按需构造，默认无后台采集器"
     },
     {
-      "package": "github.com/baibanser/risego/metrics",
+      "package": "github.com/baibanser/risego/v2/metrics",
       "symbol": "CollectorConfig",
       "layer": "optional",
       "default": "off",

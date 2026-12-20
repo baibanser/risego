@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	"github.com/baibanser/risego/cache/memory"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/cache"
+	"github.com/baibanser/risego/v2/cache/memory"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // TestMemoryExpireForever Q3：Expire(Forever) = 清除过期时间（永久语义），

@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/schedule"
 )
 
 // Execer 最小执行能力（*database.DB 与 *database.Tx 均满足）。

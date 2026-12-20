@@ -3,14 +3,26 @@
 package routes
 
 import (
-	"net/http"
+{{if not .AuthNone}}	"net/http"
 	"net/http/httptest"
-	"testing"
+{{end}}	"testing"
 
-	"github.com/baibanser/risego"
-)
+	"github.com/baibanser/risego/v2"
+{{if .AuthNone}}	"{{.Module}}/app/{{.ModuleDir}}/controller"
+{{end}})
 
-func TestRegister{{.Name}}RoutesAuthRequired(t *testing.T) {
+{{if .AuthNone}}func TestRegister{{.Name}}RoutesAuthNone(t *testing.T) {
+	app := risego.New()
+	app.Routes(func(r *risego.Router) {
+		r.Group("/api/v1", func(g *risego.Group) {
+			Register{{.Name}}Routes(g, &controller.{{.Name}}Controller{})
+		})
+	})
+	if got := len(app.RouteList()); got < 6 {
+		t.Fatalf("--auth=none 路由应注册完整 CRUD 动作（至少 6 条），实际 %d", got)
+	}
+}
+{{else}}func TestRegister{{.Name}}RoutesAuthRequired(t *testing.T) {
 	defer func() {
 		if recover() == nil {
 			t.Fatal("auth 包装为 nil 时应 panic")
@@ -35,3 +47,4 @@ func TestRegister{{.Name}}RoutesUnauthorized(t *testing.T) {
 		t.Fatalf("未认证请求应返回 401，实际 %d: %s", rec.Code, rec.Body.String())
 	}
 }
+{{end}}

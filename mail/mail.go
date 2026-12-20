@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Message 邮件消息（总纲 §9.6）。

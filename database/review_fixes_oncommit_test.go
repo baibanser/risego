@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 // 回归 P-14：显式溢出 goroutine 上限耗尽后，溢出回调内联执行（不丢弃、可观测阻塞提交路径）。

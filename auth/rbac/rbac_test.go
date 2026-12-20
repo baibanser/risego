@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/baibanser/risego/auth/rbac"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/auth/rbac"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 func rbacDB(t *testing.T) (context.Context, *database.DB, *rbac.Store) {

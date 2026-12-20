@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/migrate"
-	"github.com/baibanser/risego/schema"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/migrate"
+	"github.com/baibanser/risego/v2/schema"
 )
 
 type irreversibleCoverMig struct{}

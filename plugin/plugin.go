@@ -19,11 +19,11 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/cache"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/cache"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 // Plugin 插件契约。

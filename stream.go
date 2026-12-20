@@ -12,10 +12,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/internal/upload"
-	"github.com/baibanser/risego/lang"
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/upload"
+	"github.com/baibanser/risego/v2/lang"
+	"github.com/baibanser/risego/v2/view"
 )
 
 // flush 将缓冲响应立即写出并进入 commitment 状态（文档 03 §5.3）。

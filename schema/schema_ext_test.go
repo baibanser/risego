@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/schema"
+	"github.com/baibanser/risego/v2/schema"
 )
 
 // R-13：Schema Builder 支持外键、复合/唯一/部分索引、CHECK、表/列注释。

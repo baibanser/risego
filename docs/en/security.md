@@ -23,10 +23,11 @@ The S01–S20 security baseline is mapped to automated tests in `docs/security-c
   `MemoryReplayGuard` is single-instance only.
 - RBAC (`auth/rbac`): `NewStoreWithCache` is deprecated and single-instance/single-Store only; use
   real-time `NewStore` in multi-instance deployments.
-- Transactions/audit: `OnCommit` uses a default bounded executor (on overflow it falls back to a
-  standalone goroutine and logs a warning—never dropped, never blocking the commit path; optional
-  `database.WithOnCommitOverflowLimit(n)` bounds overflow goroutines by running inline when exhausted;
-  in-process best-effort only, use `queue.DispatchTx` for durable events); audit supports optional
+- Transactions/audit: `OnCommit` uses a default bounded executor (queue overflow falls back to
+  degraded execution and logs a warning—never dropped, never blocking the commit path; V2.0/ADR-083
+  bounds overflow goroutines to 64 by default via `database.WithOnCommitOverflowLimit(n)` (n>0 explicit,
+  n<=0 resets to 64) and runs inline when exhausted; in-process best-effort only, use
+  `queue.DispatchTx` for durable events); audit supports optional
   bounded async buffer, `audit.WithApp(app)` eager shutdown binding, `WithPath` redaction and
   `WithObserver` result hooks.
 - Scaffolds: generated CRUD routes and `/admin` require authentication by default (shared

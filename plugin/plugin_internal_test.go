@@ -6,7 +6,7 @@ import (
 	"time"
 	"weak"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 // ADR-047：移除 pluginApps 弱表后，注册状态内聚到 App，App 不再被包级表持有，可正常被回收。

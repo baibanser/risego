@@ -1,7 +1,7 @@
 // Package request 是可编译的 README/Skills 示例：DTO 绑定、校验与统一响应。
 package request
 
-import "github.com/baibanser/risego"
+import "github.com/baibanser/risego/v2"
 
 // CreateUserRequest 请求 DTO。
 type CreateUserRequest struct {

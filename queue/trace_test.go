@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 // ---- v1.4.0 E2：trace 贯穿单测（PG 真库链路见 integration_test.go）----

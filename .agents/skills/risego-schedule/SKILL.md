@@ -1,6 +1,6 @@
 # 定时任务与调度
 
-适用版本：v1.8.2+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 schedule.Runner 支持 Interval、每日 At(HH:MM) 与 5 字段 Cron；多实例经 cache.LockStore 互斥并续期；
@@ -29,3 +29,6 @@ if err := r.Cron("nightly", "0 2 * * *", func(ctx context.Context) error { retur
 RISEGO_TEST_PG_DSN=... RISEGO_TEST_REDIS_ADDR=... go test -tags integration ./schedule/...
 go test ./cli -run Schedule
 ```
+
+## 参考
+- `docs/01–06` 规范、`docs/adr/`、`CHANGELOG.md`；本 Skill 的公开符号由 skillcheck 对照 `api-surface.json` 校验。

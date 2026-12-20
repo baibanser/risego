@@ -5,16 +5,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/cache/memory"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/examples/blog-api/app/api/model"
-	"github.com/baibanser/risego/examples/blog-api/app/api/service"
-	"github.com/baibanser/risego/examples/blog-api/app/api/validate"
-	"github.com/baibanser/risego/examples/blog-api/database/migrations"
-	"github.com/baibanser/risego/internal/testpg"
-	"github.com/baibanser/risego/migrate"
-	"github.com/baibanser/risego/orm"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/cache/memory"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/model"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/service"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/validate"
+	"github.com/baibanser/risego/v2/examples/blog-api/database/migrations"
+	"github.com/baibanser/risego/v2/internal/testpg"
+	"github.com/baibanser/risego/v2/migrate"
+	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 // v1.7.x Outbox 示例回归：PostService.Create 在单一事务内写 post 并经 DispatchTx

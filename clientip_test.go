@@ -4,7 +4,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 // ipProbe 构造一个 /ip 探针应用，返回捕获到的 RemoteIP/ClientIP。

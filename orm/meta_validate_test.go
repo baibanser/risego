@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // CORE-007：非法模型元数据必须在构造期 panic（程序员错误尽早暴露，

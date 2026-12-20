@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Server OpenAPI 服务器条目（v1.7.15）。

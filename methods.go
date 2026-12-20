@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/validate"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/validate"
 )
 
 func errInvalid(msg string) error { return errs.ErrInvalid.WithMessage(msg) }

@@ -167,6 +167,27 @@ func SetValue(dst reflect.Value, src any, opt Options) error {
 				return nil
 			}
 		}
+		// 数组/切片逐元素转换（PG 数组经 pgx 驱动值为 []any；目标可为 []string/[]int32 等）。
+		if sv.Kind() == reflect.Slice || sv.Kind() == reflect.Array {
+			n := sv.Len()
+			out := reflect.MakeSlice(dst.Type(), n, n)
+			for i := 0; i < n; i++ {
+				ev := sv.Index(i)
+				var elem any
+				if ev.Kind() == reflect.Interface {
+					if !ev.IsNil() {
+						elem = ev.Elem().Interface()
+					}
+				} else {
+					elem = ev.Interface()
+				}
+				if err := SetValue(out.Index(i), elem, opt); err != nil {
+					return opErr(KindConvert, fmt.Errorf("数组元素 %d 映射失败: %w", i, err))
+				}
+			}
+			dst.Set(out)
+			return nil
+		}
 	case reflect.Interface:
 		if dst.NumMethod() == 0 && (opt.AllowEmptyInterface || opt.Assignable) {
 			dst.Set(sv)

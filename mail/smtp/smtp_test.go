@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/mail"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/mail"
 )
 
 func TestMessageValidation(t *testing.T) {

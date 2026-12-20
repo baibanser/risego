@@ -1,6 +1,6 @@
 package migrations
 
-import "github.com/baibanser/risego/schema"
+import "github.com/baibanser/risego/v2/schema"
 
 // MigrationAddPostStatus 为 post 增加状态列（1=已发布，0=草稿），默认 1 兼容存量数据。
 type MigrationAddPostStatus struct{}

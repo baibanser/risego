@@ -3,16 +3,16 @@
 package bootstrap
 
 import (
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/examples/multi-module/app/catalog/controller"
-	catalogroutes "github.com/baibanser/risego/examples/multi-module/app/catalog/routes"
-	catalogservice "github.com/baibanser/risego/examples/multi-module/app/catalog/service"
-	orderscontroller "github.com/baibanser/risego/examples/multi-module/app/orders/controller"
-	ordersroutes "github.com/baibanser/risego/examples/multi-module/app/orders/routes"
-	ordersservice "github.com/baibanser/risego/examples/multi-module/app/orders/service"
-	"github.com/baibanser/risego/examples/multi-module/routes"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/examples/multi-module/app/catalog/controller"
+	catalogroutes "github.com/baibanser/risego/v2/examples/multi-module/app/catalog/routes"
+	catalogservice "github.com/baibanser/risego/v2/examples/multi-module/app/catalog/service"
+	orderscontroller "github.com/baibanser/risego/v2/examples/multi-module/app/orders/controller"
+	ordersroutes "github.com/baibanser/risego/v2/examples/multi-module/app/orders/routes"
+	ordersservice "github.com/baibanser/risego/v2/examples/multi-module/app/orders/service"
+	"github.com/baibanser/risego/v2/examples/multi-module/routes"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 // New 构造示例应用（内存仓储，不依赖数据库配置）。

@@ -68,7 +68,8 @@ func projectAppImportPrefix(t *testing.T) string {
 
 // TestModuleImportBoundaries 验证模块间依赖边界与模块内依赖方向：
 // controller -> service/validate/model；service -> model/common；routes -> controller；
-// validate/model 仅依赖框架/标准库；跨模块禁止直接 import 内部包（app/common 除外）。
+// validate/model 仅依赖框架/标准库；模块根装配入口（app/<module>/module.go）可 import 本模块子包；
+// 跨模块禁止直接 import 内部包（app/common 除外）。
 func TestModuleImportBoundaries(t *testing.T) {
 	appPrefix := projectAppImportPrefix(t)
 	appRoot := filepath.Join("..", "app")
@@ -84,6 +85,8 @@ func TestModuleImportBoundaries(t *testing.T) {
 		"validate":   {},
 		"model":      {},
 		"routes":     {"controller": true},
+		// 模块根（app/<module>/*.go，如 module.go）是显式装配入口：可 import 本模块全部子包。
+		"moduleRoot": {"controller": true, "service": true, "validate": true, "model": true, "routes": true},
 	}
 	entries, err := os.ReadDir(appRoot)
 	if err != nil {
@@ -113,10 +116,15 @@ func TestModuleImportBoundaries(t *testing.T) {
 				return err
 			}
 			parts := strings.Split(filepath.ToSlash(rel), "/")
-			if len(parts) < 3 {
+			srcLayer := ""
+			switch {
+			case len(parts) == 2:
+				srcLayer = "moduleRoot"
+			case len(parts) >= 3:
+				srcLayer = parts[1]
+			default:
 				return nil
 			}
-			srcLayer := parts[1]
 			f, perr := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 			if perr != nil {
 				return perr

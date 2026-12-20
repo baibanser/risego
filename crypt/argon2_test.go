@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/crypt"
+	"github.com/baibanser/risego/v2/crypt"
 )
 
 // S06：Argon2id 哈希/校验，仅接受 argon2id。

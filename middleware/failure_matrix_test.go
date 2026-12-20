@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/event"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/event"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 // freeAddr 分配本机空闲回环地址：固定端口会与并行测试包（如 e2e 生成的

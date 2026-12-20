@@ -3,7 +3,7 @@ package orm
 import (
 	"context"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Preloader 关联预加载回调（v1.7.15）：对本次查询已加载的父行批量填充关联字段

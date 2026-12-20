@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // ADR-046/O08：真实 PostgreSQL 上验证安全批量 Preload 不误报、WithPreloader 逐行查询被识别为 N+1。

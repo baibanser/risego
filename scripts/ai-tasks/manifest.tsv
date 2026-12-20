@@ -3,3 +3,13 @@ T02|order-outbox|1|./...|TestAcceptanceOrderOutboxAtomicAndIdempotent|service/ac
 T03|relation-list|1|./...|TestAcceptancePostRelationsAndQueryBudget|service/acceptance_hidden_test.go
 T04|cache-detail|0|./...|TestAcceptanceCacheDetail,TestAcceptanceErrorsNotCached,TestAcceptanceSingleflight,TestAcceptanceConcurrentSafety|service/acceptance_hidden_test.go
 T05|race-fix|0|./...|TestAcceptanceConcurrentReserveNoOversell,TestAcceptanceConcurrentReserveNoNegative|inventory/acceptance_hidden_test.go
+T06|zero-wire-module|0|./...|TestAcceptanceBookCRUDLifecycle,TestAcceptancePatchTriState|bookstore/acceptance_hidden_test.go
+T07|pagination-filter-sort|0|./...|TestAcceptanceListFilterSortPagination,TestAcceptanceListInvalidParams|catalog/acceptance_hidden_test.go
+T08|tp-validation|0|./...|TestAcceptanceCreateTPValidation,TestAcceptanceUpdateScene|signup/acceptance_hidden_test.go
+T09|route-options-patch|0|./...|TestAcceptanceRouteOptionsWhereFallback,TestAcceptancePatchAndPutDispatch|routes/acceptance_hidden_test.go
+T10|template-l2-pagination|0|./...|TestAcceptanceTemplateL2AndPagination|page/acceptance_hidden_test.go
+T11|tp51-legacy-migration|0|./...|TestAcceptanceTP51SchemaAndValidation,TestAcceptanceTemplatePresentNotPresent|legacy/acceptance_hidden_test.go
+T12|add-tests-no-api-change|0|./...|TestAcceptanceBehaviorUnchanged,TestAcceptanceTestsAdded|pricing/acceptance_hidden_test.go
+T13|pg18-orm-integration|1|./...|TestAcceptancePGTypeRoundTrip,TestAcceptancePGNoteUpdate|pgstore/acceptance_hidden_test.go
+T14|second-module-boundary-conflict|0|./...|TestAcceptanceModuleRegistryConflict,TestAcceptanceModuleImportBoundary|modreg/acceptance_hidden_test.go
+T15|docs-skills-fix|0|./...|TestAcceptancePublicAPINotChanged|acceptance_hidden_test.go

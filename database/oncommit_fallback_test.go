@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 // R-07：有界队列满时 OnCommit 回调降级为独立 goroutine 执行（不丢弃、不阻塞提交），

@@ -2,8 +2,8 @@ package orm
 
 import (
 	"context"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // Restore 恢复软删除行（文档 04 §5.5，v1.1）：deleted_at 置 NULL。

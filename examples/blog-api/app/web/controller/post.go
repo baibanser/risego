@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/examples/blog-api/app/api/service"
-	"github.com/baibanser/risego/examples/blog-api/app/api/validate"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/service"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/validate"
 )
 
 const pageSize = 5
@@ -95,7 +95,7 @@ func (c *PostController) Index(ctx *risego.Context) error {
 	})
 }
 
-// Show 详情页：预载评论（orm.LoadHasMany 一次 IN 查询）。
+// Show 详情页：经 FindWithComments 的声明式 Comments + Preload 一次批量查询加载评论。
 func (c *PostController) Show(ctx *risego.Context) error {
 	id := ctx.ParamInt64("id")
 	if id <= 0 {

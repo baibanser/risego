@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 // v1.7.4 P-03：404/405 的 RoutePattern 固定为 unmatched / method_not_allowed（防指标高基数）。

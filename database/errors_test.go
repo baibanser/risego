@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 

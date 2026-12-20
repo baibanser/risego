@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // v1.7.4 P-05：Count 支持 Alias 与 Join。
@@ -116,13 +116,13 @@ func TestWhereInCap(t *testing.T) {
 	for i := range vals {
 		vals[i] = i
 	}
-	_, _, err := database.NewQueryBuilder("user").WhereIn("id", vals...).SQL()
+	_, _, err := database.NewQueryBuilder("user").WhereIn("id", vals...).NoLimit().SQL()
 	if !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("超过 WhereIn 上限应返回 invalid_argument: %v", err)
 	}
 	// 5000 边界仍允许构建
 	vals = vals[:5000]
-	if _, _, err := database.NewQueryBuilder("user").WhereIn("id", vals...).SQL(); err != nil {
+	if _, _, err := database.NewQueryBuilder("user").WhereIn("id", vals...).NoLimit().SQL(); err != nil {
 		t.Fatalf("5000 参数应允许: %v", err)
 	}
 }

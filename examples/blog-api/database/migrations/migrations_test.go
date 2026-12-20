@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/examples/blog-api/database/migrations"
-	"github.com/baibanser/risego/internal/testpg"
-	"github.com/baibanser/risego/migrate"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/examples/blog-api/database/migrations"
+	"github.com/baibanser/risego/v2/internal/testpg"
+	"github.com/baibanser/risego/v2/migrate"
 )
 
 // v1.7.11 P3：官方 blog-api 迁移烟雾测试（隔离 schema；testing.Short 自动跳过）。

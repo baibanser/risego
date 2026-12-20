@@ -39,3 +39,14 @@ go run ./examples/template view:check --dump
 - 条件/循环/默认值/空值分支；
 - `WithViewFuncs` 自定义 `shout` 与 Go 原生 `{{ shout .title }}` 混用；
 - 开发错误页：在 `bootstrap.New` 中追加 `risego.WithErrorHandler(risego.DevErrorHandler{})` 即可。
+
+
+## 分页 HTML 示例（Starter）
+
+Web/Admin Starter 在 `bootstrap/app.go` 经 `risego.WithViewFuncs` 注册 `pagination`（组合 `paginate.Links`）；控制器/路由传入 `paginate.PageInfo` 后模板可写：
+
+```text
+{{ pagination .Pagination }}
+```
+
+`PageInfo` 可由 `result.PageInfo("/posts")` 构造，`Links` 只生成受控结构并转义全部动态值；其余变量输出继续保持自动转义。

@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/middleware"
-	"github.com/baibanser/risego/session"
-	"github.com/baibanser/risego/session/memory"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/middleware"
+	"github.com/baibanser/risego/v2/session"
+	"github.com/baibanser/risego/v2/session/memory"
 )
 
 func sessApp(t *testing.T, cfg session.Config, handler risego.Handler) *risego.App {

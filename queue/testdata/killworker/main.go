@@ -9,8 +9,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 type killJob struct {

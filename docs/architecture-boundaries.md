@@ -6,30 +6,40 @@
 
 | 层 | 定义 | 典型能力 | 约束 |
 | --- | --- | --- | --- |
-| **core（核心层）** | Starter 与 `make:crud` 默认模板的直接 import 及其传递依赖闭包 | 根包、`errs`、`config`、`database`、`orm`、`validate`、`paginate`、`schema`、`migrate`、`cli`、`cache`、`session`、`queue`、`schedule`、`metrics`、`middleware`、`auth`、`tenant`、`lang`、`view` 及默认驱动 | 只依赖 core；模板只能 import core；包内专业能力默认关闭（见符号例外表） |
+| **core（核心层）** | Starter 与 `make:resource`（`make:crud` 兼容别名）默认模板的直接 import 及其传递依赖闭包 | 根包、`errs`、`config`、`database`、`orm`、`validate`、`paginate`、`schema`、`migrate`、`cli`、`cache`、`session`、`queue`、`schedule`、`metrics`、`middleware`、`auth`、`tenant`、`lang`、`view` 及默认驱动 | 只依赖 core；模板只能 import core；包内专业能力默认关闭（见符号例外表） |
 | **optional（可选设施层）** | 通用但需显式 import/配置才生效的设施、驱动与扩展 | `crypt`、`event`、`mail`、`storage`、`database/decimal`、`cache/{memory,redis,database}`、`session/database`、`queue/driver/redisbackend`、`schedule/pgrecorder`、`view/i18n`、`storage/s3`（独立 module） | 可依赖 core/optional；不得依赖 professional；不进入默认模板 |
 | **professional（专业层）** | 企业治理、安全协议、业务契约扩展类能力 | `audit`、`auth/{mfa,oidc,rbac}`、`idempotency`、`openapi`、`plugin` | 显式 opt-in，默认关闭/不装配；新增须 ADR 与符号例外登记 |
 
-混合包（根包 `risego`、`middleware`、`database`、`orm`、`auth`、`metrics`）中的非核心能力（模板系统、租户隔离、严格范围模式、N+1 诊断、RBAC 策略、策略授权等）以 `symbol_exceptions` 登记“有效层 + 默认状态 + 理由”，不改变包级归类；`tenant` 底层包因被根包/ORM 静态依赖归 core，其隔离功能属于 professional/默认关闭。
+混合包（根包 `risego`、`middleware`、`database`、`orm`、`auth`、`metrics`）中的非核心能力（模板系统、租户隔离、N+1 诊断、RBAC 策略、策略授权等）以 `symbol_exceptions` 登记“有效层 + 默认状态 + 理由”，不改变包级归类；`tenant` 底层包因被根包/ORM 静态依赖归 core，其隔离功能属于 professional/默认关闭。查询范围默认严格为 V2.0 库/ORM 默认行为（ADR-086）；仅 1.x 兼容逃生口 `WithoutRequireQueryLimit` 作为 optional/off 符号例外登记。
 
 ## 2. Starter 模板分层与默认模板边界
 
 | 模板 | 定位 | 默认装配（ADR-067） |
 | --- | --- | --- |
-| `minimal`（默认） | 基础层入门 | 仅 core：配置/数据库（严格读取范围）/基础中间件/healthz + 模块边界测试；不含 OTEL/Metrics/Session/Redis/TokenAuth/CSRF/限流/View |
+| `minimal`（默认） | 基础层入门 | 仅 core：`config/database.yaml` + 最小 `.env.example`（`RISEGO_DATABASE_DSN` 启用数据库，`RISEGO_APP_ADDR` 可选）/数据库（严格读取范围）/基础中间件/healthz + 模块边界测试；不生成 auth/cache/log/queue/session/app 配置，不含 OTEL/Metrics/Session/Redis/TokenAuth/CSRF/限流/View |
 | `api` | 进阶层（生产设施） | api 模板：OTEL/Trace、Metrics、Session/Redis、TokenAuth、CSRF、RateLimit 等 |
 | `web` / `admin` | 进阶层（页面） | api + `view` 页面/静态资源；admin 额外 `/admin` 页面 |
 
-三层入门说明见 [`docs/quickstart.md`](quickstart.md)。`internal/templates/{starter,starter-minimal,crud}` 均只允许 import core 包（`internal/archcheck/layers_test.go` 校验；模板与 `examples/multi-module` 均生成/内置 `bootstrap/module_boundary_test.go` 校验跨模块与模块内依赖方向）。
+三层入门说明见 [`docs/quickstart.md`](quickstart.md)。`internal/templates/{starter,starter-minimal,starter-web,starter-admin,crud,module,simple,command,middleware}` 的 `.go.tmpl` 均只允许 import core 包（`command` 模板仅额外使用 `github.com/spf13/cobra` CLI 框架）（`internal/archcheck/layers_test.go` 校验；模板与 `examples/multi-module` 均生成/内置 `bootstrap/module_boundary_test.go` 校验跨模块与模块内依赖方向）。
+
+### 2.1 各层导入、初始化、配置与资源关闭约定（RG20-010/011，ADR-087）
+
+| 层 | 导入 | 初始化 | 配置 | 资源关闭 |
+| --- | --- | --- | --- | --- |
+| **core** | 默认模板/生成器只 import core；`tenant` 作为 core 低层包存在，但租户隔离能力默认 off | 在 `bootstrap` 显式构造（`database.New`、`middleware.*`、`risego.New` 等）；无全局容器、无 `init()` 自动注册；`minimal` 不初始化租户/专业身份/Redis/Session/OTEL | 仅用 `config.Load[T]`（`config/<name>.yaml` + `RISEGO_*` env 覆盖；未知字段/非法值 fail-fast）；`minimal` 只生成并读取 `config/database.yaml`，`.env` 仅需 `RISEGO_DATABASE_DSN`（启用 DB/`/readyz`/迁移；不配则以无数据库模式启动），`RISEGO_APP_ADDR` 可选（默认 `:8080`） | `App` 不拥有 DB/Redis/队列等资源：bootstrap 注册 `StageClose` 关闭 DB/池/Redis，OTel 注册 `StageFlush`；进程内组件用取消+等待且组件超时严格小于 App 阶段/Hook/总预算；未注入 App 的资源由装配方关闭 |
+| **optional** | 仅显式 import（驱动/设施包，不进入核心模板闭包） | 应用按需显式构造（`api/web/admin` 模板或业务 bootstrap），例如 Redis Session/缓存、队列驱动、Storage、Mail、Event、i18n | 对应能力显式传入配置/环境变量（如 `REDIS_ADDR`、`METRICS_TOKEN`、`OTEL_EXPORTER_OTLP_ENDPOINT`）；不配置时该能力不启用，不隐式降级为危险默认值 | 由 bootstrap 在 `StageClose`/`StageFlush` 显式关闭，或由组件自身 `Run`/`WithShutdownTimeout`/调用方关闭；关闭顺序遵循 docs/02 §4–§5 |
+| **professional** | 仅显式 opt-in；禁止进入默认模板、生成器或 Starter 闭包 | 应用显式装配（如租户仓储 `WithTenantColumn`、`middleware.TenantFromClaim`/`RequireTenant`、RBAC/MFA/OIDC/Idempotency/OpenAPI/Plugin）；默认关闭，不要求普通 CRUD 理解或初始化 | 由应用在 bootstrap/模块中显式加载；租户启用后缺失/非法租户 fail-closed（`unauthorized`），不得因分层治理放宽或关闭隔离 | 由应用装配方显式负责关闭/释放；框架不自动接管其生命周期 |
+
+自动化守卫：`internal/archcheck` 的 `TestTemplatesImportCoreOnly`（全部 `.go.tmpl` 直接 import 仅 core）、`TestStarterTemplateClosureHasNoOptionalOrProfessional`（按模板叠层合并后计算传递闭包零 optional/professional；`minimal` 直接依赖不含 `tenant`/`auth/{mfa,oidc,rbac}`/`audit`/`idempotency`/`openapi`/`plugin`）、`TestCorePackagesDoNotImportOptionalOrProfessional`（core 不依赖 optional/professional）与 `internal/scaffold/template_files_test.go`（minimal 配置唯一/minimal `.env.example`/默认配置加载、四模板 `config.Load` 与生成配置一致）。
 
 ## 3. 依赖方向与模板边界
 
 - `core` 包不得 import `optional`/`professional`（`internal/*`、`view/internal/*` 实现包除外）。
 - `optional` 包不得 import `professional`；`professional` 仅依赖 core 及自身。
-- `internal/templates/starter/*.go.tmpl` 与 `internal/templates/crud/*.go.tmpl` 只允许 import core 包；模板需要新能力时必须先在 ADR 中重评层级。
+- `internal/templates/**/*.go.tmpl`（含 `starter-{minimal,web,admin}` 叠加层与 `crud/module/simple/command/middleware`）只允许 import core 包；模板需要新能力时必须先在 ADR 中重评层级。
 - 框架包不得 import `app/...` 或 `examples/...`（`internal/archcheck` 既有守卫）。
 
-上述规则由 `internal/archcheck/layers_test.go` 机器校验：层级清单与 `go list` 公开包完全一致且无重复、api-surface 包均在分层中或 `surface_exempt`、模板 core-only、依赖方向合法、`symbol_exceptions` 符号真实存在且不得过期。
+上述规则由 `internal/archcheck` 机器校验：层级清单与公开包完全一致且无重复、api-surface 包均在分层中或 `surface_exempt`、全部模板 core-only 且 Starter 模板传递闭包零 optional/professional（`closure_test.go`）、依赖方向合法、`symbol_exceptions` 符号真实存在且不得过期。
 
 ## 3. 新增公开包 / 符号 / Option 准入清单（R1/R5）
 

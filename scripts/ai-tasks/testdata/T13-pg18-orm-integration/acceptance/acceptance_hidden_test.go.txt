@@ -1,0 +1,115 @@
+package pgstore_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"example.com/risego-ai-t13/pgstore"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+)
+
+func openPG(t *testing.T) (context.Context, *database.DB) {
+	t.Helper()
+	dsn := os.Getenv("RISEGO_TEST_PG_DSN")
+	if dsn == "" {
+		t.Fatal("集成任务需要 RISEGO_TEST_PG_DSN（任务 preflight 应已阻塞）")
+	}
+	ctx := context.Background()
+	pool, err := database.Open(ctx, database.Options{DSN: dsn})
+	if err != nil {
+		t.Fatalf("open PG: %v", err)
+	}
+	db := database.New(pool)
+	t.Cleanup(db.Close)
+	return ctx, db
+}
+
+func setupTable(t *testing.T, ctx context.Context, db *database.DB) {
+	t.Helper()
+	for _, stmt := range []string{
+		`DROP TABLE IF EXISTS "ai_t13_items"`,
+		`CREATE TABLE "ai_t13_items" (
+  id BIGSERIAL PRIMARY KEY,
+  tags TEXT[] NOT NULL,
+  meta JSONB,
+  amount NUMERIC(38,18) NOT NULL,
+  at TIMESTAMPTZ NOT NULL,
+  note TEXT
+)`,
+	} {
+		if _, err := db.Raw(ctx, stmt); err != nil {
+			t.Fatalf("DDL 失败: %v\n%s", err, stmt)
+		}
+	}
+	t.Cleanup(func() { _, _ = db.Raw(context.Background(), `DROP TABLE IF EXISTS "ai_t13_items"`) })
+}
+
+func TestAcceptancePGTypeRoundTrip(t *testing.T) {
+	ctx, db := openPG(t)
+	setupTable(t, ctx, db)
+	store := pgstore.New(db)
+	at := time.Date(2026, 12, 20, 20, 34, 56, 123456000, time.UTC)
+	it := &pgstore.Item{
+		Tags:   []string{"a", "b,c", "中文"},
+		Meta:   map[string]any{"k": "v", "flag": true},
+		Amount: "123456789012345678.123456789012345678",
+		At:     at,
+	}
+	if err := store.Save(ctx, it); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if it.ID <= 0 {
+		t.Fatalf("Save 应回填 ID: %+v", it)
+	}
+	got, err := store.Get(ctx, it.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if len(got.Tags) != 3 || got.Tags[0] != "a" || got.Tags[1] != "b,c" || got.Tags[2] != "中文" {
+		t.Fatalf("TEXT[] 往返不符: %#v", got.Tags)
+	}
+	if got.Meta["k"] != "v" || got.Meta["flag"] != true {
+		t.Fatalf("JSONB 往返不符: %#v", got.Meta)
+	}
+	if got.Amount != "123456789012345678.123456789012345678" {
+		t.Fatalf("NUMERIC(38,18) 精度不符: %q", got.Amount)
+	}
+	if !got.At.UTC().Equal(at) || got.Note != nil {
+		t.Fatalf("TIMESTAMPTZ/NULL 往返不符: at=%v note=%v", got.At.UTC(), got.Note)
+	}
+	if _, err := store.Get(ctx, 999999); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("未找到应 ErrNotFound: %v", err)
+	}
+}
+
+func TestAcceptancePGNoteUpdate(t *testing.T) {
+	ctx, db := openPG(t)
+	setupTable(t, ctx, db)
+	store := pgstore.New(db)
+	it := &pgstore.Item{Tags: []string{}, Meta: map[string]any{"n": float64(1)}, Amount: "0.000000000000000001", At: time.Now().UTC()}
+	if err := store.Save(ctx, it); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	note := "hello"
+	if err := store.SetNote(ctx, it.ID, &note); err != nil {
+		t.Fatalf("SetNote 非空: %v", err)
+	}
+	got, err := store.Get(ctx, it.ID)
+	if err != nil || got.Note == nil || *got.Note != "hello" {
+		t.Fatalf("note 更新失败: %+v err=%v", got, err)
+	}
+	if len(got.Meta) != 1 || got.Meta["n"] != float64(1) {
+		t.Fatalf("SetNote 不应改变其他列: %#v", got.Meta)
+	}
+	if err := store.SetNote(ctx, it.ID, nil); err != nil {
+		t.Fatalf("SetNote NULL: %v", err)
+	}
+	got, err = store.Get(ctx, it.ID)
+	if err != nil || got.Note != nil {
+		t.Fatalf("note 清空失败: %+v err=%v", got, err)
+	}
+}

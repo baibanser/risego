@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/baibanser/risego/validate"
+	"github.com/baibanser/risego/v2/validate"
 )
 
 type createUserReq struct {

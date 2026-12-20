@@ -29,7 +29,7 @@
 
 ## 明确不提供
 
-- `raw` / `html` 过滤器：不提供，维持 S02「无 `template.HTML` 直通」；
+- `raw` / `html` 过滤器：不提供；用户数据默认自动转义。唯一受控例外是应用层显式注册的受信模板函数（如 `paginate.Links` 经 `pagination` 返回受控 `template.HTML`），不构成通用 HTML 直通；
   富文本请在业务层清洗后以标准库 `template.HTML` 传入（需明确评审）。
 - 无参过滤器带参数、有参过滤器缺参数、未知过滤器：编译期报 `view.parse_failed`。
 - 数值格式化舍入规则为 half away from zero（1234.5 → 1,235），避免二进制浮点格式化差异。

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/openapi"
+	"github.com/baibanser/risego/v2/openapi"
 )
 
 type createUserReq struct {

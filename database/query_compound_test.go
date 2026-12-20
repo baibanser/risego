@@ -6,14 +6,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 func TestCompoundQueryUnionAndOrderLimit(t *testing.T) {
 	a := database.NewQueryBuilder("user").Field("id").Where("status", 1).NoLimit()
 	b := database.NewQueryBuilder("admin").Field("id").Where("role", "super").NoLimit()
-	c := a.UnionAll(b)
+	if _, _, err := a.UnionAll(b).SQL(); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("复合查询顶层默认应严格: %v", err)
+	}
+	// 顶层逃生口继承首分支（ADR-086）：仅恢复 LIMIT 0，分支仍显式范围。
+	aRelaxed := database.NewQueryBuilder("user").Field("id").Where("status", 1).NoLimit().WithoutRequireQueryLimit()
+	c := aRelaxed.UnionAll(b)
 	if c == nil {
 		t.Fatal("UnionAll 返回 nil")
 	}

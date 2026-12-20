@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/schedule"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/schedule"
 )
 
 // 回归 B-07：停机时任务执行 ctx 不得随停机信号立即取消，Run 应等待在跑任务完成。

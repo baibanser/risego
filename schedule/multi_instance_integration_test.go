@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	cachedb "github.com/baibanser/risego/cache/database"
-	cacheredis "github.com/baibanser/risego/cache/redis"
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/cache"
+	cachedb "github.com/baibanser/risego/v2/cache/database"
+	cacheredis "github.com/baibanser/risego/v2/cache/redis"
+	"github.com/baibanser/risego/v2/database"
 	goredis "github.com/redis/go-redis/v9"
 )
 

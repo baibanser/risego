@@ -32,7 +32,7 @@ linters:
           allow:
             - $gostd
           deny:
-            - pkg: "github.com/baibanser/risego"
+            - pkg: "github.com/baibanser/risego/v2"
               desc: "errs MUST NOT 依赖框架包（ADR-001）"
         # 多租户底层包（ADR-048）：仅允许标准库与 errs，不依赖根包或数据层/中间件
         tenant-zero-layer:
@@ -42,9 +42,9 @@ linters:
             - "!$test"
           allow:
             - $gostd
-            - github.com/baibanser/risego/errs
+            - github.com/baibanser/risego/v2/errs
           deny:
-            - pkg: "github.com/baibanser/risego"
+            - pkg: "github.com/baibanser/risego/v2"
               desc: "tenant 仅可依赖 errs 与标准库（ADR-048）"
         # 数据层/验证层禁依赖根包 risego（文档 02 §2.2.2；errs 子包允许，
         # router/middleware 及其子包按前缀拒绝）
@@ -54,11 +54,11 @@ linters:
             - "**/risego/validate/**"
             - "!$test"
           deny:
-            - pkg: "github.com/baibanser/risego$"
+            - pkg: "github.com/baibanser/risego/v2$"
               desc: "database/validate MUST NOT 依赖根包 risego（总纲 §3.4）"
-            - pkg: "github.com/baibanser/risego/router"
+            - pkg: "github.com/baibanser/risego/v2/router"
               desc: "分层规则"
-            - pkg: "github.com/baibanser/risego/middleware"
+            - pkg: "github.com/baibanser/risego/v2/middleware"
               desc: "分层规则"
         # 数据层分层（docs/02 §2.2.2 扩展）：orm/cache/queue 禁止依赖根包
         data-layers-no-root:
@@ -68,11 +68,11 @@ linters:
             - "**/risego/queue/**"
             - "!$test"
           deny:
-            - pkg: "github.com/baibanser/risego$"
+            - pkg: "github.com/baibanser/risego/v2$"
               desc: "orm/cache/queue MUST NOT 依赖根包 risego（ADR-039）"
-            - pkg: "github.com/baibanser/risego/router"
+            - pkg: "github.com/baibanser/risego/v2/router"
               desc: "分层规则"
-            - pkg: "github.com/baibanser/risego/middleware"
+            - pkg: "github.com/baibanser/risego/v2/middleware"
               desc: "分层规则"
         # view 模板包同样禁止依赖根包（ADR-022；只允许标准库、errs 与 view 自身子包）
         view-no-root:
@@ -82,11 +82,11 @@ linters:
             - "!$test"
           allow:
             - $gostd
-            - github.com/baibanser/risego/errs
-            - github.com/baibanser/risego/lang # view/i18n 最小翻译适配（ADR-052）
-            - github.com/baibanser/risego/view
+            - github.com/baibanser/risego/v2/errs
+            - github.com/baibanser/risego/v2/lang # view/i18n 最小翻译适配（ADR-052）
+            - github.com/baibanser/risego/v2/view
           deny:
-            - pkg: "github.com/baibanser/risego$"
+            - pkg: "github.com/baibanser/risego/v2$"
               desc: "view MUST NOT 依赖根包 risego（ADR-022）"
         # 可选顶层包 idempotency 仅依赖 errs/database/标准库（docs/02 §2.2.7）
         idempotency-layering:
@@ -96,10 +96,10 @@ linters:
             - "!$test"
           allow:
             - $gostd
-            - github.com/baibanser/risego/errs
-            - github.com/baibanser/risego/database
+            - github.com/baibanser/risego/v2/errs
+            - github.com/baibanser/risego/v2/database
           deny:
-            - pkg: "github.com/baibanser/risego$"
+            - pkg: "github.com/baibanser/risego/v2$"
               desc: "idempotency MUST NOT 依赖根包 risego（ADR-047）"
         # openapi 允许单向依赖根包与 errs（docs/02 §2.2.2）
         openapi-layering:
@@ -109,8 +109,8 @@ linters:
             - "!$test"
           allow:
             - $gostd
-            - github.com/baibanser/risego$
-            - github.com/baibanser/risego/errs
+            - github.com/baibanser/risego/v2$
+            - github.com/baibanser/risego/v2/errs
         # plugin 允许单向依赖根包与显式设施依赖（docs/02 §2.2.2）
         plugin-layering:
           list-mode: strict
@@ -119,11 +119,11 @@ linters:
             - "!$test"
           allow:
             - $gostd
-            - github.com/baibanser/risego$
-            - github.com/baibanser/risego/cache
-            - github.com/baibanser/risego/database
-            - github.com/baibanser/risego/errs
-            - github.com/baibanser/risego/queue
+            - github.com/baibanser/risego/v2$
+            - github.com/baibanser/risego/v2/cache
+            - github.com/baibanser/risego/v2/database
+            - github.com/baibanser/risego/v2/errs
+            - github.com/baibanser/risego/v2/queue
         # 根包不得反向依赖可选包：固化当前核心依赖白名单（docs/02 §2.2.2）
         root-no-optional:
           list-mode: strict
@@ -132,13 +132,13 @@ linters:
             - "!$test"
           allow:
             - $gostd
-            - github.com/baibanser/risego/errs
-            - github.com/baibanser/risego/internal/upload
-            - github.com/baibanser/risego/lang
-            - github.com/baibanser/risego/session
-            - github.com/baibanser/risego/tenant
-            - github.com/baibanser/risego/validate
-            - github.com/baibanser/risego/view
+            - github.com/baibanser/risego/v2/errs
+            - github.com/baibanser/risego/v2/internal/upload
+            - github.com/baibanser/risego/v2/lang
+            - github.com/baibanser/risego/v2/session
+            - github.com/baibanser/risego/v2/tenant
+            - github.com/baibanser/risego/v2/validate
+            - github.com/baibanser/risego/v2/view
 
 output:
   show-stats: true

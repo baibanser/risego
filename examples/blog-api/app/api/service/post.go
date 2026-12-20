@@ -5,14 +5,14 @@ import (
 	"sort"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/examples/blog-api/app/api/job"
-	"github.com/baibanser/risego/examples/blog-api/app/api/model"
-	"github.com/baibanser/risego/examples/blog-api/app/api/validate"
-	"github.com/baibanser/risego/orm"
-	"github.com/baibanser/risego/paginate"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/cache"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/job"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/model"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/validate"
+	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/paginate"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 const totalCacheTTL = time.Minute
@@ -79,20 +79,21 @@ func (s *PostService) Find(ctx context.Context, id int64) (*model.Post, error) {
 	return s.repo.Find(ctx, id)
 }
 
-// FindWithComments 详情 + 预载评论（orm.LoadHasMany 一次 IN 查询，避免 N+1）。
+// FindWithComments 详情 + 声明式 Comments 显式 Preload（一次批量 IN 查询，避免 N+1；
+// 推荐路径见 docs/04 §5.7，不依赖注释/手工 Load*）。
 func (s *PostService) FindWithComments(ctx context.Context, id int64) (*model.Post, []model.Comment, error) {
-	p, err := s.repo.Find(ctx, id)
-	if err != nil {
-		return nil, nil, err
-	}
 	if s.comments == nil {
+		p, err := s.repo.Find(ctx, id)
+		if err != nil {
+			return nil, nil, err
+		}
 		return p, nil, nil
 	}
-	grouped, err := orm.LoadHasMany[model.Post, model.Comment](ctx, s.comments, []model.Post{*p}, "ID", "post_id")
+	p, err := s.repo.Query(ctx).Preload("Comments").Where("id", id).First(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	list := grouped[p.ID]
+	list := append([]model.Comment(nil), p.Comments...)
 	sort.SliceStable(list, func(i, j int) bool {
 		if !list[i].CreatedAt.Equal(list[j].CreatedAt) {
 			return list[i].CreatedAt.Before(list[j].CreatedAt)
@@ -139,12 +140,18 @@ func (s *PostService) create(ctx context.Context, p model.Post) (int64, error) {
 	return p.ID, nil
 }
 
-// Update 禁改 user_id/summary（summary 由异步任务维护）。
+type updatePostMask struct {
+	Title bool `db:"title"`
+	Body  bool `db:"body"`
+}
+
+// Update 禁改 user_id/summary（summary 由异步任务维护）；PUT 使用推荐 UpdateFields 投影更新。
 func (s *PostService) Update(ctx context.Context, id int64, in validate.UpdatePostRequest) (*model.Post, error) {
 	if _, err := s.repo.Find(ctx, id); err != nil {
 		return nil, err
 	}
-	if err := s.repo.UpdateByID(ctx, id, map[string]any{"title": in.Title, "body": in.Body}); err != nil {
+	m := &model.Post{Title: in.Title, Body: in.Body}
+	if _, err := s.repo.UpdateFields(ctx, id, m, orm.FieldsOf[model.Post](&updatePostMask{Title: true, Body: true})); err != nil {
 		return nil, err
 	}
 	return s.repo.Find(ctx, id)

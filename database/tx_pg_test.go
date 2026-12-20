@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 // PostgreSQL 事务单测（隔离 schema 真库）。

@@ -91,6 +91,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 ### 2.1 发布前人工治理检查（GitHub 仓库设置，无法仅靠仓库文件强制）
 
 - [ ] 分支保护启用：`main` 要求 PR + 至少 1（关键路径建议 2）名评审通过 + 必需 CI 检查（quality/integration/docs/security）
+- [ ] V2.0 major 放行变量：仓库 Settings → Variables 设置 `API_SURFACE_ALLOW_REMOVALS=1`、`API_SURFACE_BREAKING_ADR=ADR-092`（仅 v2.0.0 发布窗口；后续 v2.x 若需新 BREAKING 须重新评审）；未设置时 PR/main/tag 的 API 兼容性门禁失败；`storage/s3` 保留独立 module path
 - [ ] CODEOWNERS 生效：ADR/安全/发布/数据层/认证目录变更由所有者评审
 - [ ] 发布 tag 由受保护分支创建；Release workflow 使用 `id-token: write` 完成 cosign keyless 签名
 - [ ] 外部渗透测试/安全评审完成（记录范围、日期与未关闭项；Critical/High 清零）
@@ -145,7 +146,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | 编号 | 结论 | 状态 |
 | --- | --- | --- |
 | O01 | MIT（已冻结，LICENSE 在库） | ✅ |
-| O02 | github.com/baibanser/risego（go.mod 已定） | ✅ |
+| O02 | github.com/baibanser/risego/v2（go.mod 已定） | ✅ |
 | O03 | facade 不提供 | ✅ 已关闭 |
 | O04 | 英文目录级 + 核心四章（docs/en/） | ✅ v1.0.0 交付，随 minor 同步 |
 | O05 | Redis 队列 v1.1 | ✅ v1.1.0 交付（ADR-008） |
@@ -156,7 +157,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 
 需真实环境执行（本仓库无法代办）。核对单：
 
-- [ ] 试点项目 `go get github.com/baibanser/risego@vX.Y.Z` 构建通过
+- [ ] 试点项目 `go get github.com/baibanser/risego/v2@vX.Y.Z` 构建通过
 - [ ] 预发环境：PostgreSQL 16 或 18（验证矩阵）+ Redis 7；`migrate` 执行成功（advisory lock 日志正常）
 - [ ] `queue:work` + `schedule:run` 独立进程运行，优雅停机（SIGTERM）顺序日志符合 §11.5
 - [ ] `/metrics` 被 Prometheus 抓取（risego_* 指标出现）

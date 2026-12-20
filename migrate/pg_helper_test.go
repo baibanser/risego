@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/internal/testpg"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/internal/testpg"
 )
 
 func openMigrateDB(t *testing.T) (context.Context, *database.DB) {

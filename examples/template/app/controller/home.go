@@ -4,7 +4,7 @@ package controller
 import (
 	"time"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 // Article 是示例列表项。

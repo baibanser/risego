@@ -3,7 +3,7 @@ package database_test
 import (
 	"testing"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 // FuzzQueryBuilderBuild 确保任意标识符/绑定输入不会触发 panic 或生成非预期参数数量。

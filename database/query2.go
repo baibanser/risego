@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/baibanser/risego/errs"
+	"github.com/baibanser/risego/v2/errs"
 )
 
 // ---- 连接（文档 04 §4.1「连接」组） ----
@@ -158,6 +158,7 @@ func Min[T any](ctx context.Context, b *QueryBuilder, col string) (T, error) {
 // InsertAll 批量插入：以首行列为列序，行键不一致报错；
 // 超过 500 行自动分块（PG 65535 参数上限防护）。
 func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (int64, error) {
+	b.guardCheck(ctx)
 	if b.err != nil {
 		return 0, b.err
 	}
@@ -363,6 +364,7 @@ func scopeColumnName(col string) string {
 // Upsert 插入或更新：ON CONFLICT (conflictCols) DO UPDATE SET updateCols；
 // updateCols 为空 → DO NOTHING。
 func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (int64, error) {
+	b.guardCheck(ctx)
 	sql, args, err := b.buildUpsert(data, conflictCols, updateCols)
 	if err != nil {
 		return 0, err
@@ -386,6 +388,7 @@ func (b *QueryBuilder) Decrement(ctx context.Context, col string, amount int64) 
 }
 
 func (b *QueryBuilder) incr(ctx context.Context, col string, amount int64, sign string) (int64, error) {
+	b.guardCheck(ctx)
 	if b.err != nil {
 		return 0, b.err
 	}

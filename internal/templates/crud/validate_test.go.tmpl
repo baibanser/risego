@@ -4,8 +4,8 @@ package validate
 
 import (
 {{if .HasUpdatable}}	"encoding/json"
-{{end}}	"github.com/baibanser/risego/validate"
-{{if .HasUpdatable}}	"github.com/baibanser/risego/orm"
+{{end}}	"github.com/baibanser/risego/v2/validate"
+{{if .HasUpdatable}}	"github.com/baibanser/risego/v2/orm"
 {{end}}{{if .NeedDecimal}}	"github.com/shopspring/decimal"
 {{end}}	"testing"
 {{if .NeedTime}}	"time"

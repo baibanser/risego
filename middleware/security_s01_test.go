@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/middleware"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/middleware"
 )
 
 // S-01：SecurityHeaders 默认下发 HSTS/Permissions-Policy/CSP，且可覆盖/禁用。

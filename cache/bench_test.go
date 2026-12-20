@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/baibanser/risego/cache"
-	"github.com/baibanser/risego/cache/memory"
+	"github.com/baibanser/risego/v2/cache"
+	"github.com/baibanser/risego/v2/cache/memory"
 )
 
 // BenchmarkMemoryCacheGet 类型化读取（含 JSON 解码， 总纲 §13.3 口径说明见 docs/performance.md）。

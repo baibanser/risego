@@ -3,7 +3,7 @@ package parser
 import (
 	"strings"
 
-	"github.com/baibanser/risego/view/internal/tmplerr"
+	"github.com/baibanser/risego/v2/view/internal/tmplerr"
 )
 
 // Parse 解析模板源码为 AST。错误为带定位的 *tmplerr.Error。
@@ -55,10 +55,14 @@ func Parse(file string, src []byte) (*Program, *tmplerr.Error) {
 			if err != nil {
 				return nil, err
 			}
-			if unsupportedTags[tag.Name] {
-				return nil, l.errAt(tag.PosOffset, "标签 {%s} 暂不支持（L1 语法范围外）", tag.Name)
-			}
 			switch {
+			case tag.Name == "case" || tag.Name == "default":
+				top := frames[len(frames)-1].tag
+				if top.Name != "switch" {
+					return nil, l.errAt(tag.PosOffset, "标签 {%s} 只能出现在 {switch} 内", tag.Name)
+				}
+				tag.SelfClose = true
+				*push().body = append(*push().body, tag)
 			case tag.Name == "elseif" || tag.Name == "else":
 				top := frames[len(frames)-1].tag
 				if top.Name != "if" {

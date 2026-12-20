@@ -5,13 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/database"
 	goredis "github.com/redis/go-redis/v9"
 )
 
@@ -231,4 +233,101 @@ func checkMigrations(w interface{ Write([]byte) (int, error) }) error {
 	}
 	_, _ = fmt.Fprintf(w, "已应用迁移 %d 条（最近 batch %d）\n", n, lastBatch)
 	return nil
+}
+
+// moduleRegistryImportRe 匹配 bootstrap/modules_gen.go 中生成的模块注册导入：
+// mod_<module> "<modulePath>/app/<module>"。
+var moduleRegistryImportRe = regexp.MustCompile(`(?m)^\s*mod_([a-z][a-z0-9_]*)\s+"[^"]*/app/([a-z][a-z0-9_]*)"\s*$`)
+
+// checkModuleRegistry 校验 bootstrap/modules_gen.go 与 app/<module>/module.go 的一致性
+// （RG20-038/ADR-079）：双向检查未登记模块与缺失/未调用注册的模块。
+func checkModuleRegistry() error {
+	raw, err := os.ReadFile(filepath.Join("bootstrap", "modules_gen.go"))
+	if os.IsNotExist(err) {
+		return nil // 非生成式项目不检查
+	}
+	if err != nil {
+		return fmt.Errorf("读取 bootstrap/modules_gen.go 失败: %w", err)
+	}
+	onDisk := map[string]bool{}
+	if entries, err := os.ReadDir("app"); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			dir := e.Name()
+			if _, err := os.Stat(filepath.Join("app", dir, "module.go")); err == nil {
+				onDisk[dir] = true
+			}
+		}
+	}
+	text := string(raw)
+	registered := map[string]bool{}
+	var problems []string
+	for _, m := range moduleRegistryImportRe.FindAllStringSubmatch(text, -1) {
+		alias, dir := m[1], m[2]
+		if alias != dir {
+			problems = append(problems, fmt.Sprintf("bootstrap/modules_gen.go 模块别名 mod_%s 与目录 app/%s 不一致", alias, dir))
+		}
+		registered[dir] = true
+		if _, ok := onDisk[dir]; !ok {
+			problems = append(problems, fmt.Sprintf("bootstrap/modules_gen.go 已登记模块 %s 但缺少 app/%s/module.go", dir, dir))
+		}
+		if !strings.Contains(text, fmt.Sprintf("mod_%s.Register(g, db, auth)", dir)) {
+			problems = append(problems, fmt.Sprintf("bootstrap/modules_gen.go 已导入模块 %s 但缺少 mod_%s.Register(g, db, auth) 调用", dir, dir))
+		}
+	}
+	dirs := make([]string, 0, len(onDisk))
+	for dir := range onDisk {
+		dirs = append(dirs, dir)
+	}
+	sortStringsDoctor(dirs)
+	for _, dir := range dirs {
+		if !registered[dir] {
+			problems = append(problems, fmt.Sprintf("app/%s/module.go 存在但 bootstrap/modules_gen.go 未登记该模块", dir))
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// checkAuthNoneRoutes 扫描显式 --auth=none 生成的路由标记（RG20-038/ADR-079）：
+// 仅限本地学习/原型，doctor --security 必须检出并告警（不提供运行时跳过认证的魔法）。
+func checkAuthNoneRoutes() error {
+	var hits []string
+	err := filepath.Walk(".", func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if info.IsDir() {
+			switch info.Name() {
+			case ".git", "vendor", "node_modules", "storage":
+				if path != "." {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		raw, err := os.ReadFile(path) //nolint:gosec // path 来自当前项目目录 filepath.Walk 且仅扫描 .go 文件
+		if err != nil {
+			return nil
+		}
+		if strings.Contains(string(raw), "//rise:auth=none") {
+			hits = append(hits, filepath.ToSlash(path))
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(hits) == 0 {
+		return nil
+	}
+	sortStringsDoctor(hits)
+	return fmt.Errorf("检测到 --auth=none 路由（//rise:auth=none 仅限本地学习/原型，禁止生产使用）：%s", strings.Join(hits, ", "))
 }

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/baibanser/risego"
+	"github.com/baibanser/risego/v2"
 )
 
 // SecurityHeadersOptions 安全头配置（S16；v1.7.3 可配置默认安全值）。

@@ -9,9 +9,9 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/metrics"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/metrics"
 )
 
 // Job 任务接口：Name 用于 payload 还原与观测；Handle 携带业务逻辑。
@@ -114,6 +114,9 @@ func Dispatch(ctx context.Context, backend Backend, job Job, opts ...DispatchOpt
 	for _, f := range opts {
 		f(&o)
 	}
+	if o.maxAttempt <= 0 {
+		return errs.NewError("invalid_argument", "queue: MaxAttempts 必须 > 0")
+	}
 	ctx, span := startQueuePublishSpan(ctx, job.Name())
 	defer func() { endQueueSpan(span, retErr) }()
 	if o.traceID == "" {
@@ -161,6 +164,9 @@ func DispatchTx(ctx context.Context, tx *database.Tx, job Job, opts ...DispatchO
 	o := dispatchOpts{maxAttempt: 5}
 	for _, f := range opts {
 		f(&o)
+	}
+	if o.maxAttempt <= 0 {
+		return errs.NewError("invalid_argument", "queue: MaxAttempts 必须 > 0")
 	}
 	ctx, span := startQueuePublishSpan(ctx, job.Name())
 	defer func() { endQueueSpan(span, retErr) }()

@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/baibanser/risego"
-	"github.com/baibanser/risego/auth"
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/tenant"
+	"github.com/baibanser/risego/v2"
+	"github.com/baibanser/risego/v2/auth"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/tenant"
 )
 
 // TokenAuth JWT API Token 认证中间件（S07）：

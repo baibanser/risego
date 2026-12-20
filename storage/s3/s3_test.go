@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/storage"
 	s3drv "github.com/baibanser/risego/storage/s3"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/storage"
 )
 
 // capture 记录测试服务器收到的请求（S3 兼容端点）。

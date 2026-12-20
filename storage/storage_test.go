@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/storage"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/storage"
 )
 
 func TestValidateKey(t *testing.T) {

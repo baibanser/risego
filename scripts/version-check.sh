@@ -45,7 +45,7 @@ if ! grep -qE "当前版本：\*\*${VER}" README.md; then
   echo "✗ README.md 缺少当前版本 ${VER} 声明" >&2
   fail=1
 fi
-if ! grep -qE "go install github.com/baibanser/risego/cmd/rise@${VER}" README.md; then
+if ! grep -qE "go install github.com/baibanser/risego/v2/cmd/rise@${VER}" README.md; then
   echo "✗ README.md 的 go install 版本不是 ${VER}" >&2
   fail=1
 fi

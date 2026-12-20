@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/examples/blog-api/app/api/model"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/examples/blog-api/app/api/model"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 // DemoContent 按标题幂等灌入示例文章与评论（已存在的标题跳过，可重复执行）。
@@ -80,7 +80,7 @@ func DemoContent(
 			body: "泛型让我们可以写 orm.New[model.Post](db) 这样的类型化仓储，\n" +
 				"列映射在首次解析后缓存，业务路径不再反复反射。\n\n" +
 				"它刻意不做的事情同样重要：不隐式预载关联、不拦截字段读取、不自动补全业务方法。\n" +
-				"需要评论列表时，显式调用 orm.LoadHasMany 一次 IN 查询加载，再把数据组织给模板。\n" +
+				"需要评论列表时，在 Post 仓储声明 WithHasMany(\"Comments\") 并在查询显式 Preload(\"Comments\") 一次 IN 查询加载（推荐路径），再组织给模板。\n" +
 				"代码多写两行，但数据从哪来、发了几条 SQL 一目了然。",
 		},
 		{

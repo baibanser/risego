@@ -10,7 +10,7 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/baibanser/risego/view"
+	"github.com/baibanser/risego/v2/view"
 )
 
 // VIEW-04：多个独立 Manager 的配置、函数集、Globals 与热更新互不污染。

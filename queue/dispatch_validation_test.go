@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/queue"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/queue"
 )
 
 // v1.7.11 P2-06：Dispatch 对 nil backend/job 显式校验，不再运行期 panic。

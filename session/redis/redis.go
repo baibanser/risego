@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/baibanser/risego/errs"
-	"github.com/baibanser/risego/session"
+	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/session"
 	goredis "github.com/redis/go-redis/v9"
 )
 

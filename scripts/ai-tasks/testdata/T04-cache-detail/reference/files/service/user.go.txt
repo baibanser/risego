@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/baibanser/risego/cache"
+	"github.com/baibanser/risego/v2/cache"
 )
 
 const userDetailTTL = time.Minute

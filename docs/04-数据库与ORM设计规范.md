@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 04 |
-| 版本 | 1.8.2（现行，随框架版本更新） |
+| 版本 | 2.0.0（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 总纲 §8、附录 B；D05/D07/D10/D18/D19/D20；ADR-002/004/005 |
 | 关联文档 | 03（Executor 与 Service 契约）、06（`errs` 错误哨兵） |
@@ -27,7 +27,8 @@
 | 队列投递 | 关键持久事件：与业务写同事务 `DispatchTx`；普通非关键任务：`DispatchDB` | 自定义后端才用 `Dispatch` |
 | 缓存/会话 | HTTP 请求内 `ctx.Session()`；缓存默认 helper（`cache.Remember` 等） | 非 HTTP/自定义流程才用 `session.Load`；需要锁/CAS 等接口能力时直用 `cache.Store` |
 
-写入选型细则见 §5.9（矩阵保留，但默认入口以本表为准）；关联细则见 §5.7；`make:crud` 生成物遵循本表。读取范围：1.x 库默认未声明 `Limit/Page/NoLimit` 仍渲染 `LIMIT 0`（安全空集），推荐显式范围或开启严格模式（`WithRequireQueryLimit`）；Starter 新项目默认启用严格模式，v2.0 计划切换库默认（ADR-058/ADR-064）。
+写入选型细则见 §5.9（矩阵保留，但默认入口以本表为准）；关联细则见 §5.7；`make:resource`（`make:crud` 兼容别名）生成物遵循本表。
+显式增量便利入口（V2.0/ADR-077，不替代本表默认路径）：`Builder.Value/Column/Chunk/OnlyTrashed/Scope`、`Repository.ForceDelete` 与 `type Scope[T]`；仅显式调用，不改变普通 CRUD/分页/软删默认行为（详见 §5.10）。`Field` 是 SQL 选列、`Column` 是提取单列结果（`Value/Column` 不能与显式 `Field` 混用）；`database.QueryBuilder.ScopeWhereCompare` 是受保护条件原语，位于用户条件括号之外，`WhereOr` 无法绕过。读取范围：**默认严格**（ADR-058/ADR-064/ADR-086）——顶层读查询未声明 `Limit/Page/NoLimit` 在构建期返回 `invalid_argument`，不执行 SQL；显式无限制用 `NoLimit()`；`Limit(0)`/非法分页继续报错。1.x 兼容逃生口 `database.WithoutRequireQueryLimit()` / `(*QueryBuilder).WithoutRequireQueryLimit()` / `orm.WithoutRequireQueryLimit[T]()` 仅恢复旧 `LIMIT 0` 安全空集（不是无限读取），嵌入子查询/CTE/UNION 分支不放宽；`WithRequireQueryLimit`/`RequireQueryLimit` 保留为显式要求严格（覆盖逃生口）。
 
 ---
 
@@ -88,32 +89,45 @@ func (User) TableName() string { return "user" }
 ### 2.1 时间戳/软删除列名（ADR-004/ADR-070，已定）
 
 - 默认列名：`created_at` / `updated_at` / `deleted_at`（Laravel 风格）；默认行为不变，Starter/配置不提供全局列名开关。
-- TP5.1 默认是 `create_time` / `update_time` / `delete_time`（源码 `TimeStamp.php:31,37`、`SoftDelete.php:213` 已核实）。`orm.WithTimestampColumns` / `orm.WithDeletedAtColumn` 是**每个 `orm.New` 单独传入的 `RepositoryOption`**（无全局配置）；模型仍嵌入 `orm.Model`，仅 DB 列名映射改变；事务内重建 repo 与子仓储 MUST 重复传入相同选项；Schema 迁移使用 `t.TimestampTZNow("create_time")` 等显式列名（不要使用 `Default("now()")`，普通字符串会被加引号）。
+- TP5.1 默认是 `create_time` / `update_time` / `delete_time`（源码 `TimeStamp.php:31,37`、`SoftDelete.php:213` 已核实）。`orm.WithTimestampColumns` / `orm.WithDeletedAtColumn` 与显式预设 `orm.WithTP51Timestamps[T]()`（等价于同时设置 `create_time`/`update_time`/`delete_time` 三个覆盖列名）是**每个 `orm.New` 单独传入的 `RepositoryOption`**（无全局配置）；模型仍嵌入 `orm.Model`，仅 DB 列名映射改变；事务内重建 repo 与子仓储 MUST 重复传入相同选项；`WithTP51Timestamps` 与 `WithTimestampColumns`/`WithDeletedAtColumn` 在同一个 `orm.New` 混用会在构造期 panic（明确列出冲突选项），重复传入同一预设幂等。Schema 迁移可使用 `schema.TP51TimestampsTZ(t)`（`create_time`/`update_time` 为 `TIMESTAMPTZ NOT NULL DEFAULT now()`，`delete_time` 可空），也可继续使用 `t.TimestampTZNow("create_time")` / `t.TimestampTZ("delete_time").Nullable()` 等显式列名（不要使用 `Default("now()")`，普通字符串会被加引号）。默认列名与 `TimestampsTZ`/`SoftDeletesTZ` 行为不变；TP 预设仅在迁移场景显式使用，Starter/Skills 默认仍推荐 `created_at`/`updated_at`/`deleted_at`。
 
 ```go
 package tpdoc
 
 import (
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/orm"
-	"github.com/baibanser/risego/schema"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/schema"
 )
 
 type LegacyOrder struct{ orm.Model }
 
 func (LegacyOrder) TableName() string { return "legacy_order" }
 
-// 每个 orm.New（含事务内 repo 与子仓储）显式传入覆盖选项；无全局配置。
+// 每个 orm.New（含事务内 repo 与子仓储）显式传入预设；无全局配置；重复传入幂等。
 func NewLegacyRepo(db *database.DB) *orm.Repository[LegacyOrder] {
+	return orm.New[LegacyOrder](db, orm.WithTP51Timestamps[LegacyOrder]())
+}
+
+// 等价的显式选项写法（不可与 WithTP51Timestamps 在同一个 orm.New 中混用）。
+func NewLegacyRepoExplicit(db *database.DB) *orm.Repository[LegacyOrder] {
 	return orm.New[LegacyOrder](db,
 		orm.WithTimestampColumns[LegacyOrder]("create_time", "update_time"),
 		orm.WithDeletedAtColumn[LegacyOrder]("delete_time"),
 	)
 }
 
-// 旧库命名迁移使用 TimestampTZNow/TimestampTZ 显式列名。
+// 迁移定义使用 TP5.1 预设（等价于下方显式 TimestampTZNow/TimestampTZ 列）。
 func CreateLegacyOrder(b *schema.Builder) {
 	b.Create("legacy_order", func(t *schema.Table) {
+		t.BigIncrements("id")
+		schema.TP51TimestampsTZ(t)
+	})
+}
+
+// 等价显式列定义（自定义列名或需要逐列控制时）。
+func CreateLegacyOrderExplicit(b *schema.Builder) {
+	b.Create("legacy_order_explicit", func(t *schema.Table) {
 		t.BigIncrements("id")
 		t.TimestampTZNow("create_time")
 		t.TimestampTZNow("update_time")
@@ -132,7 +146,7 @@ func CreateLegacyOrder(b *schema.Builder) {
 2. 元数据按模型类型由 `parseMeta` 首次使用时反射解析并缓存（`sync.Map`），当前不提供手动注册元数据的 API；`rise make:model` 可生成 `TableName()` 覆盖默认表名。
 3. 反射仅限结构体 → 列映射；MUST NOT 用于依赖注入、方法名派发、路由扫描。
 4. 模型类型参数 `T` MUST 为结构体值类型；`orm.New[*T]` 等指针模型类型在构造期报错并提示使用 `orm.New[T]`（R-02）。
-5. 驱动值映射：有符号整型字段（`int/int8/int16/int32/int64`）接受驱动有符号整数及安全范围内无符号整数，按目标位宽检查溢出；无符号整型字段拒绝负值并检查位宽；字符串到整型仍拒绝，float 字段在构造期拒绝（D18）。PostgreSQL `SMALLINT`（`int2` → `int16`）据此映射到 Go `int` 等字段（R-01）。
+5. 驱动值映射：有符号整型字段（`int/int8/int16/int32/int64`）接受驱动有符号整数及安全范围内无符号整数，按目标位宽检查溢出；无符号整型字段拒绝负值并检查位宽；字符串到整型仍拒绝，float 字段在构造期拒绝（D18）。PostgreSQL `SMALLINT`（`int2` → `int16`）据此映射到 Go `int` 等字段（R-01）。PostgreSQL 数组（`TEXT[]`/`INTEGER[]` 等经 pgx 解码为 `[]any`）映射到 Go 切片（如 `[]string`/`[]int32`/`[]int64`）时逐元素转换并检查类型/溢出；任一元素失败整体返回转换错误且不部分写入；`[]byte` 保持既有字节语义。`UUID` → `string`（标准带连字符格式）、`JSONB` ↔ `map[string]any`（JSON 数字解码为 `float64`）、enum → `string`、`NUMERIC(38,18)` → `string`（保留完整精度）/`decimal.Decimal`/`pgtype.Numeric`、NULL → `nil`/可空指针/零值；`DATE`/`TIMESTAMPTZ` 保留 UTC 时刻与微秒精度（ADR-088，PostgreSQL 18 集成验证）。
 
 ---
 
@@ -157,12 +171,13 @@ users, err := db.Table("user").
 | 条件 | `Where` / `WhereOr` / `WhereIn` / `WhereNotIn` / `WhereNull` / `WhereNotNull` / `WhereBetween` / `WhereLike` / `WhereRaw` / `WhereGroup(fn)` / `WhereOrGroup(fn)` | 全部参数化；`WhereRaw` 静态片段可无参数，含 `?` 时必须与绑定参数数量一致；`WhereGroup`/`WhereOrGroup` 生成括号分组，空分组（回调未添加任何条件）返回 `invalid_argument`（ADR-043/ADR-055） | 已定 |
 | 子查询条件 | `WhereInSubquery(col, sub)` / `WhereNotInSubquery(col, sub)` / `WhereExists(sub)` / `WhereNotExists(sub)` / `WhereColumn(col, op, otherCol)` | 子查询冻结并要求显式 `Limit`/`Page`/`NoLimit`；`WhereColumn` 运算符复用 Join 白名单；OR 组合使用 `WhereOrGroup`（ADR-045） | 已定 |
 | CTE | `With(name, sub)`（ORM 透传 `WithCTE`） | 非递归；名称白名单/去重；参数与主查询共享连续占位符；写路径与聚合拒绝（ADR-045） | 已定 |
-| 复合查询 | `Union(other)` / `UnionAll(other)` 返回 `CompoundQuery`（`OrderBy`/`Limit`/`Page`/`NoLimit`/`Build`/`SQL`/`Query`/`Get`） | 分支冻结并括号包裹；分支需显式行数范围；顶层默认 `LIMIT 0`，严格模式构建期报错（ADR-045/058）；不接受行锁；执行配置取首个分支 | 已定 |
+| 复合查询 | `Union(other)` / `UnionAll(other)` 返回 `CompoundQuery`（`OrderBy`/`Limit`/`Page`/`NoLimit`/`Build`/`SQL`/`Query`/`Get`） | 分支冻结并括号包裹；分支需显式行数范围；顶层默认严格（缺失范围构建期报错）；仅首分支显式 `WithoutRequireQueryLimit` 时顶层恢复 `LIMIT 0`；分支不受逃生口放宽（ADR-045/058/086）；不接受行锁；执行配置取首个分支 | 已定 |
 | 窗口 | `WindowFunc` 枚举 + `NewWindow(fn, col)`（`.Offset/.PartitionBy/.OrderBy/.As/.RowsBetween/.RangeBetween`）+ `SelectWindow(expr)` | 仅允许 SELECT 列表；函数白名单；别名必填；列/偏移校验；`ROWS/RANGE BETWEEN` 固定 frame 边界校验（起终点顺序、非负偏移；RANGE 带偏移要求恰一个 ORDER BY）；`Count`/聚合遇窗口或 CTE 返回 `invalid_argument`（ADR-045/ADR-047） | 已定 |
 | 分组/锁 | `Distinct(cols...)` / `GroupBy(cols...)` / `Having(col, val)` / `HavingRaw(sql, args...)` / `ForUpdate()` / `ForShare()` | `Distinct(cols...)` 生成 `DISTINCT ON`；`Having` 支持比较/NULL，聚合表达式用 `HavingRaw`；行锁须在事务内使用（ADR-043） | 已定 |
 | 连接 | `Join` / `LeftJoin` / `RightJoin` | 表名列名走标识符校验 | 已定 |
 | 聚合 | `Count` / `Sum` / `Avg` / `Max` / `Min` | 返回 `(T, error)`，空集返回 0 | 已定 |
 | 排序 | `OrderBy(col, dir)` | 方向为枚举 `database.Asc/Desc`，禁止字符串拼接 | 已定 |
+| 受保护条件 | `ScopeWhere(col, val)` / `ScopeWhereCompare(col, op, val)` | 渲染在全部用户条件括号之外（AND），`WhereOr/WhereOrGroup` 无法绕过；`ScopeWhereCompare` 仅支持 `=, <>, >, >=, <, <=`，`nil` 仅 `=`→`IS NULL`、`<>`→`IS NOT NULL`；非法运算符/nil 组合返回 `invalid_argument`（ADR-048/077） | 已定（V2.0/ADR-077 增量） |
 | 分页 | `Page(page, perPage)` / `Paginate` | `Paginate` 额外执行 count | 已定 |
 | 写 | `Insert` / `InsertAll` / `Update` / `Delete` / `Increment` / `Decrement` / `Upsert` | `Increment` 原子；金额仍 decimal 运算 | 已定 |
 | 返回 | `Get` / `First` / `Value` / `Scan(&dst)` | `Get` 返回 `[]map[string]any`（TP 心智）；强类型用 `Scan`；主键查询 `Find` 属 `orm.Repository`（见 §5） | 已定 |
@@ -179,10 +194,10 @@ users, err := db.Table("user").
 | `WhereIn(col, vals...)` | 空切片 → 恒假 `1=0` | **TP5.1 实际生成 `IN ('')`**，行为不同，迁移对照表标注 |
 | `WhereBetween(col, a, b)` | `a > b` → `errs.ErrInvalid` | |
 | `Limit(n)` | `n <= 0` → `errs.ErrInvalid`（ADR-005：总纲「Limit(0) 不限制」废止——与 SQL `LIMIT 0` 空集语义及 TP 行为冲突，且是防全表检查的漏洞）；设置后清除既有 `Page`/`NoLimit` 状态 | 无限制读查询用显式 `NoLimit()`；`Limit`/`Page`/`NoLimit` 混用为后调用者覆盖（ADR-058） |
-| 读查询未声明 `Limit`/`Page`/`NoLimit` | 默认生成 `LIMIT 0`，返回**安全空集**（v1.3.3 CORE-004 契约明确化）；可选严格模式（`database.WithRequireQueryLimit()` / `(*QueryBuilder).RequireQueryLimit()` / `orm.WithRequireQueryLimit[T]()`）下改为构建期 `invalid_argument`（提示严格范围模式），不执行 SQL（ADR-058） | 默认保持兼容；严格模式为 opt-in，`First`/`Value`/`Count`/`Paginate` 与显式 `NoLimit()` 放行；调用方应显式选择读取范围；Starter 新项目默认启用严格模式，v2.0 计划切换库默认（ADR-064） |
+| 读查询未声明 `Limit`/`Page`/`NoLimit` | **默认严格**（ADR-086）：构建期 `invalid_argument`（提示严格范围模式），不执行 SQL；仅显式兼容逃生口（`database.WithoutRequireQueryLimit()` / `(*QueryBuilder).WithoutRequireQueryLimit()` / `orm.WithoutRequireQueryLimit[T]()`）恢复 1.x `LIMIT 0` 安全空集 | `First`/`Value`/`Count`/`Paginate`/`CursorPaginate`/`Chunk` 与显式 `NoLimit()` 放行；逃生口不生成无 LIMIT 查询，嵌入子查询/CTE/UNION 分支不放宽；`WithRequireQueryLimit`/`RequireQueryLimit` 保留为显式要求严格（覆盖逃生口）；Starter 模板直接使用默认严格（ADR-058/064/086） |
 | `Value`/`Get`/`QueryRaw` 返回类型（CORE-003） | 文本类列（VARCHAR/CHAR/TEXT 等）返回 `string`（pgx 原生），JSON/JSONB 与数值类型按 pgx 驱动值返回；ORM UUID 主键列映射为字符串 | BINARY/BYTEA 保持 `[]byte`；NULL → `nil`；未命中记录返回错误 |
 | `Update/Delete` 无条件 | panic（防全表误操作；与 TP5.1 抛异常同构，TP 需显式传 `true`） | 逃生口 `AllowFullTable()` |
-| 子查询/CTE/UNION 分支未显式声明行数 | 构建期 `invalid_argument`（避免默认 `LIMIT 0` 静默空集） | 调用 `Limit`/`Page`/`NoLimit`；顶层查询仍默认 `LIMIT 0`（ADR-045） |
+| 子查询/CTE/UNION 分支未显式声明行数 | 构建期 `invalid_argument`（避免默认 `LIMIT 0` 静默空集；逃生口不放宽） | 调用 `Limit`/`Page`/`NoLimit`；顶层默认同样要求显式范围（仅显式逃生口恢复 `LIMIT 0`）（ADR-045/086） |
 | 匿名/子查询行锁 | 子查询/CTE/UNION 分支含 `ForUpdate`/`ForShare` → `invalid_argument` | PostgreSQL UNION 不支持行锁；行锁仅顶层 |
 | `Count`/`Sum`/`Avg`/`Max`/`Min` 遇 CTE/窗口 | `invalid_argument`（不静默忽略语义） | 复合/窗口查询通过 `Get`/`QueryAs[T]` 或先落入 CTE 再统计（ADR-045） |
 | 写操作遇 CTE | `invalid_argument`（Insert/InsertAll/Update/Delete/Upsert/Increment/Decrement） | CTE 仅支持读查询（ADR-045） |
@@ -246,6 +261,7 @@ err = repo.Delete(ctx, 100)
 - 自动/显式预加载：`WithAutoPreload[T]()` 开启仓储默认自动加载（默认关闭）；`Builder.Preload(fields...)` 显式选择、`WithAutoPreload()`/`WithoutAutoPreload()` 覆盖仓储默认。`Get`/`First`/`Paginate`/`CursorPaginate` 统一加载计划：自动关系（声明序）→ 显式 `Preload`（调用序去重）→ `With` 命名预加载器；全部名称先校验（未声明/未注册返回 `invalid_argument`），空结果只校验不执行；`First` 无行先校验名称再返回 `ErrNotFound`。
 - 加载执行：关系加载复用现有 `Load*`（string/UUID 键走 `*Str`），加载时把子仓储执行器重绑到父 `Repository.exec`（同一 tx/DB），并禁用子仓储自动关系/已声明关系（仅加载直接关系一层，避免递归）；HasMany/M2M 无匹配字段为空非 nil 切片，HasOne/BelongsTo 无匹配为 nil。加载错误直接返回；已执行加载器的内存修改不回滚。
 - 投影与事务约束：使用 `Field`/`Distinct`/`GroupBy`/`Having`/`HavingRaw`/`Join` 等自定义投影同时请求关系加载时返回 `invalid_argument`（防止父键未选中/非完整模型）；`Count`/Upsert/写操作不加载关系；事务内关系查询继承父执行器。
+- 查询预算（RG20-032/ADR-088 已实测）：父查询 1 条；HasMany/HasOne/BelongsTo 各 1 条批量 `IN` 查询；ManyToMany 为 2 条（中间表 `IN` + 子表主键 `IN`），与父行数无关——HasMany+HasOne+ManyToMany 合计 5 条、BelongsTo 2 条；`TrackNPlusOne` 报告各分组 `Executions=1`、`Suspicious=false`。`Field` + 关系 `Preload` 返回 `invalid_argument`（无关系加载的字段投影正常）；`LoadHasMany` 等 `Load*` 降级路径同样为 1 条批量查询。集成测试见 `orm/relation_budget_integration_test.go`，租户隔离见 `TestTenantRelationIsolationPostgreSQL`/`TestTenantRelationConstructionFailClosed`（缺失/非法租户在任何 SQL 前 fail-closed）。
 - N+1 观测（`orm/nplusone.go`）：`TrackNPlusOne(ctx, opts...)` 写入请求级 tracker；`Report()` 返回 `QueryCount` 与按表+归一化 SQL 形态聚合的 `Groups`（`Fingerprint` 不含参数值，`MaxArgs`、`Executions`、`Suspicious`），默认阈值 5、最大参数数 2、最多 256 个指纹组；只采集 `Repository.queryRows` 读路径（Get/First/Paginate/Cursor/Find/Load*/预加载），不采集写操作、`Count` 与原生 `DB.Query/Raw`；只报告不阻断、线程安全。
 - 键边界修复：`keyAt` 无符号整数安全转换/溢出返回 `invalid_argument`；所有 `Load*` 及声明式关系统一跳过零值父键（不发 SQL）；子外键列缺失在加载校验阶段（含空父集合）报错。
 
@@ -257,8 +273,8 @@ package ormrel
 import (
 	"context"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
 )
 
 type User struct {
@@ -336,9 +352,9 @@ package ormtenant
 import (
 	"context"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/orm"
-	"github.com/baibanser/risego/tenant"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/tenant"
 )
 
 type Parent struct {
@@ -394,7 +410,8 @@ func BuildTenantRepos(db *database.DB) {
 		orm.WithTenantColumn[Parent]("tenant_id"),
 		orm.WithGlobalManyToMany[Parent, Tag]("Tags", "ID", "doc_tenant_parent_tag_global", "parent_id", "tag_id", tagRepo),
 	)
-	// 严格读范围模式：未声明 Limit/Page/NoLimit 的读查询构建期返回 invalid_argument。
+	// 默认严格范围（ADR-086）：未声明 Limit/Page/NoLimit 的读查询构建期返回 invalid_argument。
+	// DB 显式启用兼容逃生口时，可在仓储上 WithRequireQueryLimit 强制严格。
 	_ = orm.New[Parent](db,
 		orm.WithTenantColumn[Parent]("tenant_id"),
 		orm.WithRequireQueryLimit[Parent](),
@@ -447,11 +464,11 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/baibanser/risego/database"
-	"github.com/baibanser/risego/orm"
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
 )
 
-// Order 是文档示例模型；实际项目中通常由 make:crud 生成。
+// Order 是文档示例模型；实际项目中通常由 make:resource 生成。
 type Order struct {
 	orm.Model
 	Title   string `db:"title"`
@@ -552,15 +569,15 @@ func UpdateExamples(ctx context.Context, db *database.DB, current *Order) error 
 
 ### 5.10 CRUD 生成器字段规格、外键、PATCH 与模块路由（v1.7.19–阶段二，ADR-056/057/060）
 
-- `rise make:crud <Name> [--uuid] --field "name:type[:size][:min=N][:default=V][:unique][:nullable][:updatable|no-update][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]"`（可重复或逗号分隔）；类型：`string/text/int/bigint/bool/decimal/uuid/time/jsonb`。`:nullable` 在迁移生成 `.Nullable()`（无默认值时 Create 校验 `required` 放宽为 `omitempty`）并允许 PATCH `null`；`updatable`/`no-update` 显式覆盖字段更新策略；凭证、金额/余额/积分、状态/权限、租户/归属等敏感列默认不进入 PUT/PATCH 更新，仅显式 `updatable` 才开放。
+- `rise make:resource <Name> [--uuid] [--auth=required|none] [--timestamps=laravel|tp51] --field "name:type[:size][:min=N][:default=V][:unique][:nullable][:updatable|no-update][:ref=table.col][:belongs=Struct][:ondelete=action][:onupdate=action]"`（`make:crud` 保留为兼容别名）（可重复或逗号分隔）；类型：`string/text/int/bigint/bool/decimal/uuid/time/jsonb`。`:nullable` 在迁移生成 `.Nullable()`（无默认值时 Create 校验 `required` 放宽为 `omitempty`）并允许 PATCH `null`；`updatable`/`no-update` 显式覆盖字段更新策略；凭证、金额/余额/积分、状态/权限、租户/归属等敏感列默认不进入 PUT/PATCH 更新，仅显式 `updatable` 才开放。
 - PUT/PATCH 更新链路（ADR-069）：
   - PUT：`Update<Name>Request`/`Update<Name>Input`/Controller/Service/PUT 路由一致生成；PUT 为完整更新，缺失可更新字段按 Go 零值写入；Service 在 `db.Transaction` 内用 tx 重建仓储执行 `UpdateFields(ctx, id, model, orm.FieldsOf[model.X](mask))` 后再 `Find` 返回最新模型（去除前置非原子 `Find`；0 行仍返回 `ErrNotFound`）。
   - PATCH：`Patch<Name>Request` 仅含可更新字段，类型 `orm.Optional[T]`（JSON 缺键=None、null=Null、值=Some；`Validate()` 对 Some 投影执行 `UpdateValidateTag`，空补丁/非 nullable null 返回 `invalid_argument`）；`Patch<Name>Input` 带 `db` 标签；Service 在 `db.Transaction` 内 `UpdatePatch(ctx, id, orm.PatchOf[model.X](&in))` 后 `Find` 返回最新模型；Controller 先 `ctx.Bind` 再 `req.Validate()`；路由注册 `PATCH /<table>/{id}`；敏感/禁改字段仍不进入更新。无可更新字段时 PUT/PATCH 均返回 `invalid_argument`。
   - 生成测试（ADR-069/071）：除 `validate/<table>_test.go`、无 DB 的 `controller/<table>_test.go`（响应 DTO 字段/敏感列排除）与 `routes/<table>_test.go`（auth nil panic、未认证 401）外，生成 `service/<table>_integration_test.go`（`//go:build integration`，`RISEGO_TEST_PG_DSN` 隔离 schema 覆盖 Create/Find/Paginate/Update/Patch/Delete、UUID 主键、nullable PATCH 与 BelongsTo Preload）。
-  - 生成项目迁移接线：Starter 生成 `database/migrations/migrations.go`（`migrations.All()` 返回 `rise:generated` 标记区迁移），bootstrap 向 `cli.Options.Migrations` 注入；`make:crud` 原子追加标记区并保留手工条目，e2e 运行生成项目 `go run . migrate` 与 `go test -tags integration ./app/...`。
+  - 生成项目迁移接线：Starter 生成 `database/migrations/migrations.go`（`migrations.All()` 返回 `rise:generated` 标记区迁移），bootstrap 向 `cli.Options.Migrations` 注入；`make:resource` 原子追加标记区并保留手工条目，e2e 运行生成项目 `go run . migrate` 与 `go test -tags integration ./app/...`。
   - 当前生成模型字段为值类型，SQL `NULL` 读回按 ORM 现有映射归零；`:nullable` 仅影响列可空性、Create 校验与 PATCH null 校验，响应 DTO 不区分 NULL 与零值（需要时用自定义 DTO/查询；可空响应 DTO 另立项）。
-- 关联生成边界（O07，ADR-069）：当前仅 `belongs=Struct` 生成 BelongsTo 声明，生成 Service 对声明关系在 `Find`/`Paginate` 显式 `Preload`；不默认 `WithAutoPreload`，响应 DTO 仍只含本表字段（避免泄漏目标模型敏感列）。HasMany/HasOne/ManyToMany 及 UUID 主键目标模型仍需按 §5.7 手工声明（含租户策略）；生成器默认主键为 `int64`；`make:crud --uuid` 显式生成 UUID 主键（ADR-071：`orm.UUIDModel` + `orm.WithUUIDPK` + `t.UUID`/`Raw` 默认 `gen_random_uuid()`，路径参数使用 `ParamUUID`，响应/DTO 主键为 string），关系目标仓储的额外选项仍需按 §5.7 显式声明。未通过 `--field` 扩展反向关系/中间表生成，因为单模型列规格无法可靠推断目标主键、外键列、中间表与租户模式；需要时另立显式 `make:relation` 设计。
-- 模块路由与目录参数：`--dir <module>` 仅接受小写字母开头、`a-z0-9_` 组成的模块标识符；`make:crud` 与单项 `make:model/service/controller/validate` 均生成到 `app/<module>/...`。路由生成到 `app/<module>/routes/<table>.go`（`package routes`，导出 `Register<Name>Routes(g, ctrl, auth)`，认证包装由装配层显式传入，starter 导出 `routes.RequireAuth`），不再写入根 `routes`；生成器先预检全部目标冲突并独占创建，失败回滚且不留下半套文件，已有文件不覆盖。可选先用 `rise make:module <module>` 创建标准模块骨架（拒绝 `common`/非法标识符、不修改 bootstrap/根 routes，详见 docs/02 §8/ADR-061）。
+- 关联生成边界（O07，ADR-069）：当前仅 `belongs=Struct` 生成 BelongsTo 声明，生成 Service 对声明关系在 `Find`/`Paginate` 显式 `Preload`；不默认 `WithAutoPreload`，响应 DTO 仍只含本表字段（避免泄漏目标模型敏感列）。HasMany/HasOne/ManyToMany 及 UUID 主键目标模型仍需按 §5.7 手工声明（含租户策略）；生成器默认主键为 `int64`；`make:resource --uuid`（兼容 `make:crud --uuid`）显式生成 UUID 主键（ADR-071：`orm.UUIDModel` + `orm.WithUUIDPK` + `t.UUID`/`Raw` 默认 `gen_random_uuid()`，路径参数使用 `ParamUUID`，响应/DTO 主键为 string），关系目标仓储的额外选项仍需按 §5.7 显式声明。未通过 `--field` 扩展反向关系/中间表生成，因为单模型列规格无法可靠推断目标主键、外键列、中间表与租户模式；需要时另立显式 `make:relation` 设计。
+- 模块路由与目录参数：`--dir <module>` 仅接受小写字母开头、`a-z0-9_` 组成的模块标识符（生成模块入口时拒绝 Go 关键字/`main`/`common`）；`make:resource`（`make:crud` 兼容别名）与单项 `make:model/service/controller/validate` 均生成到 `app/<module>/...`（单项生成可独立编译最小骨架）。路由生成到 `app/<module>/routes/<table>.go`（`package routes`，导出 `Register<Name>Routes(g, ctrl, auth)`，认证包装由生成的 `bootstrap/modules_gen.go` 显式传入，starter 导出 `routes.RequireAuth`），不再写入根 `routes`；生成器先预检全部目标冲突并独占创建，失败回滚且不留下半套文件，已有文件不覆盖。生成器自动创建/维护 `app/<module>/module.go` 与 `bootstrap/modules_gen.go` 标记区（不修改 `bootstrap/app.go`/根 routes）；可先用 `rise make:module <module>` 创建标准模块骨架（详见 docs/02 §8/ADR-061/ADR-073）。`--auth=none` 仅本地学习/原型（默认 `required`；生成路由不接收认证包装并带 `//rise:auth=none` 标记，`rise doctor --security` 告警，禁止生产默认推荐）；`--timestamps=tp51` 生成 `create_time/update_time/delete_time` 列：迁移调用 `schema.TP51TimestampsTZ(t)`（等价于 `TimestampTZNow`/`TimestampTZ("delete_time").Nullable()`）且唯一索引 `WHERE delete_time IS NULL`，Service 注入 `orm.WithTP51Timestamps[model.X]()`（等价于 `WithTimestampColumns`/`WithDeletedAtColumn`，与显式选项混用构造期 panic；默认仍为 `laravel`：`TimestampsTZ`/`SoftDeletesTZ`/`deleted_at IS NULL`；不新增全局配置）。
   - `decimal`：Go `decimal.Decimal`，迁移 `t.Decimal(col, precision, scale)`；可写 `amount:decimal[:precision[:scale]]`（默认 `20,2`，precision 1..1000、scale 0..precision），校验 `required`/`omitempty`；合法样本 `decimal.RequireFromString("12.34")`。
   - `uuid`：Go `string` + `t.UUID(col)`，校验 `required,uuid`/`omitempty,uuid`；合法样本标准 UUID 字符串。
   - `time`：Go `time.Time` + `t.TimestampTZ(col)`，校验 `required`/`omitempty`；合法样本 `time.Date(...)`。
@@ -571,7 +588,7 @@ func UpdateExamples(ctx context.Context, db *database.DB, current *Order) error 
   - `belongs=Struct`（必须同时声明 `ref`）：模型追加关系字段（字段名与目标类型为 `*Struct`，标签 `db:"-"` 与 `json:"-"`）；生成 Service 通过 `new<Name>Repo(exec database.Executor)` 工厂注入 `orm.WithBelongsTo[model.Order, model.User]("User", "UserID", "id", orm.New[model.User](exec))`（占位名按实际模型替换），并在 `Find`/`Paginate` 显式 `.Preload("User")`（不默认 `WithAutoPreload`）。示例：
 
 ```text
-rise make:crud Order --field "title:string:64,user_id:bigint:ref=user.id:belongs=User:ondelete=cascade"
+rise make:resource Order --field "title:string:64,user_id:bigint:ref=user.id:belongs=User:ondelete=cascade"
 ```
 
   - 约束：`belongs` 目标模型须已生成在同一 `app/<moduleDir>/model` 包；生成 Controller 响应 DTO 仍只含本表字段，Service 默认对声明关系显式 `Preload`（不嵌套进 DTO）；`HasMany`/`HasOne`/`ManyToMany` 及 UUID 主键目标模型仍需手工声明/选项（默认 int64；`--uuid` 生成 UUID 主键，见 ADR-071）。
@@ -588,6 +605,23 @@ t.UniqueIndex("username").Where("deleted_at IS NULL")
 
 ---
 
+## 5.10 ORM 查询、软删除与 Scope 增量辅助（V2.0/ADR-077）
+
+以下为显式增量便利方法（不替代 §0.1 默认路径，不改变既有 `Delete` 软删除/`Unscoped`/`Field`/默认严格范围语义）：
+
+| 方法 | 语义与边界 |
+| --- | --- |
+| `Builder.Value(ctx, col) (any, error)` | 单行单列读取（内部等价 `Limit(1)`，默认严格下放行）；未命中 `errs.ErrNotFound`；不能与显式 `Field` 混用（`invalid_argument`）；返回驱动值（`any`），需要类型断言 |
+| `Builder.Column(ctx, col) ([]any, error)` | 多行单列读取；默认严格下必须显式 `Limit/Page/NoLimit`（缺失 `invalid_argument` 且 0 SQL），仅显式逃生口恢复 `LIMIT 0` 安全空集；空结果返回非 nil 空切片；不能与 `Field` 混用；不执行行映射/预加载 |
+| `Builder.Chunk(ctx, size int, fn func([]T) error) error` | 按主键 keyset 分块（自身提供范围，默认严格下放行；`size>0`/`fn!=nil`）；不得与 `Limit/Page/NoLimit` 混用；默认主键升序，显式排序初版仅允许主键单列 `Asc/Desc`（其他/多列 `invalid_argument`）；keyset 条件经 `ScopeWhereCompare` 放入受保护 scopes，`WhereOr` 无法绕过；每块执行现有映射与预加载计划；`fn` 错误立即停止；不承诺跨块事务快照一致；显式 `Field` 必须包含主键列 |
+| `Builder.OnlyTrashed() *Builder[T]` | 仅启用软删除的模型可用（否则延迟 `invalid_argument`）；将默认 `deleted_at IS NULL` 替换为受保护 `deleted_at IS NOT NULL`（不能同时出现两条件）；仍叠加租户 scopes；与 `Unscoped` 双向互斥（`invalid_argument`）；重复调用幂等 |
+| `Builder.Scope(scopes ...Scope[T]) *Builder[T]`、`type Scope[T] func(*Builder[T])` | 普通 Go 函数按传入顺序应用，无反射/标签扫描/包级状态；nil scope 忽略；不绕过租户/软删除约束；可复用模型包范围函数 |
+| `Repository.ForceDelete(ctx, id) error` | 按主键物理 `DELETE`（不附加 `deleted_at` 条件、可清理已软删行）；租户 fail-closed（缺租户 `unauthorized`，SQL 带租户条件）；影响 0 行 `errs.ErrNotFound`；触发 `BeforeDelete/AfterDelete`（Hook 目标经 `Unscoped().Where(pk,id).First` 加载；Before 错误不删除，After 错误传播）；不改变普通 `Delete` 的软删除行为 |
+
+所有延迟构建错误（`OnlyTrashed` 无软删/互斥等）在任意终结方法执行 SQL 前返回；定位/错误继续遵循 `errs` 约定（非法参数 `invalid_argument`，未命中 `ErrNotFound`）。租户 fail-closed 与 `Hooks` 语义沿用 §5.1/ADR-059。不新增 `Collection`/多态/嵌套预载/关联统计（P2 评估）。
+
+---
+
 ## 6. 分页（已定）
 
 ```text
@@ -599,6 +633,8 @@ page, err := repo.Query(ctx).Where("status", 1).Paginate(ctx, page, 15)
 - `Paginate` 的 `perPage` 与 `CursorPaginate` 的 `limit` 限定 1..100（v1.7.9），超限返回 `invalid_argument`；脚手架生成 Controller 将 HTTP `per_page` clamp 到 1..100。
 - `CursorPaginate` 与 `Paginate` 均执行统一预加载/关系加载计划（ADR-046）：`CursorPaginate` 先裁剪到 `limit` 并编码 `NextCursor`，再对最终返回项执行关系与命名预加载器（探测行不参与加载，加载器修改不回写游标）；空结果/无行同样先校验名称。
 - `Total > 10000` 文档推荐 keyset；`Cursor` P1。
+- `Builder.Chunk`（V2.0/ADR-077）以主键 keyset 分块（每块 `LIMIT size` + 受保护主键比较 scope），不承诺跨块快照一致；不能与 `Limit/Page/NoLimit` 混用，显式排序仅允许主键单列 `Asc/Desc`；`size<=0`/`fn==nil`/非法排序/混用返回 `invalid_argument`。
+- HTML 分页输出（V2.0/ADR-076）：`(*paginate.Result[T]).PageInfo(baseURL)` 返回 `PageInfo{Page,PerPage,Total,BaseURL,Query}`；`paginate.Links(PageInfo, opts...)` 只生成受控 `<ul class="pagination">`（页码参数默认 `page`，`WithPageParam`/`WithPrevNextLabels` 可调），保留非页码查询参数并排除原页码参数，URL/参数/文案全部转义，`Page` 越界钳制到 `[1,LastPage]`；`Total<=0`/`PerPage<=0`/单页返回空 HTML。Web/Admin Starter 经 `WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`），`view` 不依赖 `paginate`；仅该受信函数返回 `template.HTML`，普通变量保持自动转义。
 
 ---
 
@@ -614,7 +650,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 ```
 
 1. 事务显式传参；MUST NOT 经 ctx 隐式携带。
-2. 事务内误用 `db`：Debug 构建 `WithTxGuard` 检测并 panic。
+2. 事务内误用 `db`：Debug 构建 `WithTxGuard` 检测并 panic；检测在 SQL 构建/范围校验之前执行，不会被严格范围错误掩盖（ADR-088）。
 3. 闭包 error → 回滚；panic → 回滚后重抛（Recover 转 500）。
 4. 提交失败 MUST 返回调用者。
 5. 嵌套：`tx.Transaction` 用 `SAVEPOINT`，默认两层，超过三层（创建第 4 层）Warn 告警。错误传播契约（v1.3.3 CORE-005 明确，v1.7.x ADR-037 加固）：
@@ -624,7 +660,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 6. 隔离级别选项 `database.Isolation(Serializable)`；默认 ReadCommitted。
 7. 序列化冲突（40001）提供 `db.WithRetry(3, fn)` 指数退避，仅幂等操作。
 8. ctx 取消 MUST 回滚并释放连接（测试覆盖）。
-9. 事务后钩子（ADR-003/050）：`tx.OnCommit(func())`；事件侧 `bus.DispatchAfterCommit(ctx, tx, event)` 显式传 tx，**删除**「检测 ctx 无事务自动派发」语义。OnCommit 为进程内尽力交付；有界队列满默认降级独立 goroutine（不丢弃、不阻塞提交），`database.WithOnCommitOverflow(database.OnCommitOverflowSync)` 可显式同步降级，`WithOnCommitFailureHandler` + `Tx.OnCommitError` 观测失败；事件 `event.WithErrorHandler` 观测异步监听失败；关键持久事件 MUST 使用 `queue.DispatchTx`（ADR-042/050）。
+9. 事务后钩子（ADR-003/050/083）：`tx.OnCommit(func())`；事件侧 `bus.DispatchAfterCommit(ctx, tx, event)` 显式传 tx，**删除**「检测 ctx 无事务自动派发」语义。OnCommit 为进程内尽力交付；有界队列满时默认降级执行（不丢弃、不阻塞提交路径），溢出 goroutine 并发上限默认 64（`WithOnCommitOverflowLimit(n)`：n>0 显式上限，n<=0 回退默认 64，达到上限后在当前提交路径内联执行，不存在无界 goroutine 路径，ADR-083）；`database.WithOnCommitOverflow(database.OnCommitOverflowSync)` 可显式同步降级，`WithOnCommitFailureHandler` + `Tx.OnCommitError` 观测失败；事件 `event.WithErrorHandler` 观测异步监听失败；关键持久事件 MUST 使用 `queue.DispatchTx`（ADR-042/050）。
 10. 队列事务性投递（v1.4.0 D，ADR-018）：`queue.DispatchTx(ctx, tx, job, opts...)` 在业务事务内直插 `rise_jobs`——任务与业务写同事务原子提交（Transactional Outbox，PostgreSQL）；幂等消费责任边界见 `docs/queue-contract.md`。
 
 ---
@@ -698,7 +734,7 @@ Schema Builder 扩展（v1.7.18，ADR-044）：
 - 队列 `RetryFailed` 在单事务内恢复 `max_attempts/priority/trace_id`（`FailedJob.TraceID` 可读取）。
 - 慢查询日志与指标使用 `WithSlowQueryThreshold` 配置阈值（`metrics.ObserveDBQueryWithSlowThreshold`）。
 - RBAC 权限缓存（v1.7.9）：`NewStoreWithCache` 仅限单实例且共用同一 Store 实例，写操作只清空本实例缓存；多实例/多进程必须使用实时查库的 `NewStore` 或应用自建共享失效机制。
-- OnCommit 执行器（v1.7.9）：`database.New` 默认启用有界执行器（Workers=2、Queue=256，可用 `WithOnCommitConfig` 覆盖）；R-07/ADR-042 起队列满降级为独立 goroutine 执行并记 Warn（不丢弃、不阻塞提交路径，`WaitOnCommit`/`DB.Close` 仍等待），ADR-050 新增 `WithOnCommitOverflow`（显式 Sync 同步降级）、`WithOnCommitFailureHandler`/`Tx.OnCommitError` 失败观测与 `event.WithErrorHandler`；`DB.Close` 默认 5s 宽限排空；仍为进程内尽力交付，关键持久事件使用 `queue.DispatchTx`。
+- OnCommit 执行器（v1.7.9；ADR-083 加固）：`database.New` 默认启用有界执行器（Workers=2、Queue=256，可用 `WithOnCommitConfig` 覆盖）；R-07/ADR-042 起队列满降级执行并记 Warn（不丢弃、不阻塞提交路径；`WaitOnCommit`/`DB.Close` 仍等待）。V2.0/ADR-083 起溢出 goroutine 并发上限默认 64，`WithOnCommitOverflowLimit(n)` 的 n>0 使用显式上限、n<=0 回退默认上限，达到上限后在提交路径内联执行（不丢弃、不新增 goroutine，可能短暂阻塞该提交）；ADR-050 的 `WithOnCommitOverflow`（显式 Sync 同步降级）、`WithOnCommitFailureHandler`/`Tx.OnCommitError` 失败观测与 `event.WithErrorHandler` 保持；`DB.Close` 默认 5s 宽限排空；仍为进程内尽力交付，关键持久事件使用 `queue.DispatchTx`。
 
 ## 10. 附录：TP → RiseGo 迁移对照表（M1 产出初版，本文档预登记行）
 
@@ -724,7 +760,7 @@ package dbdoc
 import (
 	"fmt"
 
-	"github.com/baibanser/risego/database"
+	"github.com/baibanser/risego/v2/database"
 )
 
 // ExampleQuery 演示 QueryBuilder 构建（Build 为纯函数，离线可测；
@@ -750,5 +786,5 @@ func ExampleQuery() {
 - `UpdateByIDs`/`DeleteByIDs` 无钩子 raw 路径按参数预算与 5000 ID 上限去重分块；带钩子路径保持既有逐行/部分成功语义，非事务下部分失败会部分生效（需原子性请在 `DB.Transaction` 内调用）。
 - `database.wrapDBMessage` / `queue.wrapDB` 对 `context.Canceled` 统一返回 `*errs.Error`（`client_closed`，499，保留 cause）；`Insert`/`InsertGetID` 空数据返回 `invalid_argument`；`InsertAll` 返回真实 `RowsAffected`。
 - B-14 复核结论：**维持**“仅 `ScopeWhere` 的 Update/Delete/Increment 仍 panic（作用域条件不替代显式业务写条件）”的冻结契约（see §5.8 与 `docs/security-checklist.md`）；Insert/InsertGetID/InsertAll 携带 ScopeWhere 返回 `invalid_argument`，Upsert 的 ScopeWhere 列须同时进入 data 与 conflictCols 且值匹配（N-02/ADR-055）。
-- OnCommit 新增可选 `WithOnCommitOverflowLimit(n)`（默认不限制；超限时溢出回调内联执行不新增 goroutine）。
+- OnCommit 溢出 goroutine 上限 `WithOnCommitOverflowLimit(n)`（V2.0/ADR-083：默认上限 64；n>0 显式上限，n<=0 回退默认 64；超限时溢出回调内联执行不新增 goroutine；不再允许无界扩张）。
 - 关联加载预解析父键字段索引（空父集仍不校验父字段）；`Create`/`Save` 复用单一 `now`；Patch 对 nil `*Optional[T]` 返回 `invalid_argument`。

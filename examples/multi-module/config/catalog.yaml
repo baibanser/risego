@@ -1,4 +1,4 @@
 # 模块级配置示例（ADR-068）：模块消费方定义类型并在 bootstrap 显式 config.Load[CatalogConfig]("catalog")。
-# 环境变量覆盖按 Go 字段名大写：RISEGO_CATALOG_CURRENCY / RISEGO_CATALOG_REFRESH_AFTER。
+# 环境变量覆盖按 Go 字段名大写：RISEGO_CATALOG_CURRENCY / RISEGO_CATALOG_REFRESHAFTER（Go 字段名整体大写；嵌套字段用 _ 连接）。
 currency: CNY
 refresh_after: 5m
