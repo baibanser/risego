@@ -8,7 +8,7 @@
 - 最低 Go 版本：**1.27**（坚持 1.27，不承诺更低版本；CI 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，版本调整仅在 minor 评审显式决策）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
 - 许可证：MIT
 - 采用与验证：真实用户测试/项目采用记录见 [docs/adopters.md](docs/adopters.md)（当前 0 条，待验证；不将目标表述为已达成）
-- 当前版本：**v2.0.0（V2.0 主版本：TP5.1 体验对齐、模块路径 `/v2` 与 17 项签名兼容裁决；详见 `CHANGELOG.md` 与 ADR-073–092）**：`minimal` 默认模板/多模块闭环/Quick Start 完整 CRUD+分页；路由选项/资源 PATCH/验证 `tp` 兼容层与实例验证器；ORM 关联推荐路径/查询辅助/严格范围默认；Session/Cookie 安全与便利 API；模板 L2/分页；CLI `make:resource/command/middleware`；AI 任务集 T01–T15 与受控盲测首轮 15/20=75%（未达 ≥90% 目标，强隔离复跑待执行）；公开导出 API 相对 v1.8.2 为 major BREAKING（0 移除/17 签名变更，ADR-092 放行）；
+- 当前版本：**v2.0.0（V2.0 主版本：TP5.1 体验对齐、模块路径 `/v2` 与 17 项签名兼容裁决；详见 `CHANGELOG.md` 与 ADR-073–092）**：`minimal` 默认模板/多模块闭环/Quick Start 完整 CRUD+分页；路由选项/资源 PATCH/验证 `tp` 兼容层与实例验证器；ORM 关联推荐路径/查询辅助/严格范围默认；Session/Cookie 安全与便利 API；模板 L2/分页；CLI `make:resource/command/middleware`；AI 任务集 T01–T15 与受控盲测首轮 15/20=75%、r3 受控盲测 19/20=95% 达 ≥90% 目标（受控盲测口径，非独立容器/OS 账户强隔离）；公开导出 API 相对 v1.8.2 为 major BREAKING（0 移除/17 签名变更，ADR-092 放行）；
   v1.7.23（替代发布 v1.7.22：第二轮复审整改与 CRUD 生成器增强 + CI lint/mkdocs/测试稳定性/覆盖率门禁/服务镜像源修复，ADR-053–057）：复核/复审整改涵盖行锁与分页顺序、Count 子查询、游标选列校验、调度优雅排空、热路径与性能治理、多租户/ORM 写路径边界、Schema 索引默认命名与 63 字节截断、`ScopeWhere` 写路径守卫、空分组报错、Queue OTel 快路径与 4xx 默认错误日志 Info；`make:crud --field` 扩展 decimal/uuid/time/jsonb、软删除部分唯一索引、外键 `ref=table.col` 与 `belongs=Struct`（BelongsTo）生成；`api-surface.json` 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更；
   v1.7.22（未完成发布，标签保留不移动）：CI 服务容器拉取 `public.ecr.aws` postgres/redis 镜像触发 `Data limit exceeded`，已由 v1.7.23 替代；
   v1.7.21（未完成发布，标签保留不移动）：CI `--short` 查询超时测试偶发失败与分项覆盖率门禁（crypt/orm/migrate/idempotency 低于基线）失败，已由 v1.7.22 替代；
@@ -535,7 +535,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 | — | [队列契约](docs/queue-contract.md)（Outbox 标准） / [幂等处理规范](docs/idempotency.md) | 异步可靠性与幂等示例（`examples/blog-api`、`examples/idempotency`） |
 | — | [PostgreSQL 高级能力配方](docs/pg-advanced.md) / [采用与验证台账](docs/adopters.md) | COPY/LISTEN/NOTIFY/全文检索/pgvector 边界；真实采用记录（当前 0 条待验证） |
-| — | [AI 开发任务集](docs/ai-tasks.md) / [AI 任务结果台账](docs/ai-task-ledger.md) | T01–T15 任务文档、夹具/验收脚本与正式结果（首轮 T01–T05 5 条开卷并行记录，未形成总体通过率结论；T06–T15 受控盲测首轮 20 条首次通过 15/20=75%，未达 ≥90% 目标，失败澄清后回归 5/5，强隔离完整复跑待执行；与真实采用台账分开） |
+| — | [AI 开发任务集](docs/ai-tasks.md) / [AI 任务结果台账](docs/ai-task-ledger.md) | T01–T15 任务文档、夹具/验收脚本与正式结果（首轮 T01–T05 5 条开卷并行记录，未形成总体通过率结论；T06–T15 受控盲测首轮 20 条首次通过 15/20=75%，失败澄清后回归 5/5；r3 受控盲测 20 条首次通过 19/20=95% 达 ≥90% 目标（工作区裁剪+提示词级，非强隔离，强隔离完整复跑待执行）；与真实采用台账分开） |
 | — | [示例矩阵](examples/README.md) | 官方示例覆盖能力、运行/测试命令与对应 AI 任务 |
 
 ## 里程碑
