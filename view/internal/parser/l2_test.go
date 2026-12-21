@@ -63,6 +63,32 @@ func TestParseL2StructureErrors(t *testing.T) {
 	}
 }
 
+func TestParseL2CaseClosingTag(t *testing.T) {
+	valid := []string{
+		`{switch name="status"}{case value="1"}one{/case}{default /}other{/switch}`,
+		`{switch name="status"}{case value="1"}one{/case}{case value="2"}two{/case}{/switch}`,
+		`{switch name="status"}{case value="1"}one{case value="2"}two{/case}{default /}other{/switch}`,
+		`{switch name="status"}{case value="1"}{if condition="$x"}x{/if}{/case}{/switch}`,
+		`{switch name="outer"}{case value="1"}{switch name="inner"}{case value="2"}y{/case}{/switch}{/case}{/switch}`,
+	}
+	for _, src := range valid {
+		if _, err := Parse("ok.html", []byte(src)); err != nil {
+			t.Fatalf("带 {/case} 写法应可解析: %q err=%v", src, err)
+		}
+	}
+	invalid := []string{
+		`{switch name="x"}{/case}{/switch}`,
+		`{switch name="x"}{case value="1"}x{/case}{/case}{/switch}`,
+		`{switch name="x"}{default /}{/case}{/switch}`,
+		`{switch name="x"}{case value="1"}{if condition="$a"}x{/case}{/if}{/switch}`,
+	}
+	for _, src := range invalid {
+		if _, err := Parse("bad.html", []byte(src)); err == nil {
+			t.Fatalf("非法 {/case} 应解析失败: %q", src)
+		}
+	}
+}
+
 func TestParseL2FuzzSeeds(t *testing.T) {
 	seeds := []string{
 		`{switch name="status"}{case value="1|3"}A{default /}B{/switch}`,

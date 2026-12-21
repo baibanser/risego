@@ -44,7 +44,15 @@ func Parse(file string, src []byte) (*Program, *tmplerr.Error) {
 			if len(frames) == 1 {
 				return nil, l.errAt(tok.Start, "多余的闭合标签 {/%s}", name)
 			}
-			top := frames[len(frames)-1].tag
+			topFrame := &frames[len(frames)-1]
+			top := topFrame.tag
+			if name == "case" && top.Name == "switch" {
+				if !topFrame.branchCase || !topFrame.branchOpen {
+					return nil, l.errAt(tok.Start, "多余的闭合标签 {/case}")
+				}
+				topFrame.branchOpen = false
+				continue
+			}
 			if top.Name != name {
 				return nil, l.errAt(tok.Start, "标签 {%s} 与闭合标签 {/%s} 不匹配", top.Name, name)
 			}
@@ -57,12 +65,14 @@ func Parse(file string, src []byte) (*Program, *tmplerr.Error) {
 			}
 			switch {
 			case tag.Name == "case" || tag.Name == "default":
-				top := frames[len(frames)-1].tag
-				if top.Name != "switch" {
+				topFrame := push()
+				if topFrame.tag.Name != "switch" {
 					return nil, l.errAt(tag.PosOffset, "标签 {%s} 只能出现在 {switch} 内", tag.Name)
 				}
+				topFrame.branchCase = tag.Name == "case"
+				topFrame.branchOpen = tag.Name == "case"
 				tag.SelfClose = true
-				*push().body = append(*push().body, tag)
+				*topFrame.body = append(*topFrame.body, tag)
 			case tag.Name == "elseif" || tag.Name == "else":
 				top := frames[len(frames)-1].tag
 				if top.Name != "if" {
@@ -85,8 +95,10 @@ func Parse(file string, src []byte) (*Program, *tmplerr.Error) {
 }
 
 type frame struct {
-	tag  *TagNode
-	body *[]Node
+	tag        *TagNode
+	body       *[]Node
+	branchCase bool // switch frame：最近分支是否为 case（而非 default/尚未出现）
+	branchOpen bool // switch frame：最近 case 尚未遇到 {/case} 可选闭合标签
 }
 
 type parser struct {

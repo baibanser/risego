@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 04 |
-| 版本 | 2.0.0（现行，随框架版本更新） |
+| 版本 | 2.0.1（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 总纲 §8、附录 B；D05/D07/D10/D18/D19/D20；ADR-002/004/005 |
 | 关联文档 | 03（Executor 与 Service 契约）、06（`errs` 错误哨兵） |
@@ -577,7 +577,7 @@ func UpdateExamples(ctx context.Context, db *database.DB, current *Order) error 
   - 生成项目迁移接线：Starter 生成 `database/migrations/migrations.go`（`migrations.All()` 返回 `rise:generated` 标记区迁移），bootstrap 向 `cli.Options.Migrations` 注入；`make:resource` 原子追加标记区并保留手工条目，e2e 运行生成项目 `go run . migrate` 与 `go test -tags integration ./app/...`。
   - 当前生成模型字段为值类型，SQL `NULL` 读回按 ORM 现有映射归零；`:nullable` 仅影响列可空性、Create 校验与 PATCH null 校验，响应 DTO 不区分 NULL 与零值（需要时用自定义 DTO/查询；可空响应 DTO 另立项）。
 - 关联生成边界（O07，ADR-069）：当前仅 `belongs=Struct` 生成 BelongsTo 声明，生成 Service 对声明关系在 `Find`/`Paginate` 显式 `Preload`；不默认 `WithAutoPreload`，响应 DTO 仍只含本表字段（避免泄漏目标模型敏感列）。HasMany/HasOne/ManyToMany 及 UUID 主键目标模型仍需按 §5.7 手工声明（含租户策略）；生成器默认主键为 `int64`；`make:resource --uuid`（兼容 `make:crud --uuid`）显式生成 UUID 主键（ADR-071：`orm.UUIDModel` + `orm.WithUUIDPK` + `t.UUID`/`Raw` 默认 `gen_random_uuid()`，路径参数使用 `ParamUUID`，响应/DTO 主键为 string），关系目标仓储的额外选项仍需按 §5.7 显式声明。未通过 `--field` 扩展反向关系/中间表生成，因为单模型列规格无法可靠推断目标主键、外键列、中间表与租户模式；需要时另立显式 `make:relation` 设计。
-- 模块路由与目录参数：`--dir <module>` 仅接受小写字母开头、`a-z0-9_` 组成的模块标识符（生成模块入口时拒绝 Go 关键字/`main`/`common`）；`make:resource`（`make:crud` 兼容别名）与单项 `make:model/service/controller/validate` 均生成到 `app/<module>/...`（单项生成可独立编译最小骨架）。路由生成到 `app/<module>/routes/<table>.go`（`package routes`，导出 `Register<Name>Routes(g, ctrl, auth)`，认证包装由生成的 `bootstrap/modules_gen.go` 显式传入，starter 导出 `routes.RequireAuth`），不再写入根 `routes`；生成器先预检全部目标冲突并独占创建，失败回滚且不留下半套文件，已有文件不覆盖。生成器自动创建/维护 `app/<module>/module.go` 与 `bootstrap/modules_gen.go` 标记区（不修改 `bootstrap/app.go`/根 routes）；可先用 `rise make:module <module>` 创建标准模块骨架（详见 docs/02 §8/ADR-061/ADR-073）。`--auth=none` 仅本地学习/原型（默认 `required`；生成路由不接收认证包装并带 `//rise:auth=none` 标记，`rise doctor --security` 告警，禁止生产默认推荐）；`--timestamps=tp51` 生成 `create_time/update_time/delete_time` 列：迁移调用 `schema.TP51TimestampsTZ(t)`（等价于 `TimestampTZNow`/`TimestampTZ("delete_time").Nullable()`）且唯一索引 `WHERE delete_time IS NULL`，Service 注入 `orm.WithTP51Timestamps[model.X]()`（等价于 `WithTimestampColumns`/`WithDeletedAtColumn`，与显式选项混用构造期 panic；默认仍为 `laravel`：`TimestampsTZ`/`SoftDeletesTZ`/`deleted_at IS NULL`；不新增全局配置）。
+- 模块路由与目录参数：`--dir <module>` 仅接受小写字母开头、`a-z0-9_` 组成的模块标识符（生成模块入口时拒绝 Go 关键字/`main`/`common`）；`make:resource`（`make:crud` 兼容别名）与单项 `make:model/service/controller/validate` 均生成到 `app/<module>/...`（单项生成可独立编译最小骨架）。路由生成到 `app/<module>/routes/<table>.go`（`package routes`，导出 `Register<Name>Routes(g, ctrl, auth)`，认证包装由生成的 `bootstrap/modules_gen.go` 显式传入，starter 导出 `routes.RequireAuth`），不再写入根 `routes`；生成器先预检全部目标冲突并独占创建，失败回滚且不留下半套文件，已有文件不覆盖。生成器自动创建/维护 `app/<module>/module.go` 与 `bootstrap/modules_gen.go` 标记区（不修改 `bootstrap/app.go`/根 routes）；可先用 `rise make:module <module>` 创建标准模块骨架（与 `make:resource` 可任意顺序；生成器对已生成的模块骨架幂等跳过/补齐，保留已生成的资源注册，用户手写文件仍 conflict 拒绝覆盖；详见 docs/02 §8/ADR-061/ADR-073）。`--auth=none` 仅本地学习/原型（默认 `required`；生成路由不接收认证包装并带 `//rise:auth=none` 标记，`rise doctor --security` 告警，禁止生产默认推荐）；`--timestamps=tp51` 生成 `create_time/update_time/delete_time` 列：迁移调用 `schema.TP51TimestampsTZ(t)`（等价于 `TimestampTZNow`/`TimestampTZ("delete_time").Nullable()`）且唯一索引 `WHERE delete_time IS NULL`，Service 注入 `orm.WithTP51Timestamps[model.X]()`（等价于 `WithTimestampColumns`/`WithDeletedAtColumn`，与显式选项混用构造期 panic；默认仍为 `laravel`：`TimestampsTZ`/`SoftDeletesTZ`/`deleted_at IS NULL`；不新增全局配置）。
   - `decimal`：Go `decimal.Decimal`，迁移 `t.Decimal(col, precision, scale)`；可写 `amount:decimal[:precision[:scale]]`（默认 `20,2`，precision 1..1000、scale 0..precision），校验 `required`/`omitempty`；合法样本 `decimal.RequireFromString("12.34")`。
   - `uuid`：Go `string` + `t.UUID(col)`，校验 `required,uuid`/`omitempty,uuid`；合法样本标准 UUID 字符串。
   - `time`：Go `time.Time` + `t.TimestampTZ(col)`，校验 `required`/`omitempty`；合法样本 `time.Date(...)`。
@@ -591,7 +591,7 @@ func UpdateExamples(ctx context.Context, db *database.DB, current *Order) error 
 rise make:resource Order --field "title:string:64,user_id:bigint:ref=user.id:belongs=User:ondelete=cascade"
 ```
 
-  - 约束：`belongs` 目标模型须已生成在同一 `app/<moduleDir>/model` 包；生成 Controller 响应 DTO 仍只含本表字段，Service 默认对声明关系显式 `Preload`（不嵌套进 DTO）；`HasMany`/`HasOne`/`ManyToMany` 及 UUID 主键目标模型仍需手工声明/选项（默认 int64；`--uuid` 生成 UUID 主键，见 ADR-071）。
+  - 约束：`belongs` 目标模型须已生成在同一 `app/<moduleDir>/model` 包；生成器在写入前预检目标类型声明（缺失返回 `invalid_argument` 且不落盘），并在目标生成 Service 的仓储启用 `WithTP51Timestamps` 时把该预设传播到关系子仓储与生成集成测试（手写目标仓储/自定义列仍须显式声明选项）；生成 Controller 响应 DTO 仍只含本表字段，Service 默认对声明关系显式 `Preload`（不嵌套进 DTO）；`HasMany`/`HasOne`/`ManyToMany` 及 UUID 主键目标模型仍需手工声明/选项（默认 int64；`--uuid` 生成 UUID 主键，见 ADR-071）。
   - 外键字段校验：`int/bigint` 声明 `ref` 且未设 `default` 时 Create 校验 `required`、有默认值则 `omitempty`；Update 为 `omitempty`；样本合法 `1`/非法 `0`。
 - 生成表始终带软删除列（`deleted_at`）。`:unique` 不再生成列级 `UNIQUE`，而是在 `SoftDeletesTZ()` 后生成 `t.UniqueIndex("col").Where("deleted_at IS NULL")`；手工模型配方相同：
 
@@ -634,7 +634,7 @@ page, err := repo.Query(ctx).Where("status", 1).Paginate(ctx, page, 15)
 - `CursorPaginate` 与 `Paginate` 均执行统一预加载/关系加载计划（ADR-046）：`CursorPaginate` 先裁剪到 `limit` 并编码 `NextCursor`，再对最终返回项执行关系与命名预加载器（探测行不参与加载，加载器修改不回写游标）；空结果/无行同样先校验名称。
 - `Total > 10000` 文档推荐 keyset；`Cursor` P1。
 - `Builder.Chunk`（V2.0/ADR-077）以主键 keyset 分块（每块 `LIMIT size` + 受保护主键比较 scope），不承诺跨块快照一致；不能与 `Limit/Page/NoLimit` 混用，显式排序仅允许主键单列 `Asc/Desc`；`size<=0`/`fn==nil`/非法排序/混用返回 `invalid_argument`。
-- HTML 分页输出（V2.0/ADR-076）：`(*paginate.Result[T]).PageInfo(baseURL)` 返回 `PageInfo{Page,PerPage,Total,BaseURL,Query}`；`paginate.Links(PageInfo, opts...)` 只生成受控 `<ul class="pagination">`（页码参数默认 `page`，`WithPageParam`/`WithPrevNextLabels` 可调），保留非页码查询参数并排除原页码参数，URL/参数/文案全部转义，`Page` 越界钳制到 `[1,LastPage]`；`Total<=0`/`PerPage<=0`/单页返回空 HTML。Web/Admin Starter 经 `WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`），`view` 不依赖 `paginate`；仅该受信函数返回 `template.HTML`，普通变量保持自动转义。
+- HTML 分页输出（V2.0/ADR-076）：`(*paginate.Result[T]).PageInfo(baseURL)` 返回 `PageInfo{Page,PerPage,Total,BaseURL,Query}`；`paginate.Links(PageInfo, opts...)` 只生成受控 `<ul class="pagination">`（页码参数默认 `page`，`WithPageParam`/`WithPrevNextLabels` 可调，默认当前页左右各 2 页并以首尾页/省略号折叠其余页码，`WithWindow` 可调窗口），保留非页码查询参数并排除原页码参数，URL/参数/文案全部转义，`Page` 越界钳制到 `[1,LastPage]`；`Total<=0`/`PerPage<=0`/单页返回空 HTML。Web/Admin Starter 经 `WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`），`view` 不依赖 `paginate`；仅该受信函数返回 `template.HTML`，普通变量保持自动转义。
 
 ---
 

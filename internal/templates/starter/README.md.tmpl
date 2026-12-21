@@ -30,7 +30,7 @@ curl http://localhost:8080/api/v1/healthz
 - `/admin`：后台页面骨架 `view/admin/index.html`（默认经 `routes/auth.go` 的 `RequireAuth` 保护，
   未配置 `RISEGO_AUTH_SECRET` 返回 401；不生成登录页/密钥，按业务接入 `middleware.Session` / `auth` / `auth/rbac`，见 ADR-013）
 {{- end}}
-- 分页 HTML：bootstrap 经 `risego.WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`，`view` 不依赖 `paginate`）；从 `paginate.Result[T].PageInfo(baseURL)` 构造数据后可在模板中调用 `{{"{{"}} pagination .Pagination {{"}}"}}`。仅该受信函数返回 `template.HTML`，其余模板输出保持 `html/template` 自动转义；`WithTemplates` 已 Deprecated（1.x 保留的手工逃生口），新代码使用 `WithViewConfig`。
+- 分页 HTML：bootstrap 经 `risego.WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`，`view` 不依赖 `paginate`）；从 `paginate.Result[T].PageInfo(baseURL)` 构造数据后可在模板中调用 `{{"{{"}} pagination .Pagination {{"}}"}}`。分页默认当前页前后各 2 页并首尾页/省略号折叠（`paginate.WithWindow` 可调）；仅该受信函数返回 `template.HTML`，其余模板输出保持 `html/template` 自动转义；`WithTemplates` 已 Deprecated（1.x 保留的手工逃生口），新代码使用 `WithViewConfig`。
 {{- end}}
 
 ## 生成 CRUD
@@ -38,7 +38,7 @@ curl http://localhost:8080/api/v1/healthz
 ```bash
 rise make:module billing   # 可选：创建 app/billing 标准模块骨架并登记模块入口（不修改 bootstrap/app.go/根 routes）
 rise make:resource User --dir api
-rise make:resource Order --dir billing --field "title:string:64,price:decimal:12:2:default=0.00,payload:jsonb,code:string:32:unique,user_id:bigint:ref=user.id:belongs=User"
+rise make:resource Order --dir api --field "title:string:64,price:decimal:12:2:default=0.00,payload:jsonb,code:string:32:unique,user_id:bigint:ref=user.id:belongs=User"
 rise make:resource Prototype --dir api --auth=none --field "title:string:64"        # 仅本地原型；默认 required
 rise make:resource LegacyInvoice --dir billing --timestamps=tp51 --field "title:string:64"  # TP5.1 时间戳列
 rise make:command sync        # app/command/sync.go + commands.All() 标记区
@@ -67,7 +67,7 @@ app.Routes(func(r *risego.Router) {
 ```
 
 模块配置约定：`config/<module>.yaml` 由模块定义类型并在 bootstrap 显式 `config.Load[ModuleConfig](moduleDir)`；env 覆盖为 `RISEGO_<MODULE大写>_<Go字段名大写>`，与全局配置不隐式合并。Starter 自动生成 `bootstrap/module_boundary_test.go` 校验跨模块与模块内依赖方向。数据库默认严格读取范围（未声明 `Limit/Page/NoLimit` 的查询在构建期报错，显式无限读取用 `NoLimit()`；1.x 兼容逃生口 `database.WithoutRequireQueryLimit()` 仅恢复 `LIMIT 0`）。
-字段类型支持 `string/text/int/bigint/bool/decimal/uuid/time/jsonb`；`:unique` 在软删除表生成 `t.UniqueIndex(...).Where("deleted_at IS NULL")` 部分唯一索引；`:ref=table.col` 生成外键约束，配合 `:belongs=Struct` 生成模型关系字段与 Service `orm.WithBelongsTo`（目标模型须已在同一 model 包生成）；生成 Service 在 `Find/Paginate` 显式 `Preload` 声明关系，PUT/PATCH 在 `db.Transaction` 内原子写读并生成无 DB 的 controller/routes 测试。`make:resource`（`make:crud` 为兼容别名）生成 PUT 完整更新与 PATCH 三态（`orm.Optional[T]`，缺键不更新、值更新、nullable 字段允许 null）链路；凭证/金额/状态/归属等敏感列默认不进入更新，可用 `:updatable` / `:no-update` 显式覆盖，`:nullable` 生成可空列并允许 PATCH 显式 null（响应 DTO 值类型读回零值不区分 NULL）；生成器默认主键为 int64，make:resource --uuid（兼容 make:crud --uuid）显式生成 UUID 主键（orm.UUIDModel+WithUUIDPK+t.UUID/gen_random_uuid）。Starter 生成 `database/migrations/migrations.go` 并在 bootstrap 注入 `migrations.All()`；`make:resource` 自动维护标记区（保留手工条目），并生成 `service/<table>_integration_test.go`（`-tags integration`）覆盖 CRUD/关联/nullable/UUID。
+字段类型支持 `string/text/int/bigint/bool/decimal/uuid/time/jsonb`；`:unique` 在软删除表生成 `t.UniqueIndex(...).Where("deleted_at IS NULL")` 部分唯一索引；`:ref=table.col` 生成外键约束，配合 `:belongs=Struct` 生成模型关系字段与 Service `orm.WithBelongsTo`（目标模型须已在同一 model 包生成，生成器写入前预检缺失目标并返回 invalid_argument；目标生成仓储为 tp51 时自动传播时间戳选项）；生成 Service 在 `Find/Paginate` 显式 `Preload` 声明关系，PUT/PATCH 在 `db.Transaction` 内原子写读并生成无 DB 的 controller/routes 测试。`make:resource`（`make:crud` 为兼容别名）生成 PUT 完整更新与 PATCH 三态（`orm.Optional[T]`，缺键不更新、值更新、nullable 字段允许 null）链路；凭证/金额/状态/归属等敏感列默认不进入更新，可用 `:updatable` / `:no-update` 显式覆盖，`:nullable` 生成可空列并允许 PATCH 显式 null（响应 DTO 值类型读回零值不区分 NULL）；生成器默认主键为 int64，make:resource --uuid（兼容 make:crud --uuid）显式生成 UUID 主键（orm.UUIDModel+WithUUIDPK+t.UUID/gen_random_uuid）。Starter 生成 `database/migrations/migrations.go` 并在 bootstrap 注入 `migrations.All()`；`make:resource` 自动维护标记区（保留手工条目），并生成 `service/<table>_integration_test.go`（`-tags integration`）覆盖 CRUD/关联/nullable/UUID。
 
 ## 运维与安全默认
 

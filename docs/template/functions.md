@@ -54,7 +54,7 @@ risego.WithViewFuncs(template.FuncMap{
 })
 ```
 
-模板中经 `{{ pagination .Pagination }}` 调用（数据来自 `paginate.Result[T].PageInfo(baseURL)` 或手动构造的 `paginate.PageInfo`）；`paginate.Links` 默认页码参数 `page`、文案 `上一页`/`下一页`，支持 `WithPageParam`/`WithPrevNextLabels`，越界页码钳制到 `[1, LastPage]`，URL/查询参数/文案全部转义并保留非页码查询参数。`view` 不依赖 `paginate`，`paginate` 也不依赖 `view`。
+模板中经 `{{ pagination .Pagination }}` 调用（数据来自 `paginate.Result[T].PageInfo(baseURL)` 或手动构造的 `paginate.PageInfo`）；`paginate.Links` 默认页码参数 `page`、文案 `上一页`/`下一页`，支持 `WithPageParam`/`WithPrevNextLabels`/`WithWindow`，默认仅渲染当前页左右各 2 页并以首尾页与省略号折叠，越界页码钳制到 `[1, LastPage]`，URL/查询参数/文案全部转义并保留非页码查询参数。`view` 不依赖 `paginate`，`paginate` 也不依赖 `view`。
 
 ## 与过滤器、Go 内置函数的关系
 

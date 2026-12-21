@@ -283,8 +283,8 @@ func TestMakeModuleRegistryAndInvalidPackageNames(t *testing.T) {
 			t.Fatalf("modules_gen.go 缺少 %q:\n%s", want, mg)
 		}
 	}
-	if err := scaffold.MakeModule(root, "billing"); !errors.Is(err, errs.ErrConflict) {
-		t.Fatalf("重复 MakeModule 应 conflict: %v", err)
+	if err := scaffold.MakeModule(root, "billing"); err != nil {
+		t.Fatalf("重复 MakeModule 应幂等成功: %v", err)
 	}
 	for _, bad := range []string{"main", "func", "type", "common"} {
 		if err := scaffold.MakeModule(root, bad); !errors.Is(err, errs.ErrInvalid) {

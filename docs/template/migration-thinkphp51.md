@@ -16,13 +16,13 @@
 | `{literal}...{/literal}` | 同名 | 内容原样输出 |
 | `{load ...}` | **不提供** | 按普通文本保留，不产生资源标签 |
 | `{php}...{/php}` | **不提供** | 无代码执行入口 |
-| `{switch}`/`{case}`/`{default}`/`{compare}`/`{range}`/`{in}`/`{notin}`/`{between}`/`{notbetween}` | 同名 | L2 已支持（ADR-076）；`case` 以 `value` 字面量/`|` 列表/`$路径` 表示，属性值不支持函数/任意表达式 |
+| `{switch}`/`{case}`/`{default}`/`{compare}`/`{range}`/`{in}`/`{notin}`/`{between}`/`{notbetween}` | 同名 | L2 已支持（ADR-076/093）；`case` 以 `value` 字面量/`|` 列表/`$` 路径表示，可选 `{/case}` 闭合（与省略闭合等价），属性值不支持函数/任意表达式 |
 | `assign()` / `fetch()` / `display()` | `ctx.View(name, data)` 单一入口 | 不提供 `ctx.Assign`；站点常量用 `Config.Globals` |
 | `raw` / `html` 过滤器 | **不提供** | S02：默认自动转义，无通用 `template.HTML` 直通；分页由显式注册的 `pagination`（`paginate.Links`）受控输出 |
 
 ## L2 标签补充说明（ADR-076）
 
-- `switch/case/default`：`case`/`default` 仅作为 `switch` 直接分支，`default` 最多一个且需在最后；`case value` 支持 `1|3` 多值与 `$变量路径`。
+- `switch/case/default`：`case`/`default` 仅作为 `switch` 直接分支，`default` 最多一个且需在最后；`case value` 支持 `1|3` 多值与 `$变量路径`；`{case}` 的 `{/case}` 闭合标签可选（两种写法等价，`{default /}` 自闭合）。
 - `compare`：`type` 支持 `eq|neq|gt|egt|lt|elt|equal|notequal`（默认 `eq`）；`value` 字面量或 `$路径`。
 - `range`/`in`/`notin`/`between`/`notbetween`：`in/notin` 为逗号列表；`between/notbetween` 为两个逗号边界；`value="$路径"` 可传逗号字符串或 slice/array/map 值集合。
 - `{defined}`/`{notdefined}` 不实现 PHP 常量语义；模板数据存在性使用 `{present}`/`{notpresent}`/`{empty}`/`{notempty}` 或 `volist empty`。

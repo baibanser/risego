@@ -75,7 +75,7 @@ func Test{{.Name}}ServiceCRUDIntegration(t *testing.T) {
 	ctx := context.Background()
 	db := setup{{.Name}}IntegrationDB(t)
 {{range .Relations}}	target{{.FieldName}} := &model.{{.TargetType}}{}
-	if err := orm.New[model.{{.TargetType}}](db).Create(ctx, target{{.FieldName}}); err != nil {
+	if err := orm.New[model.{{.TargetType}}](db{{if .TargetTP51}}, orm.WithTP51Timestamps[model.{{.TargetType}}](){{end}}).Create(ctx, target{{.FieldName}}); err != nil {
 		t.Fatalf("创建关联目标 {{.TargetType}} 失败: %v", err)
 	}
 {{end}}	svc := service.New{{.Name}}Service(db)

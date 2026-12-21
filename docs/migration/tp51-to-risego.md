@@ -30,7 +30,7 @@
 - 显式路由与分组：`r.Get/Post/Put/Patch/Delete`，前缀分组 `r.Group("/api/v1", func(g *risego.Group){...})`。
 - 路由级选项（V2.0/ADR-074）：方法可变参数 `opts ...RouteOption`：
   - `risego.Use(...)` 路由级中间件：执行顺序 **全局 → 父分组 → 子分组 → 路由选项 → Handler**，逆序收尾；
-  - `risego.Where("id", `[0-9]+`)` 参数约束：ServeMux 命中后、Handler 前完整匹配，失败返回 `not_found` 404 包络且不进入 Handler；
+  - `risego.Where("id", `[0-9]+`)` 参数约束：ServeMux 命中后、Handler 前完整匹配，失败返回 `not_found` 404 包络且不进入 Handler；参数名必须存在于归一化后的路由 pattern（拼写错误注册期 panic；`Resource` 仅作用于含该参数的资源路由，参数不存在同样注册期 panic）；
   - `risego.RouteName("name")` 命名路由（与 `Named` 共用名称表，重复注册期 panic），`App.RouteURL`/`Router.URL` 生成 URL（无 `ctx.URL`）。
 - `Router.Fallback(handler, opts...)` 接管未匹配路径；405 仍走 405（不走 Fallback）；仅支持 `Use` 选项。
 - 资源路由：核心 `ResourceHandler` 五方法 `Index/Store/Show/Update/Destroy` 兼容；可选 `Create`/`Edit`/`Patch` 接口；实现 `Patch` 时 `PATCH prefix/{id}` 走 `Patch`，否则回落 `Update`；`PUT` 始终 `Update`。`r.Resource("/users", ctrl, opts...)` 支持 `opts ...RouteOption`（`RouteName` 不适用，注册期 panic）。
@@ -45,7 +45,7 @@
 
 ## 4. 验证：`validate` 主路径与 TP 兼容层
 
-- 新代码优先 `validate:"require|max:32"` 结构体标签（go-playground 主路径）或 `tp:"..."` 标签；同一字段同时存在时 `validate` 优先。
+- 新代码优先 `validate:"required,max=32"` 结构体标签（go-playground 主路径，逗号分隔参数；管道规则串不适用于 `validate` 标签）或 `tp:"require|max:32"` 标签 / `validate.FromRulesE` 字符串规则 map；同一字段同时存在 `validate` 与 `tp` 标签时 `validate` 优先。
 - 字符串规则 map 用 **`validate.FromRulesE`**（返回 `(*RuleSet, error)`，未知/未支持规则明确报错）；`validate.FromRules` 仅兼容旧代码（未知规则仍 panic），迁移期避免继续扩散。
 - 场景/消息通过不可变 `RuleSet.Scene(...).Only/Append/Remove(...).Messages(...)` 组合，原 `RuleSet` 可并发复用；`Remove` 空规则列表移除整字段。
 - `unique`/`requireCallback` 由应用层经实例 `Validator` 的 `WithRule` 注入闭包（携带 DB/ctx；`validate` 包不 import `database`/`orm`）；`FromRulesE` 与未注入实例执行该规则返回 `invalid_argument`。
@@ -74,7 +74,7 @@ func BuildValidationRules() (*validate.RuleSet, error) {
 - 默认入口唯一权威为 `docs/04` §0.1：业务模型查询 `repo.Find`/`repo.Query(ctx)...Get/First/Paginate`；跨表/报表/原生 SQL 用 `database.QueryBuilder` 或 `database.QueryAs[T]`/`Scan[T]`。
 - 查询范围（V2.0/ADR-086）：顶层读查询未声明 `Limit/Page/NoLimit` 默认在构建期返回 `invalid_argument`（0 SQL）；无限读取必须显式 `NoLimit()`；`Limit(0)`/负数/非法分页报错。1.x 旧代码过渡可用 `database.WithoutRequireQueryLimit()` / `orm.WithoutRequireQueryLimit[T]()` 仅恢复 `LIMIT 0`，不是无限查询。
 - 关联（唯一推荐）：`WithBelongsTo/WithHasOne/WithHasMany/WithManyToMany` 声明 + 显式 `Preload("字段")`（批量 IN 查询，避免 N+1；`WithAutoPreload` 默认关闭）。`Load*`/`Load*Str` 仅为高级/非声明式降级；`Field`/`Distinct`/`GroupBy`/`Having`/`Join` 与关系加载互斥（`invalid_argument`）。租户父仓储要求子仓储启用租户列或显式 `WithTenantExempt`；ManyToMany 需租户中间表列或全局例外；缺失/非法租户 fail-closed。
-- 时间戳：默认仍是 `created_at/updated_at/deleted_at`；TP5.1 旧库用 `orm.WithTP51Timestamps[T]()`（每仓储显式预设，等价 `create_time/update_time/delete_time` 三列覆盖，重复传入幂等，不能与显式 `WithTimestampColumns`/`WithDeletedAtColumn` 在同一个 `orm.New` 混用，冲突构造期 panic）；迁移 DDL 用 `schema.TP51TimestampsTZ(t)`；生成器 `make:resource --timestamps=tp51` 已使用同一预设。
+- 时间戳：默认仍是 `created_at/updated_at/deleted_at`；TP5.1 旧库用 `orm.WithTP51Timestamps[T]()`（每仓储显式预设，等价 `create_time/update_time/delete_time` 三列覆盖，重复传入幂等，不能与显式 `WithTimestampColumns`/`WithDeletedAtColumn` 在同一个 `orm.New` 混用，冲突构造期 panic）；迁移 DDL 用 `schema.TP51TimestampsTZ(t)`；生成器 `make:resource --timestamps=tp51` 已使用同一预设；生成器会在目标资源 Service 使用 tp51 时将其选项传播到 `belongs` 关系子仓储，手写关系子仓储仍须显式传 `orm.WithTP51Timestamps[Target]()`。
 - 软删除：普通 `Delete` 仍软删（`deleted_at`/`delete_time`）；`Unscoped` 仅移除软删过滤；`OnlyTrashed` 仅看已软删；`Repository.ForceDelete` 物理删除并触发 Hooks/遵守租户 fail-closed。
 
 ```go
@@ -111,9 +111,9 @@ func CreateLegacyOrderTable(b *schema.Builder) {
 ## 6. 模板与分页
 
 - 显式路由/控制器仍用 `ctx.View("index/index", data)`；视图装配用 `risego.WithViewConfig(view.Config{...})`。`risego.WithTemplates` 已 Deprecated（1.x 保留的手工逃生口，二者互斥），新项目与新代码一律用 `WithViewConfig`（Web/Admin Starter 已使用）。
-- 模板 L2 子集（ADR-076）：`switch/case/default`、`compare`、`range/in/notin/between/notbetween`、`volist offset/length/mod/empty`、`include var/value`；`{defined}`/`{notdefined}` 检查 PHP 常量而非变量，**不照搬**——数据存在性用 `{present}`/`{notpresent}`/`{empty}`/`{notempty}` 或 `volist empty`。
+- 模板 L2 子集（ADR-076/093）：`switch/case/default`（`case` 可选 `{/case}` 闭合，与省略闭合等价）、`compare`、`range/in/notin/between/notbetween`、`volist offset/length/mod/empty`、`include var/value`；`{defined}`/`{notdefined}` 检查 PHP 常量而非变量，**不照搬**——数据存在性用 `{present}`/`{notpresent}`/`{empty}`/`{notempty}` 或 `volist empty`。
 - 不提供 `{php}`、任意表达式、动态函数、`{load}`、`raw`/`html` 过滤器、通用 `template.HTML` 直通；自动转义默认开启。允许属性/标签列表见 `docs/template/` 各文件。
-- 分页 HTML：`paginate.Result[T].PageInfo(baseURL)` + `paginate.Links(pageInfo, opts...)`；Web/Admin Starter 通过 `WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`，`view` 不依赖 `paginate`）。分页参数超出末页时钳制；空/单页返回空 HTML。
+- 分页 HTML：`paginate.Result[T].PageInfo(baseURL)` + `paginate.Links(pageInfo, opts...)`；Web/Admin Starter 通过 `WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`，`view` 不依赖 `paginate`）。默认只渲染当前页前后各 2 页并以首尾页与省略号折叠（`WithWindow` 可调）；分页参数超出末页时钳制；空/单页返回空 HTML。
 - 开发期可用 `risego.DevErrorHandler{}` 查看转义 HTML 调试页（`view.*` 错误含 `request_id`/路由/验证字段/cause），生产默认处理器不泄漏 SQL/堆栈/内部路径。
 
 ## 7. Session、Cookie 与安全默认

@@ -1,6 +1,6 @@
 # 泛型 ORM
 
-适用版本：v2.0.0+（risego）
+适用版本：v2.0.1+（risego）
 
 ## 模块用途
 列名覆盖 ADR-004；Hooks 显式注册；Find 未命中固定 errs.ErrNotFound。
@@ -14,7 +14,7 @@ u, err := repo.Find(ctx, 100) // 未命中 → errs.ErrNotFound
 ## v1.7.24 关键契约（写入与范围）
 - 默认入口以 `docs/04-数据库与ORM设计规范.md` §0.1《默认路径总表（R5）》为唯一权威：模型 CRUD/列表默认 `Find`/`Query...Get/First/Paginate`；PUT 用 `UpdateFields`、PATCH 用 `Optional+PatchOf+UpdatePatch`、差异列用 `UpdateChanged`；`Save` 仅整模型全列保存，`UpdateByID` 仅白名单动态 map。
 - 顶层读查询默认严格（ADR-086）：未声明 `Limit`/`Page`/`NoLimit` 构建期返回 `invalid_argument`（0 SQL）；无限读取显式 `NoLimit()`；`First`/`Value`/`Count`/`Paginate`/`CursorPaginate`/`Chunk` 默认放行；`Limit`/`Page`/`NoLimit` 混用为后调用者覆盖（ADR-058）；`orm.WithoutRequireQueryLimit[T]()` / `database.WithoutRequireQueryLimit()` 仅作 1.x 兼容逃生口恢复 `LIMIT 0` 安全空集（非无限读取），`WithRequireQueryLimit` 按传入顺序覆盖逃生口（ADR-064/086）。
-- 分页 HTML（V2.0/ADR-076）：`paginate.Result[T].PageInfo(baseURL)` + `paginate.Links(PageInfo, opts...)`（`WithPageParam`/`WithPrevNextLabels`）只生成受控 `<ul class="pagination">`，保留非页码查询参数并钳制越界页码；仅该受信函数返回 `template.HTML`，`view` 不依赖 `paginate`。
+- 分页 HTML（V2.0/ADR-076）：`paginate.Result[T].PageInfo(baseURL)` + `paginate.Links(PageInfo, opts...)`（`WithPageParam`/`WithPrevNextLabels`/`WithWindow`）只生成受控 `<ul class="pagination">`，默认页码窗口 ±2 并首尾页/省略号折叠、保留非页码查询参数并钳制越界页码；仅该受信函数返回 `template.HTML`，`view` 不依赖 `paginate`。
 - 声明式关系（默认，§5.7）：`orm.WithBelongsTo`/`orm.WithHasOne`/`orm.WithHasMany`/`orm.WithManyToMany` 注册 + 查询显式 `Preload("Field")`（或显式 `WithAutoPreload`）；`WithPreloader`/`Builder.With` 为独立命名预加载器；`Load*`/`Load*Str` 仅高级/非声明式逃生。启用租户的父仓储要求子仓储显式 `WithTenantColumn` 或 `WithTenantExempt`，ManyToMany 使用 `WithTenantManyToMany`/`WithGlobalManyToMany`（ADR-059）。
 - TP5.1 旧库列名：`orm.WithTimestampColumns[T]("create_time", "update_time")` 与 `orm.WithDeletedAtColumn[T]("delete_time")` 是每个 `orm.New` 的 RepositoryOption（无全局配置，事务内/子仓储需重复传入）；迁移用 `t.TimestampTZNow("create_time")`/`t.TimestampTZ("delete_time").Nullable()`，不要用 `Column.Default("now()")`/`Default("gen_random_uuid()")`（字符串会被加引号）。
 

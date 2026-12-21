@@ -74,6 +74,7 @@ func TestNewCmdAndMakeCommandsGenerate(t *testing.T) {
 		{"make:model", "Post", "app/api/model/post.go"},
 		{"make:migration", "add_title", "database/migrations/0001_add_title.go"},
 		{"make:crud", "Article", "app/api/routes/article.go"},
+		{"make:model", "User", "app/api/model/user.go"},
 	} {
 		var target string
 		for _, c := range makeCommands() {

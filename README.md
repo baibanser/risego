@@ -5,10 +5,10 @@
 具备 ThinkPHP 5.1 风格语法与显式依赖注入的高工程标准 Go 全栈框架（面向商业应用的 Web/API 服务）。
 
 - 模块路径：`github.com/baibanser/risego/v2`
-- 最低 Go 版本：**1.27**（坚持 1.27，不承诺更低版本；CI 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，版本调整仅在 minor 评审显式决策）· PostgreSQL 16 / 18 验证矩阵（pgx/v5）· Redis（可选）
+- 最低 Go 版本：**1.27**（坚持 1.27，不承诺更低版本；CI 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，版本调整仅在 minor 评审显式决策）· PostgreSQL 18 验证矩阵（pgx/v5；v2.0.1 起支持范围收窄为 PostgreSQL 18）· Redis（可选）
 - 许可证：MIT
 - 采用与验证：真实用户测试/项目采用记录见 [docs/adopters.md](docs/adopters.md)（当前 0 条，待验证；不将目标表述为已达成）
-- 当前版本：**v2.0.0（V2.0 主版本：TP5.1 体验对齐、模块路径 `/v2` 与 17 项签名兼容裁决；详见 `CHANGELOG.md` 与 ADR-073–092）**：`minimal` 默认模板/多模块闭环/Quick Start 完整 CRUD+分页；路由选项/资源 PATCH/验证 `tp` 兼容层与实例验证器；ORM 关联推荐路径/查询辅助/严格范围默认；Session/Cookie 安全与便利 API；模板 L2/分页；CLI `make:resource/command/middleware`；AI 任务集 T01–T15 与受控盲测首轮 15/20=75%、r3 受控盲测 19/20=95% 达 ≥90% 目标（受控盲测口径，非独立容器/OS 账户强隔离）；公开导出 API 相对 v1.8.2 为 major BREAKING（0 移除/17 签名变更，ADR-092 放行）；
+- 当前版本：**v2.0.1（生产级质量收尾整改：doctor 安全扫描 fail-open 修复、ADR/文档校准、Markdown 链接/路径检查、PostgreSQL 18 支持范围收窄、`.risego-version` 同 major.minor 兼容；详见 `CHANGELOG.md` 与 `docs/audit/v2.0.1-verification.md`）**：`minimal` 默认模板/多模块闭环/Quick Start 完整 CRUD+分页；路由选项/资源 PATCH/验证 `tp` 兼容层与实例验证器；ORM 关联推荐路径/查询辅助/严格范围默认；Session/Cookie 安全与便利 API；模板 L2/分页；CLI `make:resource/command/middleware`；AI 任务集 T01–T15 与受控盲测首轮 15/20=75%、r3 受控盲测 19/20=95% 达 ≥90% 目标（受控盲测口径，非独立容器/OS 账户强隔离）；公开导出 API 相对 v1.8.2 为 major BREAKING（0 移除/17 签名变更，ADR-092 放行）；
   v1.7.23（替代发布 v1.7.22：第二轮复审整改与 CRUD 生成器增强 + CI lint/mkdocs/测试稳定性/覆盖率门禁/服务镜像源修复，ADR-053–057）：复核/复审整改涵盖行锁与分页顺序、Count 子查询、游标选列校验、调度优雅排空、热路径与性能治理、多租户/ORM 写路径边界、Schema 索引默认命名与 63 字节截断、`ScopeWhere` 写路径守卫、空分组报错、Queue OTel 快路径与 4xx 默认错误日志 Info；`make:crud --field` 扩展 decimal/uuid/time/jsonb、软删除部分唯一索引、外键 `ref=table.col` 与 `belongs=Struct`（BelongsTo）生成；`api-surface.json` 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更；
   v1.7.22（未完成发布，标签保留不移动）：CI 服务容器拉取 `public.ecr.aws` postgres/redis 镜像触发 `Data limit exceeded`，已由 v1.7.23 替代；
   v1.7.21（未完成发布，标签保留不移动）：CI `--short` 查询超时测试偶发失败与分项覆盖率门禁（crypt/orm/migrate/idempotency 低于基线）失败，已由 v1.7.22 替代；
@@ -40,7 +40,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/v2/cmd/rise@v2.0.0
+go install github.com/baibanser/risego/v2/cmd/rise@v2.0.1
 
 # 2. 生成项目（默认 minimal 核心层；--template api 为生产设施，web|admin 含页面）
 rise new myapp --module github.com/you/myapp
@@ -60,7 +60,7 @@ curl http://localhost:8080/api/v1/healthz   # {"code":"ok","data":{"status":"up"
 ```bash
 rise make:module billing   # 可选：先创建标准模块骨架 app/billing/{controller,service,model,validate,routes}
 rise make:resource User    # 资源 CRUD 主入口（make:crud 为兼容别名）；e2e_rise_test.go 断言生成到构建 ≤3 分钟
-rise make:resource Order --field "title:string:64,price:decimal:12:2:default=0.00,payload:jsonb,user_id:bigint:ref=user.id:belongs=User,active:bool"  # 自定义字段规格（支持 decimal/uuid/time/jsonb；:ref/:belongs 生成外键与 BelongsTo；:unique 生成软删除部分唯一索引）
+rise make:resource Order --field "title:string:64,price:decimal:12:2:default=0.00,payload:jsonb,user_id:bigint:ref=user.id:belongs=User,active:bool"  # 自定义字段规格（支持 decimal/uuid/time/jsonb；:ref/:belongs 生成外键与 BelongsTo，目标模型 User 须先生成到同一 model 包；:unique 生成软删除部分唯一索引）
 rise make:resource Invoice --dir billing   # 生成到 app/billing/...（含 app/billing/routes/invoice.go）
 rise make:resource Prototype --dir api --auth=none   # 仅本地原型：路由不接收认证包装且带 //rise:auth=none 标记，doctor --security 告警
 rise make:resource LegacyInvoice --dir billing --timestamps=tp51   # TP5.1 时间戳列（create_time/update_time/delete_time）
@@ -70,7 +70,7 @@ go run . migrate           # 建表（advisory lock 互斥）
 go run . route:list        # 查看路由表
 ```
 
-`make:module` 创建标准模块骨架并自动维护 `app/<module>/module.go` 与 `bootstrap/modules_gen.go`，不修改 `bootstrap/app.go`/根 `routes`；模块路由由 `bootstrap/modules_gen.go` 显式传入认证包装（完整 alias 接线片段见生成的 `app/<module>/routes/<table>.go` 顶部注释与模块 README，starter 根包装为 `rootroutes.RequireAuth`）。`make:resource` 为文档推荐主入口，`make:crud` 保留为兼容别名；`--auth` 默认 `required`，显式 `--auth=none` 仅限本地学习/原型（生成文件头带 `//rise:auth=none` 标记，`rise doctor --security` 扫描告警，禁止生产默认推荐）；`--timestamps=laravel|tp51` 默认 `laravel`，`tp51` 生成匹配时间戳列与仓储选项。单项 `make:model/service/controller/validate` 生成独立可编译最小骨架；`make:command` 生成 `app/command/<name>.go` 并维护 `app/command/commands.go` 的 `commands.All()` 标记区（Starter `bootstrap.Execute` 通过 `cli.Options.Commands` 显式注册）；`make:middleware` 生成 `app/http/middleware/<name>.go`。生成器不修改 `bootstrap/app.go`/根 routes，冲突/标记区损坏整体回滚；`doctor` 校验模块注册表与 `app/<module>/module.go` 一致性并保留模板版本检查。模块配置约定为 `config/<module>.yaml` + `RISEGO_<MODULE大写>_<Go字段名大写>` 覆盖（由 bootstrap 显式 `config.Load[ModuleConfig](moduleDir)`，与全局配置不隐式合并）；`make:module`/`make:resource` 为新模块生成该配置的注释占位（不覆盖已有配置文件），跨模块生成同一默认路由路径 `/api/v1/<table>` 会在写入前返回 `conflict`。Starter 自动生成 `bootstrap/module_boundary_test.go` 校验跨模块与模块内依赖方向；`examples/multi-module` 提供内存默认 + `NewWithDB` ORM/PostgreSQL 双后端与 `-tags integration` 示例测试（`go test -tags integration ./examples/multi-module/...`）。边界与配置详见 `docs/02-总体架构设计规范.md` §8/§10、`docs/quickstart.md`。
+`make:module` 创建标准模块骨架并自动维护 `app/<module>/module.go` 与 `bootstrap/modules_gen.go`，不修改 `bootstrap/app.go`/根 `routes`；`make:module` 与 `make:resource` 可任意顺序，已由 rise 生成的模块骨架文件幂等跳过/补齐，用户手写文件仍 conflict 拒绝覆盖；模块路由由 `bootstrap/modules_gen.go` 显式传入认证包装（完整 alias 接线片段见生成的 `app/<module>/routes/<table>.go` 顶部注释与模块 README，starter 根包装为 `rootroutes.RequireAuth`）。`make:resource` 为文档推荐主入口，`make:crud` 保留为兼容别名；`--auth` 默认 `required`，显式 `--auth=none` 仅限本地学习/原型（生成文件头带 `//rise:auth=none` 标记，`rise doctor --security` 扫描告警，禁止生产默认推荐）；`--timestamps=laravel|tp51` 默认 `laravel`，`tp51` 生成匹配时间戳列与仓储选项。单项 `make:model/service/controller/validate` 生成独立可编译最小骨架；`make:command` 生成 `app/command/<name>.go` 并维护 `app/command/commands.go` 的 `commands.All()` 标记区（Starter `bootstrap.Execute` 通过 `cli.Options.Commands` 显式注册）；`make:middleware` 生成 `app/http/middleware/<name>.go`。生成器不修改 `bootstrap/app.go`/根 routes，冲突/标记区损坏整体回滚；`doctor` 校验模块注册表与 `app/<module>/module.go` 一致性并保留模板版本检查。模块配置约定为 `config/<module>.yaml` + `RISEGO_<MODULE大写>_<Go字段名大写>` 覆盖（由 bootstrap 显式 `config.Load[ModuleConfig](moduleDir)`，与全局配置不隐式合并）；`make:module`/`make:resource` 为新模块生成该配置的注释占位（不覆盖已有配置文件），跨模块生成同一默认路由路径 `/api/v1/<table>` 会在写入前返回 `conflict`。Starter 自动生成 `bootstrap/module_boundary_test.go` 校验跨模块与模块内依赖方向；`examples/multi-module` 提供内存默认 + `NewWithDB` ORM/PostgreSQL 双后端与 `-tags integration` 示例测试（`go test -tags integration ./examples/multi-module/...`）。边界与配置详见 `docs/02-总体架构设计规范.md` §8/§10、`docs/quickstart.md`。
 
 从空项目到完整 CRUD + 分页的 5 步流程（`rise new` → `make:resource` → `migrate` → `serve` → HTTP CRUD）、默认路径与进阶/逃生口边界见 [docs/quickstart.md](docs/quickstart.md) §1；`--auth=none` 仅限本地原型且 `doctor --security` 告警。
 
@@ -531,7 +531,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 | — | [快速开始（分层入门）](docs/quickstart.md) | 基础 minimal / 进阶 api|web|admin / 专业 opt-in |
 | — | [按任务指南](docs/guides/README.md) · [参考手册](docs/reference/README.md) · [迁移与弃用](docs/migration/README.md) | 按任务选入口 / 规范条款索引 / TP5.1→RiseGo 与 v1.x→v2.0 迁移、集中弃用表 |
 | — | [架构边界与包层级](docs/architecture-boundaries.md) / [机器清单](docs/package-layers.json) | core/optional/professional 三层、符号例外与新增抽象准入 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…092 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…093 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 | — | [队列契约](docs/queue-contract.md)（Outbox 标准） / [幂等处理规范](docs/idempotency.md) | 异步可靠性与幂等示例（`examples/blog-api`、`examples/idempotency`） |
 | — | [PostgreSQL 高级能力配方](docs/pg-advanced.md) / [采用与验证台账](docs/adopters.md) | COPY/LISTEN/NOTIFY/全文检索/pgvector 边界；真实采用记录（当前 0 条待验证） |
@@ -542,7 +542,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v2.0.0**；见 ADR-062–072 与 CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v1.7 已交付（**当前 v2.0.1**；见 ADR-062–093 与 CHANGELOG）。完整路线图见文档 01 §4。
 
 ## v1.7.15 增量（历史，ADR-038/ADR-039）
 
@@ -555,7 +555,9 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - storage 新增 `WithMaxBytes`，local 文件 0600/子目录 0700，S3 真实端点联调测试（env gated）；mail 新增 `RetryPolicy`/`smtp.NewWithPolicy`。
 - AI Skills 扩至 16 个；详见 `docs/audit-2026-12-18.md` 与 `CHANGELOG.md` Unreleased。
 
-## 已知限制（累计至 v2.0.0）
+## 已知限制（累计至 v2.0.1）
+
+- **PostgreSQL 支持范围（v2.0.1）**：仅支持 PostgreSQL 18；PostgreSQL 16 自 v2.0.1 起不再属于支持矩阵，`rise doctor` 拒绝低于 18 的服务端版本。
 
 - **v1.7.12 嵌套事务边界（ADR-037）**：内层清理失败或返回序列化冲突/死锁（40001/40P01）会使根事务不可提交，外层捕获错误后仍会回滚并返回错误；序列化冲突重试请用 `database.WithRetry` 包裹整个 `DB.Transaction`。
 - **v1.7.12 After Hook 语义（ADR-037）**：After 钩子在 SQL 执行后运行并原样返回错误，不自动回滚写入；非事务调用下写入已持久化，需要原子回滚时在显式 `DB.Transaction` 内调用并透传错误（1.x 行为不变，文档 04 §5.1）。

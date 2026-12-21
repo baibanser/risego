@@ -1655,7 +1655,8 @@
     "funcs": [
       "Links",
       "WithPageParam",
-      "WithPrevNextLabels"
+      "WithPrevNextLabels",
+      "WithWindow"
     ],
     "methods": [
       "*Result.LastPage",
@@ -1665,6 +1666,7 @@
       "func:Links": "Links(PageInfo, ...LinkOption) (template.HTML)",
       "func:WithPageParam": "WithPageParam(string) (LinkOption)",
       "func:WithPrevNextLabels": "WithPrevNextLabels(string, string) (LinkOption)",
+      "func:WithWindow": "WithWindow(int) (LinkOption)",
       "method:*Result.LastPage": "(*Result[T]) LastPage() (int)",
       "method:*Result.PageInfo": "(*Result[T]) PageInfo(string) (PageInfo)",
       "type:CursorResult": "CursorResult[T any] struct {\n\tItems\t\t[]T\n\tNextCursor\tstring\n\tHasMore\t\tbool\n}",

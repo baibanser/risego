@@ -49,4 +49,4 @@ Web/Admin Starter 在 `bootstrap/app.go` 经 `risego.WithViewFuncs` 注册 `pagi
 {{ pagination .Pagination }}
 ```
 
-`PageInfo` 可由 `result.PageInfo("/posts")` 构造，`Links` 只生成受控结构并转义全部动态值；其余变量输出继续保持自动转义。
+`PageInfo` 可由 `result.PageInfo("/posts")` 构造，`Links` 只生成受控结构并转义全部动态值，默认页码窗口为当前页前后各 2 页并以首尾页与省略号折叠其余页码（`WithWindow` 可调）；其余变量输出继续保持自动转义。

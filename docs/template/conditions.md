@@ -33,9 +33,9 @@
 
 ```html
 {switch name="status"}
-  {case value="1"}草稿
-  {case value="2|3"}已发布或归档
-  {case value="$target"}命中变量
+  {case value="1"}草稿{/case}
+  {case value="2|3"}已发布或归档{/case}
+  {case value="$target"}命中变量{/case}
   {default /}其他
 {/switch}
 
@@ -46,6 +46,7 @@
 ```
 
 - `switch`：`name` 为数据路径（不带 `$`）；`case`/`default` 只能作为 `switch` 的直接分支，编译为 `if/else if/else`。`case value` 支持字面量、`|` 多值与 `$路径`；`default` 最多一个且之后不能再出现 `case`；至少一个分支。
+- `case` 的闭合标签 `{/case}` 可选：`{case value="1"}...{/case}` 与省略闭合的 `{case value="1"}...` 两种写法均支持且等价，遇到下一 `case`/`default` 自动结束上一分支；`{/case}` 只能闭合当前打开的 `case`，重复或错位报 `view.parse_failed`；`{default /}` 保持自闭合。
 - `compare`：`name` 数据路径，`value` 为字面量或 `$路径`，`type` 支持 `eq|neq|gt|egt|lt|elt|equal|notequal`（默认 `eq`）；比较复用受限表达式同一运行时规则。
 - `range`：`name`/`value`/`type`（默认 `in`），`type` 支持 `in|notin|between|notbetween`；`in/notin` 的字面量值为逗号列表，`between/notbetween` 必须恰为两个逗号边界（编译期校验）；`value="$path"` 可为逗号字符串、slice/array 或 map 值集合（运行时校验边界数量/类型）。
 - 语法糖：`{in name=... value=...}...{/in}`、`{notin ...}`、`{between ...}`、`{notbetween ...}` 与对应 `range` 等价。

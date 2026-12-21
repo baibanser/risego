@@ -89,7 +89,7 @@ func TestDocumentationConsistencyGuards(t *testing.T) {
 		{"README.md", "", "恢复码"},
 		{"internal/templates/starter/.env.example.tmpl", "", "RISEGO_APP_ADDR=:8080"},
 		{"docs/04-数据库与ORM设计规范.md", "", "1..100"},
-		{"README.md", "", "ADR-001…092"},
+		{"README.md", "", "ADR-001…093"},
 		{"docs/adr/README.md", "", "ADR-071"},
 		{"README.md", "队列满丢弃", "docs/adopters.md"},
 		{"README.md", "队列满时丢弃", "docs/pg-advanced.md"},
@@ -268,6 +268,9 @@ func TestVersionCandidateStatusConsistency(t *testing.T) {
 	firstVersionHeading := ""
 	for _, line := range lines {
 		if strings.HasPrefix(line, "## [") {
+			if strings.HasPrefix(line, "## [Unreleased]") {
+				continue
+			}
 			firstVersionHeading = line
 			break
 		}
@@ -359,9 +362,9 @@ func TestArchitectureBoundariesAndDefaultPaths(t *testing.T) {
 		"docs/index.md":                                {"quickstart.md", "minimal", "ai-tasks.md", "ai-task-ledger.md"},
 		"docs/en/quick-start.md":                       {"minimal", "api", "rootroutes.RequireAuth"},
 		"mkdocs.yml":                                   {"quickstart.md", "ai-tasks.md", "ai-task-ledger.md", "T05-race-fix.md"},
-		"README.md":                                    {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "minimal", "module_boundary_test.go", "config/<module>.yaml", "ADR-001…092", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "WithShutdownConfig", "WithShutdownTimeout", "StageScheduler", "StageQueue", "严格小于", "make:resource", "make:command", "make:middleware", "--auth=none"},
+		"README.md":                                    {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "minimal", "module_boundary_test.go", "config/<module>.yaml", "ADR-001…093", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "WithShutdownConfig", "WithShutdownTimeout", "StageScheduler", "StageQueue", "严格小于", "make:resource", "make:command", "make:middleware", "--auth=none"},
 		"AGENTS.md":                                    {"docs/package-layers.json", "docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "docs/ai-tasks.md", "examples/README.md", "docs/ai-task-ledger.md", "仅依赖标准库与 `errs`", "DispatchTx", "UpdateFields", "ctx.Input", "Load*", "WithTemplates", "UUIDModel", "scripts/ai-task-run.sh", "生命周期与资源关闭", "WithShutdownTimeout", "StageScheduler", "StageQueue", "--uuid", "ADR-071", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
-		"llms.txt":                                     {"docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "v2.0.0", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "UpdateFields", "UpdateChanged", "RISEGO_<MODULE大写>_<Go字段名大写>", "Load*", "ctx.Input", "UUIDModel", "mkdocs build --strict", "Lifecycle", "WithShutdownTimeout", "--uuid", "ADR-071", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
+		"llms.txt":                                     {"docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "v2.0.1", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "UpdateFields", "UpdateChanged", "RISEGO_<MODULE大写>_<Go字段名大写>", "Load*", "ctx.Input", "UUIDModel", "mkdocs build --strict", "Lifecycle", "WithShutdownTimeout", "--uuid", "ADR-071", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
 		"docs/release-checklist.md":                    {"doctest -strict ./docs ./examples ./README.md .agents/skills", "TestLifecycle", "selfcheck --static", "selfcheck --all"},
 		"docs/template/design.md":                      {"doctest -strict ./docs ./examples ./README.md .agents/skills"},
 		".agents/skills/risego-observability/SKILL.md": {"doctest -strict ./docs ./examples ./README.md .agents/skills"},
@@ -649,7 +652,7 @@ func TestLifecycleAndContinuousRegressionGuards(t *testing.T) {
 		}
 	}
 	ci := read(".github/workflows/ci.yml")
-	for _, want := range []string{"bash scripts/ai-task-run.sh selfcheck --static", "bash scripts/ai-task-run.sh selfcheck --all", "matrix.pg == '16'"} {
+	for _, want := range []string{"bash scripts/ai-task-run.sh selfcheck --static", "bash scripts/ai-task-run.sh selfcheck --all", "matrix.pg == '18'"} {
 		if !strings.Contains(ci, want) {
 			t.Fatalf(".github/workflows/ci.yml 缺少持续回归入口 %q", want)
 		}
@@ -779,10 +782,7 @@ func TestSessionCookieDocsAndSecurityDefaults(t *testing.T) {
 		}
 	}
 	// 源码/测试覆盖安全默认与临时文件无敏感输出。
-	for _, rel := range []string{"cookie.go", "cookie_test.go", "session/convenience_test.go", "middleware/session_buffer_test.go", "docs/v2/audit/session-cookie-audit.md"} {
-		if rel == "docs/v2/audit/session-cookie-audit.md" {
-			continue // 审计文档位于仓库外工作区
-		}
+	for _, rel := range []string{"cookie.go", "cookie_test.go", "session/convenience_test.go", "middleware/session_buffer_test.go"} {
 		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
 			t.Fatalf("缺少 %s: %v", rel, err)
 		}
@@ -982,6 +982,95 @@ func TestDocInformationArchitectureAndMigrationHubs(t *testing.T) {
 		text := read(rel)
 		if !strings.Contains(text, "docs/migration/") && !strings.Contains(text, "migration/README.md") && !strings.Contains(text, "migration/tp51-to-risego.md") {
 			t.Fatalf("%s 未链接迁移/弃用入口", rel)
+		}
+	}
+}
+
+// F-03: validate tag uses comma params; pipe rules belong to tp/FromRulesE.
+func TestDocsNoPipeValidateTags(t *testing.T) {
+	root := filepath.Join("..", "..")
+	pipeRe := regexp.MustCompile(`validate:"[^"]*\|`)
+	check := func(rel string) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		if m := pipeRe.FindString(string(raw)); m != "" {
+			t.Fatalf("%s has invalid validate pipe tag %q", rel, m)
+		}
+	}
+	for _, rel := range []string{"README.md", "AGENTS.md", "llms.txt"} {
+		check(rel)
+	}
+	for _, dir := range []string{"docs", ".agents/skills"} {
+		err := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(dir)), func(path string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				if d.Name() == "snapshots" || d.Name() == "v2" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(d.Name(), ".md") {
+				return nil
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			check(filepath.ToSlash(rel))
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "docs", "migration", "tp51-to-risego.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `validate:"required,max=32"`) {
+		t.Fatal("tp51-to-risego.md missing correct validate tag example")
+	}
+}
+
+// F-08/RG201-P1-004：ADR-092 不得保留过期发布状态；发布事实须可追溯。
+func TestADR092ReleaseStatusMatchesRepo(t *testing.T) {
+	root := filepath.Join("..", "..")
+	files, err := filepath.Glob(filepath.Join(root, "docs", "adr", "ADR-092-*.md"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("ADR-092 file glob failed: files=%v err=%v", files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, bad := range []string{"未打 `v2.0.0` tag", "仅本地提交，未 push", "仅本地提交待 push", "未在本地验证", "docs/v2/migration"} {
+		if strings.Contains(text, bad) {
+			t.Fatalf("ADR-092 still contains stale release status %q", bad)
+		}
+	}
+	for _, want := range []string{"6099fc4e8c0afa781abcf78ca1496c31f63055ea", "releases/tag/v2.0.0", "GitHub Release 已发布", "CI、Docs、Security、Release 工作流", "经 GitHub API"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("ADR-092 status missing %q", want)
+		}
+	}
+}
+
+// RG201-P1-005：ADR 状态规范存在并兼容既有中文字段映射，不要求批量改写历史 ADR。
+func TestADRStatusGuideCompatibility(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "adr", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, want := range []string{"ADR 状态与编写规范", "Proposed", "Accepted", "Implemented", "Partially Implemented", "Superseded", "Rejected", "Deprecated", "不为统一格式批量改写历史 ADR", "状态` 与 `实现状态"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("docs/adr/README.md 缺少 ADR 状态规范内容 %q", want)
 		}
 	}
 }

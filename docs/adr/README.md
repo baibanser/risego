@@ -76,10 +76,10 @@
 | ADR-071 | CRUD 生成器 UUID 主键支持（`make:crud --uuid`、orm.UUIDModel/WithUUIDPK、t.UUID+gen_random_uuid） | 已采纳（v1.8.0） | 2026-12-20 | docs/04、README、AGENTS、llms、docs/quickstart、docs/05、.agents/skills/risego-project、internal/scaffold、internal/templates、cmd/rise、e2e_rise_test.go、cmd/rise/docs_consistency_test.go |
 | ADR-072 | v1.8.0 收口：WithTemplates 标 Deprecated（1.x 保留、v2.0 清退候选）与文档示例分类/示例编译边界 | 已采纳（v1.8.0） | 2026-12-20 | stream.go、docs/template、docs/02、docs/05、docs/package-layers.json、README、AGENTS、llms、.agents/skills、internal/templates/starter、internal/skillcheck、examples/snippets、cmd/rise/docs_consistency_test.go |
 | ADR-073 | V2.0 设计冻结：模块显式生成注册表（修订 ADR-068 第 2 条） | 已采纳（V2.0 已落地：RG20-024/038） | 2026-12-20 | ADR-068、docs/02、docs/quickstart、docs/architecture-boundaries、internal/scaffold、internal/templates、internal/archcheck、cmd/rise、V2.0 规划与台账 |
-| ADR-074 | V2.0 设计冻结：路由选项、路由级中间件、Fallback 与 Where（修订 ADR-040 与 docs/03 §7.2 第 8 条） | 已采纳（V2.0 规划冻结） | 2026-12-20 | ADR-040、docs/03、docs/05、router.go、app.go、route:list、迁移文档/Skills |
+| ADR-074 | V2.0 设计冻结：路由选项、路由级中间件、Fallback 与 Where（修订 ADR-040 与 docs/03 §7.2 第 8 条） | 已采纳 / 已实现（Accepted / Implemented；RG20-025/026） | 2026-12-20 | ADR-040、docs/03、docs/05、route_options.go、router.go、app.go、cli/cli.go、route_options_test.go、router_*_test.go、迁移文档/Skills |
 | ADR-075 | V2.0 设计冻结：验证主路径、TP5.1 兼容层与实例验证器 | 已采纳（V2.0 已落地：RG20-027/028） | 2026-12-20 | docs/03 §9、docs/04、validate、form/context.Bind、示例/Skills、api-surface、package-layers、V2.0 设计契约 |
 | ADR-076 | V2.0 设计冻结：模板 L2 子集、分页输出与常量语义处置 | 已采纳（V2.0 已落地：RG20-029） | 2026-12-20 | docs/template、view parser/compiler、paginate/links.go、internal/templates、Starter/示例、docs/package-layers、api-surface、V2.0 设计契约 |
-| ADR-077 | V2.0 设计冻结：ORM 查询辅助、软删除与 Scope 语义 | 已采纳（V2.0 已落地：RG20-035） | 2026-12-20 | docs/04 §0.1/§4/§5.10/§6、database/query.go、orm/query.go、orm/query_helpers.go、orm/delete.go、docs/v2/design/orm-api-contract、api-surface、PG 集成测试 |
+| ADR-077 | V2.0 设计冻结：ORM 查询辅助、软删除与 Scope 语义 | 已采纳 / 已实现（Implemented；RG20-035；RG20-036/037 仅 P2 未实现） | 2026-12-20 | docs/04 §0.1/§4/§5.10/§6、database/query.go、orm/query.go、orm/query_helpers.go、orm/delete.go、database/scope_compare_test.go、orm/query_helpers_*_test.go、api-surface、PG 集成测试 |
 | ADR-078 | V2.0 设计冻结：时间戳唯一默认与 TP5.1 预设（承接 ADR-070） | 已采纳（V2.0 已落地：RG20-033/038） | 2026-12-20 | docs/04 §2.1、orm/repository.go、orm/meta.go、schema/schema.go、生成器/迁移文档、api-surface |
 | ADR-079 | V2.0 设计冻结：CLI 生成器所有权、make:resource/command/middleware 与 --auth=none | 已采纳（V2.0 已落地：RG20-038） | 2026-12-20 | docs/quickstart、README、docs/02/03、internal/scaffold、internal/templates、cmd/rise、cli/cli.go、e2e、文档/Skills |
 | ADR-080 | V2.0 设计冻结：Hook 映射边界与 DevErrorHandler 调试体验 | 已采纳（V2.0 已落地：RG20-044） | 2026-12-20 | docs/02/03/05、app.go、dev_error.go、middleware、迁移指南、示例/Skills |
@@ -92,10 +92,23 @@
 | ADR-087 | V2.0 分层依赖闭包治理与默认配置收敛（Starter 传递闭包守卫、各层约定、minimal 仅生成 database.yaml 与最小 .env.example） | 已采纳（V2.0 实施；RG20-010/011） | 2026-12-20 | internal/archcheck、internal/scaffold、internal/templates/starter-minimal、cmd/rise、docs/architecture-boundaries、docs/quickstart/02/05、README/AGENTS、V2.0 台账/差距矩阵/契约 |
 | ADR-088 | V2.0 关联查询预算验证与 PostgreSQL 18 类型/事务验证（关系预算/N+1/投影测试、PG 数组切片转换、WithTxGuard 前置、PG18 类型/并发事务集成） | 已采纳（V2.0 实施；RG20-032/034） | 2026-12-20 | internal/fieldmap、database/query*.go、orm/relation_budget_integration_test、database/pg18_*_integration_test、orm/pg_types_pg18_integration_test、docs/04/05、CHANGELOG、V2.0 台账/契约/差距矩阵 |
 | ADR-089 | V2.0 AI 项目上下文统一入口与 Skills 一致性门禁（docs/ai-context 导航、子目录 AGENTS、Skills 结构/围栏/版本/符号守卫、首个可编译 Skill 示例） | 已采纳（V2.0 实施；RG20-050/051） | 2026-12-20 | docs/ai-context.md、AGENTS/CLAUDE/README/llms/index/ai-tasks/mkdocs、.agents/skills、internal/templates/AGENTS.md、internal/skillcheck、cmd/rise/docs_consistency_test、docs/05、CHANGELOG、V2.0 台账/差距矩阵 |
-| ADR-090 | V2.0 文档信息架构、迁移指南与示例质量门禁（guides/reference/migration 枢纽、TP5.1→RiseGo 与 v1.x→v2.0 迁移指南 doctest、示例推荐路径与 CI 静态门禁） | 已采纳（V2.0 实施；RG20-055/060/061） | 2026-12-20 | docs/{guides,reference,migration}、docs/v2/migration、docs/index/quickstart/ai-context/README/llms/mkdocs、internal/examplecheck、examples/blog-api、CI、cmd/rise/docs_consistency_test、docs/05、CHANGELOG、V2.0 台账/差距矩阵 |
-| ADR-091 | V2.0 AI 任务集 2.0 扩展（T06–T15 夹具/隐藏验收/参考解、runner 15 任务守卫）与台账回归规程（失败归因/受影响复跑/夹具变更/类型统计） | 已采纳（V2.0 实施；RG20-052/053；首轮受控盲测 15/20=75%，r3 19/20=95% 达 ≥90% 目标；工作区裁剪+提示词级，非强隔离，强隔离复跑待执行） | 2026-12-20 | docs/ai-tasks.md、docs/ai-tasks/T06…T15、scripts/ai-tasks/{manifest.tsv,lib.sh,testdata/T06…T15}、docs/ai-task-ledger.md、docs/ai-task-runs/README.md、docs/v2/ai-task-suite.md、cmd/rise/docs_consistency_test、docs/05、CHANGELOG |
-| ADR-092 | V2.0 发布主版本：模块路径 v2 与 17 项签名兼容裁决（`/v2`、Version `v2.0.0`、GitHub Variables 放行；仅本地提交待 push/CI/发布） | 已采纳（V2.0 发布治理） | 2026-12-20 | go.mod、storage/s3/go.mod、全仓 import/模板/夹具/脚本、api-surface.json、README、docs/01–06、llms.txt、AGENTS/.agents/skills、CHANGELOG、docs/migration/v1-to-v2.md、docs/package-layers.json、.golangci.yml、.github/workflows/ci.yml |
+| ADR-090 | V2.0 文档信息架构、迁移指南与示例质量门禁（guides/reference/migration 枢纽、TP5.1→RiseGo 与 v1.x→v2.0 迁移指南 doctest、示例推荐路径与 CI 静态门禁） | 已采纳（V2.0 实施；RG20-055/060/061） | 2026-12-20 | docs/{guides,reference,migration}、docs/index/quickstart/ai-context/README/llms/mkdocs、internal/examplecheck、examples/blog-api、CI、cmd/rise/docs_consistency_test、docs/05、CHANGELOG、V2.0 台账/差距矩阵 |
+| ADR-091 | V2.0 AI 任务集 2.0 扩展（T06–T15 夹具/隐藏验收/参考解、runner 15 任务守卫）与台账回归规程（失败归因/受影响复跑/夹具变更/类型统计） | 已采纳（V2.0 实施；RG20-052/053；首轮受控盲测 15/20=75%，r3 19/20=95% 达 ≥90% 目标；工作区裁剪+提示词级，非强隔离，强隔离复跑待执行） | 2026-12-20 | docs/ai-tasks.md、docs/ai-tasks/T06…T15、scripts/ai-tasks/{manifest.tsv,lib.sh,testdata/T06…T15}、docs/ai-task-ledger.md、docs/ai-task-runs/README.md、仓库外 V2.0 历史任务记录（未随仓库版本化）、cmd/rise/docs_consistency_test、docs/05、CHANGELOG |
+| ADR-092 | V2.0 发布主版本：模块路径 v2 与 17 项签名兼容裁决（`/v2`、Version `v2.0.0`、GitHub Variables 放行；tag `v2.0.0` 指向 `6099fc4`；GitHub Release 已发布；CI/Docs/Security/Release 工作流 success，经 GitHub API 2026-12-21 查证） | 已采纳（Accepted；V2.0 发布治理） | 2026-12-20 | go.mod、storage/s3/go.mod、全仓 import/模板/夹具/脚本、api-surface.json、README、docs/01–06、llms.txt、AGENTS/.agents/skills、CHANGELOG、docs/migration/v1-to-v2.md、docs/package-layers.json、.golangci.yml、.github/workflows/ci.yml、Release v2.0.0 |
+| ADR-093 | V2.0 审查整改：tp51 关系子仓储传播、belongs 目标预检、模板 {/case}、Where 注册期校验、分页窗口 WithWindow、make:module 幂等 | 已采纳（2026-12-21 实施） | 2026-12-21 | internal/scaffold、internal/templates/crud、view/internal/parser、router.go、route_options.go、paginate/links.go、api-surface.json、docs/03-04、docs/template、README、llms.txt、.agents/skills/risego-orm、CHANGELOG |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 
 规则：任何公开 API 或分层规则变更 MUST 新增一条 ADR（背景/选项/结论/影响），编号递增，不回收。
+
+## ADR 状态与编写规范（RG201-P1-005）
+
+适用范围：本规范约束本轮新增/修改的 ADR（ADR-074、ADR-077、ADR-092）及后续新增 ADR；不为统一格式批量改写历史 ADR。现有 ADR 头部保留 `状态` 与 `实现状态` 两个中文字段，按以下映射兼容使用：Proposed（提案中，尚未形成最终决策）、Accepted（决策已通过，不代表实现完成）、Implemented（已实现，必须有代码/测试或经核实的文档/发布证据）、Partially Implemented（部分实现，必须说明边界）、Superseded（已被后续 ADR 取代，标明关联替代者）、Rejected（已明确拒绝）、Deprecated（已弃用，说明替代方案）。既有“已采纳”对应 Accepted，“已落地/已实施”对应 Implemented 或 Partially Implemented；不得引入两套互相矛盾的标注。
+
+编写规则：
+
+1. 状态与最终决策分开写；Accepted 不等于 Implemented；Implemented 必须列出真实存在的实现文件和测试/检查证据（允许迁移指南、Release 等发布证据，不得伪造路径）。
+2. 实现状态必须写明已实现、部分实现和未实现边界；计划能力不得描述为已交付能力；历史“规划/未实现”过程只放在“历史过程说明”，不得与最终结论混写。
+3. 发布事实引用真实 Tag、GitHub Release 与可追溯工作流证据（注明查证日期与方式）；无法证明的检查标注“未验证”，不推测补齐。
+4. ADR 被取代或废弃时标记关联关系；修改状态或索引行时同步更新本索引与相关文档守卫测试。
+

@@ -175,6 +175,12 @@ func (r *Router) register(method, pattern string, h Handler, mws []Middleware, g
 // registerRoute 统一处理 RouteOption（Use/RouteName/Where）并注册路由。
 func (r *Router) registerRoute(method, pattern string, h Handler, baseMws []Middleware, group string, ro routeOptions) *routeEntry {
 	r.ensureMutable()
+	normalized := normalizePattern(pattern)
+	for _, w := range ro.wheres {
+		if !patternHasParam(normalized, w.param) {
+			panic(fmt.Sprintf("router: %s %s 的 Where(%q, ...) 参数不存在于路由 pattern", method, pattern, w.param))
+		}
+	}
 	if ro.name != "" && r.namedRoutes != nil {
 		if _, dup := r.namedRoutes[ro.name]; dup {
 			panic(fmt.Sprintf("router: 命名路由重复: %q", ro.name))
@@ -503,13 +509,21 @@ func (r *Router) Resource(prefix string, ctrl any, opts ...RouteOption) {
 		panic("router: Resource 不支持 RouteName 选项（请用显式路由命名）")
 	}
 	p := strings.TrimSuffix(prefix, "/")
+	if len(ro.wheres) > 0 {
+		itemPattern := normalizePattern(p + "/{id}")
+		for _, w := range ro.wheres {
+			if !patternHasParam(itemPattern, w.param) {
+				panic(fmt.Sprintf("router: Resource %q 的 Where(%q, ...) 参数不存在于资源路由 pattern", prefix, w.param))
+			}
+		}
+	}
 	registered := 0
 	reg := func(method, pattern string, h Handler) {
 		route := ro
 		if len(ro.wheres) > 0 {
 			route.wheres = make([]routeWhere, 0, len(ro.wheres))
 			for _, w := range ro.wheres {
-				if patternHasParam(pattern, w.param) {
+				if patternHasParam(normalizePattern(pattern), w.param) {
 					route.wheres = append(route.wheres, w)
 				}
 			}

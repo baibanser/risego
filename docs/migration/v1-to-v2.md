@@ -102,3 +102,16 @@ func LegacyRepo(exec database.Executor) *orm.Repository[Order] {
 - [ ] Session/Cookie 在本地 HTTP 显式启用开发逃生口，生产配置保持安全默认；Worker/调度停机预算满足约束。
 - [ ] 模块路径与 import 已更新为 `github.com/baibanser/risego/v2/...`（go.mod、全部源码、CLI 安装/replace）；`storage/s3` 依赖/replace 指向 `/v2`。
 - [ ] 重新生成 `api-surface.json`（如有公开 API 变更）并运行 `go run ./internal/doctest -strict ...`、`skillcheck`、`go test ./cmd/rise`。
+
+## 6. v2.0.0 → v2.0.1 补丁升级
+
+v2.0.1 无公开 Go API 移除或签名变更（`paginate.WithWindow` 为增量 API），IMPORT 仍为 `github.com/baibanser/risego/v2`，无需重建项目或重新生成模板。
+
+- **模板版本（`.risego-version`）兼容**：`rise doctor` 对项目模板版本与 CLI 版本采用同 major/minor 兼容——同 major/minor 内项目 patch ≤ CLI patch 通过，因此 v2.0.0 生成的项目升级到 v2.0.1 CLI 不会因模板版本检查失败；项目 patch 更新或跨 major/minor 仍失败并提示升级 CLI 或运行 `rise new` 重新对齐。**v1.x → v2.0.1 属于跨 major 升级**：验证样例中需将项目 `.risego-version` 更新为 `v2.0.1`（或使用 `rise new` 重新对齐模板）后 `rise doctor` 才通过。
+- **PostgreSQL 支持范围收窄为 18**：自 v2.0.1 起支持矩阵仅包含 PostgreSQL 18；`rise doctor` 对低于 18 的服务端版本报错（无数据库配置的检查不受影响）。仍依赖 PostgreSQL 16 的项目应升级数据库至 PostgreSQL 18，或继续使用 v2.0.0。
+- **升级检查清单（v2.0.0 → v2.0.1）**：
+  - [ ] CLI 升级：`go install github.com/baibanser/risego/v2/cmd/rise@v2.0.1` 或更新本地 replace/依赖至 v2.0.1；
+  - [ ] `rise version` 输出 `v2.0.1`；在既有 v2.0.0 项目执行 `rise doctor`，模板版本检查通过（`.risego-version=v2.0.0`）；
+  - [ ] 数据库确认 PostgreSQL 18.x（`SELECT current_setting('server_version_num')` ≥ 180000）；
+  - [ ] `go test ./... -count=1` 通过（如有数据层，配置 `RISEGO_TEST_PG_DSN` 后运行集成测试）；
+  - [ ] 验证证据与已知限制见 `docs/audit/v2.0.1-verification.md` 与本仓库 `docs/migration/v1-to-v2.md` 历史升级记录。

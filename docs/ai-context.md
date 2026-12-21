@@ -5,7 +5,7 @@
 ## 1. 权威与能力证据优先级
 
 1. `docs/01`–`docs/06`（产品/架构/API/数据库 ORM/实施质量/错误模型）是现行规范；
-2. `docs/adr/`（已采纳 ADR）与 `docs/v2/` 中的 V2.0 规划/审计/契约记录裁决与取舍；
+2. `docs/adr/`（已采纳 ADR）与 V2.0 历史规划/审计/契约记录（位于仓库外工作区，未随仓库版本化）中的裁决与取舍；
 3. `api-surface.json`、`storage/s3/api-surface.json` 是公开稳定 API 的机器事实源（不包含未导出/已移除符号）；
 4. `README.md`、`AGENTS.md`、`llms.txt`、Skills、示例是入口与操作指引，不得声明规范或 `api-surface.json` 不存在的 API；
 5. **能力证据（ADR-081）**：文档/示例/Skills 中“已支持/可用/内置”的表述必须有实现与测试（或可重复验证）证据；未实现能力必须标注“规划中/未实现”并绑定台账任务，不得写入 Quick Start 作为可用路径。说明性伪代码标注 ` ```text `，可执行示例必须由 doctest 编译。
@@ -16,7 +16,7 @@
 | --- | --- | --- | --- |
 | **使用 RiseGo 开发应用** | `docs/quickstart.md` §1 → `docs/04` §0.1 → 对应 Skill（第 5 节）→ `examples/README.md` | 只调用 `api-surface.json` 中的稳定 API；使用推荐默认路径；不修改框架内部；遵循生成项目自身 `AGENTS.md`/README | 生成项目内：`gofmt -l .`、`go vet ./...`、`go test ./... -count=1`、数据层 `go test -tags integration ./... -count=1` |
 | **贡献/维护 RiseGo 仓库** | `AGENTS.md` → `docs/architecture-boundaries.md` → `docs/package-layers.json` → 相关 `docs/01–06` 与 ADR → 目标代码/测试 | 根与子目录 `AGENTS.md` 强制规则；公开 API 变更须 ADR + `api-surface.json` + 文档/Skills/示例/CHANGELOG；模板只 import core | 第 4 节框架验证命令、文档门禁 |
-| **维护 AI 任务与文档** | `docs/ai-tasks.md` → `docs/ai-task-ledger.md` → `docs/v2/README.md` → ADR-081/089 | 正式结果只登记在结果台账（与 `docs/adopters.md` 隔离）；开卷与盲测分栏；`selfcheck` 只校准夹具、不是任务结果；未运行/环境阻塞不计通过 | `bash scripts/ai-task-run.sh selfcheck --static`（PG 任务用 `--all` 并设置 `RISEGO_TEST_PG_DSN`）；文档门禁 |
+| **维护 AI 任务与文档** | `docs/ai-tasks.md` → `docs/ai-task-ledger.md` → ADR-081/089（V2.0 历史任务台账位于仓库外工作区，未随仓库版本化） | 正式结果只登记在结果台账（与 `docs/adopters.md` 隔离）；开卷与盲测分栏；`selfcheck` 只校准夹具、不是任务结果；未运行/环境阻塞不计通过 | `bash scripts/ai-task-run.sh selfcheck --static`（PG 任务用 `--all` 并设置 `RISEGO_TEST_PG_DSN`）；文档门禁 |
 
 ## 3. 首次阅读清单
 
@@ -33,7 +33,7 @@
 1. `AGENTS.md` 与对应子目录 `AGENTS.md`（规则地图见第 5 节）。
 2. `docs/architecture-boundaries.md` + `docs/package-layers.json`（分层/模板/新增抽象准入）。
 3. 相关 `docs/01–06` 与 `docs/adr/ADR-*.md`（尤其改变默认行为、公开 API、模板、验证、ORM 时）。
-4. 目标包源码、契约测试与 `docs/v2/` 对应任务/契约；实现后同步 `api-surface.json`、文档、Skills、示例与 CHANGELOG。
+4. 目标包源码、契约测试与 V2.0 历史任务/契约记录（仓库外工作区，未随仓库版本化）；实现后同步 `api-surface.json`、文档、Skills、示例与 CHANGELOG。
 5. 运行第 4 节全部相关门禁；未运行的检查如实记录，不标通过。
 
 ## 4. 稳定 API、推荐路径、禁止项与验证命令
@@ -82,7 +82,7 @@ go test -race ./... -count=1
 go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
 go run ./internal/apisurface . api-surface.json
 go run ./internal/apisurface storage/s3 storage/s3/api-surface.json
-go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.0.0
+go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.0.1
 go test ./cmd/rise -count=1
 go test ./internal/archcheck ./internal/skillcheck ./internal/fieldmap -count=1
 bash scripts/ai-task-run.sh selfcheck --static

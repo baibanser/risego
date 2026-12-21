@@ -40,7 +40,44 @@ func cmpVersion(got, want string) error {
 	if got == want {
 		return nil
 	}
-	return fmt.Errorf("模板版本 %q 与 CLI %q 不一致（运行 rise new 重新对齐）", got, want)
+	g, ok := parseStrictSemver(got)
+	if !ok {
+		return fmt.Errorf("模板版本 %q 格式无效（期望 vMAJOR.MINOR.PATCH）", got)
+	}
+	w, ok := parseStrictSemver(want)
+	if !ok {
+		return fmt.Errorf("CLI 版本 %q 格式无效（期望 vMAJOR.MINOR.PATCH）", want)
+	}
+	if g[0] != w[0] || g[1] != w[1] {
+		return fmt.Errorf("模板版本 %q 与 CLI %q 主/次版本不兼容（运行 rise new 重新对齐模板，或安装匹配的 rise CLI）", got, want)
+	}
+	if g[2] > w[2] {
+		return fmt.Errorf("模板版本 %q 高于 CLI %q（请升级 rise CLI，或运行 rise new 重新对齐模板）", got, want)
+	}
+	return nil
+}
+
+// parseStrictSemver 解析 vMAJOR.MINOR.PATCH 版本。
+func parseStrictSemver(s string) ([3]int, bool) {
+	var out [3]int
+	if !strings.HasPrefix(s, "v") {
+		return out, false
+	}
+	parts := strings.Split(strings.TrimPrefix(s, "v"), ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		if p == "" {
+			return out, false
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }
 
 func parseVersion(s string) []int {
@@ -55,8 +92,8 @@ func parseVersion(s string) []int {
 	return out
 }
 
-// minPGServerVersionNum PostgreSQL 最低支持版本 16（16/18 为验证矩阵）。
-const minPGServerVersionNum = 160000
+// minPGServerVersionNum PostgreSQL 最低支持版本 18（v2.0.1 起支持范围收窄为 PostgreSQL 18；PostgreSQL 16 不再属于支持矩阵）。
+const minPGServerVersionNum = 180000
 
 // pingDB 数据库连通性与版本检查（doctor）。
 func pingDB(dsn string) error {
@@ -84,7 +121,7 @@ func pingDB(dsn string) error {
 		return err
 	}
 	if ver < minPGServerVersionNum {
-		return fmt.Errorf("PostgreSQL 版本 %d 低于最低支持 16（支持矩阵 16/18）", ver/10000)
+		return fmt.Errorf("PostgreSQL 版本 %d 低于最低支持 18（v2.0.1 起支持范围收窄为 PostgreSQL 18）", ver/10000)
 	}
 	return nil
 }
@@ -122,19 +159,33 @@ func loadDotenv() (map[string]string, error) {
 // securitySecretKeys doctor --security 检查的常见密钥键。
 var securitySecretKeys = []string{"RISEGO_AUTH_SECRET", "RISEGO_JWT_SECRET", "RISEGO_DATABASE_PASSWORD"}
 
+// doctor 安全扫描依赖的可替换入口（仅测试注入文件系统/读取错误；生产保持标准库实现）。
+var (
+	doctorWalk       = filepath.Walk
+	doctorReadFile   = os.ReadFile
+	doctorStat       = os.Stat
+	doctorLoadDotenv = loadDotenv
+)
+
 // checkSecurity .env 权限与常见密钥长度（S07/S20 参考；值不打印）。
 // 未配置的密钥不视为问题（必填性由 --config/应用侧校验）；
 // Windows 无 POSIX 权限语义，跳过权限项。
 func checkSecurity() error {
-	fi, err := os.Stat(".env")
+	fi, err := doctorStat(".env")
 	if err != nil {
-		return errors.New(".env 不存在（从 .env.example 复制后重试）")
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.New(".env 不存在（从 .env.example 复制后重试）")
+		}
+		return fmt.Errorf("读取 .env 状态失败: %w", err)
 	}
 	var problems []string
 	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		problems = append(problems, fmt.Sprintf(".env 权限为 %o，建议 600（chmod 600 .env）", fi.Mode().Perm()))
 	}
-	env, _ := loadDotenv()
+	env, err := doctorLoadDotenv()
+	if err != nil {
+		return fmt.Errorf("读取 .env 失败: %w", err)
+	}
 	for _, key := range securitySecretKeys {
 		v, ok := env[key]
 		if !ok {
@@ -293,29 +344,41 @@ func checkModuleRegistry() error {
 	return nil
 }
 
+// doctorSecurityIgnoredDirs 安全扫描允许跳过的目录（集中定义，仅供 VCS/第三方/运行时数据目录忽略）。
+var doctorSecurityIgnoredDirs = map[string]bool{
+	".git":         true,
+	"vendor":       true,
+	"node_modules": true,
+	"storage":      true,
+}
+
+func shouldIgnoreSecurityDir(name string) bool {
+	return doctorSecurityIgnoredDirs[name]
+}
+
 // checkAuthNoneRoutes 扫描显式 --auth=none 生成的路由标记（RG20-038/ADR-079）：
 // 仅限本地学习/原型，doctor --security 必须检出并告警（不提供运行时跳过认证的魔法）。
 func checkAuthNoneRoutes() error {
 	var hits []string
-	err := filepath.Walk(".", func(path string, info os.FileInfo, walkErr error) error {
+	err := doctorWalk(".", func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
-			return nil
+			return fmt.Errorf("遍历 %s 失败: %w", filepath.ToSlash(path), walkErr)
+		}
+		if info == nil {
+			return fmt.Errorf("遍历 %s 缺少文件信息", filepath.ToSlash(path))
 		}
 		if info.IsDir() {
-			switch info.Name() {
-			case ".git", "vendor", "node_modules", "storage":
-				if path != "." {
-					return filepath.SkipDir
-				}
+			if path != "." && shouldIgnoreSecurityDir(info.Name()) {
+				return filepath.SkipDir
 			}
 			return nil
 		}
 		if !strings.HasSuffix(path, ".go") {
 			return nil
 		}
-		raw, err := os.ReadFile(path) //nolint:gosec // path 来自当前项目目录 filepath.Walk 且仅扫描 .go 文件
+		raw, err := doctorReadFile(path) //nolint:gosec // path 来自当前项目目录 filepath.Walk 且仅扫描 .go 文件
 		if err != nil {
-			return nil
+			return fmt.Errorf("读取路由文件 %s 失败: %w", filepath.ToSlash(path), err)
 		}
 		if strings.Contains(string(raw), "//rise:auth=none") {
 			hits = append(hits, filepath.ToSlash(path))

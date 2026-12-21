@@ -464,3 +464,55 @@ func TestRouteOptionSignatureCompatAndErrors(t *testing.T) {
 		t.Fatalf("Where 失败错误应 not_found/404: %#v", hErr)
 	}
 }
+
+// F-04: Where param must exist in normalized route pattern; typos panic at registration.
+func TestWhereUnknownParamPanicsAtRegistration(t *testing.T) {
+	noop := func(c *risego.Context) error { return c.NoContent() }
+	cases := map[string]func(r *risego.Router){
+		"get": func(r *risego.Router) {
+			r.Get("/users/{id}", noop, risego.Where("idd", `\d+`))
+		},
+		"group": func(r *risego.Router) {
+			r.Group("/api", func(g *risego.Group) {
+				g.Get("/users/{id}", noop, risego.Where("idd", `\d+`))
+			})
+		},
+		"wildcard": func(r *risego.Router) {
+			r.Get("/files/{path...}", noop, risego.Where("paths", `.+`))
+		},
+		"resource": func(r *risego.Router) {
+			r.Resource("/items", resourceAll{hit: new(string)}, risego.Where("idd", `\d+`))
+		},
+	}
+	for name, register := range cases {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("%s: unknown Where param should panic at registration", name)
+				}
+			}()
+			app := risego.New()
+			app.Routes(register)
+		})
+	}
+}
+
+func TestWhereNormalizedAndWildcardParamsWork(t *testing.T) {
+	app := risego.New()
+	app.Routes(func(r *risego.Router) {
+		r.Get("/users/:id", func(c *risego.Context) error { return c.NoContent() }, risego.Where("id", `\d+`))
+		r.Get("/files/{path...}", func(c *risego.Context) error { return c.NoContent() }, risego.Where("path", `[a-z/]+`))
+	})
+	if rec := doServe(app, http.MethodGet, "/users/42"); rec.Code != 204 {
+		t.Fatalf("normalized :id Where should pass: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doServe(app, http.MethodGet, "/users/x"); rec.Code != 404 {
+		t.Fatalf("normalized :id Where mismatch should 404: %d", rec.Code)
+	}
+	if rec := doServe(app, http.MethodGet, "/files/a/b"); rec.Code != 204 {
+		t.Fatalf("wildcard Where should pass: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doServe(app, http.MethodGet, "/files/a/1"); rec.Code != 404 {
+		t.Fatalf("wildcard Where mismatch should 404: %d", rec.Code)
+	}
+}

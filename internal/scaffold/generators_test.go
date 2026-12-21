@@ -260,3 +260,52 @@ func TestMakeMiddlewareGenerator(t *testing.T) {
 		}
 	}
 }
+
+func TestMakeCRUDBelongsToTargetTP51Propagation(t *testing.T) {
+	cases := []struct {
+		name          string
+		targetOpts    scaffold.CRUDOptions
+		orderOpts     scaffold.CRUDOptions
+		wantTargetOpt bool
+	}{
+		{"both tp51", scaffold.CRUDOptions{Timestamps: "tp51"}, scaffold.CRUDOptions{Timestamps: "tp51"}, true},
+		{"target laravel order tp51", scaffold.CRUDOptions{}, scaffold.CRUDOptions{Timestamps: "tp51"}, false},
+		{"target tp51 order laravel", scaffold.CRUDOptions{Timestamps: "tp51"}, scaffold.CRUDOptions{}, true},
+		{"both laravel", scaffold.CRUDOptions{}, scaffold.CRUDOptions{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := gen(t, "")
+			if err := scaffold.MakeCRUDWithOptions(root, "example.com/app", "api", "User", tc.targetOpts,
+				"name:string:64"); err != nil {
+				t.Fatalf("MakeCRUD User: %v", err)
+			}
+			if err := scaffold.MakeCRUDWithOptions(root, "example.com/app", "api", "Order", tc.orderOpts,
+				"title:string:64,user_id:bigint:ref=user.id:belongs=User"); err != nil {
+				t.Fatalf("MakeCRUD Order: %v", err)
+			}
+			svc := readFile(t, filepath.Join(root, "app", "api", "service", "order.go"))
+			whileTarget := `orm.WithBelongsTo[model.Order, model.User]("User", "UserID", "id", orm.New[model.User](exec, orm.WithTP51Timestamps[model.User]())),`
+			plainTarget := `orm.WithBelongsTo[model.Order, model.User]("User", "UserID", "id", orm.New[model.User](exec)),`
+			if tc.wantTargetOpt {
+				if !strings.Contains(svc, whileTarget) {
+					t.Fatalf("Order service should propagate target tp51 option:\n%s", svc)
+				}
+			} else if !strings.Contains(svc, plainTarget) {
+				t.Fatalf("Order service should keep plain target repo:\n%s", svc)
+			}
+			orderOpt := `orm.WithTP51Timestamps[model.Order]()`
+			if has := strings.Contains(svc, orderOpt); has != (tc.orderOpts.Timestamps == "tp51") {
+				t.Fatalf("Order own tp51 option mismatch has=%v:\n%s", has, svc)
+			}
+			itest := readFile(t, filepath.Join(root, "app", "api", "service", "order_integration_test.go"))
+			targetCreateOpt := `orm.WithTP51Timestamps[model.User]()`
+			if has := strings.Contains(itest, `orm.New[model.User](db, orm.WithTP51Timestamps[model.User]()).Create`); has != tc.wantTargetOpt {
+				t.Fatalf("integration test target create mismatch has=%v:\n%s", has, itest)
+			}
+			if !tc.wantTargetOpt && strings.Contains(itest, `model.User](db, `+targetCreateOpt) {
+				t.Fatalf("integration test should not add target option:\n%s", itest)
+			}
+		})
+	}
+}

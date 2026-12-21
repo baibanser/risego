@@ -2,6 +2,7 @@ package scaffold_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -166,6 +167,9 @@ func TestMakeCRUDFieldSpecsExtendedTypes(t *testing.T) {
 
 func TestMakeCRUDForeignKeyAndBelongsTo(t *testing.T) {
 	root := gen(t, "")
+	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "User"); err != nil {
+		t.Fatalf("MakeCRUD User: %v", err)
+	}
 	if err := scaffold.MakeCRUD(root, "example.com/app", "api", "Order",
 		"title:string:64,user_id:bigint:ref=user.id:belongs=User:ondelete=cascade:onupdate=set_null,tenant_id:bigint:ref=tenant.id"); err != nil {
 		t.Fatalf("MakeCRUD FK/BelongsTo: %v", err)
@@ -182,7 +186,7 @@ func TestMakeCRUDForeignKeyAndBelongsTo(t *testing.T) {
 		}
 	}
 
-	mig := readFile(t, filepath.Join(root, "database", "migrations", "0001_create_order.go"))
+	mig := readFile(t, filepath.Join(root, "database", "migrations", "0002_create_order.go"))
 	for _, want := range []string{
 		`t.ForeignKey("user_id", "user", "id").OnDelete("CASCADE").OnUpdate("SET NULL")`,
 		`t.ForeignKey("tenant_id", "tenant", "id")`,
@@ -499,5 +503,27 @@ func TestMakeCRUDResponseDTOOmitsSensitiveFields(t *testing.T) {
 	}
 	if !strings.Contains(val[createIdx:updateIdx], "Password string") {
 		t.Fatalf("CreateProfileRequest 仍应接收 password:\n%s", val[createIdx:updateIdx])
+	}
+}
+
+func TestMakeCRUDMissingBelongsToTargetFailsPreflight(t *testing.T) {
+	root := gen(t, "")
+	err := scaffold.MakeCRUD(root, "example.com/app", "api", "Order",
+		"title:string:64,user_id:bigint:ref=user.id:belongs=User")
+	if !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("missing belongs target should be invalid_argument: %v", err)
+	}
+	if !strings.Contains(err.Error(), "User") || !strings.Contains(err.Error(), "app/api/model") {
+		t.Fatalf("error should name target and model dir: %v", err)
+	}
+	for _, rel := range []string{
+		"app/api/model/order.go",
+		"app/api/service/order.go",
+		"app/api/routes/order.go",
+		"database/migrations/0001_create_order.go",
+	} {
+		if _, statErr := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); !os.IsNotExist(statErr) {
+			t.Fatalf("preflight failure must not write %s: %v", rel, statErr)
+		}
 	}
 }

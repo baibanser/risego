@@ -499,9 +499,9 @@ func TestMakeModuleSkeleton(t *testing.T) {
 			t.Fatalf("模块 README 缺少接线/边界/配置说明 %q:\n%s", want, readme)
 		}
 	}
-	// 重复生成应冲突且不覆盖用户代码。
-	if err := scaffold.MakeModule(root, "billing"); !errors.Is(err, errs.ErrConflict) {
-		t.Fatalf("重复 MakeModule 应 conflict: %v", err)
+	// 重复生成应幂等跳过（已由 rise 生成的骨架不覆盖）。
+	if err := scaffold.MakeModule(root, "billing"); err != nil {
+		t.Fatalf("重复 MakeModule 应幂等成功: %v", err)
 	}
 	// starter 已有 api 占位目录：幂等补齐 routes 骨架成功，再次调用冲突。
 	if err := scaffold.MakeModule(root, "api"); err != nil {
@@ -510,8 +510,8 @@ func TestMakeModuleSkeleton(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "app", "api", "routes", "doc.go")); err != nil {
 		t.Fatalf("api routes/doc.go 未生成: %v", err)
 	}
-	if err := scaffold.MakeModule(root, "api"); !errors.Is(err, errs.ErrConflict) {
-		t.Fatalf("重复 MakeModule api 应 conflict: %v", err)
+	if err := scaffold.MakeModule(root, "api"); err != nil {
+		t.Fatalf("重复 MakeModule api 应幂等成功: %v", err)
 	}
 	// 非法/保留模块名拒绝且不落盘。
 	for _, bad := range []string{"", "../evil", "/abs", "a/b", "Admin", "api-1", `a\b`, "common"} {
@@ -545,5 +545,48 @@ func TestMakeModuleExistingUserFileNoPartial(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); !os.IsNotExist(err) {
 			t.Fatalf("冲突失败不应留下半成品 %s: %v", rel, err)
 		}
+	}
+}
+
+func TestMakeModuleAfterResourceIdempotent(t *testing.T) {
+	root := gen(t, "")
+	if err := scaffold.MakeCRUD(root, "example.com/app", "billing", "Invoice"); err != nil {
+		t.Fatalf("MakeCRUD Invoice: %v", err)
+	}
+	modPath := filepath.Join(root, "app", "billing", "module.go")
+	modBefore := readFile(t, modPath)
+	if err := scaffold.MakeModule(root, "billing"); err != nil {
+		t.Fatalf("MakeModule after make:resource should succeed: %v", err)
+	}
+	modAfter := readFile(t, modPath)
+	if modAfter != modBefore {
+		t.Fatalf("make:module must not rewrite generated module.go with resources:\nBEFORE:\n%s\nAFTER:\n%s", modBefore, modAfter)
+	}
+	for _, rel := range []string{"app/billing/README.md", "app/billing/routes/doc.go", "app/billing/routes/routes_test.go"} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("make:module should fill missing skeleton %s: %v", rel, err)
+		}
+	}
+	if strings.Count(modAfter, "RegisterInvoiceRoutes(") != 1 {
+		t.Fatalf("module.go should keep one Invoice registration:\n%s", modAfter)
+	}
+	if err := scaffold.MakeModule(root, "billing"); err != nil {
+		t.Fatalf("second MakeModule should be idempotent: %v", err)
+	}
+	if err := scaffold.MakeCRUD(root, "example.com/app", "billing", "Payment"); err != nil {
+		t.Fatalf("MakeCRUD Payment: %v", err)
+	}
+	if err := scaffold.MakeModule(root, "billing"); err != nil {
+		t.Fatalf("MakeModule after second resource should be idempotent: %v", err)
+	}
+	modFinal := readFile(t, modPath)
+	for _, want := range []string{"RegisterInvoiceRoutes(", "RegisterPaymentRoutes("} {
+		if strings.Count(modFinal, want) != 1 {
+			t.Fatalf("module.go should contain one %q:\n%s", want, modFinal)
+		}
+	}
+	mg := readFile(t, filepath.Join(root, "bootstrap", "modules_gen.go"))
+	if strings.Count(mg, "mod_billing.Register(g, db, auth)") != 1 {
+		t.Fatalf("modules_gen.go should register billing once:\n%s", mg)
 	}
 }

@@ -33,13 +33,16 @@ func (r *Result[T]) PageInfo(baseURL string) PageInfo {
 	}
 }
 
-// LinkOption 定制 Links 输出的分页参数名与上/下一页文案。
+// LinkOption 定制 Links 输出的分页参数名、上/下一页文案与页码窗口。
 type LinkOption func(*linkOptions)
+
+const defaultLinkWindow = 2
 
 type linkOptions struct {
 	pageParam string
 	prevLabel string
 	nextLabel string
+	window    int
 }
 
 // WithPageParam 设置页码查询参数名（默认 page）；空名称忽略。
@@ -47,6 +50,16 @@ func WithPageParam(name string) LinkOption {
 	return func(o *linkOptions) {
 		if v := strings.TrimSpace(name); v != "" {
 			o.pageParam = v
+		}
+	}
+}
+
+// WithWindow 设置当前页左右各显示的页码数量（默认 2；<=0 保持默认）。
+// 窗口外页码折叠为省略号，首尾页始终显示；输出大小不随总页数线性增长。
+func WithWindow(radius int) LinkOption {
+	return func(o *linkOptions) {
+		if radius > 0 {
+			o.window = radius
 		}
 	}
 }
@@ -66,8 +79,9 @@ func WithPrevNextLabels(prev, next string) LinkOption {
 // Links 生成受控的 <ul class="pagination"> HTML；所有 URL、查询参数、页码与文案均转义，
 // 保留 BaseURL 与 Query 中的非页码参数并排除页码参数（避免重复/覆盖）。越界 Page 钳制到
 // [1, LastPage]；Total <= 0 或 PerPage <= 0 或仅一页时返回空 HTML。
+// 默认只渲染当前页前后各 2 页，并以首尾页与省略号折叠其余页码（WithWindow 可调窗口）。
 func Links(p PageInfo, opts ...LinkOption) template.HTML {
-	o := linkOptions{pageParam: "page", prevLabel: "上一页", nextLabel: "下一页"}
+	o := linkOptions{pageParam: "page", prevLabel: "上一页", nextLabel: "下一页", window: defaultLinkWindow}
 	for _, f := range opts {
 		if f != nil {
 			f(&o)
@@ -120,18 +134,45 @@ func Links(p PageInfo, opts ...LinkOption) template.HTML {
 		b.WriteString(html.EscapeString(o.prevLabel))
 		b.WriteString(`</span></li>`)
 	}
-	for n := 1; n <= last; n++ {
+	radius := o.window
+	left := page - radius
+	if left < 1 {
+		left = 1
+	}
+	right := page + radius
+	if right > last {
+		right = last
+	}
+	writePage := func(n int) {
 		if n == page {
 			b.WriteString(`<li class="page current"><span aria-current="page">`)
 			b.WriteString(strconv.Itoa(n))
 			b.WriteString(`</span></li>`)
-			continue
+			return
 		}
 		b.WriteString(`<li class="page"><a href="`)
 		b.WriteString(linkURL(n))
 		b.WriteString(`">`)
 		b.WriteString(strconv.Itoa(n))
 		b.WriteString(`</a></li>`)
+	}
+	writeEllipsis := func() {
+		b.WriteString(`<li class="ellipsis disabled"><span aria-hidden="true">…</span></li>`)
+	}
+	if left > 1 {
+		writePage(1)
+		if left > 2 {
+			writeEllipsis()
+		}
+	}
+	for n := left; n <= right; n++ {
+		writePage(n)
+	}
+	if right < last {
+		if right < last-1 {
+			writeEllipsis()
+		}
+		writePage(last)
 	}
 	if page < last {
 		b.WriteString(`<li class="next"><a rel="next" href="`)

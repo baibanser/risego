@@ -49,14 +49,28 @@ func writeRisegoVersion(t *testing.T) {
 }
 
 func TestCmpVersion(t *testing.T) {
-	if err := cmpVersion("v1.3.4", "v1.3.4"); err != nil {
-		t.Fatalf("一致不应报错: %v", err)
+	cases := []struct {
+		got, want string
+		ok        bool
+	}{
+		{"v1.3.4", "v1.3.4", true},
+		{"v1.3.3", "v1.3.4", true}, // 同 major.minor，旧项目 patch 可用新 CLI
+		{"v2.0.0", "v2.0.1", true}, // v2.0.0 项目升级到 v2.0.1 CLI 不因模板检查失败
+		{"v1.3.5", "v1.3.4", false},
+		{"v1.4.0", "v1.3.4", false},
+		{"v2.0.0", "v1.3.4", false},
+		{"", "v1.3.4", false},
+		{"bad", "v1.3.4", false},
+		{"v1.3", "v1.3.4", false},
 	}
-	if err := cmpVersion("", "v1.3.4"); err == nil {
-		t.Fatal("空模板版本应报错")
-	}
-	if err := cmpVersion("v1.3.3", "v1.3.4"); err == nil {
-		t.Fatal("不一致应报错")
+	for _, tc := range cases {
+		err := cmpVersion(tc.got, tc.want)
+		if tc.ok && err != nil {
+			t.Fatalf("cmpVersion(%q,%q) 不应报错: %v", tc.got, tc.want, err)
+		}
+		if !tc.ok && err == nil {
+			t.Fatalf("cmpVersion(%q,%q) 应报错", tc.got, tc.want)
+		}
 	}
 }
 
@@ -251,8 +265,11 @@ func TestDoctorMigrateFlag(t *testing.T) {
 	}
 }
 
-// TestPingDBPGVersion：真实 PostgreSQL 可用时 pingDB 通过版本门槛检查（16/18 矩阵）。
+// TestPingDBPGVersion：真实 PostgreSQL 可用时 pingDB 通过版本门槛检查（支持范围 PostgreSQL 18）。
 func TestPingDBPGVersion(t *testing.T) {
+	if minPGServerVersionNum != 180000 {
+		t.Fatalf("doctor PostgreSQL 最低支持版本应为 18，实际 %d", minPGServerVersionNum)
+	}
 	dsn := testpg.DSN(t)
 	if err := pingDB(dsn); err != nil {
 		t.Fatalf("pingDB 应接受支持版本 PostgreSQL: %v", err)

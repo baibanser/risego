@@ -30,4 +30,4 @@
 
 ## 测试覆盖
 
-`docs/04` doctest 编译（TP 示例完整 `package` 块）；`schema/timestamp_test.go` 新增；`internal/scaffold/crud_fields_test.go`（WithBelongsTo + Preload）；`cmd/rise/docs_consistency_test.go`（§5.7/§2.1 关键词与默认写法守卫）；`go test ./schema ./orm -count=1`。
+`docs/04` doctest 编译（TP 示例完整 `package` 块）；`schema/timestamp_default_test.go`、`schema/tp51_timestamps_test.go` 新增；`internal/scaffold/crud_fields_test.go`（WithBelongsTo + Preload）；`cmd/rise/docs_consistency_test.go`（§5.7/§2.1 关键词与默认写法守卫）；`go test ./schema ./orm -count=1`。

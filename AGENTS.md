@@ -68,7 +68,7 @@ go vet ./... && go test ./... -race -count=1
 go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
 go run ./internal/apisurface . api-surface.json && git diff --exit-code api-surface.json
 go run ./internal/apisurface storage/s3 storage/s3/api-surface.json && git diff --exit-code storage/s3/api-surface.json
-go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.0.0
+go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.0.1
 PATH="$HOME/go/bin:$PATH" golangci-lint run     # v2.16.0，根配置；CI quality 同口径
 go test ./cmd/rise -count=1                     # docs_consistency 守卫
 mkdocs build --strict

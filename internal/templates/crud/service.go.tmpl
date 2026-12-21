@@ -24,7 +24,7 @@ type {{.Name}}Service struct {
 // new{{.Name}}Repo 构造仓储；事务内重建时传入 tx（database.Executor），保证关系/租户/UUID 等选项一致。
 func new{{.Name}}Repo(exec database.Executor) *orm.Repository[model.{{.Name}}] {
 {{if .Relations}}	return orm.New[model.{{.Name}}](exec,
-{{range .Relations}}		orm.WithBelongsTo[model.{{$.Name}}, model.{{.TargetType}}]("{{.FieldName}}", "{{.FKField}}", "{{.RefColumn}}", orm.New[model.{{.TargetType}}](exec)),
+{{range .Relations}}		orm.WithBelongsTo[model.{{$.Name}}, model.{{.TargetType}}]("{{.FieldName}}", "{{.FKField}}", "{{.RefColumn}}", orm.New[model.{{.TargetType}}](exec{{if .TargetTP51}}, orm.WithTP51Timestamps[model.{{.TargetType}}](){{end}})),
 {{end}}{{if .UUIDPK}}		orm.WithUUIDPK[model.{{.Name}}](),
 {{end}}{{if .TP51Timestamps}}		// TP5.1 时间戳列：create_time / update_time / delete_time（ADR-078）
 		orm.WithTP51Timestamps[model.{{.Name}}](),

@@ -21,7 +21,7 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
 
 - `gofmt -l .` 无输出、`go vet ./...`、`golangci-lint run`。
 - `go test ./... -count=1` 与 `go test -race ./...` 零失败、零告警。
-- `-tags integration`（CI services：PostgreSQL 16 / 18 双版本矩阵 + Redis 7）通过。
+- `-tags integration`（CI services：PostgreSQL 18 + Redis 7）通过。
 - 覆盖率双轨棘轮：`scripts/coverage-check.sh`（`docs/coverage-baseline.txt`）；
   integration 口径（`docs/coverage-baseline-int.txt`）。
 - S01–S20（[安全清单](security-checklist.md)）全部有用例。
@@ -30,7 +30,7 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
 - api-surface 再生成无 diff，且 `-diff` 兼容门禁通过（ADR-015/034：移除/改名导出符号及参数/返回/类型/字段/接口/泛型/常量签名变更均失败）。
 - `mkdocs build --strict`（文档链接与导航完整）。
 - 生命周期联动：`go test -tags integration -run 'TestLifecycle' . -count=1`（真实 PostgreSQL/Redis/Queue/Scheduler）通过。
-- AI 任务夹具：`scripts/release-check.sh` 运行 `selfcheck --static`；CI integration（PostgreSQL 16 矩阵）运行 `selfcheck --all`，仅校准夹具且不写 `docs/ai-task-ledger.md`。
+- AI 任务夹具：`scripts/release-check.sh` 运行 `selfcheck --static`；CI integration（PostgreSQL 18 矩阵）运行 `selfcheck --all`，仅校准夹具且不写 `docs/ai-task-ledger.md`。
 
 ### 1.3 文档同步
 
@@ -61,7 +61,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
   cosign keyless（bundle 格式）签名 `checksums.txt` 为 `checksums.txt.sigstore.json`；本地/维护者按 release 页面产物校验：
   `cosign verify-blob --certificate-identity 'https://github.com/baibanser/risego/.github/workflows/release.yml@refs/tags/<tag>' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' --bundle checksums.txt.sigstore.json checksums.txt`、
   `sha256sum -c checksums.txt`；SBOM 可使用 `syft`/SCA 工具读取。
-- Go 支持策略（ADR-052）：**最低 Go 1.27，坚持 1.27**；CI 质量 job 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，PG16/18+Redis 集成使用 1.27.x，macOS 运行 `-short` 单测、Windows 执行构建；不承诺低于 1.27 的 Go 或其它 OS/架构完整测试（欢迎 issue/PR）；Go 最低版本调整仅在 minor 评审显式决策。
+- Go 支持策略（ADR-052）：**最低 Go 1.27，坚持 1.27**；CI 质量 job 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，PG18+Redis 集成使用 1.27.x，macOS 运行 `-short` 单测、Windows 执行构建；不承诺低于 1.27 的 Go 或其它 OS/架构完整测试（欢迎 issue/PR）；Go 最低版本调整仅在 minor 评审显式决策。
 - 本地未安装 `mkdocs` 时，CI `docs` job 执行 `mkdocs build --strict` 作为文档门禁。
 
 ### 1.5 文档快照策略
@@ -158,7 +158,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 需真实环境执行（本仓库无法代办）。核对单：
 
 - [ ] 试点项目 `go get github.com/baibanser/risego/v2@vX.Y.Z` 构建通过
-- [ ] 预发环境：PostgreSQL 16 或 18（验证矩阵）+ Redis 7；`migrate` 执行成功（advisory lock 日志正常）
+- [ ] 预发环境：PostgreSQL 18（v2.0.1 起支持范围收窄为 18）+ Redis 7；`migrate` 执行成功（advisory lock 日志正常）
 - [ ] `queue:work` + `schedule:run` 独立进程运行，优雅停机（SIGTERM）顺序日志符合 §11.5
 - [ ] `/metrics` 被 Prometheus 抓取（risego_* 指标出现）
 - [ ] `/readyz` 在 DB/Redis 故障演练时返回 503 并恢复

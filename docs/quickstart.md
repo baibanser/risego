@@ -44,7 +44,7 @@ curl -s -i -X DELETE http://127.0.0.1:8080/api/v1/invoice/1
 ### 1.2 基础层模板与生成器
 
 ```bash
-go install github.com/baibanser/risego/v2/cmd/rise@v2.0.0
+go install github.com/baibanser/risego/v2/cmd/rise@v2.0.1
 rise new myapp --module github.com/you/myapp   # 默认模板即 minimal（也可显式 --template minimal）
 cd myapp
 cp .env.example .env
@@ -82,7 +82,7 @@ rise make:command sync                                     # app/command/sync.go
 rise make:middleware Audit                                 # app/http/middleware/audit.go
 ```
 
-`make:resource` 是文档与示例推荐主入口；`make:crud` 保留为兼容别名（共享实现与参数）。单项 `make:model/service/controller/validate` 生成可独立编译的最小骨架（不引用不存在的同层文件），完整 CRUD 请使用 `make:resource`。
+`make:resource` 是文档与示例推荐主入口；`make:crud` 保留为兼容别名（共享实现与参数）。`make:module` 与 `make:resource` 可任意顺序：已由 rise 生成的模块骨架文件幂等跳过/补齐，用户手写文件仍 `conflict` 拒绝覆盖。单项 `make:model/service/controller/validate` 生成可独立编译的最小骨架（不引用不存在的同层文件），完整 CRUD 请使用 `make:resource`。
 生成项目自带 `database/migrations/migrations.go` 并由 bootstrap 注入 `migrations.All()`；`make:resource` 会自动维护迁移标记区并生成 `service/<table>_integration_test.go`（`-tags integration`）。`--auth` 默认 `required`；`--timestamps=laravel|tp51` 默认 `laravel`（`tp51` 生成 `create_time/update_time/delete_time` 列与仓储选项）。`make:command` 生成的命令登记在 `app/command/commands.go` 的 `commands.All()`，Starter `bootstrap.Execute` 通过 `cli.Options.Commands` 显式注册；`make:middleware` 生成 `func(next risego.Handler) risego.Handler` 骨架。
 
 接线由生成器自动维护：资源注册写入 `app/<module>/module.go` 标记区，模块登记写入 `bootstrap/modules_gen.go` 标记区（`bootstrap/app.go` 在 `app.Routes` 中调用 `registerModules`）；生成器不修改 `bootstrap/app.go` 或根 `routes/`。路由文件顶部注释保留完整片段（`rootroutes`/模块 routes 别名与 `rootroutes.RequireAuth`）供手工接线参考。模块配置固定 `config/<module>.yaml`，env 为 `RISEGO_<MODULE大写>_<Go字段名大写>`，与全局配置不隐式合并（ADR-068）。

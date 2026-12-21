@@ -37,7 +37,7 @@ present  notpresent  empty  notempty
 switch  case  default  compare  range  in  notin  between  notbetween
 ```
 
-> 兼容提示：`{in ...}`/`{notin ...}`/`{between ...}`/`{notbetween ...}` 在 V2.0 前不在白名单，按普通文本输出；现在作为活动标签解析（语义见 [conditions.md](conditions.md)）。
+> 兼容提示：`{in ...}`/`{notin ...}`/`{between ...}`/`{notbetween ...}` 在 V2.0 前不在白名单，按普通文本输出；现在作为活动标签解析（语义见 [conditions.md](conditions.md)）。`{case}` 支持 TP5.1 标准的可选 `{/case}` 闭合标签，与省略闭合的写法等价（ADR-093）。
 
 白名单之外的 `{...}` 一律按普通文本处理，因此内联 CSS/JS 不会被误判。
 

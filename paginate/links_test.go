@@ -129,3 +129,80 @@ func TestLinksAllowedAsTrustedTemplateFuncOnly(t *testing.T) {
 		t.Fatalf("普通变量应保持自动转义: %s", out)
 	}
 }
+
+func TestLinksWindowBoundsAndEllipsis(t *testing.T) {
+	got := string(paginate.Links(paginate.PageInfo{Page: 50000, PerPage: 10, Total: 1_000_000, BaseURL: "/posts"}))
+	if len(got) > 4096 {
+		t.Fatalf("Links 输出未做页码窗口: %d bytes", len(got))
+	}
+	for _, want := range []string{
+		`<li class="ellipsis disabled"><span aria-hidden="true">…</span></li>`,
+		`<li class="page current"><span aria-current="page">50000</span></li>`,
+		`href="/posts?page=1"`,
+		`href="/posts?page=49998"`,
+		`href="/posts?page=50002"`,
+		`href="/posts?page=100000"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("Links 窗口输出缺少 %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, `href="/posts?page=50003"`) {
+		t.Fatalf("窗口外页码不应渲染:\n%s", got)
+	}
+	if strings.Count(got, `class="ellipsis`) != 2 {
+		t.Fatalf("中间页应有两个省略号: %s", got)
+	}
+}
+
+func TestLinksWindowEdgesAndOptions(t *testing.T) {
+	first := string(paginate.Links(paginate.PageInfo{Page: 1, PerPage: 10, Total: 1000, BaseURL: "/posts"}))
+	for _, want := range []string{`<li class="page current"><span aria-current="page">1</span></li>`, `href="/posts?page=2"`, `href="/posts?page=3"`, `href="/posts?page=100"`, `…`} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("首页窗口缺少 %q:\n%s", want, first)
+		}
+	}
+	if strings.Contains(first, `href="/posts?page=4"`) || strings.Count(first, `class="ellipsis`) != 1 {
+		t.Fatalf("首页窗口不应展开全量页码:\n%s", first)
+	}
+
+	last := string(paginate.Links(paginate.PageInfo{Page: 100, PerPage: 10, Total: 1000, BaseURL: "/posts"}))
+	for _, want := range []string{`href="/posts?page=1"`, `href="/posts?page=98"`, `href="/posts?page=99"`, `<li class="page current"><span aria-current="page">100</span></li>`, `…`} {
+		if !strings.Contains(last, want) {
+			t.Fatalf("末页窗口缺少 %q:\n%s", want, last)
+		}
+	}
+	if strings.Contains(last, `href="/posts?page=97"`) || strings.Count(last, `class="ellipsis`) != 1 {
+		t.Fatalf("末页窗口不应展开全量页码:\n%s", last)
+	}
+
+	// right == last-1: adjacent tail page renders directly without ellipsis.
+	adj := string(paginate.Links(paginate.PageInfo{Page: 97, PerPage: 10, Total: 1000, BaseURL: "/posts"}))
+	if !strings.Contains(adj, `href="/posts?page=99"`) || !strings.Contains(adj, `href="/posts?page=100"`) ||
+		!strings.Contains(adj, `href="/posts?page=1"`) || strings.Count(adj, `class="ellipsis`) != 1 {
+		t.Fatalf("相邻边界输出不符:\n%s", adj)
+	}
+
+	base := paginate.PageInfo{Page: 50, PerPage: 10, Total: 1000, BaseURL: "/posts"}
+	def := string(paginate.Links(base))
+	for _, opt := range []paginate.LinkOption{paginate.WithWindow(1), paginate.WithWindow(5), paginate.WithWindow(0), paginate.WithWindow(-3)} {
+		got := string(paginate.Links(base, opt))
+		if len(got) < 200 {
+			t.Fatalf("WithWindow 输出异常: %s", got)
+		}
+	}
+	small := string(paginate.Links(base, paginate.WithWindow(1)))
+	if !strings.Contains(small, `href="/posts?page=49"`) || strings.Contains(small, `href="/posts?page=48"`) {
+		t.Fatalf("WithWindow(1) 窗口不符:\n%s", small)
+	}
+	wide := string(paginate.Links(base, paginate.WithWindow(5)))
+	if !strings.Contains(wide, `href="/posts?page=45"`) || !strings.Contains(wide, `href="/posts?page=55"`) {
+		t.Fatalf("WithWindow(5) 窗口不符:\n%s", wide)
+	}
+	if got := string(paginate.Links(base, paginate.WithWindow(0))); got != def {
+		t.Fatalf("WithWindow(0) 应保持默认窗口")
+	}
+	if got := string(paginate.Links(base, paginate.WithWindow(-3))); got != def {
+		t.Fatalf("WithWindow(-3) 应保持默认窗口")
+	}
+}

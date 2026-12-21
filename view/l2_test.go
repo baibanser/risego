@@ -205,6 +205,33 @@ func TestL2ErrorPosition(t *testing.T) {
 	}
 }
 
+func TestL2SwitchCaseClosingTagEquivalence(t *testing.T) {
+	closed := map[string]string{
+		"a.html": `{switch name="status"}{case value="1"}one{/case}{case value="1|3"}one-three{/case}{case value="$other"}other{/case}{default /}none{/switch}`,
+	}
+	open := map[string]string{
+		"a.html": `{switch name="status"}{case value="1"}one{case value="1|3"}one-three{case value="$other"}other{default /}none{/switch}`,
+	}
+	for _, data := range []map[string]any{
+		{"status": 1, "other": 1},
+		{"status": 3},
+		{"status": 2, "other": 2},
+		{"status": 9},
+	} {
+		gotClosed := mustRender(t, closed, "a", data)
+		want := mustRender(t, open, "a", data)
+		if gotClosed != want {
+			t.Fatalf("带 {/case} 与无闭合输出不一致 data=%v closed=%q open=%q", data, gotClosed, want)
+		}
+	}
+	nested := map[string]string{
+		"a.html": `{switch name="outer"}{case value="1"}{if condition="$ok"}ok{/if}{switch name="inner"}{case value="x"}X{/case}{default /}Y{/switch}{/case}{default /}other{/switch}`,
+	}
+	if got := mustRender(t, nested, "a", map[string]any{"outer": 1, "ok": 1, "inner": "x"}); got != "okX" {
+		t.Fatalf("嵌套 case 闭合输出=%q", got)
+	}
+}
+
 func TestL2UnsupportedStillBlocked(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"raw filter": {"a.html": `{$x|raw}`},

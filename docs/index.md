@@ -28,7 +28,7 @@ Starter 模板：`rise new myapp --template minimal|api|web|admin`（`minimal` �
 
 ## 版本
 
-当前：v2.0.0（V2.0 主版本：TP5.1 体验对齐、模块路径 /v2 与 17 项签名兼容裁决；默认严格查询范围、minimal 配置收敛、多模块/Quick Start CRUD 分页、验证 tp 兼容层与实例验证器、模板 L2/分页、Session/Cookie、CLI 生成器、AI 任务集 T01–T15；公开导出 API 相对 v1.8.2 为 0 移除/17 签名变更 major BREAKING，ADR-092 放行；强隔离 AI 复跑与外部采用仍待完成）。
+当前：v2.0.1（生产级质量收尾整改：doctor --security 扫描 fail-open 修复、ADR-074/077/092 与文档校准、Markdown 链接/仓库路径检查、PostgreSQL 支持范围收窄为 18、`.risego-version` 同 major.minor 兼容；公开导出 API 保持 v2.0.0 基线（0 移除/17 签名变更，ADR-092 放行）；强隔离 AI 复跑与外部采用仍待完成）。
 
 历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 

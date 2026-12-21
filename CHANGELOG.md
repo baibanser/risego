@@ -2,12 +2,38 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.0.1] — 生产级质量收尾整改（安全扫描、ADR/文档校准、版本工程）
+
+### Added
+
+- **`paginate.WithWindow(radius int)`（ADR-093）**：自定义 `paginate.Links` 当前页左右页码数量，默认 2，`<=0` 保持默认；增量非 BREAKING，API surface 仅新增该符号。
+- **Markdown 链接与仓库路径引用检查**：新增 `internal/doclinks`（Markdown 相对链接/锚点/大小写/URL 编码与正文/行内代码仓库路径存在性检查），接入 CI 文档门禁与 Docs 部署工作流。
+- **V2.0.1 验证证据**：`docs/audit/v2.0.1-verification.md` 记录测试、Race、PostgreSQL 18/Redis、CLI、安全与升级验证环境、结果与边界；发布说明见 `docs/audit/v2.0.1-release-notes.md`。
+
+### Changed
+
+- **PostgreSQL 支持范围收窄为 18（v2.0.1 起）**：README、`docs/05`、`docs/release-checklist.md`、`docs/en/quick-start.md`、CI 矩阵统一为 PostgreSQL 18；`rise doctor` 数据库版本检查最低支持版本由 16 提升为 18（16 不再属于支持矩阵，无数据库的 doctor 检查不受影响）。
+- **模板版本兼容策略（`.risego-version`）**：`rise doctor` 对项目模板版本与 CLI 版本采用同 major/minor 兼容——同 major/minor 内项目 patch ≤ CLI patch 通过；项目 patch 更新或跨 major/minor 时失败并提示升级 CLI 或运行 `rise new` 重新对齐。v2.0.0 生成的项目升级到 v2.0.1 CLI 不会因模板版本检查失败。
+- **ADR 状态规范与发布事实校准（ADR-074/077/092）**：移除 ADR-074/077 决策正文“规划中/未实现”等过期表述，明确已实现与未实现边界；ADR-092 与索引记录 v2.0.0 Tag、GitHub Release 与工作流成功事实（GitHub API 2026-12-21 查证）；`docs/adr/README.md` 增加状态/编写规范并兼容既有中文字段，不批量改写历史 ADR。
+- **仓库外历史材料引用标注**：仓库内原本指向仓库外 V2 历史材料的路径引用已统一改为“仓库外工作区历史材料（未随仓库版本化）”，迁移指南以 `docs/migration/` 为准。
+
+### Fixed
+
+- **doctor 安全扫描 fail-open（RG201-P1-001）**：`checkAuthNoneRoutes()` 不再吞掉文件遍历与读取错误，返回含路径/底层原因的错误；`checkSecurity()` 不再忽略 `.env` 读取错误；忽略目录规则集中并测试；新增可注入测试 seam 覆盖遍历/读取/`.env` 读取失败与 CLI 失败路径。
+- **V2.0 审查整改（ADR-093）**：F-01 `--timestamps=tp51` + `belongs` 生成器将目标生成仓储的 tp51 选项传播到关系子仓储与生成集成测试（并新增真实 PG 集成测试）；F-02 模板 parser 接受 TP5.1 可选 `{/case}` 闭合标签；F-03 修正迁移指南 `validate` 示例并增加文档守卫；F-04 `Where` 参数名不存在于路由 pattern 时注册期 panic（普通路由与 `Resource`）；F-05 `paginate.Links` 默认页码窗口 ±2 并首尾页/省略号折叠；F-06 `belongs` 目标模型缺失时生成器预检返回 `invalid_argument` 且不落盘；F-07 `make:module` 对 rise 生成模块骨架幂等跳过/补齐、用户手写文件仍 conflict；F-08 更新 ADR-092 发布状态与仓库 tag/索引一致。
+
+### 升级说明（v2.0.0 → v2.0.1）
+
+- 无公开 Go API 移除或签名变更（`paginate.WithWindow` 为增量 API）；既有 v2.0.0 项目无需重建模板，升级 CLI 至 v2.0.1 后 `rise doctor` 模板版本检查兼容通过。
+- 若仍依赖 PostgreSQL 16：v2.0.1 起支持范围收窄为 PostgreSQL 18，`rise doctor` 对低于 18 的服务端版本报错；请升级数据库至 PostgreSQL 18 或继续使用 v2.0.0。
+- 详见 `docs/audit/v2.0.1-release-notes.md` 与 `docs/migration/v1-to-v2.md`；AI 盲测/外部采用证据边界不变（外部采用仍为 0 条，AI 隔离仍为工作区裁剪+提示词级非强隔离）。
+
 ## [v2.0.0] — V2.0 主版本：TP5.1 体验对齐、模块路径 /v2 与 17 项签名兼容裁决
 
 ### Added
 
 - **AI 任务集 2.0（T06–T15）与台账回归规程（ADR-091，RG20-052/053）**：`scripts/ai-tasks/manifest.tsv` 扩展为 15 任务并更新 runner 静态守卫；新增 T06–T15 任务文档与夹具（seed/隐藏验收/参考解），覆盖 CRUD/分页/TP 验证/路由选项与 PATCH/模板 L2/迁移/补测试/PG18 ORM/模块边界/文档修复；`selfcheck --static`/真实 PG `--all` 夹具校准通过（非正式结果）；台账新增失败归因、受影响任务复跑映射、夹具变更记录与按任务类型统计口径，新增 `docs/ai-task-runs/README.md`；受控盲测首轮 T06–T15 × 2 模型 15/20=75%（未达 ≥90% 目标），失败回归 5/5 不计首轮；后续 r3 受控盲测（精简 TASK.md/`go doc` 提示/`max_turns=30`）首次通过 19/20=95% 达 ≥90% 目标（唯一失败 T15 Kimi 已归因；隔离为工作区裁剪+提示词级，非独立容器/OS 账户强隔离，强隔离完整复跑仍未执行；不伪造通过率）。
-- **文档信息架构与迁移指南（ADR-090，RG20-055/060/061）**：新增 `docs/migration/tp51-to-risego.md`、`docs/migration/v1-to-v2.md`（含 doctest 编译的 Go 示例，V2.0 交付副本位于 `docs/v2/migration/`）、`docs/migration/README.md`（迁移/弃用/逃生口集中表）、`docs/guides/README.md`（按任务指南）、`docs/reference/README.md`（参考与教程分离）；`mkdocs.yml` 导航按“快速开始/按任务指南/迁移与弃用/AI 开发任务/参考手册”重整；新增 `internal/examplecheck` 示例矩阵与禁用 API 门禁，CI 增加示例编译单测步骤，`examples/blog-api` 改用声明式 `Preload("Comments")` 与 `UpdateFields` 投影更新。
+- **文档信息架构与迁移指南（ADR-090，RG20-055/060/061）**：新增 `docs/migration/tp51-to-risego.md`、`docs/migration/v1-to-v2.md`（含 doctest 编译的 Go 示例；仓库内以 `docs/migration/` 为准，仓库外工作区旧副本未随仓库版本化，不再保证同步）、`docs/migration/README.md`（迁移/弃用/逃生口集中表）、`docs/guides/README.md`（按任务指南）、`docs/reference/README.md`（参考与教程分离）；`mkdocs.yml` 导航按“快速开始/按任务指南/迁移与弃用/AI 开发任务/参考手册”重整；新增 `internal/examplecheck` 示例矩阵与禁用 API 门禁，CI 增加示例编译单测步骤，`examples/blog-api` 改用声明式 `Preload("Comments")` 与 `UpdateFields` 投影更新。
 - **AI 项目上下文入口与 Skills 门禁（ADR-089，RG20-050/051）**：新增 `docs/ai-context.md`（权威/证据优先级、使用与贡献路径、首次阅读清单、稳定 API/推荐/禁止/验证命令、16 Skills 清单与子目录规则地图），从 `AGENTS.md`/`CLAUDE.md`/`README.md`/`llms.txt`/`docs/index.md`/`docs/ai-tasks.md`/`mkdocs.yml` 链接；新增子目录规则 `.agents/skills/AGENTS.md`、`internal/templates/AGENTS.md`；`skillcheck` 新增必需章节与代码围栏校验（说明用 ` ```text `，可执行 ` ```go ` 必须为含 `package` 的完整可编译块），`risego-project` 提供首个可编译 Skill 示例（doctest 10 块），并新增仓库 16 Skills 与文档入口守卫测试。
 - **PostgreSQL 数组映射与 PG18 验证（ADR-088，RG20-032/034）**：`database.Scan`/`QueryAs` 与 ORM 支持 PostgreSQL 数组（`TEXT[]`/`INTEGER[]` 等经 pgx 返回 `[]any`）映射到 Go 切片（如 `[]string`/`[]int32`/`[]int64`），逐元素转换并检查类型/溢出；任一元素失败整体报错且不部分写入；`[]byte` 行为不变。新增真实 PostgreSQL 集成测试：四类关系查询预算/N+1/投影与 `Load*` 降级（`orm/relation_budget_integration_test.go`）、UUID/JSONB/数组/enum/`NUMERIC(38,18)`/DATE/TIMESTAMPTZ/NULL 往返（`database/pg18_types_integration_test.go`、`orm/pg_types_pg18_integration_test.go`）、小连接池并发/保存点/回滚/取消/错误映射（`database/pg18_tx_integration_test.go`）。
 - **分层依赖闭包守卫与默认配置收敛（ADR-087，RG20-010/011）**：`internal/archcheck` 模板 core-only 扫描覆盖全部 `.go.tmpl`，新增按模板叠层合并的传递闭包守卫（Starter 闭包零 optional/professional，`minimal` 不直接依赖 `tenant`/专业能力）；`internal/scaffold/template_files_test.go` 覆盖 minimal 配置唯一、最小 `.env.example`、四模板配置 YAML 可解析、`config.Load` 名称与生成配置一致、`database.yaml` 默认零值加载与 env 覆盖。
