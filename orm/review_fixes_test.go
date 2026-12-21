@@ -156,3 +156,77 @@ func TestPatchTypedNilOptionalRejected(t *testing.T) {
 	}
 	_ = fmt.Sprintf
 }
+
+// queryByIDsHooks 按最后一个参数的主键值返回行；1、2 命中，其余空集（模拟部分命中）。
+func queryByIDsHooks(_ string, args []any) (database.Rows, error) {
+	if len(args) == 0 {
+		return rowsOf([]string{"id"}, nil), nil
+	}
+	var id int64
+	switch v := args[len(args)-1].(type) {
+	case int:
+		id = int64(v)
+	case int64:
+		id = v
+	}
+	if id == 1 || id == 2 {
+		return rowsOf([]string{"id", "username", "email", "status"},
+			[][]any{{id, "a", "a@x", int64(1)}}), nil
+	}
+	return rowsOf([]string{"id"}, nil), nil
+}
+
+// 回归 ORM-003：Hooks 路径与 raw 路径 ID 去重语义一致。
+func TestBatchByIDsHooksPathDedupe(t *testing.T) {
+	ctx := context.Background()
+
+	// UpdateByIDs：{1,1,2} 只触发两轮钩子，affected=2。
+	var beforeUpdate, afterUpdate int
+	hu := &orm.Hooks[User]{}
+	hu.BeforeUpdate(func(context.Context, *User) error { beforeUpdate++; return nil })
+	hu.AfterUpdate(func(context.Context, *User) error { afterUpdate++; return nil })
+	feU := &fakeExec{queryFn: queryByIDsHooks}
+	repoU := orm.New[User](feU, orm.WithHooks(hu))
+	n, err := repoU.UpdateByIDs(ctx, []any{int64(1), int64(1), int64(2)}, map[string]any{"status": 9})
+	if err != nil || n != 2 {
+		t.Fatalf("UpdateByIDs hooks 去重: n=%d err=%v", n, err)
+	}
+	if beforeUpdate != 2 || afterUpdate != 2 {
+		t.Fatalf("重复 ID 不应重复触发钩子: before=%d after=%d", beforeUpdate, afterUpdate)
+	}
+
+	// 部分命中：{1,3} 中 3 不存在，只触发一轮钩子，affected=1。
+	beforeUpdate, afterUpdate = 0, 0
+	feP := &fakeExec{queryFn: queryByIDsHooks}
+	repoP := orm.New[User](feP, orm.WithHooks(hu))
+	n, err = repoP.UpdateByIDs(ctx, []any{int64(1), int64(3)}, map[string]any{"status": 9})
+	if err != nil || n != 1 || beforeUpdate != 1 || afterUpdate != 1 {
+		t.Fatalf("部分命中: n=%d err=%v before=%d after=%d", n, err, beforeUpdate, afterUpdate)
+	}
+
+	// Hook 失败：{1,1} 去重后只触发一次 BeforeUpdate 并返回错误。
+	beforeUpdate = 0
+	hookErr := errors.New("before boom")
+	huFail := &orm.Hooks[User]{}
+	huFail.BeforeUpdate(func(context.Context, *User) error { beforeUpdate++; return hookErr })
+	feF := &fakeExec{queryFn: queryByIDsHooks}
+	repoF := orm.New[User](feF, orm.WithHooks(huFail))
+	if _, err := repoF.UpdateByIDs(ctx, []any{int64(1), int64(1)}, map[string]any{"status": 9}); !errors.Is(err, hookErr) {
+		t.Fatalf("Hook 错误应传播: %v", err)
+	}
+	if beforeUpdate != 1 {
+		t.Fatalf("重复 ID 去重后 Hook 失败路径只应触发一次: %d", beforeUpdate)
+	}
+
+	// DeleteByIDs：{2,2} 只触发一轮删除钩子，affected=1。
+	var beforeDelete, afterDelete int
+	hd := &orm.Hooks[User]{}
+	hd.BeforeDelete(func(context.Context, *User) error { beforeDelete++; return nil })
+	hd.AfterDelete(func(context.Context, *User) error { afterDelete++; return nil })
+	feD := &fakeExec{queryFn: queryByIDsHooks}
+	repoD := orm.New[User](feD, orm.WithHooks(hd))
+	n, err = repoD.DeleteByIDs(ctx, []any{int64(2), int64(2)})
+	if err != nil || n != 1 || beforeDelete != 1 || afterDelete != 1 {
+		t.Fatalf("DeleteByIDs hooks 去重: n=%d err=%v before=%d after=%d", n, err, beforeDelete, afterDelete)
+	}
+}

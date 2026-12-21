@@ -66,6 +66,35 @@ func TestMetaValidationNoCachePollution(t *testing.T) {
 	}
 }
 
+// 回归 ORM-005：嵌入深度超过两层应在构造期报错，而非静默忽略深层字段。
+func TestMetaDeepEmbeddedPanics(t *testing.T) {
+	msg := metaPanicMsg(t, func() { _ = orm.New[deepEmbeddedModel](&fakeExec{}) })
+	if !strings.Contains(msg, "层级过深") {
+		t.Fatalf("三层嵌入应报清晰错误: %q", msg)
+	}
+	// 直接嵌入 orm.Model 的正常模型不受影响。
+	if msg := metaPanicMsg(t, func() { _ = orm.New[normModel](&fakeExec{}) }); msg != "" {
+		t.Fatalf("正常模型不应受影响: %s", msg)
+	}
+}
+
+type DeepEmbeddedLevel3 struct {
+	DeepField string `db:"deep_field"`
+}
+
+type DeepEmbeddedLevel2 struct {
+	DeepEmbeddedLevel3
+}
+
+type DeepEmbeddedLevel1 struct {
+	DeepEmbeddedLevel2
+}
+
+type deepEmbeddedModel struct {
+	orm.Model
+	DeepEmbeddedLevel1
+}
+
 type dupColModel struct {
 	orm.Model
 	A string `db:"name"`

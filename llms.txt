@@ -1,7 +1,7 @@
 # llms.txt — RiseGo Framework（AI 代理站点索引）
 
 > A ThinkPHP-inspired Go Web Framework. Module: github.com/baibanser/risego/v2. License: MIT. Chinese-first docs; English core in docs/en/.
-> Current version: v2.0.1 (production quality closeout: doctor security scan fail-open fix, ADR/doc calibration, Markdown link and repo-path checks, PostgreSQL support narrowed to 18, `.risego-version` same major/minor compatibility; governance changes tracked in docs/adr/ and CHANGELOG).
+> Current version: v2.0.2 (ORM and PostgreSQL 18 deep audit fixes: unsigned primary key Save panic, CreateAll partial-failure affected count, batch ID dedupe, deep embedded field construction-time error; new developer manual; governance changes tracked in docs/adr/ and CHANGELOG).
 
 ## Docs
 - [Design docs 01–06 (zh, authoritative)](docs/): requirements, architecture, API spec, database/ORM, quality, error model

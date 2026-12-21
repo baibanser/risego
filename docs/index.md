@@ -28,7 +28,7 @@ Starter 模板：`rise new myapp --template minimal|api|web|admin`（`minimal` �
 
 ## 版本
 
-当前：v2.0.1（生产级质量收尾整改：doctor --security 扫描 fail-open 修复、ADR-074/077/092 与文档校准、Markdown 链接/仓库路径检查、PostgreSQL 支持范围收窄为 18、`.risego-version` 同 major.minor 兼容；公开导出 API 保持 v2.0.0 基线（0 移除/17 签名变更，ADR-092 放行）；强隔离 AI 复跑与外部采用仍待完成）。
+当前：v2.0.2（ORM 与 PostgreSQL 18 深度专项审计整改：无符号整型主键 Save panic、CreateAll 部分失败影响行数、批量 ID 去重、深层嵌入字段构造期报错；新增开发手册；公开导出 API 保持 v2.0.0 基线（0 移除/17 签名变更，ADR-092 放行）；强隔离 AI 复跑与外部采用仍待完成）。
 
 历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 

@@ -56,6 +56,7 @@ func TestCmpVersion(t *testing.T) {
 		{"v1.3.4", "v1.3.4", true},
 		{"v1.3.3", "v1.3.4", true}, // 同 major.minor，旧项目 patch 可用新 CLI
 		{"v2.0.0", "v2.0.1", true}, // v2.0.0 项目升级到 v2.0.1 CLI 不因模板检查失败
+		{"v2.0.1", "v2.0.2", true}, // v2.0.1 项目升级到 v2.0.2 CLI 不因模板检查失败
 		{"v1.3.5", "v1.3.4", false},
 		{"v1.4.0", "v1.3.4", false},
 		{"v2.0.0", "v1.3.4", false},

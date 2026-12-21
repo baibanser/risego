@@ -3,6 +3,7 @@ package orm_test
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -426,5 +427,74 @@ func TestWriteZeroRowAndObservedExecBranches(t *testing.T) {
 	repo2 := orm.New[PatchDoc](oe2)
 	if _, err := repo2.UpdateFields(ctx, 1, m, orm.FieldsOf[PatchDoc](&mask{Title: true})); err != nil {
 		t.Fatalf("ObservedExecutor UpdateFields: %v", err)
+	}
+}
+
+type uintPKDoc struct {
+	ID   uint64 `db:"id"`
+	Name string `db:"name"`
+}
+
+func (uintPKDoc) TableName() string { return "uint_pk_doc" }
+
+type uintPKVersionDoc struct {
+	ID      uint64 `db:"id"`
+	Name    string `db:"name"`
+	Version int64  `db:"version"`
+}
+
+func (uintPKVersionDoc) TableName() string { return "uint_pk_version_doc" }
+
+// 回归 ORM-001/004：无符号主键在普通 Save 与版本化 Save 中安全读取，超 MaxInt64 返回错误而非 panic。
+func TestSaveUintPrimaryKey(t *testing.T) {
+	ctx := context.Background()
+
+	// 普通 Save：uint 主键 ≤ MaxInt64 正常更新，WHERE 参数为 int64。
+	e := &tnExec{}
+	repo := orm.New[uintPKDoc](e)
+	if err := repo.Save(ctx, &uintPKDoc{ID: 7, Name: "n"}); err != nil {
+		t.Fatalf("uint 主键 Save 不应 panic/报错: %v", err)
+	}
+	if args := e.lastExec().args; len(args) == 0 || args[len(args)-1] != int64(7) {
+		t.Fatalf("WHERE 主键参数应为 int64(7): %#v", args)
+	}
+
+	// 大 uint64（1<<62）正常更新。
+	eBig := &tnExec{}
+	repoBig := orm.New[uintPKDoc](eBig)
+	if err := repoBig.Save(ctx, &uintPKDoc{ID: uint64(1) << 62, Name: "n"}); err != nil {
+		t.Fatalf("大 uint64 主键 Save 应正常: %v", err)
+	}
+	if args := eBig.lastExec().args; len(args) == 0 || args[len(args)-1] != int64(1<<62) {
+		t.Fatalf("大 uint64 主键参数应为 int64(1<<62): %#v", args)
+	}
+
+	// 超 MaxInt64 → invalid_argument，无 panic，且不产生 SQL。
+	eOver := &tnExec{}
+	repoOver := orm.New[uintPKDoc](eOver)
+	if err := repoOver.Save(ctx, &uintPKDoc{ID: math.MaxUint64, Name: "n"}); tnCode(err) != "invalid_argument" {
+		t.Fatalf("超 MaxInt64 主键应 invalid_argument: %v", err)
+	}
+	if len(eOver.execs) != 0 {
+		t.Fatalf("溢出主键不应产生 UPDATE SQL: %d", len(eOver.execs))
+	}
+
+	// 版本化 Save：uint 主键正常路径与溢出路径。
+	versionRows := func(sqlStr string, _ []any) (database.Rows, error) {
+		if strings.HasPrefix(sqlStr, "UPDATE") {
+			return rowsOf([]string{"version"}, [][]any{{int64(2)}}), nil
+		}
+		return emptyPGRows{}, nil
+	}
+	eV := &tnExec{queryRows: versionRows}
+	repoV := orm.New[uintPKVersionDoc](eV, orm.WithVersionColumn[uintPKVersionDoc]("version"))
+	vm := &uintPKVersionDoc{ID: 7, Name: "n", Version: 1}
+	if err := repoV.Save(ctx, vm); err != nil || vm.Version != 2 {
+		t.Fatalf("版本化 uint 主键 Save: %+v err=%v", vm, err)
+	}
+	eVOver := &tnExec{queryRows: versionRows}
+	repoVOver := orm.New[uintPKVersionDoc](eVOver, orm.WithVersionColumn[uintPKVersionDoc]("version"))
+	if err := repoVOver.Save(ctx, &uintPKVersionDoc{ID: math.MaxUint64, Name: "n", Version: 1}); tnCode(err) != "invalid_argument" {
+		t.Fatalf("版本化超 MaxInt64 主键应 invalid_argument: %v", err)
 	}
 }

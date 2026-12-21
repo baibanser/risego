@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -197,6 +198,35 @@ func TestBuilderCursorPaginateSQLClonesBuilder(t *testing.T) {
 	sql2 := fe.querySQL[1]
 	if !strings.Contains(sql2, `ORDER BY "name" DESC`) || strings.Contains(sql2, "LIMIT 6") {
 		t.Fatalf("CursorPaginate 不应修改原 Builder: %s", sql2)
+	}
+}
+
+// 回归 ORM-001/004：uint 主键的游标编码不得 panic（超 int64 时回退空游标）。
+func TestCursorPaginateUintPrimaryKeyNoPanic(t *testing.T) {
+	ctx := context.Background()
+	fe := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
+		return rowsOf([]string{"id", "name"}, [][]any{{uint64(7), "a"}, {uint64(8), "b"}}), nil
+	}}
+	repo := orm.New[uintPKDoc](fe)
+	res, err := repo.Query(ctx).CursorPaginate(ctx, "", 1)
+	if err != nil {
+		t.Fatalf("uint 主键 CursorPaginate: %v", err)
+	}
+	if !res.HasMore || res.NextCursor == "" {
+		t.Fatalf("应生成下一页游标: %+v", res)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(res.NextCursor)
+	if err != nil || string(decoded) != "7" {
+		t.Fatalf("游标应编码 int64 主键: decoded=%q err=%v", decoded, err)
+	}
+
+	// 超 MaxInt64 的 uint 主键不得 panic，回退空游标。
+	feOver := &fakeExec{queryFn: func(sql string, args []any) (database.Rows, error) {
+		return rowsOf([]string{"id", "name"}, [][]any{{uint64(math.MaxUint64), "a"}, {uint64(8), "b"}}), nil
+	}}
+	repoOver := orm.New[uintPKDoc](feOver)
+	if res, err := repoOver.Query(ctx).CursorPaginate(ctx, "", 1); err != nil || res.NextCursor != "" {
+		t.Fatalf("超范围主键应回退空游标且无 panic: %+v err=%v", res, err)
 	}
 }
 

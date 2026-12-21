@@ -32,10 +32,17 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 	}
 	pkField := fieldByIndex(rv, r.meta.pkIndex)
 	var pkZero bool
+	var pkArg any
 	if r.meta.uuidPK {
-		pkZero = pkField.String() == ""
+		pkArg = pkField.String()
+		pkZero = pkArg == ""
 	} else {
-		pkZero = pkField.Int() == 0
+		n, ok := fieldInt64Value(pkField)
+		if !ok {
+			return errs.NewError("invalid_argument", "orm: 主键值超出 int64 范围")
+		}
+		pkArg = n
+		pkZero = n == 0
 	}
 	if pkZero {
 		return r.Create(ctx, m)
@@ -81,11 +88,7 @@ func (r *Repository[T]) Save(ctx context.Context, m *T) error {
 		args = append(args, now)
 	}
 	sql := "UPDATE " + r.qIdent(r.meta.table) + " SET " + joinCols(sets) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(argN+1)
-	if r.meta.uuidPK {
-		args = append(args, pkField.String())
-	} else {
-		args = append(args, pkField.Int())
-	}
+	args = append(args, pkArg)
 	nextPh := argN + 2
 	if r.meta.deleted != "" {
 		sql += " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
@@ -155,7 +158,11 @@ func (r *Repository[T]) finishVersionedSave(ctx context.Context, rv reflect.Valu
 	if r.meta.uuidPK {
 		pkArg = pkField.String()
 	} else {
-		pkArg = pkField.Int()
+		n, ok := fieldInt64Value(pkField)
+		if !ok {
+			return errs.NewError("invalid_argument", "orm: 主键值超出 int64 范围")
+		}
+		pkArg = n
 	}
 	affected, nv, err := r.execColumnUpdate(ctx, pkArg, filtered, fargs, tid, &expected, now)
 	if err != nil {
@@ -426,6 +433,7 @@ func (r *Repository[T]) UpdateByIDs(ctx context.Context, ids []any, data map[str
 	if len(ids) == 0 {
 		return 0, nil
 	}
+	ids = dedupeIDs(ids)
 	if r.hooks.has(hookBeforeUpdate) || r.hooks.has(hookAfterUpdate) {
 		if len(data) == 0 {
 			return 0, errs.NewError("invalid_argument", "UpdateByIDs 数据不能为空")
@@ -481,7 +489,6 @@ func (r *Repository[T]) updateByIDsRaw(ctx context.Context, ids []any, data map[
 	if err != nil {
 		return 0, err
 	}
-	ids = dedupeIDs(ids)
 	if len(ids) == 0 {
 		return 0, nil
 	}

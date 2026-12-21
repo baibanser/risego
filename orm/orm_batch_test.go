@@ -2,10 +2,12 @@ package orm_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/baibanser/risego/v2/database"
 	"github.com/baibanser/risego/v2/errs"
 	"github.com/baibanser/risego/v2/orm"
 )
@@ -144,3 +146,55 @@ func TestDeleteByIDsEmpty(t *testing.T) {
 
 // errorsIsInvalid 占位断言（哨兵恒等性已由 errs 包测试覆盖）。
 func errorsIsInvalid(e *errs.Error) bool { return e != nil && e.Code == "invalid_argument" }
+
+// failSecondExec 在第 2 次 Exec 返回错误，其余按 INSERT VALUES 行数计受影响数。
+type failSecondExec struct {
+	*fakeExec
+	calls int
+	err   error
+}
+
+func (f *failSecondExec) Table(name string) *database.QueryBuilder {
+	b := database.NewQueryBuilder(name)
+	b.SetQuerierForTest(&failSecondQuerier{e: f})
+	return b
+}
+
+func (f *failSecondExec) Exec(ctx context.Context, sql string, args ...any) (database.Result, error) {
+	f.calls++
+	if f.calls == 2 {
+		return nil, f.err
+	}
+	return f.fakeExec.Exec(ctx, sql, args...)
+}
+
+type failSecondQuerier struct{ e *failSecondExec }
+
+func (q *failSecondQuerier) Query(ctx context.Context, sql string, args ...any) (database.Rows, error) {
+	return q.e.Query(ctx, sql, args...)
+}
+
+func (q *failSecondQuerier) Exec(ctx context.Context, sql string, args ...any) (database.Result, error) {
+	return q.e.Exec(ctx, sql, args...)
+}
+
+// 回归 ORM-002：CreateAll 分批写入部分失败时返回已写入行数，而非 0。
+func TestCreateAllReturnsPartialAffectedOnError(t *testing.T) {
+	wantErr := errors.New("batch insert failed")
+	fe := &failSecondExec{fakeExec: &fakeExec{}, err: wantErr}
+	repo := orm.New[User](fe)
+	users := make([]*User, 501)
+	for i := range users {
+		users[i] = &User{Username: "u", Email: "u@x", Status: 1}
+	}
+	n, err := repo.CreateAll(context.Background(), users)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("应返回底层错误: %v", err)
+	}
+	if n != 500 {
+		t.Fatalf("应返回第一批已写入行数 500，实际 %d", n)
+	}
+	if fe.calls != 2 {
+		t.Fatalf("应执行两批，实际 %d", fe.calls)
+	}
+}

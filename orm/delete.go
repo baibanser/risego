@@ -23,6 +23,7 @@ func (r *Repository[T]) DeleteByIDs(ctx context.Context, ids []any) (int64, erro
 	if len(ids) == 0 {
 		return 0, nil
 	}
+	ids = dedupeIDs(ids)
 	if r.hooks.has(hookBeforeDelete) || r.hooks.has(hookAfterDelete) {
 		var affected int64
 		for _, id := range ids {
@@ -58,7 +59,6 @@ func (r *Repository[T]) DeleteByIDs(ctx context.Context, ids []any) (int64, erro
 }
 
 func (r *Repository[T]) deleteByIDsRaw(ctx context.Context, ids []any, tid string) (int64, error) {
-	ids = dedupeIDs(ids)
 	if len(ids) == 0 {
 		return 0, nil
 	}

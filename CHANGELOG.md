@@ -2,6 +2,28 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.0.2] — 2026-12-21 ORM 与 PostgreSQL 18 深度专项审计整改
+
+### Added
+
+- **开发手册入站**：新增 `docs/manual/` 开发手册（序言、基础、架构、路由、控制器、请求、响应、数据库、模型、视图、模板、错误与日志、调试、验证、杂项、命令行、扩展库、安全与性能、附录），接入 `mkdocs.yml` 导航与 `extra_css`，并补充 `pymdownx.highlight`/`superfences` 代码高亮扩展。
+
+### Changed
+
+- **深层嵌入字段由静默忽略改为构造期报错**：`orm` 元数据解析在匿名嵌入结构体层级超过两层时返回 `invalid_argument`（由 `orm.New` 在构造期 panic），与 `Patch`/`Mask` 的既有行为一致。此前深层字段会被静默丢弃；依赖该行为的模型需在启动时修正结构（行为变更，无公开 API 签名调整）。
+
+### Fixed
+
+- **无符号整型主键 Save panic（ORM-001/004）**：`Save` 与版本化 `Save` 统一经 `fieldInt64Value` 安全读取主键，uint ≤ MaxInt64 正常写入，超过 MaxInt64 返回 `invalid_argument` 而非 panic；`CursorPaginate` 的整数主键游标编码同步改为安全读取。
+- **CreateAll 部分失败丢失影响行数（ORM-002）**：批量插入某批失败时返回此前已成功写入的行数（此前固定返回 0），与 AfterCreate 钩子失败路径的返回值语义一致。
+- **批量 ID 去重语义统一（ORM-003）**：`UpdateByIDs`/`DeleteByIDs` 的 Hooks 路径与 raw 路径现均在公共入口去重，避免重复 ID 触发重复的模型事件与重复更新；`DeleteByIDs` 的同类不一致一并修复。
+
+### 升级说明（v2.0.1 → v2.0.2）
+
+- 无公开 Go API 移除或签名变更，import 路径仍为 `github.com/baibanser/risego/v2`；既有 v2.0.1/v2.0.0 项目无需重建模板，`rise doctor` 模板版本检查按同 major/minor 兼容规则通过。
+- 行为变更：匿名嵌入结构体层级超过两层的模型此前深层字段被静默忽略，现改为构造期报错；依赖该行为的模型须在启动前展平结构或显式声明字段。
+- 无符号整型主键现可在 `uint ≤ MaxInt64` 范围正常 Save；超出 `int64` 范围返回 `invalid_argument`。PostgreSQL `BIGINT` 仍限制在 `int64` 范围内，调用方须自行校验存储边界。
+
 ## [v2.0.1] — 生产级质量收尾整改（安全扫描、ADR/文档校准、版本工程）
 
 ### Added

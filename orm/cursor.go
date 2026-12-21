@@ -63,7 +63,11 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 		if !pkField.IsValid() {
 			return ""
 		}
-		return base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(pkField.Int(), 10)))
+		n, ok := fieldInt64Value(pkField)
+		if !ok {
+			return ""
+		}
+		return base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(n, 10)))
 	}, limit)
 }
 

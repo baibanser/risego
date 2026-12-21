@@ -188,7 +188,7 @@ func (r *Repository[T]) CreateAll(ctx context.Context, models []*T) (int64, erro
 	qb := r.exec.Table(r.meta.table)
 	n, err := qb.InsertAll(ctx, rows)
 	if err != nil {
-		return 0, err
+		return n, err
 	}
 	if r.hooks.has(hookAfterCreate) {
 		for _, m := range models {

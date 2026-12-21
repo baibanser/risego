@@ -1,6 +1,6 @@
 # 部署与生产化
 
-适用版本：v2.0.1+（risego）
+适用版本：v2.0.2+（risego）
 
 ## 模块用途
 /metrics 由 mt.Handler() 挂接（mt := metrics.New()）；config:check 校验密钥强度。

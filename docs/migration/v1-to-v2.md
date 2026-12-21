@@ -115,3 +115,17 @@ v2.0.1 无公开 Go API 移除或签名变更（`paginate.WithWindow` 为增量 
   - [ ] 数据库确认 PostgreSQL 18.x（`SELECT current_setting('server_version_num')` ≥ 180000）；
   - [ ] `go test ./... -count=1` 通过（如有数据层，配置 `RISEGO_TEST_PG_DSN` 后运行集成测试）；
   - [ ] 验证证据与已知限制见 `docs/audit/v2.0.1-verification.md` 与本仓库 `docs/migration/v1-to-v2.md` 历史升级记录。
+
+## 7. v2.0.1 → v2.0.2 补丁升级
+
+v2.0.2 无公开 Go API 移除或签名变更，import 路径仍为 `github.com/baibanser/risego/v2`，无需重建项目或重新生成模板。
+
+- **行为变更（深层嵌入字段）**：匿名嵌入结构体层级超过两层的模型此前深层字段被静默忽略，现改为构造期报错（`orm.New` 返回 `invalid_argument` 并 panic）。升级前请检查模型嵌入结构，将需要映射的字段展平至两层以内或显式声明。
+- **无符号整型主键**：`uint`/`uint32`/`uint64` 主键在 `≤ MaxInt64` 范围可正常 `Save`/`SaveVersion`；超过 `int64` 范围返回 `invalid_argument`。PostgreSQL `BIGINT` 列仍限制在 `int64` 范围内，调用方须自行校验存储边界。
+- **批量写入语义**：`CreateAll` 部分批次失败时返回已成功写入行数（此前固定返回 0）；`UpdateByIDs`/`DeleteByIDs` 的 Hooks 与 raw 路径统一在入口去重。依赖旧返回值/重复触发行为的代码需相应调整。
+- **升级检查清单（v2.0.1 → v2.0.2）**：
+  - [ ] CLI 升级：`go install github.com/baibanser/risego/v2/cmd/rise@v2.0.2` 或更新本地 replace/依赖至 v2.0.2；
+  - [ ] `rise version` 输出 `v2.0.2`；在既有 v2.0.1 项目执行 `rise doctor`，模板版本检查通过（`.risego-version=v2.0.1`）；
+  - [ ] 检查模型是否存在超过两层的匿名嵌入结构体，并按上述行为变更调整；
+  - [ ] `go test ./... -count=1` 通过（如有数据层，配置 `RISEGO_TEST_PG_DSN` 后运行集成测试）；
+  - [ ] 验证证据见 `docs/audit/v2.0.2-verification.md`。

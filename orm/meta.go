@@ -284,7 +284,7 @@ type cacheKeyStruct struct {
 // walk 递归展平字段（嵌入深度 ≤2），收集列映射与特殊列。
 func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 	if depth > 2 {
-		return nil
+		return errs.NewError("invalid_argument", fmt.Sprintf("orm: %s 嵌入结构体层级过深", m.typ))
 	}
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)

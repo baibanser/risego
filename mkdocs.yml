@@ -12,9 +12,32 @@ theme:
     - scheme: default
       primary: indigo
 
+extra_css:
+  - css/manual.css
+
 nav:
   - 首页: index.md
   - 快速开始: quickstart.md
+  - 开发手册:
+      - 手册序言: manual/index.md
+      - 基础: manual/01-basics.md
+      - 架构: manual/02-architecture.md
+      - 路由: manual/03-routing.md
+      - 控制器: manual/04-controller.md
+      - 请求: manual/05-request.md
+      - 响应: manual/06-response.md
+      - 数据库: manual/07-database.md
+      - 模型: manual/08-model.md
+      - 视图: manual/09-view.md
+      - 模板: manual/10-template.md
+      - 错误和日志: manual/11-errors-logging.md
+      - 调试: manual/12-debug.md
+      - 验证: manual/13-validation.md
+      - 杂项: manual/14-misc.md
+      - 命令行: manual/15-cli.md
+      - 扩展库: manual/16-extensions.md
+      - 安全和性能: manual/17-security-performance.md
+      - 附录: manual/18-appendix.md
   - 按任务指南: guides/README.md
   - 迁移与弃用:
       - 迁移总览: migration/README.md
@@ -95,3 +118,9 @@ markdown_extensions:
   - admonition
   - toc:
       permalink: true
+  - pymdownx.highlight:
+      use_pygments: true
+      guess_lang: false
+      linenums: false
+      pygments_lang_class: true
+  - pymdownx.superfences
