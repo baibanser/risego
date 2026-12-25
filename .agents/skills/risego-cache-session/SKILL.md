@@ -1,6 +1,6 @@
 # 缓存与会话
 
-适用版本：v2.0.3+（risego）
+适用版本：v2.0.4+（risego）
 
 ## 模块用途
 默认入口以 docs/04 §0.1 为准：HTTP 请求默认 `ctx.Session()`，低层 `session.Load` 仅用于非 HTTP/自定义流程；缓存默认使用 `cache.Remember`/helper，只有需要锁/CAS 等接口能力时才直接使用 `cache.Store`。

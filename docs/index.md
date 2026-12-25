@@ -28,7 +28,7 @@ Starter 模板：`rise new myapp --template minimal|api|web|admin`（`minimal` �
 
 ## 版本
 
-当前：v2.0.3（框架审查整改：分页 BaseURL 本地路径白名单、ForUpdate/ForShare 非事务显式报错、doctest 系统临时模块隔离、示例密钥与 secret-scan 全历史扫描加固；公开导出 API 保持 v2.0.0 基线（0 移除/17 签名变更，ADR-092 放行）；强隔离 AI 复跑与外部采用仍待完成）。
+当前：v2.0.4（替代 v2.0.3 发布：修复 tag/Release 基准门禁误用静态基线；包含 v2.0.3 框架审查整改：分页 BaseURL 本地路径白名单、ForUpdate/ForShare 非事务显式报错、doctest 系统临时模块隔离、示例密钥与 secret-scan 全历史扫描加固；公开导出 API 保持 v2.0.0 基线（0 移除/17 签名变更，ADR-092 放行）；强隔离 AI 复跑与外部采用仍待完成）。
 
 历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 

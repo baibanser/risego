@@ -1,6 +1,6 @@
 # 验证
 
-适用版本：v2.0.3+（risego）
+适用版本：v2.0.4+（risego）
 
 ## 模块用途
 错误消息 i18n 共用机制；TP 兼容层 `validate` 标签与 `tp` 标签共用 `*validate.Errors`；`FromRulesE` 显式返回未知规则错误（旧 `FromRules` 兼容 panic），不静默跳过。

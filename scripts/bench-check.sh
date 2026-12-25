@@ -43,6 +43,11 @@ fi
 # CI 传入 BENCH_BASE_REF（PR base sha / push before）；Release workflow_call 无该 env 时
 # CI=true 回退 HEAD^（上一提交）作为配对基线。本地默认仍回退 docs/perf-baseline.txt。
 BASE_REF="${BENCH_BASE_REF:-}"
+# tag push 的 github.event.before 为全零 SHA；PR base 缺失时也可能为空或不可达。
+# 无效 base 统一归一为空，避免跳过下面 CI 的 HEAD^ 配对基线回退（v2.0.4 修复）。
+if [[ -n "$BASE_REF" ]] && ! git rev-parse --verify --quiet "${BASE_REF}^{commit}" >/dev/null 2>&1; then
+  BASE_REF=""
+fi
 if [[ -z "$BASE_REF" && "${CI:-}" == "true" ]] && git rev-parse --verify --quiet HEAD^ >/dev/null 2>&1; then
   BASE_REF="HEAD^"
 fi

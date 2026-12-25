@@ -2,7 +2,20 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.0.4] — 2026-12-25 发布门禁修复（替代 v2.0.3 发布）
+
+### Fixed
+
+- **tag/Release 工作流基准门禁误用静态基线（scripts/bench-check.sh）**：`BENCH_BASE_REF` 来自 tag push 的 `github.event.before` 为全零 SHA 时，原脚本仅在 `BASE_REF` 为空时才回退 `HEAD^`，导致 Release 的 CI `verify / quality` 使用跨机器静态基线并在共享 runner 噪声下误报（`BenchmarkMemoryCacheGet` 1003.0ns/op vs 基线 871.9ns/op，+15.03%）。现将不可解析/全零 base 归一为空并回退 `HEAD^` 配对基线；`perf.yml` 检出改为 `fetch-depth: 0` 以支持配对基线。
+- **发布说明**：`v2.0.3` tag 已推送且代码门禁除上述基准误报外全部通过，但 Release 工作流失败未产出发布产物。按仓库“标签只增不改”政策不移动 `v2.0.3`，`v2.0.4` 为替代发布；其 Go 代码、公开 API 与行为同 `v2.0.3`，无额外兼容性变更（`api-surface.json` 无 diff）。
+
+### 升级说明（v2.0.3 → v2.0.4）
+
+- 无公开 API 或行为变更；仅修复发布/CI 基准门禁脚本与 perf 工作流检出深度。升级到 `v2.0.4` 后能力与 `v2.0.3` 文档一致，行为收紧项仍见 `## [v2.0.3]` 升级说明与 `docs/migration/v1-to-v2.md` §8。
+
 ## [v2.0.3] — 2026-12-25 框架审查整改（分页 URL 校验、行锁事务校验、测试隔离与安全扫描）
+
+> 注：tag `v2.0.3` 已推送但 Release 工作流因基准门禁静态基线噪声误报失败，未产出 Release 产物；由 `v2.0.4` 替代发布。
 
 ### Added
 

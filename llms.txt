@@ -1,7 +1,7 @@
 # llms.txt — RiseGo Framework（AI 代理站点索引）
 
 > A ThinkPHP-inspired Go Web Framework. Module: github.com/baibanser/risego/v2. License: MIT. Chinese-first docs; English core in docs/en/.
-> Current version: v2.0.3 (framework review remediation: local-only BaseURL validation in paginate.Links, ForUpdate/ForShare rejected on non-transaction DB, system-temp doctest module isolation, example JWT placeholder and full-history gitleaks CLI scanning; no public API signature changes; governance changes tracked in ADR-094 and CHANGELOG).
+> Current version: v2.0.4 (replacement for v2.0.3 release: paired-baseline fix for tag/Release bench gate; includes framework review remediation: local-only BaseURL validation in paginate.Links, ForUpdate/ForShare rejected on non-transaction DB, system-temp doctest module isolation, example JWT placeholder and full-history gitleaks CLI scanning; no public API signature changes; governance changes tracked in ADR-094 and CHANGELOG).
 
 ## Docs
 - [Design docs 01–06 (zh, authoritative)](docs/): requirements, architecture, API spec, database/ORM, quality, error model

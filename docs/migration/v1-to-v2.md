@@ -143,3 +143,9 @@ v2.0.3 无公开 Go API 移除或签名变更，import 路径仍为 `github.com/
   - [ ] 检查所有 `paginate.PageInfo{BaseURL: ...}` / `PageInfo(baseURL)` 仅使用本地静态路径，不取请求 URL/Header；
   - [ ] 检查 `ForUpdate`/`ForShare` 调用均在 `Transaction` 闭包 `tx` 上执行；
   - [ ] `go test ./... -count=1` 通过；验证证据见 `docs/audit/v2.0.3-verification.md`。
+
+## 9. v2.0.3 → v2.0.4 补丁升级（替代发布）
+
+v2.0.4 是 v2.0.3 tag 推送后 Release 工作流因基准门禁静态基线噪声误报失败（未产出 Release 产物）的替代发布，代码、公开 API 与行为与 v2.0.3 一致，无额外兼容性变更。
+
+- **升级检查清单（v2.0.2 → v2.0.4）**：直接按 §8 的 v2.0.4 版本动作执行，将 `go install github.com/baibanser/risego/v2/cmd/rise@v2.0.4` / 依赖版本更新为 v2.0.4，`rise version` 输出 `v2.0.4`，其余行为检查同 §8；验证证据见 `docs/audit/v2.0.4-verification.md`。
