@@ -12,7 +12,7 @@
 - **ADR-096 `(*orm.Repository[T]).WithExecutor(exec database.Executor) *Repository[T]`**：在事务内重绑仓储到 `*database.Tx` 时自动继承原仓储全部 `RepositoryOption`（含 `WithTP51Timestamps`/`WithTimestampColumns`/`WithUUIDPK`/版本列/租户/Hooks/关联声明），无需手工重传选项；事务实例与原实例共享 `Hooks` 容器，构造后通过 `repo.Hooks().BeforeCreate(...)` 运行时注册的钩子同样生效。
 - **ADR-097 应用侧 AI 资产与 CLI `--json`**：
   - `rise new` 默认生成面向业务项目的 `AGENTS.md`、`CLAUDE.md` 与 16 个 `.agents/skills/<name>/SKILL.md`（源文件位于 `internal/templates/appskills/`，与框架仓库维护用 `.agents/skills/` 分离；每个「正确 API」`go` 块均为含 `package` 的完整可编译包，经 `doctest -strict` 与 `skillcheck` 双门禁校验）。
-  - 新增 `rise ai:sync [--force] [--json]` 与 `internal/scaffold.SyncAIContext`：版本以项目 `go.mod` 的 risego 依赖版本（或 `.risego-version`）为准，CLI 版本低于项目依赖时拒绝同步；默认刷新托管 Skills、仅在缺失时创建 `AGENTS.md`/`CLAUDE.md`（`--force` 覆盖前先写 `.bak` 备份）；用户本地修改过的托管 Skill 依据 `.agents/skills/.risego-manifest.json` 默认跳过，`--force` 才覆盖。
+  - 新增 `rise ai:sync [--force] [--json]` 与 `internal/scaffold.SyncAIContext`：版本以项目 `go.mod` 的 risego 依赖版本（或 `.risego-version`）为准，CLI 版本低于项目依赖时拒绝同步；默认刷新托管 Skills、仅在缺失时创建 `AGENTS.md`/`CLAUDE.md`（`--force` 覆盖前先写 `.bak` 备份）；用户本地修改过的托管 Skill 依据 `.agents/skills/` 目录内的 `.risego-manifest.json` 默认跳过，`--force` 才覆盖。
   - CLI 新增 `--json` 输出：`rise new --json`（`root` 绝对路径、`files` 仅列本次创建）、全部 `rise make:* --json`（文件快照 diff `created`/`modified`）、`rise doctor --json`（`ok/failed/checks`，失败仍输出 JSON 且 exit 1）、`rise ai:sync --json`；应用内建子命令新增 `route:list --json`（`ok/count/routes`，不改动公开 `RouteInfo` 字段 tag）。出错时输出 `{"ok":false,"error":"..."}`，`*errs.Error` 额外携带 `code`/`status`/`meta`。
   - `rise docs [--topic kw] [--json]` 实用化：定位本地仓库或模块缓存中的 `docs/` 与 `appskills` 真实路径，支持关键字过滤及 `docs/adr` 检索（经 `go mod download -json` 可靠获取缓存目录）。
 

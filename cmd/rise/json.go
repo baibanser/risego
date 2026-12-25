@@ -114,23 +114,6 @@ func snapshotTree(root string) map[string]string {
 	return out
 }
 
-func listFilesIn(root string) []string {
-	files := []string{}
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil //nolint:nilerr // 列表为辅助输出
-		}
-		if d.Type().IsRegular() {
-			if rel, rerr := filepath.Rel(root, p); rerr == nil {
-				files = append(files, filepath.ToSlash(rel))
-			}
-		}
-		return nil
-	})
-	sort.Strings(files)
-	return files
-}
-
 func diffSnapshots(before, after map[string]string) (created, modified []string) {
 	created, modified = []string{}, []string{}
 	keys := make([]string, 0, len(after))

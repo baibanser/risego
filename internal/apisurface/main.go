@@ -192,7 +192,7 @@ func findLayerFile(root string) string {
 	}
 	for {
 		p := filepath.Join(dir, "docs", "package-layers.json")
-		if st, serr := os.Stat(p); serr == nil && !st.IsDir() {
+		if st, serr := os.Stat(p); serr == nil && !st.IsDir() { //nolint:gosec // G703：受控仓库路径向上查找分层清单
 			return p
 		}
 		parent := filepath.Dir(dir)

@@ -27,7 +27,7 @@
    - `renderProjectFiles` 自动包含 `AGENTS.md`（由 `starter/AGENTS.md.tmpl` 渲染模块名与版本）、`CLAUDE.md`（指向并 `@AGENTS.md` 引入）与 16 个 `.agents/skills/<name>/SKILL.md`。
    - 新增 `internal/scaffold.SyncAIContext(root, version string, force bool) (AISyncResult, error)` 与 CLI `rise ai:sync [--force] [--json]`：
      - 版本以项目 `go.mod` 的 risego 依赖版本（或 `.risego-version` 标记）为准；调用方 CLI 版本低于项目依赖版本时拒绝同步并提示升级 CLI；`AGENTS.md` 渲染项目实际版本；
-     - 16 个框架托管 `.agents/skills` 以 CLI 内嵌版本刷新；`.agents/skills/.risego-manifest.json` 记录上次写入哈希，用户本地改过的托管 Skill 默认跳过，`--force` 才覆盖；
+     - 16 个框架托管 `.agents/skills` 以 CLI 内嵌版本刷新；应用项目 `.agents/skills/` 目录内的 `.risego-manifest.json` 记录上次写入哈希，用户本地改过的托管 Skill 默认跳过，`--force` 才覆盖；
      - `AGENTS.md`/`CLAUDE.md` 默认仅缺失时创建，已存在则跳过（保护用户本地规则定制），`--force` 覆盖前先写 `<file>.bak` 备份；结果区分 `created/updated/unchanged/skipped`。
 3. **CLI `--json` 机器可读契约（各命令本地 flag，非全局共享变量）**：
    - `rise new --json`：输出 `{ok, root, module, version, template, files[], modified[]}`；`root` 为绝对路径，`files` 仅列本次创建的文件。

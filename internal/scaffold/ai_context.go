@@ -115,12 +115,10 @@ func compareSemver(a, b string) int {
 		if i := strings.IndexAny(v, "-+"); i >= 0 {
 			v = v[:i]
 		}
-		for i, part := range strings.SplitN(v, ".", 3) {
-			if i >= len(out) {
-				break
-			}
+		parts := strings.SplitN(v, ".", 3)
+		for i := 0; i < len(out) && i < len(parts); i++ {
 			n := 0
-			for _, r := range part {
+			for _, r := range parts[i] {
 				if r < '0' || r > '9' {
 					break
 				}
