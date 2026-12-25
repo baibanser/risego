@@ -28,7 +28,7 @@ Starter 模板：`rise new myapp --template minimal|api|web|admin`（`minimal` �
 
 ## 版本
 
-当前：v2.1.0（基于 v2.0.4 治理评审整改：schema_version: 2 api-surface 与 go/types + x/exp/apidiff API 兼容门禁重构、应用侧 AI 资产交付与 rise ai:sync、CLI --json 结构化输出、WithExecutor 事务重绑与运行时钩子继承、文档/门禁补齐；公开导出 API 保持 v2.0.0 基线兼容；强隔离 AI 复跑与外部采用仍待完成）。
+当前：v2.1.1（基于 v2.0.4 治理评审整改：schema_version: 2 api-surface 与 go/types + x/exp/apidiff API 兼容门禁重构、应用侧 AI 资产交付与 rise ai:sync、CLI --json 结构化输出、WithExecutor 事务重绑与运行时钩子继承、文档/门禁补齐；公开导出 API 保持 v2.0.0 基线兼容；强隔离 AI 复跑与外部采用仍待完成）。
 
 历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 

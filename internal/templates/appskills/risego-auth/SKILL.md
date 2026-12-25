@@ -1,6 +1,6 @@
 # 认证与授权（应用开发）
 
-适用版本：v2.1.0+（risego）
+适用版本：v2.1.1+（risego）
 
 ## 模块用途
 浏览器 Web 默认 Cookie + Session；API 令牌用 `middleware.TokenAuth(*auth.TokenIssuer)`（JWT HS256/RS256）。授权检查用 `middleware.RequirePermissionWithPolicy(policy, "perm")` 或 `auth/rbac` 策略，严禁使用已废弃的 `RequirePermission`/`SetCanFunc`。

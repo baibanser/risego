@@ -1,6 +1,6 @@
 # QueryBuilder 与事务（应用开发）
 
-适用版本：v2.1.0+（risego）
+适用版本：v2.1.1+（risego）
 
 ## 模块用途
 原生表/跨表 SQL 用 `db.Table(...)` 或参数化 `Query/Exec`；多步写操作用显式 `db.Transaction(ctx, func(ctx, tx *database.Tx) error)`（D10）。**默认严格读取范围**（ADR-086）：顶层查询未显式声明 `Limit`/`Page`/`NoLimit` 时构建期返回 `invalid_argument`，不执行 SQL。框架为 PostgreSQL 单库（D07）。

@@ -1,6 +1,6 @@
 # 可观测与日志指标（应用开发）
 
-适用版本：v2.1.0+（risego）
+适用版本：v2.1.1+（risego）
 
 ## 模块用途
 日志统一用标准库 `log/slog`（Starter 按 `config/log.yaml` 装配 JSON/Text）；请求内用 `ctx.Logger()`（自动携带 request_id/trace 字段）。HTTP 指标与链路追踪用 `metrics.New()` 与 `middleware.Trace`/`middleware.AccessLog`。

@@ -1,6 +1,6 @@
 # 缓存与会话（应用开发）
 
-适用版本：v2.1.0+（risego）
+适用版本：v2.1.1+（risego）
 
 ## 模块用途
 缓存默认用高层 helper `cache.Remember`（自动防击穿回源 + TTL 抖动选项 `cache.WithJitter`），仅在使用锁/CAS 等接口能力时才直接操作 `cache.Store`。Web 请求会话默认用中间件挂载后的 `ctx.Session()`；Cookie 读写用 `ctx.SetCookie`/`ctx.ClearCookie`（内置安全属性选项）。

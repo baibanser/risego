@@ -71,7 +71,7 @@ func main() {
 框架以 Go module 分发，模块路径固定为 `github.com/baibanser/risego/v2`。仓库 `go.mod` 声明了当前要求的工具链版本，实际构建以仓库 `go.mod` 为准；HTTP 路由使用的是 Go 1.22+ ServeMux 的模式语法。安装生成器 CLI：
 
 ```bash
-go install github.com/baibanser/risego/v2/cmd/rise@v2.1.0
+go install github.com/baibanser/risego/v2/cmd/rise@v2.1.1
 rise --help
 ```
 
@@ -166,7 +166,7 @@ rise new myapp --template admin   # web + /admin 页面骨架
 
 ## 常见错误与排查
 
-- **`rise: command not found`**：确认 `go install` 的二进制目录（通常为 `$(go env GOPATH)/bin`）在 `PATH` 中；CI 中建议固定 `@v2.1.0`。
+- **`rise: command not found`**：确认 `go install` 的二进制目录（通常为 `$(go env GOPATH)/bin`）在 `PATH` 中；CI 中建议固定 `@v2.1.1`。
 - **`/healthz` 通但 `/readyz` 失败**：`minimal` 未配置 `RISEGO_DATABASE_DSN` 时 `/readyz` 不就绪属预期；需要就绪检查时配置 DSN 或改用 `api` 模板。
 - **生成 CRUD 全部返回 401**：默认 `--auth=required`，而 `minimal` 不装配认证中间件，`rootroutes.RequireAuth` 在 `c.User() == nil` 时返回 401。改用 `api` 模板并配置 `RISEGO_AUTH_SECRET`，或仅本地原型使用 `--auth=none`。
 - **Go 版本报错**：以仓库 `go.mod` 的 `go` 指令为准设置工具链；不要用低于声明版本的 Go 强行构建。

@@ -41,7 +41,7 @@ func TestNewProjectShipsApplicationAIAssets(t *testing.T) {
 		t.Fatalf("生成项目应包含 16 个 Skills，实际 %d err=%v", len(skills), err)
 	}
 	skillRaw, err := os.ReadFile(filepath.Join(root, ".agents", "skills", "risego-orm", "SKILL.md"))
-	if err != nil || !strings.Contains(string(skillRaw), "适用版本：v2.1.0+") {
+	if err != nil || !strings.Contains(string(skillRaw), "适用版本：v2.1.1+") {
 		t.Fatalf("risego-orm Skill 内容异常: %v", err)
 	}
 }

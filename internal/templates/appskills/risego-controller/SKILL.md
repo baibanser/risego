@@ -1,6 +1,6 @@
 # Controller 与响应（应用开发）
 
-适用版本：v2.1.0+（risego）
+适用版本：v2.1.1+（risego）
 
 ## 模块用途
 控制器签名为 `func(ctx *risego.Context) error`（即 `risego.Handler`）。框架采用缓冲响应模型（D09）：正常返回 `ctx.JSON/Success/Created/View` 等写入缓冲，返回 `nil` 后统一提交；返回非 nil `error` 时丢弃缓冲内容并进入统一错误处理。

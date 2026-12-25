@@ -1,6 +1,6 @@
 # 项目结构与装配（应用开发）
 
-适用版本：v2.1.0+（risego）
+适用版本：v2.1.1+（risego）
 
 ## 模块用途
 在 RiseGo 应用内组织模块、路由与显式装配。`bootstrap/app.go` 是唯一装配点；无全局容器、无 `init()` 自动注册。默认数据库时间戳列为 `created_at`/`updated_at`/`deleted_at`（TP5.1 迁移项目才显式选 `create_time` 预设或 `--timestamps=tp51`）。

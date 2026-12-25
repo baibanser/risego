@@ -1,6 +1,6 @@
 # 插件与扩展边界（应用开发）
 
-适用版本：v2.1.0+（risego）
+适用版本：v2.1.1+（risego）
 
 ## 模块用途
 RiseGo 插件是普通 Go module + 编译期链接 + 显式 `plugin.Register`（无 `init()` 全局注册表）。**`plugin` 包为实验性契约**（`api-surface.json` 中 `status: "experimental"`）：v2 内允许经 ADR 评审调整，升级时须查看 CHANGELOG。大多数业务扩展优先写应用内模块（`app/<module>`）或普通中间件/仓储接口，不必做成 `plugin`。

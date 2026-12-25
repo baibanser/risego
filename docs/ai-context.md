@@ -83,10 +83,10 @@ go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills .
 go run ./internal/apisurface . api-surface.json
 go run ./internal/apisurface storage/s3 storage/s3/api-surface.json
 go test ./internal/compatgate ./internal/apicheck ./internal/apisurface -count=1
-go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.0 -release-tag v2.1.0
-go run ./internal/skillcheck -skills internal/templates/appskills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.0 -release-tag v2.1.0
-go run ./internal/apicheck -base <v2.1.0归档目录> -current .
-go run ./internal/apicheck -base <v2.1.0归档目录>/storage/s3 -current storage/s3
+go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.1 -release-tag v2.1.1
+go run ./internal/skillcheck -skills internal/templates/appskills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.1 -release-tag v2.1.1
+go run ./internal/apicheck -base <基线归档目录> -current .
+go run ./internal/apicheck -base <基线归档目录>/storage/s3 -current storage/s3
 go test ./cmd/rise -count=1
 go test ./internal/archcheck ./internal/skillcheck ./internal/fieldmap -count=1
 bash scripts/ai-task-run.sh selfcheck --static

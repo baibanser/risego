@@ -1,6 +1,6 @@
 # 泛型 ORM（应用开发）
 
-适用版本：v2.1.0+（risego）
+适用版本：v2.1.1+（risego）
 
 ## 模块用途
 单表业务模型优先用泛型仓储 `orm.New[T](exec, opts...)`。默认列名 `created_at`/`updated_at`/`deleted_at`，主键 `id`（`int64`）；`Find` 未命中返回 `errs.ErrNotFound`；软删除自动过滤。写入选型（默认路径总表 R5）：PUT 用 `UpdateFields`，PATCH 用 `orm.Optional`+`PatchOf`+`UpdatePatch`，快照差异列用 `UpdateChanged`，显式白名单 map 才用 `UpdateByID`。

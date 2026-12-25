@@ -1,6 +1,6 @@
 # 队列（应用开发）
 
-适用版本：v2.1.0+（risego）
+适用版本：v2.1.1+（risego）
 
 ## 模块用途
 默认 PostgreSQL 队列（PG `SKIP LOCKED`）。投递路径（R5）：关键持久业务事件 MUST 在业务写同一 `database.Tx` 内用 `queue.DispatchTx`（Transactional Outbox，随事务提交才入队）；普通提交后尽力任务用 `queue.DispatchDB`。Worker 实现 `queue.Job` 接口（`Name() string` + `Handle(ctx) error`），优雅停机由 ctx 取消驱动。

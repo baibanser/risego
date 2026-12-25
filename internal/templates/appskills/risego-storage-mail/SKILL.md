@@ -1,6 +1,6 @@
 # 文件存储与邮件（应用开发）
 
-适用版本：v2.1.0+（risego）
+适用版本：v2.1.1+（risego）
 
 ## 模块用途
 文件读写面向 `storage.Store` 接口编程：本地磁盘用 `storage/local.New(dir)`，S3/MinIO/R2 用独立模块 `github.com/baibanser/risego/storage/s3`（不在核心依赖内引入 AWS SDK）。邮件实现 `mail.Mailer` 接口，SMTP 驱动在 `mail/smtp`（支持 TLS/STARTTLS 与 `NewWithPolicy` 重试策略）。

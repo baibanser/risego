@@ -2,6 +2,15 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.1.1] — 2026-12-25 替代发布：修复 v2.1.0 的 CI 门禁
+
+> `v2.1.0` tag 已推送但远端 Actions 失败（`static analysis`：gosec G703/G602 与未使用函数 `listFilesIn`；`docs`/Release verify：`CHANGELOG.md`、ADR-097 引用了仅存在于生成项目中的 manifest 路径被 doclinks 误判为仓库路径）。按“标签只增不改”政策不移动 `v2.1.0`，由 `v2.1.1` 替代发布；功能、公开 API 与 `v2.1.0` 相同，仅修复门禁与文档引用。
+
+### Fixed
+
+- **CI 静态检查修复**：`internal/apisurface` 路径探测补充 gosec 说明；`internal/scaffold` 版本比较改为有界循环消除 G602；移除 `cmd/rise` 中已无引用的 `listFilesIn`。
+- **文档路径引用修复**：CHANGELOG 与 ADR-097 改为说明应用项目 `.agents/skills/` 目录内的 manifest 文件，不再写入框架仓库不存在的完整路径。
+
 ## [v2.1.0] — 2026-12-25 治理后复审整改（ADR-095 / ADR-096 / ADR-097）
 
 > 本段为基于 v2.0.4 两次评审（`review-2026-12-25-goals-v2.0.4.md`、`review-2026-12-25-goals-post-governance.md`）的治理整改汇总，全部公开 Go API 变更均为纯增量或文档标记，v2.x SemVer 兼容（相对 `v2.0.4` `x/exp/apidiff` 不兼容项为 0）。
