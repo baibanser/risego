@@ -125,7 +125,7 @@ func main() {
 // 并复制仓库 go.sum 以支持离线构建文档示例（不修改仓库目录）。
 func writeTempModule(tmp, root string) error {
 	goVersion := "1.27.0"
-	if b, err := os.ReadFile(filepath.Join(root, "go.mod")); err == nil {
+	if b, err := os.ReadFile(filepath.Join(root, "go.mod")); err == nil { //nolint:gosec // root 由 repoRoot 从当前目录向上查找 go.mod 得到
 		for _, line := range strings.Split(string(b), "\n") {
 			if strings.HasPrefix(line, "go ") {
 				goVersion = strings.TrimSpace(strings.TrimPrefix(line, "go "))
@@ -136,14 +136,14 @@ func writeTempModule(tmp, root string) error {
 	// 临时模块使用唯一的 module 名，并通过 replace 指向仓库根；引用版本号仅占位。
 	gomod := fmt.Sprintf("module risegodocs\n\ngo %s\n\nrequire github.com/baibanser/risego/v2 v2.0.3\n\nreplace github.com/baibanser/risego/v2 => %s\n",
 		goVersion, root)
-	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(gomod), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(gomod), 0o600); err != nil { //nolint:gosec // tmp 来自 os.MkdirTemp 私有目录，文件名为固定常量
 		return err
 	}
-	gosum, err := os.ReadFile(filepath.Join(root, "go.sum"))
+	gosum, err := os.ReadFile(filepath.Join(root, "go.sum")) //nolint:gosec // root 由 repoRoot 得到，读取仓库根 go.sum
 	if err != nil {
 		return fmt.Errorf("读取仓库 go.sum: %w", err)
 	}
-	return os.WriteFile(filepath.Join(tmp, "go.sum"), gosum, 0o600)
+	return os.WriteFile(filepath.Join(tmp, "go.sum"), gosum, 0o600) //nolint:gosec // tmp 来自 os.MkdirTemp 私有目录，文件名为固定常量
 }
 
 // markdownFiles 收集各根目录下参与扫描的 md 文件（snapshots 为冻结快照，跳过）。
