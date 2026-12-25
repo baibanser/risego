@@ -99,7 +99,8 @@ button.danger:hover { border-color: #dc2626; color: #dc2626; }
   transition: border-color .15s ease, background .15s ease, color .15s ease;
 }
 .pagination li a:hover { border-color: var(--accent); background: #eff6ff; }
-.pagination li.active span { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pagination li.current span { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pagination li.disabled span { color: var(--muted); background: #f8fafc; }
 .empty { text-align: center; color: var(--muted); padding: 32px 0; }
 .article { text-align: left; }
 .article h1 { text-align: center; }

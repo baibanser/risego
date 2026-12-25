@@ -4,8 +4,8 @@
 #
 # 可配置项：
 #   secret    必填。HS256 签名密钥，至少 32 字节；环境变量 RISEGO_AUTH_SECRET 覆盖本文件。
-#             下方是仅供本地演示的示例值；生产环境请用环境变量注入，勿提交真实密钥。
+#             下方仅为低熵本地演示占位值，生产环境必须以环境变量注入真实随机密钥，勿提交真实密钥。
 #   audience  可选。JWT aud 声明，默认 "blog-api"；环境变量 RISEGO_AUTH_AUDIENCE 覆盖。
 #             签发与验证 Token 必须使用相同 audience。
-secret: "K7mQp2XzL9wR4tYbN8cVfD3gHsJ6kUaE"
+secret: "change-me-via-env-only-local-demo-placeholder"
 audience: "blog-api"

@@ -1,6 +1,6 @@
 # 请求绑定与输入
 
-适用版本：v2.0.2+（risego）
+适用版本：v2.0.3+（risego）
 
 ## 模块用途
 S09：写操作使用 DTO + `ctx.Bind` 校验与白名单；读取器 QueryInt 带 default；路径参数用 `ParamInt64E`/`ParamUUID` 严格读取。

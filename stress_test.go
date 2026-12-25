@@ -5,6 +5,7 @@ package risego_test
 import (
 	"context"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,8 @@ import (
 )
 
 // TestStressHTTP 短程端到端压测/soak：统计 loopback 服务的 QPS / p50 / p95 / p99。
+// QPS 按 HTTP 200 成功响应数统计；延迟分位数使用蓄水池抽样，最多保留 maxLatencySamples 个样本，
+// 覆盖整个压测时段而不是只截取前段样本。
 // 运行：go test -tags stress ./ -run TestStressHTTP -v -count=1
 // 可用环境变量：STRESS_DURATION（默认 1s）、STRESS_CONCURRENCY（默认 8）、
 // STRESS_MAX_P99_MS（默认 500ms）。
@@ -72,9 +75,12 @@ func TestStressHTTP(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 
+	const maxLatencySamples = 200000
 	var mu sync.Mutex
 	lat := make([]time.Duration, 0, 4096)
+	var seen int64
 	var errs atomic.Int64
+	var requests atomic.Int64
 	deadline := time.Now().Add(dur)
 	var wg sync.WaitGroup
 	for w := 0; w < conc; w++ {
@@ -93,10 +99,15 @@ func TestStressHTTP(t *testing.T) {
 				_ = resp.Body.Close()
 				if resp.StatusCode != http.StatusOK {
 					errs.Add(1)
+					continue
 				}
+				requests.Add(1)
 				mu.Lock()
-				if len(lat) < 200000 {
+				seen++
+				if len(lat) < maxLatencySamples {
 					lat = append(lat, elapsed)
+				} else if j := rand.Int64N(seen); j < int64(maxLatencySamples) {
+					lat[int(j)] = elapsed
 				}
 				mu.Unlock()
 			}
@@ -124,10 +135,11 @@ func TestStressHTTP(t *testing.T) {
 		idx := int(float64(len(lat)-1) * p)
 		return lat[idx]
 	}
-	qps := float64(len(lat)) / dur.Seconds()
+	total := requests.Load()
+	qps := float64(total) / dur.Seconds()
 	p99 := pct(0.99)
-	t.Logf("stress: requests=%d qps=%.0f p50=%s p95=%s p99=%s concurrency=%d",
-		len(lat), qps, pct(0.50), pct(0.95), p99, conc)
+	t.Logf("stress: requests=%d samples=%d qps=%.0f p50=%s p95=%s p99=%s concurrency=%d",
+		total, len(lat), qps, pct(0.50), pct(0.95), p99, conc)
 	if p99 > maxP99 {
 		t.Fatalf("p99=%s 超过阈值 %s", p99, maxP99)
 	}

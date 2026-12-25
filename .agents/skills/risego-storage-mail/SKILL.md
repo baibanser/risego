@@ -1,6 +1,6 @@
 # 文件存储与邮件
 
-适用版本：v2.0.2+（risego）
+适用版本：v2.0.3+（risego）
 
 ## 模块用途
 storage.Store 抽象本地与 S3 驱动；WithMaxBytes 限制对象大小；mail/smtp 支持 TLS/STARTTLS、MIME 与瞬时失败重试。

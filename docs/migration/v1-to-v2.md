@@ -129,3 +129,17 @@ v2.0.2 无公开 Go API 移除或签名变更，import 路径仍为 `github.com/
   - [ ] 检查模型是否存在超过两层的匿名嵌入结构体，并按上述行为变更调整；
   - [ ] `go test ./... -count=1` 通过（如有数据层，配置 `RISEGO_TEST_PG_DSN` 后运行集成测试）；
   - [ ] 验证证据见 `docs/audit/v2.0.2-verification.md`。
+
+## 8. v2.0.2 → v2.0.3 补丁升级
+
+v2.0.3 无公开 Go API 移除或签名变更，import 路径仍为 `github.com/baibanser/risego/v2`，无需重建项目或重新生成模板；`api-surface.json` 再生成无 diff。
+
+- **分页 `BaseURL` 收紧（ADR-094）**：`paginate.Links` 仅接受站内本地路径/查询。传入外部绝对 URL 或带 scheme/host（`javascript:`、`data:`、`http:`、`//host`）、反斜杠、控制字符或编码斜杠混淆为 `//` 开头的值时，忽略 `BaseURL` 并回退为同源 `?page=N` 链接；请传入固定本地路由路径，禁止取请求 `URL.Path`/Referer/query 等不可信值。
+- **行锁必须事务执行（ADR-094）**：非事务 `db.Table(...)` / `orm.New[T](db)` 上执行 `ForUpdate`/`ForShare` 现于构建/执行期返回 `invalid_argument`（此前静默生成语句、语句结束即释放锁）。请在 `db.Transaction` 闭包内用 `tx.Table(...)` 或 `orm.New[T](tx)`。纯构建模式 `NewQueryBuilder` 行为不变。
+- **示例认证配置**：`examples/blog-api/config/auth.yaml` 默认密钥改为低熵公开占位，仅本地演示；生产部署必须用 ≥32 字节 `RISEGO_AUTH_SECRET` 覆盖。
+- **升级检查清单（v2.0.2 → v2.0.3）**：
+  - [ ] CLI 升级：`go install github.com/baibanser/risego/v2/cmd/rise@v2.0.3` 或更新本地 replace/依赖至 v2.0.3；
+  - [ ] `rise version` 输出 `v2.0.3`；在既有 v2.0.2 项目执行 `rise doctor`，模板版本检查通过（`.risego-version=v2.0.2`）；
+  - [ ] 检查所有 `paginate.PageInfo{BaseURL: ...}` / `PageInfo(baseURL)` 仅使用本地静态路径，不取请求 URL/Header；
+  - [ ] 检查 `ForUpdate`/`ForShare` 调用均在 `Transaction` 闭包 `tx` 上执行；
+  - [ ] `go test ./... -count=1` 通过；验证证据见 `docs/audit/v2.0.3-verification.md`。

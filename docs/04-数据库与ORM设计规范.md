@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 04 |
-| 版本 | 2.0.2（现行，随框架版本更新） |
+| 版本 | 2.0.3（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 总纲 §8、附录 B；D05/D07/D10/D18/D19/D20；ADR-002/004/005 |
 | 关联文档 | 03（Executor 与 Service 契约）、06（`errs` 错误哨兵） |
@@ -173,7 +173,7 @@ users, err := db.Table("user").
 | CTE | `With(name, sub)`（ORM 透传 `WithCTE`） | 非递归；名称白名单/去重；参数与主查询共享连续占位符；写路径与聚合拒绝（ADR-045） | 已定 |
 | 复合查询 | `Union(other)` / `UnionAll(other)` 返回 `CompoundQuery`（`OrderBy`/`Limit`/`Page`/`NoLimit`/`Build`/`SQL`/`Query`/`Get`） | 分支冻结并括号包裹；分支需显式行数范围；顶层默认严格（缺失范围构建期报错）；仅首分支显式 `WithoutRequireQueryLimit` 时顶层恢复 `LIMIT 0`；分支不受逃生口放宽（ADR-045/058/086）；不接受行锁；执行配置取首个分支 | 已定 |
 | 窗口 | `WindowFunc` 枚举 + `NewWindow(fn, col)`（`.Offset/.PartitionBy/.OrderBy/.As/.RowsBetween/.RangeBetween`）+ `SelectWindow(expr)` | 仅允许 SELECT 列表；函数白名单；别名必填；列/偏移校验；`ROWS/RANGE BETWEEN` 固定 frame 边界校验（起终点顺序、非负偏移；RANGE 带偏移要求恰一个 ORDER BY）；`Count`/聚合遇窗口或 CTE 返回 `invalid_argument`（ADR-045/ADR-047） | 已定 |
-| 分组/锁 | `Distinct(cols...)` / `GroupBy(cols...)` / `Having(col, val)` / `HavingRaw(sql, args...)` / `ForUpdate()` / `ForShare()` | `Distinct(cols...)` 生成 `DISTINCT ON`；`Having` 支持比较/NULL，聚合表达式用 `HavingRaw`；行锁须在事务内使用（ADR-043） | 已定 |
+| 分组/锁 | `Distinct(cols...)` / `GroupBy(cols...)` / `Having(col, val)` / `HavingRaw(sql, args...)` / `ForUpdate()` / `ForShare()` | `Distinct(cols...)` 生成 `DISTINCT ON`；`Having` 支持比较/NULL，聚合表达式用 `HavingRaw`；行锁须在事务内使用（ADR-043）；非事务 `db.Table(...)` 执行 `ForUpdate`/`ForShare` 构建/执行期返回 `invalid_argument`（ADR-094） | 已定 |
 | 连接 | `Join` / `LeftJoin` / `RightJoin` | 表名列名走标识符校验 | 已定 |
 | 聚合 | `Count` / `Sum` / `Avg` / `Max` / `Min` | 返回 `(T, error)`，空集返回 0 | 已定 |
 | 排序 | `OrderBy(col, dir)` | 方向为枚举 `database.Asc/Desc`，禁止字符串拼接 | 已定 |
@@ -199,6 +199,7 @@ users, err := db.Table("user").
 | `Update/Delete` 无条件 | panic（防全表误操作；与 TP5.1 抛异常同构，TP 需显式传 `true`） | 逃生口 `AllowFullTable()` |
 | 子查询/CTE/UNION 分支未显式声明行数 | 构建期 `invalid_argument`（避免默认 `LIMIT 0` 静默空集；逃生口不放宽） | 调用 `Limit`/`Page`/`NoLimit`；顶层默认同样要求显式范围（仅显式逃生口恢复 `LIMIT 0`）（ADR-045/086） |
 | 匿名/子查询行锁 | 子查询/CTE/UNION 分支含 `ForUpdate`/`ForShare` → `invalid_argument` | PostgreSQL UNION 不支持行锁；行锁仅顶层 |
+| 非事务 Executor 行锁 | `db.Table(...)` 上 `ForUpdate`/`ForShare` 的 `SQL`/`Build`/`Get`/`First`/`Value`/`Count`（含 ORM 仓储）→ `invalid_argument` | 行锁须在 `Transaction` 闭包 `tx.Table(...)` / `orm.New[T](tx)` 上执行；避免语句结束隐式提交即释放锁（ADR-094） |
 | `Count`/`Sum`/`Avg`/`Max`/`Min` 遇 CTE/窗口 | `invalid_argument`（不静默忽略语义） | 复合/窗口查询通过 `Get`/`QueryAs[T]` 或先落入 CTE 再统计（ADR-045） |
 | 写操作遇 CTE | `invalid_argument`（Insert/InsertAll/Update/Delete/Upsert/Increment/Decrement） | CTE 仅支持读查询（ADR-045） |
 
@@ -634,7 +635,7 @@ page, err := repo.Query(ctx).Where("status", 1).Paginate(ctx, page, 15)
 - `CursorPaginate` 与 `Paginate` 均执行统一预加载/关系加载计划（ADR-046）：`CursorPaginate` 先裁剪到 `limit` 并编码 `NextCursor`，再对最终返回项执行关系与命名预加载器（探测行不参与加载，加载器修改不回写游标）；空结果/无行同样先校验名称。
 - `Total > 10000` 文档推荐 keyset；`Cursor` P1。
 - `Builder.Chunk`（V2.0/ADR-077）以主键 keyset 分块（每块 `LIMIT size` + 受保护主键比较 scope），不承诺跨块快照一致；不能与 `Limit/Page/NoLimit` 混用，显式排序仅允许主键单列 `Asc/Desc`；`size<=0`/`fn==nil`/非法排序/混用返回 `invalid_argument`。
-- HTML 分页输出（V2.0/ADR-076）：`(*paginate.Result[T]).PageInfo(baseURL)` 返回 `PageInfo{Page,PerPage,Total,BaseURL,Query}`；`paginate.Links(PageInfo, opts...)` 只生成受控 `<ul class="pagination">`（页码参数默认 `page`，`WithPageParam`/`WithPrevNextLabels` 可调，默认当前页左右各 2 页并以首尾页/省略号折叠其余页码，`WithWindow` 可调窗口），保留非页码查询参数并排除原页码参数，URL/参数/文案全部转义，`Page` 越界钳制到 `[1,LastPage]`；`Total<=0`/`PerPage<=0`/单页返回空 HTML。Web/Admin Starter 经 `WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`），`view` 不依赖 `paginate`；仅该受信函数返回 `template.HTML`，普通变量保持自动转义。
+- HTML 分页输出（V2.0/ADR-076）：`(*paginate.Result[T]).PageInfo(baseURL)` 返回 `PageInfo{Page,PerPage,Total,BaseURL,Query}`；`paginate.Links(PageInfo, opts...)` 只生成受控 `<ul class="pagination">`（页码参数默认 `page`，`WithPageParam`/`WithPrevNextLabels` 可调，默认当前页左右各 2 页并以首尾页/省略号折叠其余页码，`WithWindow` 可调窗口），保留非页码查询参数并排除原页码参数，URL/参数/文案全部转义，`BaseURL` 仅允许站内本地路径/查询（含 scheme/host、反斜杠、控制字符或编码斜杠混淆为 `//` 开头的值回退为仅查询参数链接 `?page=N`，ADR-094），`Page` 越界钳制到 `[1,LastPage]`；`Total<=0`/`PerPage<=0`/单页返回空 HTML。Web/Admin Starter 经 `WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`），`view` 不依赖 `paginate`；仅该受信函数返回 `template.HTML`，普通变量保持自动转义。
 
 ---
 

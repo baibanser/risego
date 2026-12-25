@@ -19,7 +19,7 @@ func RegisterWeb(r *risego.Router, assetsDir string, posts *webcontroller.PostCo
 	// 示例使用内存 Session（单实例/演示）；生产请替换为 session/redis 或 session/database。
 	r.Static("/assets", assetsDir)
 	r.Group("", func(g *risego.Group) {
-		g.Use(middleware.Session(memory.New(), session.Config{}), middleware.CSRF())
+		g.Use(middleware.Session(memory.New(), localSessionConfig()), middleware.CSRF())
 
 		// 静态段 /post/new 先于 /post/{id} 注册，避免被动态段匹配。
 		g.Get("/post/new", posts.New)
@@ -29,4 +29,16 @@ func RegisterWeb(r *risego.Router, assetsDir string, posts *webcontroller.PostCo
 		g.Get("/post/{id}", posts.Show)
 		g.Post("/post/{id}/delete", posts.Delete)
 	})
+}
+
+// localSessionConfig 本示例按 README 经 http://127.0.0.1:8080 访问（本地 HTTP），
+// 按 ADR-028/082 显式改用非 __Host- Cookie 名、关闭 Secure 并设 AllowInsecure=true。
+// 这是仅用于本地演示的逃生口：生产部署必须改回 session.Config{} 的安全默认
+// （__Host-session + Secure=true），并启用 HTTPS，否则不要暴露到公网。
+func localSessionConfig() session.Config {
+	return session.Config{
+		CookieName:    "blog_session",
+		Secure:        false,
+		AllowInsecure: true,
+	}
 }

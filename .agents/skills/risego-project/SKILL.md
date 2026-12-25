@@ -1,6 +1,6 @@
 # 项目结构与装配
 
-适用版本：v2.0.2+（risego）
+适用版本：v2.0.3+（risego）
 
 ## 模块用途
 唯一装配点 bootstrap；模块按 docs/02 §8 组织并显式注册路由。包层级与新增抽象准入以 `docs/architecture-boundaries.md` 与 `docs/package-layers.json` 为准（模板只能 import core）；默认 API 路径以 `docs/04-数据库与ORM设计规范.md` §0.1 为准。
@@ -30,7 +30,7 @@ func NewApp() *risego.App {
 - `app/common` 只放跨模块复用模型/服务契约/支持代码，不提供 `controller`/`routes`，也不是 `make:module` 目标。
 - 模板选择（ADR-067/087）：`rise new` 默认 `minimal`（核心层：仅生成并读取 `config/database.yaml` 与最小 `.env.example`——`RISEGO_DATABASE_DSN` 启用数据库，`RISEGO_APP_ADDR` 可选；不生成 auth/cache/log/queue/session/app 配置，不初始化租户/专业身份；默认严格范围/基础中间件/healthz）；需要 OTEL/Metrics/Session/Redis/TokenAuth/CSRF/限流或页面时用 `--template api|web|admin`（完整七件套配置模板）；三层说明与默认配置清单见 `docs/quickstart.md`，各层导入/初始化/配置/关闭约定见 `docs/architecture-boundaries.md` §2.1。
 - 接线片段使用根/模块 `routes` 包别名（`rootroutes`/`approutes`）与 `rootroutes.RequireAuth`，生成器自动维护显式生成的模块入口/注册表（不修改 `bootstrap/app.go`、不做运行时扫描或共享聚合）；`bootstrap/module_boundary_test.go` 自动守卫跨模块与模块内依赖方向（模块根装配入口可 import 本模块子包）。
-- 模板与分页（V2.0/ADR-076）：`view` 支持 L2 标签（`switch/case/default`、`compare`、`range/in/notin/between/notbetween`）、`volist` `offset/length/mod/empty` 与 `include var/value`（显式作用域）；分页 HTML 用 `paginate.Result.PageInfo(baseURL)` + `paginate.Links`，Web/Admin Starter 经 `WithViewFuncs` 注册 `pagination`（应用层组合，`view` 不依赖 `paginate`）；无 `raw`/`html` 或通用 `template.HTML` 直通，`WithTemplates` 保持 Deprecated 手工逃生口。
+- 模板与分页（V2.0/ADR-076）：`view` 支持 L2 标签（`switch/case/default`、`compare`、`range/in/notin/between/notbetween`）、`volist` `offset/length/mod/empty` 与 `include var/value`（显式作用域）；分页 HTML 用 `paginate.Result.PageInfo(baseURL)` + `paginate.Links`（`BaseURL` 仅本地静态路径/查询，不要取请求 `URL.Path`，ADR-094），Web/Admin Starter 经 `WithViewFuncs` 注册 `pagination`（应用层组合，`view` 不依赖 `paginate`）；无 `raw`/`html` 或通用 `template.HTML` 直通，`WithTemplates` 保持 Deprecated 手工逃生口。
 - 模块配置固定 `config/<module>.yaml`，由 bootstrap 显式 `config.Load[ModuleConfig](moduleDir)`；env 为 `RISEGO_<MODULE大写>_<Go字段名大写>`（嵌套用 `_`），与全局配置不隐式合并；`make:module`/`make:resource` 生成注释占位但不覆盖已有配置。
 - 跨模块生成同名资源（同一默认路由路径 `/api/v1/<table>`）在写入前返回 `conflict`；不同资源名共享唯一 `/api/v1` 分组与 `bootstrap/modules_gen.go` 显式登记，不做自动扫描。
 - 默认 CRUD/分页路径以 `docs/04 §0.1` 为唯一权威，完整从零到 HTTP CRUD + 分页步骤见 `docs/quickstart.md §1`；`--auth=none` 仅本地原型（`doctor --security` 告警），`Load*`/`UpdateByID`/`Save`/`FromRules`/`WithTemplates`/`Raw` 等为进阶/迁移/逃生口。

@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 03 |
-| 版本 | 2.0.2（现行，随框架版本更新） |
+| 版本 | 2.0.3（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 《RiseGo Framework 建设方案》§2（决策 D01–D22）、§4、§5、§6、§7.2 |
 | 关联文档 | 02《总体架构设计规范》、04《数据库与 ORM 设计规范》、06《错误模型与错误码规范》 |
@@ -457,7 +457,7 @@ M0 退出标准核对依据。共 52 个签名/契约项：**已定 52，待定 
 | 48 | `WithViewConfig` / `WithViewFuncs` / `view.Config` / `view.Renderer` | 已定（v1.6.0 M1–M4 实装） | §5.1、ADR-022 |
 | 49 | `DevErrorHandler` / `App.ViewManager` / `view.TemplateInfo` / `view.ErrorLocation` / `view.Location` / `Manager.Check`·`Templates`·`Compiled` / `view:check`·`view:list` | 已定（v1.6.0 M4 实装） | ADR-023 |
 | 50 | `(*Context).ServeHTTP(h http.Handler)`（直写标准库 handler） | 已定（v1.7.7） | §5.1、§10.4、ADR-031 |
-| 51 | 分页 HTML：`paginate.PageInfo` / `(*Result[T]).PageInfo(baseURL)` / `paginate.Links(PageInfo, ...LinkOption)` / `LinkOption` / `WithPageParam` / `WithPrevNextLabels` / `WithWindow` | 已定（V2.0/ADR-076 实装） | docs/04 §6、paginate/links.go；受控 `template.HTML` 输出，`view` 不依赖 `paginate` |
+| 51 | 分页 HTML：`paginate.PageInfo` / `(*Result[T]).PageInfo(baseURL)` / `paginate.Links(PageInfo, ...LinkOption)` / `LinkOption` / `WithPageParam` / `WithPrevNextLabels` / `WithWindow` | 已定（V2.0/ADR-076 实装；ADR-094 校验 BaseURL 仅本地路径） | docs/04 §6、paginate/links.go；受控 `template.HTML` 输出，`view` 不依赖 `paginate` |
 | 52 | ORM 查询/软删除/Scope 辅助：`(*Builder[T]).Value/Column/Chunk/OnlyTrashed/Scope`、`orm.Scope[T]`、`(*Repository[T]).ForceDelete`、`(*database.QueryBuilder).ScopeWhereCompare` | 已定（V2.0/ADR-077 实装） | docs/04 §0.1/§4.1/§5.10/§6；显式增量便利入口，不改变默认路径/软删/范围语义 |
 
 ---

@@ -43,7 +43,8 @@ dsn: "postgres://root:root@localhost:5432/blog?sslmode=disable"
 ```
 
 ```bash
-export RISEGO_AUTH_SECRET=""   # 填入 ≥32 字节随机密钥（勿提交真实密钥）
+# config/auth.yaml 内置低熵本地演示占位密钥；生产请用 ≥32 字节随机密钥覆盖（勿提交真实密钥）
+export RISEGO_AUTH_SECRET=""
 
 go run ./examples/blog-api migrate      # 迁移：user + post + comment 表
 go run ./examples/blog-api db:seed      # 幂等种子：RBAC 角色 + demo 用户 + 示例文章/评论
@@ -82,7 +83,13 @@ go run ./examples/blog-api queue:work
 | POST | `/post/{id}/delete` | 软删除（写 `deleted_at`）并失效总数缓存 |
 
 - 示例数据含 12 篇文章（每页 5 篇 → 3 页，可测试翻页）与数量不等的评论，可直接看到评论列表与空评论分支。
+- 分页 HTML 由框架 V2.0.1 的 `paginate.Links` 受控输出（`bootstrap/app.go` 经 `WithViewFuncs` 注册 `pagination`）：
+  默认当前页 ±2 页码窗口、首尾页与省略号折叠，保留 `kw` 搜索词并对全部动态值转义（ADR-076/093）。
 - 模板遵循框架安全默认：`html/template` 自动转义、无 `raw` 过滤器；正文以 `pre-wrap` 展示。
+- Web 表单依赖 Session + CSRF。本示例按 README 经 `http://127.0.0.1:8080` 访问（本地 HTTP），
+  在 `routes/web.go` 显式使用非 `__Host-` Cookie 名、`Secure=false`、`AllowInsecure=true` 的本地逃生口
+  （ADR-028/082）。**生产部署必须改回 `session.Config{}` 的安全默认（`__Host-session` + `Secure=true`）并启用 HTTPS**，
+  否则不要暴露到公网；同时把内存 Session 换成 `session/redis` 或 `session/database`。
 - Web 页面无需 Token（演示公开站点）；API 的博客首页列表 `GET /api/v1/posts` 与详情 `GET /api/v1/posts/{id}` 同样公开只读、不校验 Bearer JWT。其余 `/api/v1/*`（`/api/v1` 索引、users 接口、文章写接口与 DELETE）要求 Bearer JWT，写接口再叠加 `post.create` / `post.update` 权限；未知路径（如 `/api/v1/unknown`）返回 404 JSON 包络，不再回落到 Web 首页。
 - 模板目录经 `config/view.yaml`（或 `RISEGO_VIEW_DIRECTORY` / `BLOG_VIEW_DIR`）配置；从仓库根运行时自动定位到 `examples/blog-api/view`。
 - 模板门禁：`go run ./examples/blog-api view:check`；模板列表：`go run ./examples/blog-api view:list --tree`。

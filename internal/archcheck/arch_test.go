@@ -33,11 +33,27 @@ func repoRoot(t *testing.T) string {
 }
 
 func skipDir(name string) bool {
+	if strings.HasPrefix(name, "doctest-tmp-") {
+		return true
+	}
 	switch name {
 	case ".git", ".idea", "docs", "site", "examples", "vendor", "node_modules":
 		return true
 	}
 	return false
+}
+
+func TestSkipDirExemptsDoctestTmpAndIgnoredDirs(t *testing.T) {
+	for _, name := range []string{"doctest-tmp-123", "doctest-tmp-abc", ".git", "docs", "site", "examples"} {
+		if !skipDir(name) {
+			t.Fatalf("skipDir(%q) 应返回 true", name)
+		}
+	}
+	for _, name := range []string{"database", "orm", "doctest", "doctest2"} {
+		if skipDir(name) {
+			t.Fatalf("skipDir(%q) 应返回 false", name)
+		}
+	}
 }
 
 // TestFrameworkPackagesDoNotImportAppOrExamples 框架包不得 import app/... 或 examples/...。

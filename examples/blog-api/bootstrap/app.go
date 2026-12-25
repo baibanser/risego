@@ -5,6 +5,7 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
+	"html/template"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 	"github.com/baibanser/risego/v2/examples/blog-api/routes"
 	"github.com/baibanser/risego/v2/middleware"
 	"github.com/baibanser/risego/v2/orm"
+	"github.com/baibanser/risego/v2/paginate"
 	"github.com/baibanser/risego/v2/queue"
 	"github.com/baibanser/risego/v2/view"
 )
@@ -171,6 +173,11 @@ func Execute() error {
 		risego.WithViewConfig(view.Config{
 			Directory: resolveViewDir(viewCfg.Directory),
 			Globals:   map[string]any{"site_name": "RiseGo 博客"},
+		}),
+		// V2.0/ADR-076：分页 HTML 由应用层显式注册受控函数（paginate.Links），
+		// 默认 ±2 页码窗口 + 首尾页/省略号折叠（ADR-093），view 包本身不依赖 paginate。
+		risego.WithViewFuncs(template.FuncMap{
+			"pagination": func(p paginate.PageInfo) template.HTML { return paginate.Links(p) },
 		}),
 	)
 	app.Use(

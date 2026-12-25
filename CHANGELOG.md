@@ -2,6 +2,31 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.0.3] — 2026-12-25 框架审查整改（分页 URL 校验、行锁事务校验、测试隔离与安全扫描）
+
+### Added
+
+- **审查整改 ADR-094**：记录分页 URL 校验、行锁事务校验、测试隔离与安全扫描加固的决策、兼容性与影响边界。
+
+### Changed
+
+- **`paginate.Links` 的 `BaseURL` 仅允许站内本地路径/查询（P1-02/ADR-094）**：带 scheme/host（`javascript:`、`data:`、`http:`、`//host`）、反斜杠、控制字符或编码斜杠混淆为 `//` 开头的值一律忽略，回退为仅输出同源查询参数链接（`?page=N`），保留 `Query` 参数；合法本地路径输出不变。函数签名不变。`examples/blog-api` 分页基址改为固定 `"/"`，不再取 `ctx.Request().URL.Path`。
+- **非事务执行行锁查询由静默失效改为显式报错（P2-03/ADR-094）**：`db.Table(...).ForUpdate()/ForShare()` 在 `SQL`/`Build`/`Get`/`First`/`Value`/`Count`（含 ORM 仓储）返回 `invalid_argument`，提示改用 `Transaction` 闭包参数 `tx.Table(...)` / `orm.New[T](tx)`；事务内与纯构建模式行为不变。
+- **`internal/doctest` 临时模块迁至系统临时目录（P2-02/ADR-094）**：不再在仓库根创建 `doctest-tmp-*`，通过 `go.mod` `replace` 引用本仓库并复制 `go.sum` 构建文档代码块；`internal/archcheck.skipDir` 增加 `doctest-tmp-*` 历史残留豁免，并更新过时注释。
+- **示例认证配置去高熵密钥（P1-01/ADR-094）**：`examples/blog-api/config/auth.yaml` 的 `secret` 改为满足 ≥32 字节校验的低熵本地演示占位，生产必须经 `RISEGO_AUTH_SECRET` 注入真实密钥；`.gitleaks.toml` 仅精确豁免历史提交中出现的两个公开示例占位值。
+- **`stress_test.go` 统计口径修正（P3/ADR-094）**：QPS 仅统计 HTTP 200 成功响应；延迟样本改为蓄水池抽样保留全时段分位数，注释与实现一致。
+
+### Fixed
+
+- **`secret-scan` 门禁假绿与周扫滞留失败（P1-01/ADR-094）**：`.github/workflows/security.yml` 改用固定版本 `gitleaks v8.30.1` CLI（下载校验 SHA-256），对所有事件执行 `gitleaks git --config .gitleaks.toml` 全历史扫描，消除 `gitleaks-action` 在 `schedule`/push 下的范围差异。
+
+### 升级说明（v2.0.2 → v2.0.3）
+
+- 无公开 Go API 增删/改名/签名变更，`api-surface.json` 无 diff。
+- 行为收紧：调用方传入外部绝对 URL 给 `paginate.Links` 时不再生成绝对链接，而是回退为同源 `?page=N`；请在 `BaseURL` 传本地路由路径（禁止请求 `URL.Path`/Referer/query 等不可信值）。
+- 行为收紧：非事务 `db.Table(...)` / `orm.New[T](db)` 上执行 `ForUpdate`/`ForShare` 现返回 `invalid_argument`；请在 `db.Transaction` 闭包内用 `tx.Table(...)` 或 `orm.New[T](tx)`。
+- `examples/blog-api/config/auth.yaml` 默认密钥为公开低熵占位，仅本地演示；生产部署必须设置 ≥32 字节的 `RISEGO_AUTH_SECRET`。
+
 ## [v2.0.2] — 2026-12-21 ORM 与 PostgreSQL 18 深度专项审计整改
 
 ### Added

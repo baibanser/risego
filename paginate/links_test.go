@@ -85,10 +85,10 @@ func TestLinksClampOptionsAndEmpty(t *testing.T) {
 	if strings.Contains(got, "page=8") {
 		t.Fatalf("旧页码参数应被排除:\n%s", got)
 	}
-	// 非法 BaseURL 解析失败时退回受控 Path 转义输出，不 panic 且不丢失分页链接。
+	// 非法 BaseURL 解析失败时回退为仅查询参数（同源当前路径），不 panic 且不丢失分页链接。
 	got = string(paginate.Links(paginate.PageInfo{Page: 1, PerPage: 10, Total: 25, BaseURL: "http://[::1"}))
 	if !strings.Contains(got, `<li class="page current"><span aria-current="page">1</span></li>`) ||
-		!strings.Contains(got, `href="./http://%5B::1?page=2"`) {
+		!strings.Contains(got, `<a href="?page=2">2</a>`) || strings.Contains(got, "[::1") {
 		t.Fatalf("非法 BaseURL 回退输出不符:\n%s", got)
 	}
 	// 空/非法/单页：受控空 HTML。
@@ -204,5 +204,46 @@ func TestLinksWindowEdgesAndOptions(t *testing.T) {
 	}
 	if got := string(paginate.Links(base, paginate.WithWindow(-3))); got != def {
 		t.Fatalf("WithWindow(-3) 应保持默认窗口")
+	}
+}
+
+// 回归 P2-01：受信 template.HTML 输出的分页链接不得接受外部 scheme/host 或路径混淆值。
+func TestLinksRejectsUntrustedBaseURL(t *testing.T) {
+	bad := []string{
+		"javascript:alert(1)",
+		"data:text/html,<script>alert(1)</script>",
+		"https://evil.example/phish",
+		"//evil.example/phish",
+		"/%2fevil.example/phish",
+		"/%2f%2fevil.example/phish",
+		"/\\evil.example/phish",
+		"/%5cevil.example/phish",
+		"/posts\r\nSet-Cookie: x=1",
+		"/posts\\evil.example",
+		"http://[::1",
+	}
+	for _, raw := range bad {
+		p := paginate.PageInfo{
+			Page: 1, PerPage: 5, Total: 12, BaseURL: raw,
+			Query: url.Values{"kw": {"a&b"}},
+		}
+		got := string(paginate.Links(p))
+		if !strings.Contains(got, `<ul class="pagination">`) {
+			t.Fatalf("BaseURL=%q 应保留分页结构: %s", raw, got)
+		}
+		for _, leaked := range []string{"javascript:", "data:", "evil.example", "http://", "%2f", "%5c", "Set-Cookie"} {
+			if strings.Contains(strings.ToLower(got), leaked) {
+				t.Fatalf("BaseURL=%q 不应在输出中保留 %q: %s", raw, leaked, got)
+			}
+		}
+		if !strings.Contains(got, `href="?kw=a%26b&amp;page=2"`) {
+			t.Fatalf("BaseURL=%q 应回退为同源查询参数链接: %s", raw, got)
+		}
+	}
+
+	// 合法本地路径与查询保持不变。
+	got := string(paginate.Links(paginate.PageInfo{Page: 1, PerPage: 5, Total: 12, BaseURL: "/posts?tag=a"}))
+	if !strings.Contains(got, `href="/posts?page=2&amp;tag=a"`) {
+		t.Fatalf("合法本地 BaseURL 输出不符: %s", got)
 	}
 }

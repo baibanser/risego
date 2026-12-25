@@ -106,7 +106,11 @@ func parsePostInclude(raw string) (service.PostInclude, error) {
 
 // Show GET /api/v1/posts/{id}——summary 由 post.summarize 任务回填。
 func (h *PostController) Show(c *risego.Context) error {
-	p, err := h.svc.Find(c, c.ParamInt64("id"))
+	id, err := c.ParamInt64E("id")
+	if err != nil {
+		return err // 非法 id → 422 包络
+	}
+	p, err := h.svc.Find(c, id)
 	if err != nil {
 		return err // errs.ErrNotFound → 404 包络
 	}
@@ -129,11 +133,15 @@ func (h *PostController) Create(c *risego.Context) error {
 
 // Update PUT /api/v1/posts/{id}（需 post.update 权限）。
 func (h *PostController) Update(c *risego.Context) error {
+	id, err := c.ParamInt64E("id")
+	if err != nil {
+		return err
+	}
 	var req validate.UpdatePostRequest
 	if err := c.Bind(&req); err != nil {
 		return err
 	}
-	p, err := h.svc.Update(c, c.ParamInt64("id"), req)
+	p, err := h.svc.Update(c, id, req)
 	if err != nil {
 		return err
 	}
@@ -142,7 +150,11 @@ func (h *PostController) Update(c *risego.Context) error {
 
 // Destroy DELETE /api/v1/posts/{id}（软删除）。
 func (h *PostController) Destroy(c *risego.Context) error {
-	if err := h.svc.Delete(c, c.ParamInt64("id")); err != nil {
+	id, err := c.ParamInt64E("id")
+	if err != nil {
+		return err
+	}
+	if err := h.svc.Delete(c, id); err != nil {
 		return err
 	}
 	return c.NoContent()

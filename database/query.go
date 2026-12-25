@@ -616,13 +616,18 @@ func (b *QueryBuilder) Distinct(cols ...string) *QueryBuilder {
 	return b
 }
 
-// ForUpdate 追加 SELECT ... FOR UPDATE 行锁（须在事务内使用）。
+// ForUpdate 追加 SELECT ... FOR UPDATE 行锁。
+// 必须在事务 Executor（db.Transaction 的 tx.Table / orm.New[T](tx)）上执行；
+// 在 db.Table（非事务连接池）上执行时构建/执行期返回 invalid_argument，
+// 避免行锁随单条语句隐式事务提交立即释放的静默失效（ADR-094）。
 func (b *QueryBuilder) ForUpdate() *QueryBuilder {
 	b.lockClause = "FOR UPDATE"
 	return b
 }
 
-// ForShare 追加 SELECT ... FOR SHARE 行共享锁（须在事务内使用）。
+// ForShare 追加 SELECT ... FOR SHARE 行共享锁。
+// 必须在事务 Executor（tx.Table / orm.New[T](tx)）上执行；非事务 db.Table
+// 执行时返回 invalid_argument（ADR-094）。
 func (b *QueryBuilder) ForShare() *QueryBuilder {
 	b.lockClause = "FOR SHARE"
 	return b
@@ -770,6 +775,17 @@ func sortedMapKeys(data map[string]any) []string {
 	}
 	sortStrings(keys)
 	return keys
+}
+
+// validateLockExecution 拒绝在非事务连接池（db != nil）上执行带行锁的查询：
+// PostgreSQL 单条语句结束即隐式提交并释放行锁，误用不会报错但锁保护失效（ADR-094）。
+// Tx 构造的 builder 与纯构建模式（NewQueryBuilder）db 均为 nil，不受影响。
+func (b *QueryBuilder) validateLockExecution() error {
+	if b.lockClause == "" || b.db == nil {
+		return nil
+	}
+	return errs.NewError("invalid_argument",
+		"database: ForUpdate/ForShare 行锁必须在事务内执行，请使用 Transaction 闭包参数 tx.Table(...)（非事务 db.Table 上的锁会立即释放）")
 }
 
 // guardCheck WithTxGuard（Debug）检测：事务闭包内经 db 发起的操作直接 panic，
@@ -960,6 +976,9 @@ func (b *QueryBuilder) Count(ctx context.Context) (int64, error) {
 	b.guardCheck(ctx)
 	if b.err != nil {
 		return 0, b.err
+	}
+	if err := b.validateLockExecution(); err != nil {
+		return 0, err
 	}
 	if err := b.rejectAdvancedAggregate("Count"); err != nil {
 		return 0, err

@@ -29,26 +29,12 @@
 <p class="empty">没有找到文章。</p>
 {/empty}
 
-{notempty name="pageLinks"}
+{if condition="$page.last > 1"}
 <div class="pager">
   <p class="pager-info">第 {$page.current} / {$page.last} 页 · 共 {$page.total} 篇匹配文章</p>
-  <ul class="pagination">
-    {notempty name="page.prev_url"}
-    <li><a href="{$page.prev_url}">← 上一页</a></li>
-    {/notempty}
-    {volist name="pageLinks" id="pl"}
-    {if condition="$pl.active"}
-    <li class="active"><span>{$pl.num}</span></li>
-    {else /}
-    <li><a href="{$pl.url}">{$pl.num}</a></li>
-    {/if}
-    {/volist}
-    {notempty name="page.next_url"}
-    <li><a href="{$page.next_url}">下一页 →</a></li>
-    {/notempty}
-  </ul>
+  {{ pagination .Pagination }}
 </div>
-{/notempty}
+{/if}
 
 <p class="total">站点共 {$total} 篇文章</p>
 {/block}

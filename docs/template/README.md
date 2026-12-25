@@ -53,7 +53,7 @@ RiseGo 页面模板：**Go `html/template` 负责转义与执行，RiseGo 负责
 | 开发错误页 | `risego.WithErrorHandler(risego.DevErrorHandler{})`（仅开发；生产 MUST 默认处理器） |
 | CLI 诊断 | `view:check [--dump]`、`view:list [--tree]`（应用二进制内置子命令） |
 | 自动转义 | 默认开启；无 `raw`/`html` 过滤器或通用 `template.HTML` 直通（S02）；仅应用层显式注册的受信函数（如 `paginate.Links` 经 `pagination`）可返回 `template.HTML` |
-| 分页 HTML | `paginate.Result[T].PageInfo(baseURL)` + `paginate.Links(PageInfo, opts...)`（受控 `<ul class="pagination">`，默认页码窗口 ±2、首尾页/省略号、`WithWindow` 可调，参数转义/越界钳制）；Web/Admin Starter 已注册 `pagination` 模板函数 |
+| 分页 HTML | `paginate.Result[T].PageInfo(baseURL)` + `paginate.Links(PageInfo, opts...)`（受控 `<ul class="pagination">`，默认页码窗口 ±2、首尾页/省略号、`WithWindow` 可调，参数转义/越界钳制，`BaseURL` 仅本地路径/查询、不可信值回退 `?page=N`，ADR-094）；Web/Admin Starter 已注册 `pagination` 模板函数 |
 | 深度限制 | `Config.MaxIncludeDepth`（默认 32）、`Config.MaxExtendDepth`（默认 8） |
 
 ```text

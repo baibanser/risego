@@ -3,7 +3,7 @@
 # 因此本文件没有已接入的 YAML 键（严格配置模式也不要添加未接入的键）。
 #
 # 当前固定行为：
-#   后端            queue.NewPostgresBackend(db)（v1 仅 PostgreSQL）
+#   后端            queue.NewPostgresBackend(db)（框架仅支持 PostgreSQL，ADR-035）
 #   表              queue.EnsureTables 幂等创建 rise_jobs / rise_failed_jobs
 #   任务            post.summarize（文章创建后生成摘要；业务写与 DispatchTx 同事务 Outbox，消费幂等）
 #   Worker          queue:work 子命令；默认并发 4、轮询 500ms、租约 5m、优雅停机 30s、开启租约续期
@@ -11,7 +11,7 @@
 #
 # 生产调优参考（以下为 queue.NewWorker Option 对应能力，本示例当前未读取、修改不生效；
 # 如需配置请新增 QueueConfig 读取本文件，并在 bootstrap 传入对应 Option）：
-#   driver: postgres               # v1 仅 PostgreSQL
+#   driver: postgres               # 框架仅支持 PostgreSQL
 #   concurrency: 4                 # queue.WithConcurrency
 #   poll_interval: 500ms           # queue.WithPollInterval
 #   lease: 5m                      # queue.WithLease

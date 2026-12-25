@@ -4,7 +4,6 @@ package controller
 
 import (
 	"errors"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -62,42 +61,35 @@ func (c *PostController) Index(ctx *risego.Context) error {
 		return err
 	}
 
-	path := ctx.Request().URL.Path
-	if path == "" {
-		path = "/"
-	}
 	lastPage := res.LastPage()
 	curPage := res.Page
 	if curPage > lastPage {
 		curPage = lastPage
 	}
-	page := map[string]any{
-		"current":  curPage,
-		"last":     lastPage,
-		"total":    res.Total,
-		"prev_url": "",
-		"next_url": "",
-	}
-	if curPage > 1 {
-		page["prev_url"] = pageURL(path, kw, curPage-1)
-	}
-	if curPage < lastPage {
-		page["next_url"] = pageURL(path, kw, curPage+1)
+	// 分页基址使用路由静态路径，不取请求 URL.Path（P2-01：避免不可信路径进入受信分页 HTML）。
+	// V2.0.1/ADR-093：分页 HTML 交给 paginate.Links（±2 窗口 + 首尾页/省略号折叠），
+	// 控制器只负责构造 PageInfo 并保留 kw 搜索词，不再手写页码链接。
+	pageInfo := res.PageInfo("/")
+	if kw != "" {
+		pageInfo.Query.Set("kw", kw)
 	}
 	return ctx.View("post/index", map[string]any{
-		"csrf":      csrfToken(ctx),
-		"title":     "文章列表",
-		"list":      list,
-		"kw":        kw,
-		"total":     total,
-		"page":      page,
-		"pageLinks": buildPageLinks(path, kw, curPage, lastPage),
+		"csrf":       csrfToken(ctx),
+		"title":      "文章列表",
+		"list":       list,
+		"kw":         kw,
+		"total":      total,
+		"page":       map[string]any{"current": curPage, "last": lastPage, "total": res.Total},
+		"Pagination": pageInfo,
 	})
 }
 
 // Show 详情页：经 FindWithComments 的声明式 Comments + Preload 一次批量查询加载评论。
 func (c *PostController) Show(ctx *risego.Context) error {
-	id := ctx.ParamInt64("id")
+	id, err := ctx.ParamInt64E("id")
+	if err != nil {
+		return err // 非法 id → 422
+	}
 	if id <= 0 {
 		return errs.ErrNotFound.WithMessage("文章不存在")
 	}
@@ -160,7 +152,10 @@ func (c *PostController) Create(ctx *risego.Context) error {
 
 // Delete 删除文章（软删除）后返回列表。
 func (c *PostController) Delete(ctx *risego.Context) error {
-	id := ctx.ParamInt64("id")
+	id, err := ctx.ParamInt64E("id")
+	if err != nil {
+		return err // 非法 id → 422
+	}
 	if id <= 0 {
 		return errs.ErrNotFound.WithMessage("文章不存在")
 	}
@@ -171,35 +166,4 @@ func (c *PostController) Delete(ctx *risego.Context) error {
 		return err
 	}
 	return ctx.Redirect("/")
-}
-
-// buildPageLinks 生成分页链接（保留搜索词 kw；仅 1 页时不输出分页条）。
-func buildPageLinks(path, kw string, current, last int) []map[string]any {
-	if last <= 1 {
-		return nil
-	}
-	links := make([]map[string]any, 0, last)
-	for n := 1; n <= last; n++ {
-		links = append(links, map[string]any{
-			"num":    n,
-			"url":    pageURL(path, kw, n),
-			"active": n == current,
-		})
-	}
-	return links
-}
-
-// pageURL 构造分页地址：page=1 省略 page 参数，kw 非空时保留。
-func pageURL(path, kw string, page int) string {
-	q := url.Values{}
-	if kw != "" {
-		q.Set("kw", kw)
-	}
-	if page > 1 {
-		q.Set("page", strconv.Itoa(page))
-	}
-	if enc := q.Encode(); enc != "" {
-		return path + "?" + enc
-	}
-	return path
 }

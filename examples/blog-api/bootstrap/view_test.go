@@ -1,12 +1,15 @@
 package bootstrap
 
 import (
+	"html/template"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/baibanser/risego/v2/paginate"
 	"github.com/baibanser/risego/v2/view"
 )
 
@@ -15,6 +18,9 @@ func TestPostViewTemplates(t *testing.T) {
 	m, err := view.New(view.Config{
 		Directory: resolveViewDir(""),
 		Globals:   map[string]any{"site_name": "RiseGo 博客"},
+		Funcs: template.FuncMap{
+			"pagination": func(p paginate.PageInfo) template.HTML { return paginate.Links(p) },
+		},
 	})
 	if err != nil {
 		t.Fatalf("模板编译失败: %v", err)
@@ -29,14 +35,10 @@ func TestPostViewTemplates(t *testing.T) {
 		"list": []map[string]any{
 			{"id": int64(1), "title": "<b>转义</b>", "created_at": created, "status_text": "已发布"},
 		},
-		"total": int64(3),
-		"page": map[string]any{
-			"current": 1, "last": 2, "total": 3,
-			"prev_url": "", "next_url": "/?kw=Go&page=2",
-		},
-		"pageLinks": []map[string]any{
-			{"num": 1, "url": "/?kw=Go", "active": true},
-			{"num": 2, "url": "/?kw=Go&page=2", "active": false},
+		"total": int64(12),
+		"page":  map[string]any{"current": 1, "last": 2, "total": 8},
+		"Pagination": paginate.PageInfo{
+			Page: 1, PerPage: 5, Total: 8, BaseURL: "/", Query: url.Values{"kw": {"Go"}},
 		},
 	}); err != nil {
 		t.Fatalf("渲染 post/index 失败: %v", err)
@@ -44,7 +46,7 @@ func TestPostViewTemplates(t *testing.T) {
 	idx := index.String()
 	for _, want := range []string{
 		"RiseGo 博客", "文章列表", `href="/assets/style.css"`, "&lt;b&gt;转义&lt;/b&gt;", "2026-12-17", "已发布",
-		`class="active"`, "page=2", "第 1 / 2 页", "下一页 →", "站点共 3 篇文章",
+		`class="page current"`, `aria-current="page"`, "page=2", "第 1 / 2 页", "下一页", "站点共 12 篇文章",
 	} {
 		if !strings.Contains(idx, want) {
 			t.Fatalf("post/index 缺少 %q:\n%s", want, idx)

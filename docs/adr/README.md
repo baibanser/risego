@@ -96,10 +96,16 @@
 | ADR-091 | V2.0 AI 任务集 2.0 扩展（T06–T15 夹具/隐藏验收/参考解、runner 15 任务守卫）与台账回归规程（失败归因/受影响复跑/夹具变更/类型统计） | 已采纳（V2.0 实施；RG20-052/053；首轮受控盲测 15/20=75%，r3 19/20=95% 达 ≥90% 目标；工作区裁剪+提示词级，非强隔离，强隔离复跑待执行） | 2026-12-20 | docs/ai-tasks.md、docs/ai-tasks/T06…T15、scripts/ai-tasks/{manifest.tsv,lib.sh,testdata/T06…T15}、docs/ai-task-ledger.md、docs/ai-task-runs/README.md、仓库外 V2.0 历史任务记录（未随仓库版本化）、cmd/rise/docs_consistency_test、docs/05、CHANGELOG |
 | ADR-092 | V2.0 发布主版本：模块路径 v2 与 17 项签名兼容裁决（`/v2`、Version `v2.0.0`、GitHub Variables 放行；tag `v2.0.0` 指向 `6099fc4`；GitHub Release 已发布；CI/Docs/Security/Release 工作流 success，经 GitHub API 2026-12-21 查证） | 已采纳（Accepted；V2.0 发布治理） | 2026-12-20 | go.mod、storage/s3/go.mod、全仓 import/模板/夹具/脚本、api-surface.json、README、docs/01–06、llms.txt、AGENTS/.agents/skills、CHANGELOG、docs/migration/v1-to-v2.md、docs/package-layers.json、.golangci.yml、.github/workflows/ci.yml、Release v2.0.0 |
 | ADR-093 | V2.0 审查整改：tp51 关系子仓储传播、belongs 目标预检、模板 {/case}、Where 注册期校验、分页窗口 WithWindow、make:module 幂等 | 已采纳（2026-12-21 实施） | 2026-12-21 | internal/scaffold、internal/templates/crud、view/internal/parser、router.go、route_options.go、paginate/links.go、api-surface.json、docs/03-04、docs/template、README、llms.txt、.agents/skills/risego-orm、CHANGELOG |
+| ADR-094 | V2.0.2 审查整改：分页 BaseURL 本地路径白名单、ForUpdate/ForShare 非事务拒绝、doctest 系统临时模块与 archcheck 豁免、示例密钥/secret-scan 全历史扫描、stress 统计口径 | 已采纳（2026-12-25 实施，v2.0.3 发布） | 2026-12-25 | paginate/links.go、database/query.go、database/query_render.go、internal/doctest、internal/archcheck、examples/blog-api、.gitleaks.toml、.github/workflows/security.yml、stress_test.go、docs/03-04、docs/template、docs/manual/07-database.md、docs/adr/README.md、README、llms.txt、.agents/skills、CHANGELOG |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 
 规则：任何公开 API 或分层规则变更 MUST 新增一条 ADR（背景/选项/结论/影响），编号递增，不回收。
+
+## 行为变更记录口径（ADR-094）
+
+- 公开 API 增删/改名/签名/语义变更与分层规则变更仍 MUST 新增一条 ADR（编号递增，不回收）。
+- 不新增或改名公开符号、仅对错误配置或不安全输入 fail-fast 的补丁级行为收紧，须在 `CHANGELOG.md` 与升级说明中明确记录；可归并记录在对应审查整改 ADR 或版本整改条目中，不必为每个子项单独立 ADR（例：ORM-005 归入 v2.0.2 整改说明，P2-01/P2-02/P2-03 等归入 ADR-094）。
 
 ## ADR 状态与编写规范（RG201-P1-005）
 

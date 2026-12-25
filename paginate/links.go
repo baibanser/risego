@@ -79,6 +79,9 @@ func WithPrevNextLabels(prev, next string) LinkOption {
 // Links 生成受控的 <ul class="pagination"> HTML；所有 URL、查询参数、页码与文案均转义，
 // 保留 BaseURL 与 Query 中的非页码参数并排除页码参数（避免重复/覆盖）。越界 Page 钳制到
 // [1, LastPage]；Total <= 0 或 PerPage <= 0 或仅一页时返回空 HTML。
+// BaseURL 只允许站内本地路径/查询：带 scheme（javascript:/data:/http: 等）、host
+// （含 //host 协议相对地址）、反斜杠、控制字符或编码斜杠混淆为 // 开头的值一律忽略，
+// 回退为仅输出查询参数（同源当前路径），防止受信 template.HTML 输出被注入外链或脚本。
 // 默认只渲染当前页前后各 2 页，并以首尾页与省略号折叠其余页码（WithWindow 可调窗口）。
 func Links(p PageInfo, opts ...LinkOption) template.HTML {
 	o := linkOptions{pageParam: "page", prevLabel: "上一页", nextLabel: "下一页", window: defaultLinkWindow}
@@ -98,10 +101,7 @@ func Links(p PageInfo, opts ...LinkOption) template.HTML {
 	if page > last {
 		page = last
 	}
-	base, baseErr := url.Parse(p.BaseURL)
-	if baseErr != nil {
-		base = &url.URL{Path: p.BaseURL}
-	}
+	base := localBaseURL(p.BaseURL)
 	baseQuery := base.Query()
 	if p.Query != nil {
 		for k, vals := range p.Query {
@@ -187,6 +187,33 @@ func Links(p PageInfo, opts ...LinkOption) template.HTML {
 	}
 	b.WriteString(`</ul>`)
 	return template.HTML(b.String()) //nolint:gosec // 内容由本函数受控拼接并逐项转义
+}
+
+// localBaseURL 解析并校验 BaseURL 仅包含站内本地路径/查询；任何可疑输入返回空 URL，
+// 使分页链接回退为当前路径的查询参数（?page=N），不把不可信值送入受信 template.HTML。
+func localBaseURL(raw string) *url.URL {
+	empty := &url.URL{}
+	if raw == "" || strings.HasPrefix(raw, "//") {
+		return empty
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return empty
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return empty
+	}
+	if u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
+		return empty
+	}
+	// url.Parse 会解码 %2f/%5c；解码后以 // 开头或含反斜杠的值会在浏览器中变成
+	// 协议相对外链或路径混淆，必须拒绝。
+	if strings.HasPrefix(u.Path, "//") || strings.Contains(u.Path, "\\") || strings.HasPrefix(u.RawPath, "//") {
+		return empty
+	}
+	return u
 }
 
 func pageInfoLast(total int64, perPage int) int {

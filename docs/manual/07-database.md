@@ -185,7 +185,7 @@ func TransferPoints(ctx context.Context, db *database.DB, fromID, toID, points i
 }
 ```
 
-闭包里继续引用外层 `db` 会绕过事务；启用 `database.WithDebugTxGuard()` 后这类误用在执行前 panic。嵌套事务使用 `SAVEPOINT`，但需要整事务重试的死锁或序列化冲突不能被内层捕获后吞掉。提交后事件可用 `tx.OnCommit`，关键持久任务必须用 `queue.DispatchTx` 与业务写同事务。
+行锁查询只在事务内有效：在非事务 `db.Table(...)` / `orm.New[T](db)` 上执行 `ForUpdate`/`ForShare` 会在构建/执行期返回 `invalid_argument`（ADR-094），不会再静默生成语句。闭包里继续引用外层 `db` 会绕过事务；启用 `database.WithDebugTxGuard()` 后这类误用在执行前 panic。嵌套事务使用 `SAVEPOINT`，但需要整事务重试的死锁或序列化冲突不能被内层捕获后吞掉。提交后事件可用 `tx.OnCommit`，关键持久任务必须用 `queue.DispatchTx` 与业务写同事务。
 
 ### Schema 与迁移
 

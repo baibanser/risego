@@ -22,9 +22,9 @@ import (
 
 var fenceRe = regexp.MustCompile("(?s)```go\\n(.*?)```")
 
-func execGo(args ...string) *exec.Cmd {
+func execGo(dir string, args ...string) *exec.Cmd {
 	cmd := exec.Command("go", args...) //nolint:gosec // 固定 go 工具子命令，参数由仓库文档路径构造
-	cmd.Dir = repoRoot()
+	cmd.Dir = dir
 	return cmd
 }
 
@@ -59,12 +59,20 @@ func main() {
 		os.Exit(1)
 	}
 
-	tmp, err := os.MkdirTemp(".", "doctest-tmp-*") // 不得以点开头：Go 工具链忽略点目录
+	root := repoRoot()
+	// 临时模块建在系统临时目录，避免在仓库根创建 doctest-tmp-* 与 archcheck/apisurface
+	// 等仓库扫描任务共享命名空间（P2-02/ADR-094）。
+	tmp, err := os.MkdirTemp("", "risego-doctest-*")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "doctest:", err)
 		os.Exit(1)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	if err := writeTempModule(tmp, root); err != nil {
+		_ = os.RemoveAll(tmp)
+		fmt.Fprintln(os.Stderr, "doctest:", err)
+		os.Exit(1)
+	}
 
 	for i, b := range blocks {
 		dir := filepath.Join(tmp, fmt.Sprintf("blk%03d", i))
@@ -77,21 +85,19 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	// 一次 go build 覆盖全部临时包
-	tmpBase := filepath.Base(tmp)
-	buildPattern := "./" + tmpBase + "/..."
-	cmd := execGo("build", buildPattern)
+	// 一次 go build 覆盖全部临时包（在临时模块目录内执行 go 工具）。
+	cmd := execGo(tmp, "build", "-mod=mod", "./...")
 	out, _ := cmd.CombinedOutput()
 	if len(out) > 0 {
 		fmt.Println(strings.TrimSpace(string(out)))
 	}
 	// 失败定位：逐块单独编译输出首个错误块。
-	// 注意 os.Exit 不执行 defer——退出前必须显式清理 tmp（Q10：残留的
-	// doctest-tmp-* 会被 apisurface 根目录扫描误判为包）。
+	// 注意 os.Exit 不执行 defer——退出前必须显式清理 tmp（临时目录已迁至系统
+	// 临时目录，失败残留也不会落进仓库根影响 archcheck/apisurface）。
 	if code := cmd.ProcessState.ExitCode(); code != 0 {
 		pass, fail := 0, 0
 		for i, b := range blocks {
-			c := execGo("build", "./"+filepath.Join(tmpBase, fmt.Sprintf("blk%03d", i)))
+			c := execGo(tmp, "build", "-mod=mod", "./blk"+fmt.Sprintf("%03d", i))
 			cout, _ := c.CombinedOutput()
 			if c.ProcessState.ExitCode() != 0 {
 				fmt.Printf("doctest: FAIL %s（第 %d 块）\n%s\n", b.file, i+1, strings.TrimSpace(string(cout)))
@@ -113,6 +119,31 @@ func main() {
 		fmt.Fprintln(os.Stderr, "doctest: strict 模式——存在未编译的 go 代码块")
 		os.Exit(1)
 	}
+}
+
+// writeTempModule 在系统临时目录初始化独立模块，经 replace 引用当前仓库源码，
+// 并复制仓库 go.sum 以支持离线构建文档示例（不修改仓库目录）。
+func writeTempModule(tmp, root string) error {
+	goVersion := "1.27.0"
+	if b, err := os.ReadFile(filepath.Join(root, "go.mod")); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "go ") {
+				goVersion = strings.TrimSpace(strings.TrimPrefix(line, "go "))
+				break
+			}
+		}
+	}
+	// 临时模块使用唯一的 module 名，并通过 replace 指向仓库根；引用版本号仅占位。
+	gomod := fmt.Sprintf("module risegodocs\n\ngo %s\n\nrequire github.com/baibanser/risego/v2 v2.0.3\n\nreplace github.com/baibanser/risego/v2 => %s\n",
+		goVersion, root)
+	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(gomod), 0o600); err != nil {
+		return err
+	}
+	gosum, err := os.ReadFile(filepath.Join(root, "go.sum"))
+	if err != nil {
+		return fmt.Errorf("读取仓库 go.sum: %w", err)
+	}
+	return os.WriteFile(filepath.Join(tmp, "go.sum"), gosum, 0o600)
 }
 
 // markdownFiles 收集各根目录下参与扫描的 md 文件（snapshots 为冻结快照，跳过）。

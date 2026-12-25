@@ -30,7 +30,7 @@ curl http://localhost:8080/api/v1/healthz
 - `/admin`：后台页面骨架 `view/admin/index.html`（默认经 `routes/auth.go` 的 `RequireAuth` 保护，
   未配置 `RISEGO_AUTH_SECRET` 返回 401；不生成登录页/密钥，按业务接入 `middleware.Session` / `auth` / `auth/rbac`，见 ADR-013）
 {{- end}}
-- 分页 HTML：bootstrap 经 `risego.WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`，`view` 不依赖 `paginate`）；从 `paginate.Result[T].PageInfo(baseURL)` 构造数据后可在模板中调用 `{{"{{"}} pagination .Pagination {{"}}"}}`。分页默认当前页前后各 2 页并首尾页/省略号折叠（`paginate.WithWindow` 可调）；仅该受信函数返回 `template.HTML`，其余模板输出保持 `html/template` 自动转义；`WithTemplates` 已 Deprecated（1.x 保留的手工逃生口），新代码使用 `WithViewConfig`。
+- 分页 HTML：bootstrap 经 `risego.WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`，`view` 不依赖 `paginate`）；从 `paginate.Result[T].PageInfo(baseURL)` 构造数据后可在模板中调用 `{{"{{"}} pagination .Pagination {{"}}"}}`（`baseURL` 仅用站内本地静态路径，禁止传请求 `URL.Path`/外部 URL；不可信值会回退为同源 `?page=N`，ADR-094）。分页默认当前页前后各 2 页并首尾页/省略号折叠（`paginate.WithWindow` 可调）；仅该受信函数返回 `template.HTML`，其余模板输出保持 `html/template` 自动转义；`WithTemplates` 已 Deprecated（1.x 保留的手工逃生口），新代码使用 `WithViewConfig`。
 {{- end}}
 
 ## 生成 CRUD

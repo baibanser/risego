@@ -32,6 +32,9 @@ func (b *QueryBuilder) buildSelect(generic bool) (string, []any, error) {
 	if b.err != nil {
 		return "", nil, b.err
 	}
+	if err := b.validateLockExecution(); err != nil {
+		return "", nil, err
+	}
 	// 复用旧实现的容量预留：外层 SQL 初始 256B、参数切片按顶层条件数预分配，
 	// 避免热路径 strings.Builder/args 多次扩容（基准门禁）。嵌套渲染共享同一上下文。
 	var r renderCtx
