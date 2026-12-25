@@ -1,6 +1,6 @@
 # 定时任务与调度
 
-适用版本：v2.0.4+（risego）
+适用版本：v2.1.0+（risego）
 
 ## 模块用途
 schedule.Runner 支持 Interval、每日 At(HH:MM) 与 5 字段 Cron；多实例经 cache.LockStore 互斥并续期；

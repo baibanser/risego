@@ -1,0 +1,62 @@
+# AGENTS.md — RiseGo 应用开发规则（AI 代理必读）
+
+本文件适用于在本应用仓库（模块 `{{.Module}}`，框架版本 {{.Version}}，模块路径 `github.com/baibanser/risego/v2`）内工作的 AI 编程代理与开发者。**本文件只约束业务应用开发，不是框架仓库维护规则**：不要修改框架本身、不要为业务需求改动公开 API 签名或补框架 ADR。
+
+## 1. 技术栈与不可违背的架构边界
+- PostgreSQL 单库（ORM/QueryBuilder 均为 PostgreSQL 方言）；无全局 DI 容器、无 Facade 静态代理、无 `init()` 自动注册。
+- **唯一装配点**：`bootstrap/`（路由接线见 `bootstrap/modules_gen.go` 与 `app/<module>/module.go` 或 `routes/`）。新增模块后必须在显式装配链中登记，禁止依赖包级全局变量隐式注册。
+- **事务边界显式传参（D10）**：`db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error)`；闭包内所有 SQL 必须走 `tx`（含 `repo.WithExecutor(tx)`），严禁在闭包内继续用外层 `db`。
+- **缓冲响应（D09）**：控制器返回 `error` 即丢弃已写入缓冲的响应体并走统一错误处理；业务代码用 `ctx.JSON`/`ctx.Success`/`ctx.Created`/`ctx.View` 返回结果，不要直接向底层原始 writer（`ctx.Writer()`）写响应体。
+- **错误处理**：使用 `errs.NewError(code, msg)` / `errs.Wrap(err, code, msg)` 与 `errors.Is`/`errors.As`，禁止靠比对错误字符串分支，禁止吞掉 `error` 返回 `nil`。
+- **金额与时间**：金额使用高精度十进制类型（禁止 `float32`/`float64` 金额字段，ORM 构造期拒绝）；时间使用 `time.Time`（UTC 写入）。
+
+## 2. ThinkPHP 5.1 心智模型对照（默认路径）
+| 场景 | 默认写法（新代码 MUST） | 仅限旧 TP 迁移兼容 |
+| --- | --- | --- |
+| 路由与控制器 | `app.Routes` / `r.Group` 注册 `func(ctx *risego.Context) error`；`make:resource` 生成资源路由 | `Resource` 兼容参数 |
+| 取参 | body 用 `ctx.Bind(&dto)`（DTO 白名单+`validate` 标签）；query 用 `ctx.Query`/`QueryInt`；路径用 `ctx.ParamInt64E`/`ParamUUID` | 旧 TP 迁移才用的 Input/All/Only 等返回 any 的兼容方法（仅旧 TP 迁移使用） |
+| 查询 | 泛型 `orm.New[T](db)` 的 `Find` / `Query().Page(n, size).Get`；跨表用 `db.Table(...)` | 非声明式 `Load*` 关联仅临时调试 |
+| 严格范围 | 默认严格：顶层读必须显式 `Limit`/`Page`/`NoLimit`（未声明返回 `invalid_argument` 空查询） | `WithoutRequireQueryLimit` 已废弃且只产生 `LIMIT 0` 空集 |
+| 写入 | PUT 用 `UpdateFields` + `FieldsOf`；PATCH 用 `Optional[T]` + `PatchOf` + `UpdatePatch`；软删除用 `Delete` | 物理删除才显式 `ForceDelete` |
+| 时间戳列 | 默认 `created_at` / `updated_at` / `deleted_at` | 旧 TP 表迁移才用 `--timestamps=tp51` / `WithTP51Timestamps`（事务内用 `repo.WithExecutor(tx)`） |
+| 会话与认证 | Web 用 `ctx.Session()`（登录后 `sess.Regenerate()`）+ CSRF；API 用 `TokenAuth`；授权用 `RequirePermissionWithPolicy` | 已废弃的 RBAC 全局回调或单参权限中间件 |
+| 队列投递 | 关键持久事件用同事务 `queue.DispatchTx`；普通提交后任务用 `queue.DispatchDB` | 自定义后端才用 `Dispatch` |
+
+## 3. 目录与模块约定
+- 业务模块放在 `app/<module>/`（`controller` / `service` / `model` / `validate`），模块路由/接线集中在 `app/<module>/module.go`。
+- 迁移文件放 `database/migrations/`（用 `rise make:migration <name>` 生成，不手写无序文件名）。
+- 应用自定义命令放 `app/command/` 并登记到 `commands.All()`；自定义中间件放 `app/http/middleware/`。
+- 默认路由认证模式为 `required`。`--auth=none` 与 `//rise:auth=none` 仅限本地原型，`rise doctor --security` 会告警，上线前必须移除。
+
+## 4. 按需阅读 Skills（本仓库 `.agents/skills/` 已内置 16 个）
+写对应模块代码前，先读相关 `.agents/skills/<名称>/SKILL.md`（其中「正确 API」代码块均已通过编译验证）：
+- `risego-project`：项目结构、模块装配与 CLI 生成命令
+- `risego-routing`：路由、分组、中间件顺序与命名
+- `risego-controller`：控制器响应、错误返回与流式输出（D09）
+- `risego-request`：`ctx.Bind` DTO 与强类型参数读取
+- `risego-validation`：`validate` 标签、`FromRulesE` 与字段级错误 `*validate.Errors`
+- `risego-database`：QueryBuilder、参数化 SQL 与 `db.Transaction`（D10）
+- `risego-orm`：泛型仓储、PUT/PATCH 写入选型、`WithExecutor` 与 TP 时间戳列迁移
+- `risego-cache-session`：`cache.Remember`、`cache.WithJitter`、`ctx.Session()` 与 Cookie
+- `risego-auth`：Session/CSRF、JWT `TokenAuth` 与基于 Policy 的权限校验
+- `risego-queue`：`queue.Job`、事务性 Outbox `DispatchTx` 与 Worker
+- `risego-schedule`：Cron/间隔调度、多实例互斥与停机预算
+- `risego-storage-mail`：`storage.Store` 上传大小限制、本地/S3 存储与 SMTP 邮件
+- `risego-plugin`：实验性插件边界（`plugin` 为 experimental，非必要不引入）
+- `risego-observability`：`slog` 结构化日志、`metrics` 与请求链路字段
+- `risego-testing`：`app.Handler()` + `httptest` 测试方法与常用验收命令
+- `risego-deployment`：`doctor`/`config:check`/`migrate`、优雅停机与严格小于超时原则
+
+## 5. 本地验证命令（改完代码必须运行）
+```bash
+gofmt -l .
+go vet ./...
+go test ./... -count=1
+go run . route:list --json
+rise doctor --json
+```
+改动数据库模型后补跑迁移检查；改动配置后运行 `go run . config:check`。
+
+## 6. 同步/升级 AI 规则
+- 升级框架版本（`go get github.com/baibanser/risego/v2@<version>` 并更新 `rise` CLI）后，运行 `rise ai:sync` 更新内置 `.agents/skills/`（不会覆盖你改过的 `AGENTS.md`；如需重置 `AGENTS.md`/`CLAUDE.md` 用 `rise ai:sync --force`）。
+- 查阅框架包文档与 API 签名可运行 `rise docs` 获取本地模块缓存文档路径，或访问 `https://pkg.go.dev/github.com/baibanser/risego/v2`。

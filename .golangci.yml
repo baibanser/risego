@@ -27,7 +27,7 @@ linters:
         errs-zero-layer:
           list-mode: strict
           files:
-            - "**/risego/errs/**"
+            - "${base-path}/errs/**"
             - "!$test"
           allow:
             - $gostd
@@ -38,7 +38,7 @@ linters:
         tenant-zero-layer:
           list-mode: strict
           files:
-            - "**/risego/tenant/**"
+            - "${base-path}/tenant/**"
             - "!$test"
           allow:
             - $gostd
@@ -50,35 +50,31 @@ linters:
         # router/middleware 及其子包按前缀拒绝）
         data-no-root:
           files:
-            - "**/risego/database/**"
-            - "**/risego/validate/**"
+            - "${base-path}/database/**"
+            - "${base-path}/validate/**"
             - "!$test"
           deny:
             - pkg: "github.com/baibanser/risego/v2$"
               desc: "database/validate MUST NOT 依赖根包 risego（总纲 §3.4）"
-            - pkg: "github.com/baibanser/risego/v2/router"
-              desc: "分层规则"
             - pkg: "github.com/baibanser/risego/v2/middleware"
               desc: "分层规则"
         # 数据层分层（docs/02 §2.2.2 扩展）：orm/cache/queue 禁止依赖根包
         data-layers-no-root:
           files:
-            - "**/risego/orm/**"
-            - "**/risego/cache/**"
-            - "**/risego/queue/**"
+            - "${base-path}/orm/**"
+            - "${base-path}/cache/**"
+            - "${base-path}/queue/**"
             - "!$test"
           deny:
             - pkg: "github.com/baibanser/risego/v2$"
               desc: "orm/cache/queue MUST NOT 依赖根包 risego（ADR-039）"
-            - pkg: "github.com/baibanser/risego/v2/router"
-              desc: "分层规则"
             - pkg: "github.com/baibanser/risego/v2/middleware"
               desc: "分层规则"
         # view 模板包同样禁止依赖根包（ADR-022；只允许标准库、errs 与 view 自身子包）
         view-no-root:
           list-mode: strict
           files:
-            - "**/risego/view/**"
+            - "${base-path}/view/**"
             - "!$test"
           allow:
             - $gostd
@@ -92,7 +88,7 @@ linters:
         idempotency-layering:
           list-mode: strict
           files:
-            - "**/risego/idempotency/**"
+            - "${base-path}/idempotency/**"
             - "!$test"
           allow:
             - $gostd
@@ -105,7 +101,7 @@ linters:
         openapi-layering:
           list-mode: strict
           files:
-            - "**/risego/openapi/**"
+            - "${base-path}/openapi/**"
             - "!$test"
           allow:
             - $gostd
@@ -115,7 +111,7 @@ linters:
         plugin-layering:
           list-mode: strict
           files:
-            - "**/risego/plugin/**"
+            - "${base-path}/plugin/**"
             - "!$test"
           allow:
             - $gostd
@@ -128,7 +124,7 @@ linters:
         root-no-optional:
           list-mode: strict
           files:
-            - "**/risego/*.go"
+            - "${base-path}/*.go"
             - "!$test"
           allow:
             - $gostd

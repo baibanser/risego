@@ -44,7 +44,7 @@ func (r *Repository[T]) Query(ctx context.Context) *Builder[T] {
 	case queryLimitRequire:
 		qb.RequireQueryLimit()
 	case queryLimitAllowMissing:
-		qb.WithoutRequireQueryLimit()
+		qb.WithoutRequireQueryLimit() //nolint:staticcheck // 仓储选项内部委派到同名 Builder 逃生口，保留以兼容显式配置
 	}
 	if r.meta.deleted != "" {
 		qb.Where(r.meta.deleted, nil) // 首个条件：软删除过滤

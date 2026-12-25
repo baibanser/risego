@@ -43,7 +43,7 @@
 ## 兼容层 / Deprecated 使用边界
 - 禁用：`auth.SetCanFunc`、`auth.Can`、`middleware.RequirePermission`（旧 RBAC 路径）、`middleware.RequirePermissionWithPolicy(nil)`（nil 策略回退）。
 - 仅旧 TP 迁移：`ctx.Input`/`ctx.All`/`ctx.Only`/`ctx.Except`（返回 `any`，新代码用 `Bind`/DTO 与强类型读取器）。
-- Deprecated/逃生口边界：`WithTemplates` 已标 Deprecated（1.x 保留、与 `WithViewConfig` 互斥、新代码用 `WithViewConfig`，v2.0 清退候选）；`Load*` 系列（`orm.LoadHasMany`/`LoadBelongsTo` 等）为高级手动预载，默认用 `With*` 声明式关系 + `Preload`。
+- Deprecated/逃生口边界：`WithTemplates` 已标 Deprecated（v2.x 内保持兼容不删除、与 `WithViewConfig` 互斥、新代码用 `WithViewConfig`，后续 major 评审清退计划）；`Load*` 系列（`orm.LoadHasMany`/`LoadBelongsTo` 等）为高级手动预载，默认用 `With*` 声明式关系 + `Preload`。
 - 实验性/受限：`plugin` 包不承诺 1.x 稳定；`rbac.NewStoreWithCache`、`queue.Backend.Complete`/`Fail` 为 Deprecated/受限接口，新代码使用推荐替代。
 
 ## 类型、时间、UUID、nullable 与查询边界
@@ -52,13 +52,16 @@
 - UUID 主键：使用 `orm.UUIDModel` + `orm.WithUUIDPK[T]()`（数据库 `gen_random_uuid()` 生成并回填）；UUID/nullable 的响应 DTO 区分 NULL 与零值仍属后续事项，勿用裸零值猜测。
 - nullable 列：读取用可空类型/`orm.Optional` 语义；PATCH 三态用 `orm.Null`/`orm.Some`/缺键，禁止用零值表达“显式 NULL”。
 - PostgreSQL 类型（ADR-088）：`database.Scan/QueryAs` 与 ORM 支持 UUID→string、JSONB↔map[string]any、PG 数组（`[]any`）→Go 切片逐元素转换（失败不部分写入）、enum→string、`NUMERIC(38,18)` 精确文本/decimal、DATE/TIMESTAMPTZ UTC 微秒、NULL 可空；真实 PG 集成必须设置 `RISEGO_TEST_PG_DSN`，未设置跳过不计通过。
-- 查询严格范围（ADR-086）：库与 ORM 默认严格——顶层读未声明 `Limit/Page/NoLimit` 构建期返回 `invalid_argument`（0 SQL）；显式不限行用 `NoLimit()`；`Limit(0)`/非法分页报错；兼容逃生口 `database.WithoutRequireQueryLimit()` / `(*QueryBuilder).WithoutRequireQueryLimit()` / `orm.WithoutRequireQueryLimit[T]()` 仅恢复 `LIMIT 0`（非无限读取），嵌入子查询/CTE/UNION 分支不放宽；`WithRequireQueryLimit`/`RequireQueryLimit` 可覆盖逃生口。默认路径唯一权威见 `docs/04` §0.1。
+- 事务与 TP 列名重绑（ADR-096）：事务闭包内需要沿用外层仓储配置时用 `repo.WithExecutor(tx)`（自动继承全部 `RepositoryOption`，包括 `WithTP51Timestamps`/`WithUUIDPK`/租户/版本列）；父仓储非默认时间戳列在 Preload 时自动传递给未显式指定列名的子仓储。
+- 查询严格范围（ADR-086）：库与 ORM 默认严格——顶层读未声明 `Limit/Page/NoLimit` 构建期返回 `invalid_argument`（0 SQL）；显式不限行用 `NoLimit()`；`Limit(0)`/非法分页报错；兼容逃生口 `database.WithoutRequireQueryLimit()` / `(*QueryBuilder).WithoutRequireQueryLimit()` / `orm.WithoutRequireQueryLimit[T]()` 已标 **Deprecated**（名称误导，仅恢复 `LIMIT 0` 空集而非无限读取，ADR-096），嵌入子查询/CTE/UNION 分支不放宽；`WithRequireQueryLimit`/`RequireQueryLimit` 可覆盖逃生口。默认路径唯一权威见 `docs/04` §0.1。
 
 ## 测试
 - `go test ./... -race -count=1` 全绿；集成测试 `go test -tags integration ./...` 需要真实 PostgreSQL/Redis（`RISEGO_TEST_PG_DSN`/`RISEGO_TEST_REDIS_ADDR` 或本地默认 DSN）；`-short` 跳过 PG 测试，非 short 且无 PG 会失败（不会静默跳过）；Redis 集成测试在未设置地址/不可达时跳过；推荐使用专用测试库（如 `risego_gov_test`）避免污染开发库。
 - 文档 Go 代码块门禁：`go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills`；修改文档示例必须可编译（示意片段用 `text`）。
 - 修改模板后跑 `e2e_rise_test.go`（生成项目编译/测试/可运行）。
 - 文档一致性/发布守卫：`go test ./cmd/rise -count=1`、`bash scripts/version-check.sh`、`mkdocs build --strict`。
+- 应用侧 AI 资产（ADR-097）：`internal/templates/appskills/` 是随 `rise new` 交付给业务项目的 16 个 Skills 源文件（区别于服务框架仓库的 `.agents/skills/`）；每个「正确 API」的 ```go 块必须是完整含 `package` 的可编译包，且不得含框架维护者指令。修改后运行应用侧 `doctest`/`skillcheck` 与 `go test ./internal/scaffold -count=1`；用户升级框架后可用 `rise ai:sync` 同步。
+- CLI 机器输出（ADR-097）：`rise new` / `make:*` / `doctor` / `docs` / `ai:sync` 均支持 `--json`，应用内建子命令 `route:list --json` 位于 `cli/cli.go`（不改动 `RouteInfo` tag）；改动 JSON 字段名需补测试并在 CHANGELOG 记录。
 - AI 任务/示例：`bash scripts/ai-task-run.sh selfcheck --static`（无 PG）与 `--all`（T01–T03 需要 `RISEGO_TEST_PG_DSN`，缺失返回阻塞 2）；自检不写正式台账，正式结果只登记在 [`docs/ai-task-ledger.md`](docs/ai-task-ledger.md)，与采用台账 `docs/adopters.md` 分开。
 - 示例与 AI 入口：[`examples/README.md`](examples/README.md)、[`docs/ai-tasks.md`](docs/ai-tasks.md)、[`docs/ai-task-ledger.md`](docs/ai-task-ledger.md)。
 
@@ -67,8 +70,11 @@
 go vet ./... && go test ./... -race -count=1
 go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
 go run ./internal/apisurface . api-surface.json && git diff --exit-code api-surface.json
+go test ./internal/compatgate ./internal/apicheck ./internal/apisurface -count=1  # ADR-095 语义门禁与放行规则
 go run ./internal/apisurface storage/s3 storage/s3/api-surface.json && git diff --exit-code storage/s3/api-surface.json
-go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.0.4
+go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.0
+go run ./internal/skillcheck -skills internal/templates/appskills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.0  # 应用侧内置 Skills（随 rise new 交付）
+go run ./internal/doctest -strict ./internal/templates/appskills
 PATH="$HOME/go/bin:$PATH" golangci-lint run     # v2.16.0，根配置；CI quality 同口径
 go test ./cmd/rise -count=1                     # docs_consistency 守卫
 mkdocs build --strict

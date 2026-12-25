@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -101,14 +102,47 @@ func NewRootCommand(o Options) *cobra.Command {
 		},
 	})
 
-	root.AddCommand(&cobra.Command{
+	var routeListJSON bool
+	routeListCmd := &cobra.Command{
 		Use:   "route:list",
-		Short: "列出全部已注册路由",
+		Short: "列出全部已注册路由（--json 输出机器可读结构）",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if o.App == nil {
-				return errs.NewError("internal_error", "route:list 需要 cli.Options.App")
+				err := errs.NewError("internal_error", "route:list 需要 cli.Options.App")
+				if routeListJSON {
+					cmd.SilenceUsage, cmd.SilenceErrors = true, true
+					enc := json.NewEncoder(cmd.OutOrStdout())
+					enc.SetEscapeHTML(false)
+					_ = enc.Encode(map[string]any{
+						"ok":     false,
+						"error":  "route:list 需要 cli.Options.App",
+						"code":   "internal_error",
+						"status": 500,
+					})
+				}
+				return err
 			}
 			w := cmd.OutOrStdout()
+			if routeListJSON {
+				type routeItem struct {
+					Method          string `json:"method"`
+					Pattern         string `json:"pattern"`
+					Name            string `json:"name"`
+					RouteName       string `json:"route_name"`
+					MiddlewareCount int    `json:"middleware_count"`
+				}
+				infos := o.App.RouteList()
+				items := make([]routeItem, 0, len(infos))
+				for _, r := range infos {
+					items = append(items, routeItem{
+						Method: r.Method, Pattern: r.Pattern, Name: r.Name,
+						RouteName: r.RouteName, MiddlewareCount: r.MiddlewareCount,
+					})
+				}
+				enc := json.NewEncoder(w)
+				enc.SetEscapeHTML(false)
+				return enc.Encode(map[string]any{"ok": true, "count": len(items), "routes": items})
+			}
 			for _, r := range o.App.RouteList() {
 				var tags []string
 				if r.Name != "" {
@@ -128,7 +162,9 @@ func NewRootCommand(o Options) *cobra.Command {
 			}
 			return nil
 		},
-	})
+	}
+	routeListCmd.Flags().BoolVar(&routeListJSON, "json", false, "以 JSON 输出路由列表（count/routes）")
+	root.AddCommand(routeListCmd)
 
 	var viewDump bool
 	viewCheck := &cobra.Command{

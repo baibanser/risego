@@ -44,7 +44,7 @@ curl -s -i -X DELETE http://127.0.0.1:8080/api/v1/invoice/1
 ### 1.2 基础层模板与生成器
 
 ```bash
-go install github.com/baibanser/risego/v2/cmd/rise@v2.0.4
+go install github.com/baibanser/risego/v2/cmd/rise@v2.1.0
 rise new myapp --module github.com/you/myapp   # 默认模板即 minimal（也可显式 --template minimal）
 cd myapp
 cp .env.example .env
@@ -96,7 +96,9 @@ gofmt -l .
 go vet ./...
 go test ./... -count=1
 go test -race ./... -count=1
-go run . route:list
+go run . route:list          # 机器/AI 读取可加 --json：go run . route:list --json
+# 生成的项目已自带 AGENTS.md、CLAUDE.md 与 .agents/skills/（16 个应用开发技能）；框架升级后执行 rise ai:sync 同步
+# 环境/配置/安全体检支持 --json：rise doctor --json
 go build ./...
 ```
 

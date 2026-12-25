@@ -26,7 +26,7 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
   integration 口径（`docs/coverage-baseline-int.txt`）。
 - S01–S20（[安全清单](security-checklist.md)）全部有用例。
 - 基准门禁：`scripts/bench-check.sh`（[性能基线](performance.md)）。
-- `go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills`。
+- `go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills ./internal/templates/appskills`。
 - api-surface 再生成无 diff，且 `-diff` 兼容门禁通过（ADR-015/034：移除/改名导出符号及参数/返回/类型/字段/接口/泛型/常量签名变更均失败）。
 - `mkdocs build --strict`（文档链接与导航完整）。
 - 生命周期联动：`go test -tags integration -run 'TestLifecycle' . -count=1`（真实 PostgreSQL/Redis/Queue/Scheduler）通过。
@@ -72,29 +72,35 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 
 ## 2. API 兼容性判定（ADR-015）
 
-- `gorelease` 自 2026-12 起停止使用（x/exp 归档态、依赖模块代理语义），
-  判定统一以 `internal/apisurface -diff` 为准，基线取 PR merge-base 或上个 tag。
+- `gorelease` 自 2026-12 起停止使用；v2.0.5 起 API 兼容性判定统一由 `internal/apicheck`
+  （`golang.org/x/exp/apidiff` 基于 `go/types` 的类型语义比对，ADR-095）与
+  `internal/apisurface`（`go/packages` 全深度 `api-surface.json` 事实源一致性）共同完成，基线取 PR merge-base 或上个 tag。
   v1.7.9 起由 `scripts/api-baseline.sh` 解析基线：tag 触发时使用当前 tag 父提交可达的上一 tag
-  （避免与当前 tag 自身比较），无历史基线时显式跳过并提示。
-- 移除/改名导出符号即 CI 失败；有意 BREAKING 须 ADR + CHANGELOG 迁移说明，
-  并显式设置 `API_SURFACE_ALLOW_REMOVALS=1` 放行（需评审）。
+  （避免与当前 tag 自身比较），无历史基线时显式跳过并提示；基线源码通过 `git archive` 干净导出。
+- 移除/改名导出符号或任何 `apidiff` 判定为不兼容的变更即 CI 失败（含跨包同名移动、参数/返回值/结构体字段签名变化）。
+  v2.x 内 **不存在** 可放行 BREAKING 的仓库变量或本地环境变量（`compatgate` 强制校验模块路径 `/vN` 主版本真实递增）。
+  仅有计划升 major（如 `/v2` → `/v3`）且合入新 ADR（不得复用 ADR-092）时，才可在手动触发工作流时传入 `breaking_adr`。
+- 嵌套独立 module `storage/s3` 同样受 `apicheck` 门禁：CI 与 `scripts/release-check.sh` 从根模块执行
+  `go run ./internal/apicheck -base "$BASE_DIR/storage/s3" -current storage/s3`（模块路径无 `/vN` 视为 major=1）。
 - v1.7.11（ADR-036）：v1.7.10 在 1.x 内移除 MySQL/SQLite/Dialect API 记为历史兼容例外；自 v1.7.11 起恢复 tag 触发 API 门禁（不再跳过 `refs/tags/v*`），1.x 仅允许增量符号，重点禁止移除/改名/签名不兼容变更。
 - v1.7.12（ADR-037）：框架侧 P0 治理，无导出 API 变更（`api-surface.json` 无 diff）；CI integration job 增加 PostgreSQL 16/18 双版本矩阵，覆盖率棘轮仅 PG16；Action 上质量口径覆盖率门禁因 `schedule 91.45% < 92.9%` 失败，标签保留不移动，以 v1.7.13 替代发布。
 - v1.7.13（ADR-037 替代发布）：补 `schedule` 确定性覆盖率用例，本地 `schedule 100%`、质量口径 total 82.9% 门禁通过；其余内容同 v1.7.12，无导出 API 变更。
 - v1.0.0 首版曾执行 `gorelease -version=v1.0.0 -base=none`（输出
   “v1.0.0 is a valid semantic version for this release.”），仅存档，不再作为门禁依据。
-- **SemVer 与弃用政策（ADR-031）**：1.x 内禁止 BREAKING（公开签名、返回类型、
+- **SemVer 与弃用政策（ADR-031）**（历史政策，已由 ADR-095 取代）：1.x 内禁止 BREAKING（公开签名、返回类型、
   导出符号移除/改名）；弃用必须标注 `// Deprecated:` 并至少保留 2 个 minor
   过渡期；移除/改名仅在 2.0 且附 ADR；`API_SURFACE_ALLOW_REMOVALS=1` 仅允许
-  在 major 分支且对应 ADR 已合入时使用。
+  在 major 分支且对应 ADR 已合入时使用（现行规则见上：v2.x 内不存在本地/仓库变量放行，仅模块路径主版本递增 + 新 ADR 窗口）。
 
 ### 2.1 发布前人工治理检查（GitHub 仓库设置，无法仅靠仓库文件强制）
 
 - [ ] 分支保护启用：`main` 要求 PR + 至少 1（关键路径建议 2）名评审通过 + 必需 CI 检查（quality/integration/docs/security）
-- [ ] V2.0 major 放行变量：仓库 Settings → Variables 设置 `API_SURFACE_ALLOW_REMOVALS=1`、`API_SURFACE_BREAKING_ADR=ADR-092`（仅 v2.0.0 发布窗口；后续 v2.x 若需新 BREAKING 须重新评审）；未设置时 PR/main/tag 的 API 兼容性门禁失败；`storage/s3` 保留独立 module path
+- [ ] API 兼容门禁核验：确认仓库 Settings → Variables 中**不再存在** `API_SURFACE_ALLOW_REMOVALS` / `API_SURFACE_BREAKING_ADR` 常驻放行变量（ADR-095 后 CI 已不读取，保留只会误导评审）；major 发布若涉及 BREAKING，确认模块路径已升 `/v<major>`、新 ADR 已合入且手动触发时传入 `breaking_adr`；`storage/s3` 保留独立 module path 并同样受 `apicheck` 门禁
+- [ ] BREAKING 放行 ADR 人工确认：`apicheck` 仅校验 ADR 文件存在且非 ADR-092，不校验新近性；每次放行需人工确认 `apicheck` 输出的 ADR 标题为本次变更新增/更新的裁决 ADR，并经 ADR CODEOWNERS 评审通过（ADR-095）
 - [ ] CODEOWNERS 生效：ADR/安全/发布/数据层/认证目录变更由所有者评审
 - [ ] 发布 tag 由受保护分支创建；Release workflow 使用 `id-token: write` 完成 cosign keyless 签名
 - [ ] 外部渗透测试/安全评审完成（记录范围、日期与未关闭项；Critical/High 清零）
+- [ ] **真实外部预发验收门槛（下一 minor 版本 v2.1.0 起作为发布硬门槛）**：在干净的新应用项目中（`rise new` 从零生成，未对框架源码打本地补丁）接入**真实预发 PostgreSQL 与 Redis**，完成至少一条核心业务链路的预发部署冒烟（迁移 → 启动 → CRUD/认证 → 队列 Outbox 投递 → 优雅停机重启）；若有外部采用团队试用，将项目名、日期、环境、RiseGo 版本、已知限制如实追加到 `docs/adopters.md`（未执行前保持现有“待验证（0 条记录）”如实声明，禁止伪造采用记录或把 `selfcheck`/本机单测替代外部预发证据）
 - [ ] 声明 LTS 版本（如适用）：更新 SUPPORT.md / 本文件终止日期
 - [ ] 确认依赖更新（dependabot）与安全公告无未处置的 Critical/High
 

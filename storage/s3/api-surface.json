@@ -1,29 +1,36 @@
-[
-  {
-    "package": "s3",
-    "types": [
-      "Config",
-      "Store"
-    ],
-    "funcs": [
-      "New"
-    ],
-    "methods": [
-      "*Store.Delete",
-      "*Store.Exists",
-      "*Store.Get",
-      "*Store.Put",
-      "*Store.URL"
-    ],
-    "signatures": {
-      "func:New": "New(context.Context, Config) (*Store, error)",
-      "method:*Store.Delete": "(*Store) Delete(context.Context, string) (error)",
-      "method:*Store.Exists": "(*Store) Exists(context.Context, string) (bool, error)",
-      "method:*Store.Get": "(*Store) Get(context.Context, string) (io.ReadCloser, error)",
-      "method:*Store.Put": "(*Store) Put(context.Context, string, io.Reader, ...storage.PutOption) (error)",
-      "method:*Store.URL": "(*Store) URL(context.Context, string, ...storage.URLOption) (string, error)",
-      "type:Config": "Config struct {\n\tBucket\t\tstring\n\tRegion\t\tstring\n\tEndpoint\tstring\n\tPathStyle\tbool\n\tPrefix\t\tstring\n\tPublicBaseURL\tstring\n\tURLExpiry\ttime.Duration\n}",
-      "type:Store": "Store struct {\n}"
+{
+  "schema_version": 2,
+  "module": "github.com/baibanser/risego/storage/s3",
+  "generated_by": "internal/apisurface",
+  "packages": [
+    {
+      "package": "github.com/baibanser/risego/storage/s3",
+      "name": "s3",
+      "layer": "optional",
+      "types": [
+        "Config",
+        "Store"
+      ],
+      "funcs": [
+        "New"
+      ],
+      "methods": [
+        "*Store.Delete",
+        "*Store.Exists",
+        "*Store.Get",
+        "*Store.Put",
+        "*Store.URL"
+      ],
+      "signatures": {
+        "func:New": "New(context.Context, s3.Config) (*s3.Store, error)",
+        "method:*Store.Delete": "(*s3.Store) Delete(context.Context, string) (error)",
+        "method:*Store.Exists": "(*s3.Store) Exists(context.Context, string) (bool, error)",
+        "method:*Store.Get": "(*s3.Store) Get(context.Context, string) (io.ReadCloser, error)",
+        "method:*Store.Put": "(*s3.Store) Put(context.Context, string, io.Reader, ...storage.PutOption) (error)",
+        "method:*Store.URL": "(*s3.Store) URL(context.Context, string, ...storage.URLOption) (string, error)",
+        "type:Config": "package p type Config struct { Bucket string Region string Endpoint string PathStyle bool Prefix string PublicBaseURL string URLExpiry time.Duration }",
+        "type:Store": "package p type Store struct { }"
+      }
     }
-  }
-]
+  ]
+}

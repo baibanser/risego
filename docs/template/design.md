@@ -128,7 +128,7 @@ RiseGo 的定位是：保留 ThinkPHP 5.1 简洁、易用的开发体验，同�
 | --- | --- | --- | --- |
 | `Context.View` 签名 | **保持** `View(name string, data any) error` | 无破坏 | `docs/03 §5.1:140` 已定 |
 | 模板名称解析 | **双模**：先按注册键精确匹配（`"home.html"`），未命中再按无后缀映射（`"index/index"`） | 向后兼容 | 兼容已生成项目与历史平铺写法 |
-| `WithTemplates` | **保留但 Deprecated**，手工装配/测试逃生口，v2.0 清退候选 | 无破坏 | 已有 `api-surface.json:775` |
+| `WithTemplates` | **保留但 Deprecated**，手工装配/测试逃生口，v2.x 内保留兼容（后续 major 评审清退计划） | 无破坏 | 已有 `api-surface.json:775` |
 | 新增 `WithViewConfig` | 新增，集中配置目录/FS/后缀/空值策略/限额 | 纯新增 | 本文 §5.2 |
 | `WithTemplates` 与 `WithViewConfig` 同时使用 | **fail fast**（`view.config_invalid`），不静默择一 | 行为收紧 | 避免歧义配置 |
 | `ctx.Assign` | **首期不引入** | 无变更 | §5.3 |
@@ -1083,7 +1083,7 @@ view/compat/thinkphp51/
 | 语法 | RiseGo 简化语法 + `{{ }}` 原生透传 |
 | 渲染入口 | `ctx.View(name string, data any) error`（**签名不变**） |
 | 名称解析 | 注册键精确优先，其次无后缀映射（双模） |
-| 装配 | `WithViewConfig(view.Config)`；`WithTemplates` 已 Deprecated（1.x 保留逃生口，v2.0 清退候选），二者互斥 |
+| 装配 | `WithViewConfig(view.Config)`；`WithTemplates` 已 Deprecated（v2.x 内保留兼容逃生口，后续 major 评审清退计划），二者互斥 |
 | 目录 | `view/`，支持子目录 |
 | 后缀 | `.html` |
 | 变量传递 | `View(name, data)` + `Config.Globals`；**无 `ctx.Assign`** |

@@ -1,6 +1,7 @@
 package archcheck
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"go/parser"
@@ -166,6 +167,42 @@ func TestPackageLayersCoverPublicPackagesExactlyOnce(t *testing.T) {
 	}
 }
 
+type surfaceEntry struct {
+	Package    string            `json:"package"`
+	Name       string            `json:"name"`
+	Layer      string            `json:"layer"`
+	Types      []string          `json:"types"`
+	Funcs      []string          `json:"funcs"`
+	Vars       []string          `json:"vars"`
+	Consts     []string          `json:"consts"`
+	Methods    []string          `json:"methods"`
+	NonDefault map[string]string `json:"non_default"`
+}
+
+// decodeSurfaceEntries 兼容 schema_version:2 对象（packages 数组）与历史裸数组格式。
+func decodeSurfaceEntries(t *testing.T, rel string, raw []byte) []surfaceEntry {
+	t.Helper()
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		var file struct {
+			SchemaVersion int            `json:"schema_version"`
+			Packages      []surfaceEntry `json:"packages"`
+		}
+		if err := json.Unmarshal(trimmed, &file); err != nil {
+			t.Fatalf("解析 surface %s: %v", rel, err)
+		}
+		if file.SchemaVersion != 2 {
+			t.Fatalf("surface %s schema_version 应为 2，实际 %d", rel, file.SchemaVersion)
+		}
+		return file.Packages
+	}
+	var list []surfaceEntry
+	if err := json.Unmarshal(trimmed, &list); err != nil {
+		t.Fatalf("解析 surface %s: %v", rel, err)
+	}
+	return list
+}
+
 // loadSurfaceData 读取所有 surface，返回完整 import path 集合与 符号集合。
 func loadSurfaceData(t *testing.T, root string, pl packageLayers) (map[string]bool, map[string]map[string]bool) {
 	t.Helper()
@@ -176,17 +213,7 @@ func loadSurfaceData(t *testing.T, root string, pl packageLayers) (map[string]bo
 		if err != nil {
 			t.Fatalf("读取 surface %s: %v", rel, err)
 		}
-		var list []struct {
-			Package string   `json:"package"`
-			Types   []string `json:"types"`
-			Funcs   []string `json:"funcs"`
-			Vars    []string `json:"vars"`
-			Consts  []string `json:"consts"`
-			Methods []string `json:"methods"`
-		}
-		if err := json.Unmarshal(raw, &list); err != nil {
-			t.Fatalf("解析 surface %s: %v", rel, err)
-		}
+		list := decodeSurfaceEntries(t, rel, raw)
 		dir := filepath.ToSlash(filepath.Dir(rel))
 		baseImport, err := moduleImportPathForDir(root, filepath.Join(root, filepath.FromSlash(dir)))
 		if err != nil {
@@ -199,7 +226,9 @@ func loadSurfaceData(t *testing.T, root string, pl packageLayers) (map[string]bo
 		}
 		for _, p := range list {
 			full := baseImport
-			if p.Package != baseSeg {
+			if strings.HasPrefix(p.Package, baseImport) {
+				full = p.Package // ADR-095：完整导入路径键直接使用
+			} else if p.Package != baseSeg {
 				full = baseImport + "/" + p.Package
 			}
 			pkgs[full] = true
@@ -438,4 +467,112 @@ func moduleImportPathForDir(root, dir string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("目录 %s 不在仓库 Go module 内", absDir)
+}
+
+// TestAPISurfaceNonDefaultMetadataValid 校验 api-surface 的 non_default 元数据：
+// 键必须是该包真实导出符号（方法保留 *Type.Method / Type.Method 全键）、类别合法、
+// symbol_exceptions 全部进入 non_default，且禁止裸符号名全局匹配导致的误标回潮。
+func TestAPISurfaceNonDefaultMetadataValid(t *testing.T) {
+	root := repoRoot(t)
+	pl := loadPackageLayers(t, root)
+	allowed := map[string]bool{"advanced": true, "migration": true, "restricted": true, "deprecated": true}
+	byPkg := map[string]map[string]string{}
+	for _, rel := range pl.Surfaces {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("读取 surface %s: %v", rel, err)
+		}
+		list := decodeSurfaceEntries(t, rel, raw)
+		for _, p := range list {
+			symbols := map[string]bool{}
+			for _, group := range [][]string{p.Types, p.Funcs, p.Vars, p.Consts, p.Methods} {
+				for _, s := range group {
+					symbols[s] = true
+				}
+			}
+			byPkg[p.Package] = p.NonDefault
+			for key, cat := range p.NonDefault {
+				if !allowed[cat] {
+					t.Errorf("non_default 类别非法: %s %q → %q", p.Package, key, cat)
+				}
+				if !symbols[key] {
+					t.Errorf("non_default 键不是该包真实导出符号: %s %q", p.Package, key)
+				}
+			}
+		}
+	}
+	for _, ex := range pl.SymbolExceptions {
+		found := false
+		for key := range byPkg[ex.Package] {
+			if key == ex.Symbol || strings.HasSuffix(key, "."+ex.Symbol) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("symbol_exceptions 未进入 non_default: %s.%s", ex.Package, ex.Symbol)
+		}
+	}
+	forbidden := map[string][]string{
+		pl.Module + "/config":           {"Load"},
+		pl.Module + "/session":          {"Load"},
+		pl.Module + "/session/database": {"Load", "LoadVersion"},
+		pl.Module + "/session/memory":   {"Load", "LoadVersion"},
+		pl.Module + "/session/redis":    {"Load", "LoadVersion"},
+		pl.Module + "/validate":         {"Only"},
+	}
+	for pkg, keys := range forbidden {
+		for _, key := range keys {
+			if cat, ok := byPkg[pkg][key]; ok {
+				t.Errorf("non_default 误标（裸符号全局匹配回潮）: %s %s=%s", pkg, key, cat)
+			}
+		}
+	}
+	if got := byPkg[pl.Module+"/middleware"]["RequirePermissionWithPolicy"]; got != "advanced" {
+		t.Errorf("middleware.RequirePermissionWithPolicy 应进入 non_default advanced，实际 %q", got)
+	}
+	if got := byPkg[pl.Module]["*Context.Only"]; got != "migration" {
+		t.Errorf("根包 *Context.Only 应为 migration，实际 %q", got)
+	}
+	if got := byPkg[pl.Module+"/queue"]["Backend.Complete"]; got != "deprecated" {
+		t.Errorf("queue.Backend.Complete 应为 deprecated，实际 %q", got)
+	}
+}
+
+// TestAPISurfaceLayerAndSymbolsValid 守卫每条 surface 包都必须有合法 layer 且至少有一个导出符号。
+func TestAPISurfaceLayerAndSymbolsValid(t *testing.T) {
+	root := repoRoot(t)
+	pl := loadPackageLayers(t, root)
+	_, byPkg := layerMap(pl)
+	for _, rel := range pl.Surfaces {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("读取 surface %s: %v", rel, err)
+		}
+		for _, p := range decodeSurfaceEntries(t, rel, raw) {
+			if p.Package == "" || p.Name == "" {
+				t.Errorf("%s 存在缺少 package/name 的条目: %+v", rel, p)
+			}
+			if p.Layer != "core" && p.Layer != "optional" && p.Layer != "professional" {
+				t.Errorf("%s 包 %s 缺少合法 layer: %q", rel, p.Package, p.Layer)
+			}
+			if want, ok := byPkg[p.Package]; !ok {
+				t.Errorf("%s 包未在 package-layers.json 归层: %s", rel, p.Package)
+			} else if want != p.Layer {
+				t.Errorf("%s 包 %s layer=%q 与 package-layers.json 不一致（%q）", rel, p.Package, p.Layer, want)
+			}
+			if !hasAnySurfaceSymbol(p) {
+				t.Errorf("%s 包 %s 无任何导出符号（测试专用目录不应收录）", rel, p.Package)
+			}
+		}
+	}
+}
+
+func hasAnySurfaceSymbol(p surfaceEntry) bool {
+	for _, group := range [][]string{p.Types, p.Funcs, p.Vars, p.Consts, p.Methods} {
+		if len(group) > 0 {
+			return true
+		}
+	}
+	return false
 }

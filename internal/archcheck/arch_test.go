@@ -517,10 +517,10 @@ func TestGolangciDepguardRules(t *testing.T) {
 	text := string(raw)
 	for _, want := range []string{
 		"idempotency-layering:", "openapi-layering:", "plugin-layering:", "root-no-optional:",
-		"**/risego/idempotency/**",
-		"**/risego/openapi/**",
-		"**/risego/plugin/**",
-		"**/risego/*.go",
+		"${base-path}/idempotency/**",
+		"${base-path}/openapi/**",
+		"${base-path}/plugin/**",
+		"${base-path}/*.go",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf(".golangci.yml 缺少 %q", want)

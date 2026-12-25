@@ -201,7 +201,7 @@ func prepareHasMany[T, C any](repo *Repository[T], field, parentKey, childFK str
 		if len(parents) == 0 {
 			return nil
 		}
-		cc := child.withExecDisabledAuto(repo.exec)
+		cc := inheritRelationTimestamps(repo, child.withExecDisabledAuto(repo.exec))
 		if useString {
 			many, err := LoadHasManyStr[T, C](ctx, cc, parents, parentKey, childFK)
 			if err != nil {
@@ -267,7 +267,7 @@ func preparePointerRelation[T, C any](repo *Repository[T], kind relationKind, fi
 		if len(parents) == 0 {
 			return nil
 		}
-		cc := child.withExecDisabledAuto(repo.exec)
+		cc := inheritRelationTimestamps(repo, child.withExecDisabledAuto(repo.exec))
 		if useString {
 			var many map[string]*C
 			var err error
@@ -376,7 +376,7 @@ func prepareManyToMany[T, C any](repo *Repository[T], field, parentKey, joinTabl
 			}
 			joinScope = &m2mJoinScope{tenantCol: cfg.joinTenantCol, tenantID: tid}
 		}
-		cc := child.withExecDisabledAuto(repo.exec)
+		cc := inheritRelationTimestamps(repo, child.withExecDisabledAuto(repo.exec))
 		if useString {
 			many, err := loadManyToMany[T, C, string](ctx, cc, parents, joinTable, joinParentCol, joinChildCol, parentKey, joinScope)
 			if err != nil {
@@ -459,4 +459,50 @@ func setRelationPtr[T, C any](parents []T, i int, idx []int, p *C) error {
 	}
 	fv.Set(reflect.ValueOf(p))
 	return nil
+}
+
+// inheritRelationTimestamps 让未显式指定列名的子仓储继承父仓储非默认的时间戳/软删除列名
+// （典型场景：父模型开启 WithTP51Timestamps 而子模型表同为 create_time/update_time/delete_time）。
+// 子仓储显式指定的列名优先；子模型缺少对应时间字段（meta.created/updated/deleted 为空）时不强行覆盖；
+// 若继承后产生列冲突（如子模型另有独立同名列），回退子仓储原有列映射，保证向后兼容。
+func inheritRelationTimestamps[T, C any](parent *Repository[T], child *Repository[C]) *Repository[C] {
+	if parent == nil || child == nil || parent.meta == nil || child.meta == nil {
+		return child
+	}
+	if !parent.tp51Timestamps && !parent.timestampColsExplicit && !parent.deletedColExplicit {
+		return child
+	}
+	opt := metaOptions{uuidPK: child.meta.uuidPK}
+	childTSExplicit := child.timestampColsExplicit || child.tp51Timestamps
+	if childTSExplicit {
+		if child.meta.created != "" {
+			opt.createdCol = child.meta.created
+		}
+		if child.meta.updated != "" {
+			opt.updatedCol = child.meta.updated
+		}
+	} else {
+		if child.meta.created != "" {
+			opt.createdCol = parent.meta.created
+		}
+		if child.meta.updated != "" {
+			opt.updatedCol = parent.meta.updated
+		}
+	}
+	if child.deletedColExplicit {
+		if child.meta.deleted != "" {
+			opt.deletedCol = child.meta.deleted
+		}
+	} else if child.meta.deleted != "" {
+		opt.deletedCol = parent.meta.deleted
+	}
+	if opt.createdCol == child.meta.created && opt.updatedCol == child.meta.updated && opt.deletedCol == child.meta.deleted {
+		return child
+	}
+	m, err := parseMeta[C](opt)
+	if err != nil {
+		return child
+	}
+	child.meta = m
+	return child
 }

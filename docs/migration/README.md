@@ -14,21 +14,21 @@
 
 | 入口 | 状态 | 新代码替代 / 边界 |
 | --- | --- | --- |
-| `risego.WithTemplates` | **Deprecated**（1.x 保留；V2.0 不删除，清退候选） | `risego.WithViewConfig`；二者互斥（同时设置启动失败）；仅手工装配/旧代码兼容 |
+| `risego.WithTemplates` | **Deprecated**（v2.x 保留维持兼容；后续 major 评审清退计划） | `risego.WithViewConfig`；二者互斥（同时设置启动失败）；仅手工装配/旧代码兼容 |
 | `validate.FromRules` | 兼容（Deprecated 定位） | `validate.FromRulesE`（返回错误）或 `validate:"..."`/`tp:"..."` 标签；`FromRules` 未知规则仍 panic |
 | `ctx.Input` / `ctx.All` / `ctx.Only` / `ctx.Except` | 旧 TP 迁移兼容 | `ctx.Bind(&dto)` + DTO 标签 / 强类型读取器（`QueryInt`、`ParamInt64E`、`ParamUUID`） |
 | `orm.Load*` / `Load*Str` / `LoadManyToMany*` | 高级/非声明式逃生口 | `WithBelongsTo/WithHasOne/WithHasMany/WithManyToMany` + 显式 `Preload`；批量 IN 查询避免 N+1 |
 | `Repository.UpdateByID` / `UpdateByIDs` | 进阶 map 路径 | PUT 用 `UpdateFields`；PATCH 用 `orm.Optional`+`PatchOf`+`UpdatePatch`；差异列用 `UpdateChanged` |
 | `make:crud` | 兼容别名 | 主入口 `rise make:resource`（同实现/同参数） |
 | `--auth=none` | 仅本地原型（`doctor --security` 告警） | 默认 `--auth=required` + `routes.RequireAuth`；生产禁止使用 |
-| `database.WithoutRequireQueryLimit` / `orm.WithoutRequireQueryLimit` | 1.x 兼容逃生口（仅恢复顶层 `LIMIT 0`，不是无限读取） | 显式 `Limit/Page/NoLimit`；无限读取仅显式 `NoLimit()`；嵌入子查询/CTE/UNION 分支不放宽 |
+| `database.WithoutRequireQueryLimit` / `WithoutRequireQueryLimit` / `orm.WithoutRequireQueryLimit` | **Deprecated**（名称误导：仅恢复顶层 `LIMIT 0` 空集，不是无限读取） | 显式 `Limit/Page/NoLimit`；无限读取仅显式 `NoLimit()`；嵌入子查询/CTE/UNION 分支不放宽 |
 | `Repository.ForceDelete` / `OnlyTrashed` / `Unscoped` | 稳定显式辅助（非默认） | 普通 `Delete` 仍软删除；物理删除仅显式 `ForceDelete`（触发 Hooks/租户 fail-closed） |
 | `WithRequireQueryLimit` / `RequireQueryLimit` | 稳定（显式要求严格，默认行为） | 可覆盖 `WithoutRequireQueryLimit`；新项目无需显式传 |
 | `auth.SetCanFunc` / `auth.Can` / `middleware.RequirePermission` | 旧 RBAC 兼容/禁用新代码 | 使用 `auth/rbac` 与 `middleware.RequirePermissionWithPolicy(policy, ...)`（非 nil 策略） |
 | `middleware.RequirePermissionWithPolicy(nil)` | 禁用（nil 回退旧策略） | 传入显式策略（如 `auth.DefaultPolicy()`） |
 | `rbac.NewStoreWithCache` | Deprecated/受限（单实例，共用同一 Store） | 多实例用 `rbac.NewStore` 实时查库 |
 | `queue.Backend.Complete` / `Fail` | Deprecated/受限底层接口 | 使用 `queue.Worker` + 驱动标准实现 |
-| `plugin` 包 | 实验性（不承诺 1.x 稳定） | 生产谨慎；保持独立边界 |
-| `WithTemplates` 清退计划 | 1.x 保留；V2.0 维持 Deprecated 不删除 | 后续主版本评审后决定移除；当前只允许迁移说明/旧代码引用，不进入新示例 |
+| `plugin` 包 | 实验性（v2 内允许经 ADR 评审调整并在 CHANGELOG 显著提示） | 生产谨慎；保持独立边界 |
+| `WithTemplates` 清退计划 | Deprecated 维持；后续 major 评审清退计划 | v2.x 内保持兼容不删除；当前只允许迁移说明/旧代码引用，不进入新示例 |
 
 > `docs/adr/ADR-072`（WithTemplates 清退定位）、`ADR-062`（默认入口/准入）、`ADR-081`（文档能力证据门禁）、`ADR-089`（AI 上下文）为上述边界的裁决来源；与 ADR 冲突处以 ADR 为准并回修本页。

@@ -57,9 +57,7 @@
       "github.com/baibanser/risego/v2/plugin"
     ]
   },
-  "surface_exempt": {
-    "github.com/baibanser/risego/v2/queue/driver/redisbackend": "api-surface 当前仅扫描深度 2（顶层与一层子包）；该公开包由独立测试与编译保证，后续评估递归扫描后再纳入 surface"
-  },
+  "surface_exempt": {},
   "symbol_exceptions": [
     {
       "package": "github.com/baibanser/risego/v2",
@@ -80,7 +78,7 @@
       "symbol": "WithTemplates",
       "layer": "optional",
       "default": "off",
-      "reason": "ADR-072：WithTemplates 已 Deprecated（1.x 保留的手工模板装配逃生口，v2.0 清退候选），不是默认路径"
+      "reason": "ADR-072：WithTemplates 已 Deprecated（v2.x 内保留兼容的手工模板装配逃生口，后续 major 评审清退计划），不是默认路径"
     },
     {
       "package": "github.com/baibanser/risego/v2",
@@ -122,7 +120,7 @@
       "symbol": "WithoutRequireQueryLimit",
       "layer": "optional",
       "default": "off",
-      "reason": "1.x 兼容逃生口（DBOption 与 (*QueryBuilder) 方法）：仅恢复顶层 LIMIT 0 安全空集，非无限读取；库默认严格（ADR-086）"
+      "reason": "Deprecated 兼容逃生口（DBOption 与 (*QueryBuilder) 方法，ADR-096）：仅恢复顶层 LIMIT 0 安全空集，非无限读取；库默认严格（ADR-086）"
     },
     {
       "package": "github.com/baibanser/risego/v2/database",
@@ -136,7 +134,7 @@
       "symbol": "WithoutRequireQueryLimit",
       "layer": "optional",
       "default": "off",
-      "reason": "仓储级 1.x 兼容逃生口：仅恢复顶层 LIMIT 0 安全空集，非无限读取；ORM 默认严格（ADR-086）"
+      "reason": "Deprecated 仓储级兼容逃生口（ADR-096）：仅恢复顶层 LIMIT 0 安全空集，非无限读取；ORM 默认严格（ADR-086）"
     },
     {
       "package": "github.com/baibanser/risego/v2/orm",

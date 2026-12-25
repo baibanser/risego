@@ -100,8 +100,12 @@ func (c *Context) query() url.Values {
 	return c.queryVals
 }
 
-func (c *Context) Request() *http.Request      { return c.req }
-func (c *Context) Writer() http.ResponseWriter { return c.w } // WrapHTTP 场景；缓冲期内直接写入会绕过 D09
+func (c *Context) Request() *http.Request { return c.req }
+
+// Writer 返回底层原始 http.ResponseWriter，仅供 http.MaxBytesReader 包装请求体或 WrapHTTP
+// 桥接外部 handler 等适配场景作参数传入；切勿直接向它写响应体/Header（会绕过 D09 缓冲模型，
+// 导致后续 ctx.JSON/ctx.View 输出重复或状态码冲突）。业务响应一律用 ctx.JSON/Success/View 等。
+func (c *Context) Writer() http.ResponseWriter { return c.w }
 func (c *Context) Response() *Response         { return c.resp }
 func (c *Context) App() *App                   { return c.app } // 禁止经 App 获取 DB（文档 03 §4.2）
 func (c *Context) RequestID() string           { return c.requestID }

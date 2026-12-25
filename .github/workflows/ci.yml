@@ -4,7 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      breaking_adr:
+        description: "主版本发布专用：BREAKING 裁决 ADR 编号（须满足模块路径 major 递增，禁止复用 ADR-092）"
+        type: string
+        default: ""
   workflow_call:
+    inputs:
+      breaking_adr:
+        description: "主版本发布专用：BREAKING 裁决 ADR 编号"
+        type: string
+        default: ""
 
 jobs:
   quality:
@@ -66,7 +77,7 @@ jobs:
       - name: Govulncheck（S19；go.mod tool 固定版本，可复现）
         run: go tool govulncheck ./...
       - name: Doctest（文档示例编译门禁，严格模式——伪代码必须标注 ```text）
-        run: go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
+        run: go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills ./internal/templates/appskills
       - name: AI 任务夹具静态自检（无 DB；校验文档/任务夹具/脚本骨架）
         run: bash scripts/ai-task-run.sh selfcheck --static
       - name: API surface 校验（再生成无 diff，核心 + storage/s3）
@@ -78,23 +89,41 @@ jobs:
           go run ./internal/skillcheck \
             -skills .agents/skills \
             -surface api-surface.json,storage/s3/api-surface.json \
-            -version "$(git describe --tags --abbrev=0 2>/dev/null || echo '')"
-      - name: API 兼容性门禁（移除/改名或签名语义变更即失败，Q10/ADR-034）
-        # v1.7.11（ADR-036）：v1.7.10 的 1.x BREAKING 记为历史例外；tag/PR/main push 全部执行，
-        # 不再跳过 tag，1.x 后续禁止移除/改名导出符号或不兼容签名变更（基线取上一 tag/merge-base）。
+            -version "$(git describe --tags --abbrev=0 2>/dev/null || echo '')" \
+            -release-tag "$(git describe --tags --abbrev=0 2>/dev/null || echo '')"
+          go run ./internal/skillcheck \
+            -skills internal/templates/appskills \
+            -surface api-surface.json,storage/s3/api-surface.json \
+            -version "$(git describe --tags --abbrev=0 2>/dev/null || echo '')" \
+            -release-tag "$(git describe --tags --abbrev=0 2>/dev/null || echo '')"
+      - name: API 兼容性门禁（go/types + x/exp/apidiff 语义比对，ADR-095）
+        # ADR-095：不再读取仓库常驻 vars.API_SURFACE_*（消除 ADR-092 常驻变量在 v2.x 敞口）。
+        # 使用 go/types 官方兼容规则对基线源码与当前源码做语义比对；仅当模块路径 major 递增
+        # （如 /v2→/v3）且显式提供 breaking_adr（非 ADR-092）时才放行 BREAKING。
         run: |
+          set -euo pipefail
           BASE=$(bash scripts/api-baseline.sh)
           if [ -z "$BASE" ]; then
-            echo "api-surface diff: 无历史基线，跳过（首个发布或非 git 历史）"
+            echo "apicheck: 无历史基线，跳过（首个发布或非 git 历史）"
             exit 0
           fi
-          echo "api-surface diff 基线: $BASE"
-          git show "$BASE:api-surface.json" > /tmp/base.json
-          go run ./internal/apisurface -diff . api-surface.json /tmp/base.json
+          echo "apicheck 基线: $BASE"
+          BASE_DIR=$(mktemp -d)
+          git archive "$BASE" | tar -x -C "$BASE_DIR"
+          CUR_MOD=$(go list -m -f '{{.Path}}')
+          BASE_MOD=$(cd "$BASE_DIR" && go list -m -f '{{.Path}}')
+          cur_major=$(python3 -c 'import re,sys; m=re.search(r"/v(\d+)$", sys.argv[1]); print(int(m.group(1)) if m else 1)' "$CUR_MOD")
+          base_major=$(python3 -c 'import re,sys; m=re.search(r"/v(\d+)$", sys.argv[1]); print(int(m.group(1)) if m else 1)' "$BASE_MOD")
+          echo "模块主版本: 基线 $BASE_MOD ($base_major) → 当前 $CUR_MOD ($cur_major)"
+          if [ "$cur_major" -gt "$base_major" ] && [ -n "${BREAKING_ADR:-}" ]; then
+            export API_SURFACE_ALLOW_REMOVALS=1
+            export API_SURFACE_BREAKING_ADR="$BREAKING_ADR"
+          fi
+          go run ./internal/apicheck -base "$BASE_DIR" -current .
+          go run ./internal/apicheck -base "$BASE_DIR/storage/s3" -current storage/s3
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-          API_SURFACE_ALLOW_REMOVALS: ${{ vars.API_SURFACE_ALLOW_REMOVALS }}
-          API_SURFACE_BREAKING_ADR: ${{ vars.API_SURFACE_BREAKING_ADR }}
+          BREAKING_ADR: ${{ inputs.breaking_adr }}
       - name: Build matrix
         run: go build ./...
       - name: Plugin module（storage/s3）build & test

@@ -10,7 +10,7 @@
 | **optional（可选设施层）** | 通用但需显式 import/配置才生效的设施、驱动与扩展 | `crypt`、`event`、`mail`、`storage`、`database/decimal`、`cache/{memory,redis,database}`、`session/database`、`queue/driver/redisbackend`、`schedule/pgrecorder`、`view/i18n`、`storage/s3`（独立 module） | 可依赖 core/optional；不得依赖 professional；不进入默认模板 |
 | **professional（专业层）** | 企业治理、安全协议、业务契约扩展类能力 | `audit`、`auth/{mfa,oidc,rbac}`、`idempotency`、`openapi`、`plugin` | 显式 opt-in，默认关闭/不装配；新增须 ADR 与符号例外登记 |
 
-混合包（根包 `risego`、`middleware`、`database`、`orm`、`auth`、`metrics`）中的非核心能力（模板系统、租户隔离、N+1 诊断、RBAC 策略、策略授权等）以 `symbol_exceptions` 登记“有效层 + 默认状态 + 理由”，不改变包级归类；`tenant` 底层包因被根包/ORM 静态依赖归 core，其隔离功能属于 professional/默认关闭。查询范围默认严格为 V2.0 库/ORM 默认行为（ADR-086）；仅 1.x 兼容逃生口 `WithoutRequireQueryLimit` 作为 optional/off 符号例外登记。
+混合包（根包 `risego`、`middleware`、`database`、`orm`、`auth`、`metrics`）中的非核心能力（模板系统、租户隔离、N+1 诊断、RBAC 策略、策略授权等）以 `symbol_exceptions` 登记“有效层 + 默认状态 + 理由”，不改变包级归类；`tenant` 底层包因被根包/ORM 静态依赖归 core，其隔离功能属于 professional/默认关闭。查询范围默认严格为 V2.0 库/ORM 默认行为（ADR-086）；兼容逃生口 `WithoutRequireQueryLimit`（已标 `Deprecated` 并归入 `non_default` deprecated 类别，ADR-096）作为 optional/off 符号例外登记。
 
 ## 2. Starter 模板分层与默认模板边界
 
@@ -39,7 +39,7 @@
 - `internal/templates/**/*.go.tmpl`（含 `starter-{minimal,web,admin}` 叠加层与 `crud/module/simple/command/middleware`）只允许 import core 包；模板需要新能力时必须先在 ADR 中重评层级。
 - 框架包不得 import `app/...` 或 `examples/...`（`internal/archcheck` 既有守卫）。
 
-上述规则由 `internal/archcheck` 机器校验：层级清单与公开包完全一致且无重复、api-surface 包均在分层中或 `surface_exempt`、全部模板 core-only 且 Starter 模板传递闭包零 optional/professional（`closure_test.go`）、依赖方向合法、`symbol_exceptions` 符号真实存在且不得过期。
+上述规则由 `internal/archcheck` 机器校验：层级清单与公开包完全一致且无重复、api-surface 包均在分层中（`surface_exempt` 自 ADR-095 起清零，不再允许例外）、全部模板 core-only 且 Starter 模板传递闭包零 optional/professional（`closure_test.go`）、依赖方向合法、`symbol_exceptions` 符号真实存在且不得过期。
 
 ## 3. 新增公开包 / 符号 / Option 准入清单（R1/R5）
 
@@ -50,9 +50,36 @@
 5. **同步文档**：更新相关 docs/README/AGENTS/llms/Skills/示例，并通过 `doctest`、`docs_consistency`、`skillcheck`。
 6. **兼容性**：1.x 不删除/改名导出符号；新增符号重新生成 `api-surface.json` 并在 CHANGELOG 记录。
 
+## 3.1 `api-surface.json` 事实源字段契约
+
+机器事实源为带版本号的顶层对象（`schema_version: 2`；仅含 `_test.go` 的测试专用目录不收录），`packages` 数组每项对应一个公开包：
+
+| 顶层字段 | 说明 |
+| --- | --- |
+| `schema_version` | 结构版本，当前为 `2`（`skillcheck`/`archcheck` 与 `apisurface -diff` 同时兼容历史裸数组基线） |
+| `module` | 生成时的模块导入路径（根模块 `github.com/baibanser/risego/v2`；`storage/s3` 独立 module 为其自身路径） |
+| `generated_by` | 固定为 `internal/apisurface` |
+| `packages` | 公开包条目数组（字段见下表） |
+
+`packages` 条目字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `package` | 完整导入路径键（如 `github.com/baibanser/risego/v2/orm`）；旧版短键仅在 `apisurface -diff` 对照历史基线时兼容归一 |
+| `name` | Go 包名，供 `skillcheck` 等消费者解析 |
+| `layer` | `core` / `optional` / `professional`，读自 `docs/package-layers.json` |
+| `status` | 仅非 stable 包输出（`plugin` 为 `experimental`；稳定包省略） |
+| `deprecated` | 带 `Deprecated:` GoDoc 的导出符号（顶层符号用裸名，方法/接口方法用 `Type.Method`） |
+| `non_default` | 非默认推荐路径符号 → 类别（`advanced` / `migration` / `restricted` / `deprecated`）。两源合并：`docs/package-layers.json` 的 `symbol_exceptions`（分层/默认关闭）与 `docs/migration/README.md` §2 表格（弃用/受限/兼容规则）；按包作用域解析，方法键保留完整 `*Type.Method` / `Type.Method`，不按裸符号名全局匹配 |
+| `types` / `funcs` / `vars` / `consts` / `methods` | 导出符号名；`methods` 同时收录导出接口方法（`Type.Method`）与具名类型方法（`*Type.Method`） |
+| `signatures` | 规范化类型/函数/方法签名（`type:` / `func:` / `method:` 前缀） |
+
+`apisurface -diff <root> <current.json> <base.json>` 在需要校验 BREAKING 时读取 `API_SURFACE_BASE_DIR` 作为基线目录（仅本地/受控 diff 路径；CI 强制门禁为 `internal/apicheck`）。新增/修改字段须同步本表、`ADR-095` 与 `internal/archcheck` 校验。
+
 ## 4. 当前已知边界与后续事项
 
-- `queue/driver/redisbackend` 为公开可 import 包，但 `api-surface` 目前仅扫描深度 2；已记入 `surface_exempt` 并以编译/集成测试保证，后续单独评估扫描深度扩展。
+- `queue/driver/redisbackend` 为公开可 import 包，自 ADR-095 起 `api-surface` 升级为 `go/packages` 全深度类型扫描（自动跳过嵌套 module 与 `internal`），已完整收录于 `api-surface.json` 与 `optional` 层，`surface_exempt` 清零。
 - `storage/s3` 为独立 Go module，通过 `storage/s3/api-surface.json` 单独校验。
 - `cli` 静态依赖 `migrate`/`queue`/`schedule`、`metrics` 依赖 `schedule`，因此这些包按“默认依赖闭包”规则归 core；若未来拆依赖迁移出 optional，需新增 ADR。
+- **已知静态耦合取舍（评审复核记录）**：`metrics` 对 `schedule` 的静态引用属于历史包级依赖，为保持 v2.x SemVer 兼容不在 v2 内强行拆包搬迁公开类型；`plugin` 层已标 `status: "experimental"` 并在迁移总表说明 v2 内经 ADR 调整须显著记录 CHANGELOG。下一步解耦仅在未来 major 立项评审。
 - 不把本表当完整包清单；以 `docs/package-layers.json` 为准。

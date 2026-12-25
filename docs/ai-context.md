@@ -14,7 +14,7 @@
 
 | 场景 | 首次阅读顺序 | 主要约束 | 验证方式 |
 | --- | --- | --- | --- |
-| **使用 RiseGo 开发应用** | `docs/quickstart.md` §1 → `docs/04` §0.1 → 对应 Skill（第 5 节）→ `examples/README.md` | 只调用 `api-surface.json` 中的稳定 API；使用推荐默认路径；不修改框架内部；遵循生成项目自身 `AGENTS.md`/README | 生成项目内：`gofmt -l .`、`go vet ./...`、`go test ./... -count=1`、数据层 `go test -tags integration ./... -count=1` |
+| **使用 RiseGo 开发应用** | `docs/quickstart.md` §1 → `docs/04` §0.1 → 对应 Skill（第 5 节）→ `examples/README.md` | 只调用 `api-surface.json` 中的稳定 API；使用推荐默认路径；不修改框架内部；遵循生成项目自带的 `AGENTS.md`（`CLAUDE.md` 亦指向它）与 `.agents/skills/` 应用技能 | 生成项目内：`gofmt -l .`、`go vet ./...`、`go test ./... -count=1`、数据层 `go test -tags integration ./... -count=1` |
 | **贡献/维护 RiseGo 仓库** | `AGENTS.md` → `docs/architecture-boundaries.md` → `docs/package-layers.json` → 相关 `docs/01–06` 与 ADR → 目标代码/测试 | 根与子目录 `AGENTS.md` 强制规则；公开 API 变更须 ADR + `api-surface.json` + 文档/Skills/示例/CHANGELOG；模板只 import core | 第 4 节框架验证命令、文档门禁 |
 | **维护 AI 任务与文档** | `docs/ai-tasks.md` → `docs/ai-task-ledger.md` → ADR-081/089（V2.0 历史任务台账位于仓库外工作区，未随仓库版本化） | 正式结果只登记在结果台账（与 `docs/adopters.md` 隔离）；开卷与盲测分栏；`selfcheck` 只校准夹具、不是任务结果；未运行/环境阻塞不计通过 | `bash scripts/ai-task-run.sh selfcheck --static`（PG 任务用 `--all` 并设置 `RISEGO_TEST_PG_DSN`）；文档门禁 |
 
@@ -79,10 +79,14 @@ gofmt -l .
 go vet ./...
 go test ./... -count=1
 go test -race ./... -count=1
-go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
+go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills ./internal/templates/appskills
 go run ./internal/apisurface . api-surface.json
 go run ./internal/apisurface storage/s3 storage/s3/api-surface.json
-go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.0.4
+go test ./internal/compatgate ./internal/apicheck ./internal/apisurface -count=1
+go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.0 -release-tag v2.1.0
+go run ./internal/skillcheck -skills internal/templates/appskills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.0 -release-tag v2.1.0
+go run ./internal/apicheck -base <v2.1.0归档目录> -current .
+go run ./internal/apicheck -base <v2.1.0归档目录>/storage/s3 -current storage/s3
 go test ./cmd/rise -count=1
 go test ./internal/archcheck ./internal/skillcheck ./internal/fieldmap -count=1
 bash scripts/ai-task-run.sh selfcheck --static
@@ -98,10 +102,12 @@ bash scripts/ai-task-run.sh selfcheck --static
 | `docs/ai-tasks.md` / `docs/ai-task-ledger.md` | AI 开发任务集入口与正式结果台账（与 `docs/adopters.md` 隔离） |
 | `.agents/skills/AGENTS.md` | Skills 编写规则（结构、版本、说明与可执行示例分离、门禁） |
 | `internal/templates/AGENTS.md` | Starter/生成器模板规则（core-only、分层配置、闭包守卫与测试同步） |
+| `internal/templates/starter/AGENTS.md.tmpl`、`CLAUDE.md.tmpl` | `rise new` 生成的应用级 AI 规则文件模板（面向业务项目，不含框架维护指令） |
+| `internal/templates/appskills/` | 随 `rise new` 交付到应用 `.agents/skills/` 的 16 个应用侧 Skills（`package` 完整可编译示例；由 `doctest -strict` 与 `skillcheck` 双重门禁） |
 | `internal/templates/**` | 模板实现；修改后同步 scaffold/e2e/文档 |
 | `llms.txt` | 站点与 API 面索引（AI 站点抓取入口） |
 
-**Skills 清单（16 个，符号由 `internal/skillcheck` 对照 `api-surface.json` 校验）**
+**Skills 分层（仓库维护 vs 应用交付）**：仓库 `.agents/skills/` 的 16 个 Skill 面向 RiseGo 框架仓库贡献者（含框架测试/元数据同步规则）；`rise new` 交付到应用项目的 16 个 `.agents/skills` 来自 `internal/templates/appskills/`，只包含应用开发默认路径与完整可编译 `package` 示例。升级依赖后运行 `rise ai:sync` 同步应用技能（`AGENTS.md`/`CLAUDE.md` 仅缺失时补齐，加 `--force` 才覆盖本地修改）。下表为仓库侧 16 个 Skills 清单（符号由 `internal/skillcheck` 对照 `api-surface.json` 校验）：
 
 - `risego-project`：装配点、Starter 分层、模块与生成器、模板配置边界
 - `risego-routing`：显式路由/分组/Fallback/RouteOption/资源路由

@@ -138,6 +138,8 @@ func WithRequireQueryLimit() DBOption {
 // Builder 恢复 1.x 行为——顶层读查询未声明 Limit/Page/NoLimit 时渲染 LIMIT 0
 // 返回安全空集；不生成无 LIMIT 查询，明确不限行数请用 NoLimit()。嵌入子查询/
 // CTE/UNION 分支仍要求显式范围。
+//
+// Deprecated: 名称易被误读为“取消行数限制”，实际只恢复 LIMIT 0 空集；显式不限行请使用 NoLimit()，常规查询请使用 Limit/Page（严格范围默认已启用）。
 func WithoutRequireQueryLimit() DBOption {
 	return func(db *DB) { db.allowMissingRange = true }
 }

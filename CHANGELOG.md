@@ -2,6 +2,35 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.1.0] — 2026-12-25 治理后复审整改（ADR-095 / ADR-096 / ADR-097）
+
+> 本段为基于 v2.0.4 两次评审（`review-2026-12-25-goals-v2.0.4.md`、`review-2026-12-25-goals-post-governance.md`）的治理整改汇总，全部公开 Go API 变更均为纯增量或文档标记，v2.x SemVer 兼容（相对 `v2.0.4` `x/exp/apidiff` 不兼容项为 0）。
+
+### Added
+
+- **ADR-095 API 兼容门禁与事实源重构**：新增 `internal/compatgate`（BREAKING 放行仅在 `go.mod` 模块路径 `/vN` 主版本真实递增 + 有效非 ADR-092 ADR + 显式 `API_SURFACE_ALLOW_REMOVALS=1` 下成立，v2.x 数学上无法放行）；`internal/apisurface` 升级为 `go/packages`+`go/types` 全深度类型扫描（自动收录 `queue/driver/redisbackend` 等全部公开包，补齐 `name`/`layer`/`status`/`deprecated`/`non_default` 元数据，删除跨包同名假移动豁免）；新增 `internal/apicheck` 用 `golang.org/x/exp/apidiff` 做类型语义兼容比对。`docs/package-layers.json` 的 `surface_exempt` 清零。
+- **ADR-096 `(*orm.Repository[T]).WithExecutor(exec database.Executor) *Repository[T]`**：在事务内重绑仓储到 `*database.Tx` 时自动继承原仓储全部 `RepositoryOption`（含 `WithTP51Timestamps`/`WithTimestampColumns`/`WithUUIDPK`/版本列/租户/Hooks/关联声明），无需手工重传选项；事务实例与原实例共享 `Hooks` 容器，构造后通过 `repo.Hooks().BeforeCreate(...)` 运行时注册的钩子同样生效。
+- **ADR-097 应用侧 AI 资产与 CLI `--json`**：
+  - `rise new` 默认生成面向业务项目的 `AGENTS.md`、`CLAUDE.md` 与 16 个 `.agents/skills/<name>/SKILL.md`（源文件位于 `internal/templates/appskills/`，与框架仓库维护用 `.agents/skills/` 分离；每个「正确 API」`go` 块均为含 `package` 的完整可编译包，经 `doctest -strict` 与 `skillcheck` 双门禁校验）。
+  - 新增 `rise ai:sync [--force] [--json]` 与 `internal/scaffold.SyncAIContext`：版本以项目 `go.mod` 的 risego 依赖版本（或 `.risego-version`）为准，CLI 版本低于项目依赖时拒绝同步；默认刷新托管 Skills、仅在缺失时创建 `AGENTS.md`/`CLAUDE.md`（`--force` 覆盖前先写 `.bak` 备份）；用户本地修改过的托管 Skill 依据 `.agents/skills/.risego-manifest.json` 默认跳过，`--force` 才覆盖。
+  - CLI 新增 `--json` 输出：`rise new --json`（`root` 绝对路径、`files` 仅列本次创建）、全部 `rise make:* --json`（文件快照 diff `created`/`modified`）、`rise doctor --json`（`ok/failed/checks`，失败仍输出 JSON 且 exit 1）、`rise ai:sync --json`；应用内建子命令新增 `route:list --json`（`ok/count/routes`，不改动公开 `RouteInfo` 字段 tag）。出错时输出 `{"ok":false,"error":"..."}`，`*errs.Error` 额外携带 `code`/`status`/`meta`。
+  - `rise docs [--topic kw] [--json]` 实用化：定位本地仓库或模块缓存中的 `docs/` 与 `appskills` 真实路径，支持关键字过滤及 `docs/adr` 检索（经 `go mod download -json` 可靠获取缓存目录）。
+
+### Changed
+
+- **CI 安全收口（ADR-095）**：`.github/workflows/ci.yml` API 兼容性门禁不再读取仓库常驻 `vars.API_SURFACE_ALLOW_REMOVALS` / `vars.API_SURFACE_BREAKING_ADR`（仓库 Settings 遗留同名 Variables 建议删除），改用 `git archive` 干净基线 + `apicheck`；仅当 `workflow_dispatch`/`workflow_call` 显式传入 `breaking_adr` 且当前与基线模块路径主版本确实递增时临时放行。废止 ADR-092 §3 常驻变量配置建议。
+- **`WithoutRequireQueryLimit` 正式标记 `Deprecated`（ADR-096）**：`database.WithoutRequireQueryLimit`、`(*QueryBuilder).WithoutRequireQueryLimit`、`orm.WithoutRequireQueryLimit` 增加 `Deprecated:` GoDoc 并归类至 `api-surface.json` 的 `deprecated`/`non_default`（名称易被误读为取消限制，实际只恢复 `LIMIT 0` 空集；显式不限行请用 `NoLimit()`），签名与运行时行为不变。
+- **关联 Preload 时间戳/软删除列继承（ADR-096）**：父仓储使用 `WithTP51Timestamps`/`WithTimestampColumns`/`WithDeletedAtColumn` 时，未显式指定对应列名的子仓储在 Preload 中自动继承非默认列名（子显式指定的列保持不变；列冲突或无对应字段时回退原映射，不污染共享元数据缓存）。
+- **边界与文档纠偏（ADR-096）**：`WithTemplates` GoDoc 与文档去除过时的“1.x 保留/v2.0 清退”字样（保留 Deprecated，v2.x 内兼容）；`Context.Writer()` GoDoc 明确仅限 `http.MaxBytesReader` 等适配包装参数传入、不可直接写响应体（复核确认其内部用途正当，不标 Deprecated）；`plugin` 实验性口径统一为 v2 内经 ADR 调整并在 CHANGELOG 显著提示；`.golangci.yml` depguard `files` 改用 `${base-path}/...` 相对定位（克隆目录改名后分层规则依然生效）并移除不存在的 `v2/router` deny 项；CI 同时执行应用侧 Skills 的 `doctest -strict` 与 `skillcheck`。
+- **AI 验收规程补强**：`docs/ai-tasks.md` 与 `docs/ai-task-ledger.md` 新增「隐藏验收契约完备性规则」（输出键名/结构/文案契约必须公开写明），结果归因细分 `契约歧义失败` 与 `框架 API 易用性失败`（不改写历史原始记录）；`docs/release-checklist.md` 增加下一 minor 版本（v2.1.0 起）的真实外部预发验收门槛。
+- **迁移文档与示例补强**：`docs/migration/tp51-to-risego.md` 新增 TP `where` 三种写法到 RiseGo 参数化 API 的可编译对照与 `--timestamps=tp51` 醒目提示；`docs/04` 新增 `orm.Optional[T]`（`.Get()`）与 `Builder.Value`（标量 `any`）易混 API 辨析与可编译示例；`docs/ai-context.md` 修正并落实“生成项目自带 AGENTS.md 与 Skills”承诺。
+
+### Fixed
+
+- **`api-surface.json` 的 `non_default` 元数据重构（ADR-095）**：`internal/apisurface` 改为合并 `docs/package-layers.json` 的 `symbol_exceptions` 与 `docs/migration/README.md` §2 表格两源，按包/接收者作用域解析并保留 `*Type.Method` / `Type.Method` 完整方法键，不再按裸符号名全局匹配（修复 `config.Load`/`session.Load` 被误标 `advanced`、`validate.Only` 被误标 `migration`、`queue` 的 `Complete`/`Fail` 裸方法名等；21 条 `symbol_exceptions` 全部生效）；扫描补齐导出接口方法及其 `Deprecated` 标记，跳过仅含 `_test.go` 的测试专用目录；`api-surface.json` 升级为 `schema_version: 2` 顶层对象（`module`/`generated_by`/`packages`；读取端兼容历史裸数组基线），嵌套模块向上查找仓库分层清单补齐 `layer`；新增 `archcheck` 元数据/层级/非空符号守卫与 `apisurface` 单元测试。
+- **CI/发布门禁补齐**：`.github/workflows/ci.yml` 的 Doctest 覆盖 `internal/templates/appskills`，`apicheck` 追加 `storage/s3` 独立模块检查，`breaking_adr` 经步骤 `env` 传递不再直接插值进 shell；`scripts/release-check.sh` 同步覆盖 appskills doctest/skillcheck 与根模块 + `storage/s3` 的 `apicheck`；新增应用侧 Skills 守卫测试；`skillcheck` 新增 `-release-tag` 模式（经 `git show <tag>:api-surface.json` 校验声明最低版本对应的发布面是否包含所引符号，CI/release-check 默认启用）；`apicheck` 放行时打印 ADR 标题并提示人工审核；`route:list --json` 错误路径输出统一 JSON 信封。
+- **文档与元数据纠偏**：活跃文档/模板残留的“1.x 保留 / v2.0 清退候选”措辞统一更新为“v2.x 内保留兼容，后续 major 评审清退计划”；`docs/ai-context.md` 验证命令同步 appskills doctest、`skillcheck -release-tag` 与根模块/`storage/s3` apicheck；`ai:sync` 对无 manifest 的旧项目首次同步也跳过本地修改过的托管 Skill，`--force` 覆盖前写 `.bak`；`skillcheck -release-tag` 同时校验发布面签名条目存在；测试去掉硬编码版本/ADR 区间（引用 `Version` 与动态最大 ADR）；`docs/architecture-boundaries.md` 补充 `api-surface.json` 字段契约；`docs/release-checklist.md` 标注 ADR-031 为历史政策并补充 `storage/s3` apicheck；`llms.txt` 修正默认时间戳列名表述；`.agents/skills/risego-orm` 补充 `WithExecutor`/Preload 继承说明并将声明适用版本提升至 `v2.1.0+`；`rise doctor` 增加 `go.mod` risego 依赖版本与 CLI/`.risego-version` 一致性检查。
+
 ## [v2.0.4] — 2026-12-25 发布门禁修复（替代 v2.0.3 发布）
 
 ### Fixed

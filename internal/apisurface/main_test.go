@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+
+	"github.com/baibanser/risego/v2/internal/compatgate"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,51 +29,41 @@ func writeGateFixture(t *testing.T, module string, adr bool) string {
 }
 
 func TestCheckBreakingAllowed(t *testing.T) {
-	t.Setenv("API_SURFACE_BREAKING_ADR", "")
-
-	t.Run("1.x 拒绝", func(t *testing.T) {
-		root := writeGateFixture(t, "example.com/mod", true)
+	root := writeGateFixture(t, "example.com/mod/v3", true)
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "go.mod"), []byte("module example.com/mod/v2\n\ngo 1.27.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("模块主版本未递增时即便设置 ALLOW 也拒绝", func(t *testing.T) {
+		r2 := filepath.Join(t.TempDir(), "curv2")
+		writeGateFixtureAt(t, r2, "example.com/mod/v2")
+		t.Setenv("API_SURFACE_ALLOW_REMOVALS", "1")
 		t.Setenv("API_SURFACE_BREAKING_ADR", "ADR-099")
-		if _, err := checkBreakingAllowed(root); err == nil || !strings.Contains(err.Error(), "1.x") {
-			t.Fatalf("1.x 模块应拒绝 BREAKING: %v", err)
+		if _, err := compatgate.CheckBreakingAllowed(r2, base); err == nil {
+			t.Fatal("模块主版本未递增应拒绝")
 		}
 	})
-
-	t.Run("2.0 缺 ADR 拒绝", func(t *testing.T) {
-		root := writeGateFixture(t, "example.com/mod/v2", true)
-		t.Setenv("API_SURFACE_BREAKING_ADR", "")
-		if _, err := checkBreakingAllowed(root); err == nil || !strings.Contains(err.Error(), "API_SURFACE_BREAKING_ADR") {
-			t.Fatalf("缺少 ADR 应拒绝: %v", err)
-		}
-	})
-
-	t.Run("2.0 ADR 不存在拒绝", func(t *testing.T) {
-		root := writeGateFixture(t, "example.com/mod/v2", true)
-		t.Setenv("API_SURFACE_BREAKING_ADR", "ADR-404")
-		if _, err := checkBreakingAllowed(root); err == nil || !strings.Contains(err.Error(), "未找到 ADR") {
-			t.Fatalf("ADR 不存在应拒绝: %v", err)
-		}
-	})
-
-	t.Run("2.0 路径穿越拒绝", func(t *testing.T) {
-		root := writeGateFixture(t, "example.com/mod/v2", true)
-		t.Setenv("API_SURFACE_BREAKING_ADR", "../README.md")
-		if _, err := checkBreakingAllowed(root); err == nil {
-			t.Fatal("非法 ADR 名应拒绝")
-		}
-	})
-
-	t.Run("2.0 + 真实 ADR 放行", func(t *testing.T) {
-		root := writeGateFixture(t, "example.com/mod/v2", true)
+	t.Run("严格模块主版本递增窗口放行", func(t *testing.T) {
+		t.Setenv("API_SURFACE_ALLOW_REMOVALS", "1")
 		t.Setenv("API_SURFACE_BREAKING_ADR", "ADR-099")
-		got, err := checkBreakingAllowed(root)
-		if err != nil {
-			t.Fatalf("应放行: %v", err)
-		}
-		if got != "docs/adr/ADR-099-breaking.md" {
-			t.Fatalf("ADR 路径=%q", got)
+		got, err := compatgate.CheckBreakingAllowed(root, base)
+		if err != nil || got != "docs/adr/ADR-099-breaking.md" {
+			t.Fatalf("合法模块主版本递增应放行: got=%q err=%v", got, err)
 		}
 	})
+}
+
+func writeGateFixtureAt(t *testing.T, root, module string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, "docs", "adr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+module+"\n\ngo 1.27.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "adr", "ADR-099-breaking.md"), []byte("# ADR-099\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // v1.7.9：语义签名变更必须被 diffSurfaces 判为不兼容；无签名旧基线平滑跳过。
@@ -137,6 +130,9 @@ func (s *S) Method(x int) int { return x }
 func (g *G[T]) GenericMethod(v T) {}
 func (m *Multi[A, B]) MultiMethod(a A, b B) {}
 `
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/demo\n\ngo 1.27.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "demo.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -217,5 +213,146 @@ func TestDiffIgnoresUnexportedReceiverMethods(t *testing.T) {
 	cur[0].Signatures = nil
 	if res := diffSurfaces(cur, base); len(res.removed) != 1 {
 		t.Fatalf("导出方法移除应失败: %+v", res)
+	}
+}
+
+// ADR-095：跨包同名替换（删 auth.New、加 cache.New）必须判为移除而非“移动”放行。
+func TestDiffCrossPackageSameNameIsBreaking(t *testing.T) {
+	base := []packageSurface{
+		{Package: "example.com/m/auth", Funcs: []string{"New"}},
+	}
+	cur := []packageSurface{
+		{Package: "example.com/m/auth"},
+		{Package: "example.com/m/cache", Funcs: []string{"New"}},
+	}
+	res := diffSurfaces(cur, base)
+	if len(res.removed) != 1 || res.removed[0] != "example.com/m/auth:func:New" {
+		t.Fatalf("跨包同名替换必须计入 removed: %+v", res)
+	}
+	if len(res.lines) == 0 || !strings.Contains(res.lines[0], "破坏性变更") {
+		t.Fatalf("提示应说明跨包同名仍破坏: %v", res.lines)
+	}
+}
+
+// P1-2：non_default 必须按包/接收者作用域解析，合并 symbol_exceptions 与迁移表，
+// 不得按裸符号名全局匹配；方法使用完整 *Type.Method / Type.Method 键。
+func TestScanAllNonDefaultMetadataScoped(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/demo\n\ngo 1.27.0\n")
+	write("root.go", `package demo
+
+type Context struct{}
+
+func (c *Context) Only() {}
+
+func WithView() {}
+
+func LoadOne() {}
+
+func LoadTwo() {}
+
+type Backend interface {
+	// Deprecated: 旧接口。
+	Complete()
+	Fail()
+}
+`)
+	write("config/config.go", `package config
+
+func Load() {}
+
+func Only() {}
+
+func WithView() {}
+`)
+	write("docs/package-layers.json", `{
+  "version": 1,
+  "module": "example.com/demo",
+  "layers": {"core": ["example.com/demo", "example.com/demo/config"]},
+  "symbol_exceptions": [
+    {"package": "example.com/demo", "symbol": "WithView", "layer": "optional", "default": "off", "reason": "test"}
+  ]
+}`)
+	write("docs/migration/README.md", "# 迁移\n\n## 2. 弃用与兼容\n\n"+
+		"| 入口 | 状态 | 边界 |\n| --- | --- | --- |\n"+
+		"| `ctx.Only` | 旧 TP 迁移兼容 | x |\n"+
+		"| `demo.Load*` | 高级/非声明式逃生口 | x |\n"+
+		"| `demo.Backend.Complete` / `Fail` | Deprecated/受限底层接口 | x |\n\n## 3. 其他\n")
+
+	out := scanAll(root)
+	byPkg := map[string]packageSurface{}
+	for _, p := range out {
+		byPkg[p.Package] = p
+	}
+	rootP, ok := byPkg["example.com/demo"]
+	if !ok {
+		t.Fatal("缺少根包扫描结果")
+	}
+	if got := rootP.NonDefault["WithView"]; got != "advanced" {
+		t.Errorf("symbol_exceptions 未进入根包 non_default: %q", got)
+	}
+	if got := rootP.NonDefault["*Context.Only"]; got != "migration" {
+		t.Errorf("ctx.Only 应解析为 *Context.Only migration: %q", got)
+	}
+	for _, key := range []string{"LoadOne", "LoadTwo"} {
+		if got := rootP.NonDefault[key]; got != "advanced" {
+			t.Errorf("demo.Load* 应命中 %s advanced: %q", key, got)
+		}
+	}
+	for _, key := range []string{"Backend.Complete", "Backend.Fail"} {
+		if got := rootP.NonDefault[key]; got != "deprecated" {
+			t.Errorf("demo.Backend.* 应命中 %s deprecated: %q", key, got)
+		}
+	}
+	if !sliceHas(rootP.Methods, "Backend.Complete") || !sliceHas(rootP.Deprecated, "Backend.Complete") {
+		t.Errorf("接口方法及其 Deprecated 标记应进入 surface: methods=%v deprecated=%v", rootP.Methods, rootP.Deprecated)
+	}
+	cfg := byPkg["example.com/demo/config"]
+	if len(cfg.NonDefault) != 0 {
+		t.Errorf("其他包同名符号不应被误标（config 包）: %v", cfg.NonDefault)
+	}
+	// 迁移表按包作用域解析：不允许把 demo.Load* 传播到其他包的 Load。
+	if got := cfg.NonDefault["Load"]; got != "" {
+		t.Errorf("demo.Load* 不应命中 config.Load: %q", got)
+	}
+}
+
+// schema_version:2 顶层对象格式编码/解码，并兼容历史裸数组基线。
+func TestSurfaceFileSchemaV2AndLegacyDecode(t *testing.T) {
+	pkgs := []packageSurface{{Package: "example.com/demo", Name: "demo", Funcs: []string{"Foo"}}}
+	raw, err := encodeSurfaceFile("example.com/demo", pkgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct {
+		SchemaVersion int              `json:"schema_version"`
+		Module        string           `json:"module"`
+		GeneratedBy   string           `json:"generated_by"`
+		Packages      []packageSurface `json:"packages"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatalf("输出不是顶层对象: %v", err)
+	}
+	if meta.SchemaVersion != 2 || meta.Module != "example.com/demo" || meta.GeneratedBy != "internal/apisurface" || len(meta.Packages) != 1 {
+		t.Fatalf("schema v2 元数据异常: %+v", meta)
+	}
+	decoded, err := decodeSurfaceFile(raw)
+	if err != nil || len(decoded) != 1 || decoded[0].Package != "example.com/demo" {
+		t.Fatalf("解码对象格式失败: %+v err=%v", decoded, err)
+	}
+	legacy := []byte(`[{"package":"example.com/old","funcs":["Bar"]}]`)
+	decoded, err = decodeSurfaceFile(legacy)
+	if err != nil || len(decoded) != 1 || decoded[0].Package != "example.com/old" {
+		t.Fatalf("解码历史数组格式失败: %+v err=%v", decoded, err)
 	}
 }

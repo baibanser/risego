@@ -38,16 +38,27 @@ test -z "$(gofmt -l .)" || { echo "release-check: gofmt 未通过"; gofmt -l .; 
 go vet ./...
 go test ./... -count=1
 go test -race ./... -count=1
-go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
+go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills ./internal/templates/appskills
 TMP_SURF=$(mktemp)
 TMP_S3_SURF=$(mktemp)
-trap 'rm -f "$TMP_SURF" "$TMP_S3_SURF"' EXIT
+TMP_BASE=$(mktemp -d)
+trap 'rm -rf "$TMP_SURF" "$TMP_S3_SURF" "$TMP_BASE"' EXIT
 go run ./internal/apisurface . "$TMP_SURF"
 diff -u api-surface.json "$TMP_SURF"
 go run ./internal/apisurface storage/s3 "$TMP_S3_SURF"
 diff -u storage/s3/api-surface.json "$TMP_S3_SURF"
+REL_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
 go run ./internal/skillcheck -skills .agents/skills \
-  -surface api-surface.json,storage/s3/api-surface.json -version "$VER"
+  -surface api-surface.json,storage/s3/api-surface.json -version "$VER" -release-tag "$REL_TAG"
+go run ./internal/skillcheck -skills internal/templates/appskills \
+  -surface api-surface.json,storage/s3/api-surface.json -version "$VER" -release-tag "$REL_TAG"
+if BASE=$(bash scripts/api-baseline.sh); then
+  if [[ -n "$BASE" ]]; then
+    git archive "$BASE" | tar -x -C "$TMP_BASE"
+    go run ./internal/apicheck -base "$TMP_BASE" -current .
+    go run ./internal/apicheck -base "$TMP_BASE/storage/s3" -current storage/s3
+  fi
+fi
 bash scripts/ai-task-run.sh selfcheck --static
 
 if (( FULL == 1 )); then

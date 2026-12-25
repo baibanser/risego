@@ -30,6 +30,6 @@ import "github.com/baibanser/risego/v2"
 // RegisterWeb 注册 Web 路由。
 func RegisterWeb(r *risego.Router) {
 	// 使用 --template web|admin 生成的项目会启用页面与静态资源路由。
-	// 手工启用 ctx.View 前需在 bootstrap 装配模板：使用 risego.WithViewConfig（Starter 默认）；WithTemplates 已 Deprecated（1.x 保留的手工逃生口）。
+	// 手工启用 ctx.View 前需在 bootstrap 装配模板：使用 risego.WithViewConfig（Starter 默认）；WithTemplates 已 Deprecated（v2.x 内保留兼容的手工逃生口）。
 }
 {{- end}}

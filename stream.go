@@ -351,7 +351,7 @@ func (c *Context) closeUploadFiles() {
 // WithTemplates 手工注入 template.Template（ctx.View 使用）；与 WithViewConfig 互斥，
 // 同时使用在 New 期 panic（fail fast）。
 //
-// Deprecated: 1.x 保留的手工模板注入逃生口；新代码使用 WithViewConfig，v2.0 清退候选。
+// Deprecated: 手工模板注入逃生口仅供历史代码过渡，v2.x 内保留且不再扩展；新代码请使用 WithViewConfig（二者互斥）。
 func WithTemplates(t *template.Template) Option { return func(a *App) { a.templates = t } }
 
 // WithViewConfig 启用 view 模板系统（ADR-022）：按目录/FS 加载、相对路径命名、

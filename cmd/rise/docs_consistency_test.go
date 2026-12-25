@@ -89,7 +89,7 @@ func TestDocumentationConsistencyGuards(t *testing.T) {
 		{"README.md", "", "恢复码"},
 		{"internal/templates/starter/.env.example.tmpl", "", "RISEGO_APP_ADDR=:8080"},
 		{"docs/04-数据库与ORM设计规范.md", "", "1..100"},
-		{"README.md", "", "ADR-001…094"},
+		{"README.md", "", "ADR-001…" + pad3(maxADR)},
 		{"docs/adr/README.md", "", "ADR-071"},
 		{"README.md", "队列满丢弃", "docs/adopters.md"},
 		{"README.md", "队列满时丢弃", "docs/pg-advanced.md"},
@@ -333,6 +333,22 @@ func TestAdoptionLedgerAndDeprecatedAPIUsage(t *testing.T) {
 // v1.8.0：架构边界清单、默认路径权威表与新增抽象准入须在文档/Skills 中保持引用一致。
 func TestArchitectureBoundariesAndDefaultPaths(t *testing.T) {
 	root := filepath.Join("..", "..")
+	adrFiles, err := filepath.Glob(filepath.Join(root, "docs", "adr", "ADR-*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adrRe := regexp.MustCompile(`^ADR-(\d+)`)
+	maxADR := 0
+	for _, f := range adrFiles {
+		if m := adrRe.FindStringSubmatch(filepath.Base(f)); m != nil {
+			if n, _ := strconv.Atoi(m[1]); n > maxADR {
+				maxADR = n
+			}
+		}
+	}
+	if maxADR == 0 {
+		t.Fatal("未找到 docs/adr/ADR-*.md")
+	}
 	read := func(rel string) string {
 		t.Helper()
 		b, err := os.ReadFile(filepath.Join(root, rel))
@@ -362,9 +378,9 @@ func TestArchitectureBoundariesAndDefaultPaths(t *testing.T) {
 		"docs/index.md":                                {"quickstart.md", "minimal", "ai-tasks.md", "ai-task-ledger.md"},
 		"docs/en/quick-start.md":                       {"minimal", "api", "rootroutes.RequireAuth"},
 		"mkdocs.yml":                                   {"quickstart.md", "ai-tasks.md", "ai-task-ledger.md", "T05-race-fix.md"},
-		"README.md":                                    {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "minimal", "module_boundary_test.go", "config/<module>.yaml", "ADR-001…094", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "WithShutdownConfig", "WithShutdownTimeout", "StageScheduler", "StageQueue", "严格小于", "make:resource", "make:command", "make:middleware", "--auth=none"},
+		"README.md":                                    {"docs/architecture-boundaries.md", "docs/package-layers.json", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "minimal", "module_boundary_test.go", "config/<module>.yaml", "ADR-001…" + pad3(maxADR), "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "WithShutdownConfig", "WithShutdownTimeout", "StageScheduler", "StageQueue", "严格小于", "make:resource", "make:command", "make:middleware", "--auth=none"},
 		"AGENTS.md":                                    {"docs/package-layers.json", "docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "docs/ai-tasks.md", "examples/README.md", "docs/ai-task-ledger.md", "仅依赖标准库与 `errs`", "DispatchTx", "UpdateFields", "ctx.Input", "Load*", "WithTemplates", "UUIDModel", "scripts/ai-task-run.sh", "生命周期与资源关闭", "WithShutdownTimeout", "StageScheduler", "StageQueue", "--uuid", "ADR-071", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
-		"llms.txt":                                     {"docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", "v2.0.4", "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "UpdateFields", "UpdateChanged", "RISEGO_<MODULE大写>_<Go字段名大写>", "Load*", "ctx.Input", "UUIDModel", "mkdocs build --strict", "Lifecycle", "WithShutdownTimeout", "--uuid", "ADR-071", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
+		"llms.txt":                                     {"docs/architecture-boundaries.md", "docs/04-数据库与ORM设计规范.md", "docs/quickstart.md", Version, "examples/README.md", "docs/ai-tasks.md", "docs/ai-task-ledger.md", "UpdateFields", "UpdateChanged", "RISEGO_<MODULE大写>_<Go字段名大写>", "Load*", "ctx.Input", "UUIDModel", "mkdocs build --strict", "Lifecycle", "WithShutdownTimeout", "--uuid", "ADR-071", "make:resource", "make:command", "make:middleware", "cli.Options.Commands", "--auth=none"},
 		"docs/release-checklist.md":                    {"doctest -strict ./docs ./examples ./README.md .agents/skills", "TestLifecycle", "selfcheck --static", "selfcheck --all"},
 		"docs/template/design.md":                      {"doctest -strict ./docs ./examples ./README.md .agents/skills"},
 		".agents/skills/risego-observability/SKILL.md": {"doctest -strict ./docs ./examples ./README.md .agents/skills"},

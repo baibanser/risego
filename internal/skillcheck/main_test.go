@@ -291,3 +291,53 @@ func TestRepositorySkillsCurrent(t *testing.T) {
 		t.Fatal("未扫描到任何符号引用")
 	}
 }
+
+// 声明最低适用版本对应的已发布面缺少该符号（仅存在于当前/未发布 API）时必须报错。
+func TestReleaseVersionSymbolAvailability(t *testing.T) {
+	release := newSurface()
+	release.add(packageSurface{
+		Package: "queue",
+		Name:    "queue",
+		Funcs:   []string{"WithTraceID"},
+		Types:   []string{"Backend"},
+		Methods: []string{"*Backend.Enqueue"},
+	})
+
+	dir, surfacePath := setup(t, "适用版本：v1.4.0+\n\n`queue.Dispatch`\n")
+	issues, _, _, err := checkInternal(dir, surfacePath, "v1.4.0", &releaseCheck{
+		surface: release, version: [3]int{1, 4, 0}, tag: "v1.4.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0], "发布面（v1.4.0）中不存在") || !strings.Contains(issues[0], "queue.Dispatch") {
+		t.Fatalf("声明 v1.4.0+ 引用未发布符号应报错: %v", issues)
+	}
+
+	// 声明版本高于已发布 tag 时，允许引用新版本 API。
+	dir2, surfacePath2 := setup(t, "适用版本：v1.5.0+\n\n`queue.Dispatch`\n")
+	issues2, _, _, err := checkInternal(dir2, surfacePath2, "v1.4.0", &releaseCheck{
+		surface: release, version: [3]int{1, 4, 0}, tag: "v1.4.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues2) != 0 {
+		t.Fatalf("声明版本高于发布 tag 不应误报: %v", issues2)
+	}
+}
+
+func TestDecodeSurfaceObjectSchemaV2(t *testing.T) {
+	raw := []byte(`{"schema_version":2,"module":"example.com/m","generated_by":"internal/apisurface","packages":[{"package":"queue","name":"queue","funcs":["Dispatch"]}]}`)
+	// 通过临时发布面文件路径加载以覆盖 loadSurface 的对象格式解析。
+	dir := t.TempDir()
+	p := filepath.Join(dir, "api-surface.json")
+	writeFile(t, p, string(raw))
+	s, err := loadSurface(p)
+	if err != nil {
+		t.Fatalf("loadSurface 对象格式失败: %v", err)
+	}
+	if ok, reason := s.checkValueSym("queue", "Dispatch"); !ok {
+		t.Fatalf("对象格式解析后符号应存在: %s", reason)
+	}
+}

@@ -421,6 +421,19 @@ func renderProjectFiles(module, version, templateName string) ([]genFile, error)
 			return nil, err
 		}
 	}
+	// 交付应用侧 AI 技能（只读内嵌 .md，不经 text/template 渲染，避免示例中的模板记号冲突）。
+	skillFiles, err := appAISkillFiles()
+	if err != nil {
+		return nil, err
+	}
+	skillHashes := make(map[string]string, len(skillFiles))
+	for _, sf := range skillFiles {
+		filesByRel[sf.rel] = sf.out
+		skillHashes[sf.rel] = aiSkillContentHash(sf.out)
+	}
+	if manifestRaw, merr := marshalAISkillManifest(skillHashes); merr == nil {
+		filesByRel[aiSkillManifestRel] = manifestRaw
+	}
 	for _, d := range placeholderDirs {
 		rel := filepath.ToSlash(filepath.Join(d, ".gitkeep"))
 		if _, ok := filesByRel[rel]; !ok {

@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 04 |
-| 版本 | 2.0.4（现行，随框架版本更新） |
+| 版本 | 2.1.0（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 总纲 §8、附录 B；D05/D07/D10/D18/D19/D20；ADR-002/004/005 |
 | 关联文档 | 03（Executor 与 Service 契约）、06（`errs` 错误哨兵） |
@@ -31,6 +31,57 @@
 显式增量便利入口（V2.0/ADR-077，不替代本表默认路径）：`Builder.Value/Column/Chunk/OnlyTrashed/Scope`、`Repository.ForceDelete` 与 `type Scope[T]`；仅显式调用，不改变普通 CRUD/分页/软删默认行为（详见 §5.10）。`Field` 是 SQL 选列、`Column` 是提取单列结果（`Value/Column` 不能与显式 `Field` 混用）；`database.QueryBuilder.ScopeWhereCompare` 是受保护条件原语，位于用户条件括号之外，`WhereOr` 无法绕过。读取范围：**默认严格**（ADR-058/ADR-064/ADR-086）——顶层读查询未声明 `Limit/Page/NoLimit` 在构建期返回 `invalid_argument`，不执行 SQL；显式无限制用 `NoLimit()`；`Limit(0)`/非法分页继续报错。1.x 兼容逃生口 `database.WithoutRequireQueryLimit()` / `(*QueryBuilder).WithoutRequireQueryLimit()` / `orm.WithoutRequireQueryLimit[T]()` 仅恢复旧 `LIMIT 0` 安全空集（不是无限读取），嵌入子查询/CTE/UNION 分支不放宽；`WithRequireQueryLimit`/`RequireQueryLimit` 保留为显式要求严格（覆盖逃生口）。
 
 ---
+
+## 0.2 易混 API 辨析：`orm.Optional[T]`（PATCH 字段三态） vs `Builder.Value`（单列取值）
+
+盲测复盘（T06 首轮失败）与评审均显示，AI 容易把 `orm.Optional[T]` 当成“取单列值的 Builder 方法”或调用不存在的 `.Value` 字段。二者定位完全不同：
+
+- **`orm.Optional[T]`**：用于 PATCH 请求 DTO 字段，区分「JSON 未传键 / 显式 `null` / 传了具体值」三态；用 `.Get()` 取值与是否有效（`func (Optional[T]) Get() (T, bool)`），或用 `.IsSet()` / `.IsNull()` 判断；交给仓储时用 `orm.PatchOf[Model](&dto)` 包装后传给 `UpdatePatch`。
+- **`(*orm.Builder[T]).Value(ctx, col)` / `(*database.QueryBuilder).Value(ctx, col)`**：终结查询，只读取一行中某一列的标量值，返回 `(any, error)`（框架内部自动 `Field(col)` + `Limit(1)`，与严格查询范围兼容；返回的 `any` 需调用方自行类型断言，不要对 `Optional` 误写 `.Value`）。
+
+```go
+package ormcompare
+
+import (
+	"context"
+
+	"github.com/baibanser/risego/v2/database"
+	"github.com/baibanser/risego/v2/orm"
+)
+
+type Account struct {
+	orm.Model
+	Nickname string `db:"nickname"`
+}
+
+func (Account) TableName() string { return "account" }
+
+type AccountPatch struct {
+	Nickname orm.Optional[string] `db:"nickname"`
+}
+
+func UseOptionalVsValue(ctx context.Context, db *database.DB) error {
+	repo := orm.New[Account](db)
+
+	// 1) orm.Optional[T]：PATCH 三态 + .Get() 读取值。
+	in := AccountPatch{Nickname: orm.Some("new-name")}
+	if val, ok := in.Nickname.Get(); ok {
+		_ = val // 仅在字段被设置且非 null 时写入
+	}
+	if _, err := repo.UpdatePatch(ctx, 1, orm.PatchOf[Account](&in)); err != nil {
+		return err
+	}
+
+	// 2) Builder.Value：查询单行单列标量（内部自动 Limit(1)），结果是 any。
+	v, err := repo.Query(ctx).Where("id", 1).Value(ctx, "nickname")
+	if err != nil {
+		return err
+	}
+	name, _ := v.(string)
+	_ = name
+	return nil
+}
+```
 
 ## 1. 包与分层
 
@@ -89,7 +140,7 @@ func (User) TableName() string { return "user" }
 ### 2.1 时间戳/软删除列名（ADR-004/ADR-070，已定）
 
 - 默认列名：`created_at` / `updated_at` / `deleted_at`（Laravel 风格）；默认行为不变，Starter/配置不提供全局列名开关。
-- TP5.1 默认是 `create_time` / `update_time` / `delete_time`（源码 `TimeStamp.php:31,37`、`SoftDelete.php:213` 已核实）。`orm.WithTimestampColumns` / `orm.WithDeletedAtColumn` 与显式预设 `orm.WithTP51Timestamps[T]()`（等价于同时设置 `create_time`/`update_time`/`delete_time` 三个覆盖列名）是**每个 `orm.New` 单独传入的 `RepositoryOption`**（无全局配置）；模型仍嵌入 `orm.Model`，仅 DB 列名映射改变；事务内重建 repo 与子仓储 MUST 重复传入相同选项；`WithTP51Timestamps` 与 `WithTimestampColumns`/`WithDeletedAtColumn` 在同一个 `orm.New` 混用会在构造期 panic（明确列出冲突选项），重复传入同一预设幂等。Schema 迁移可使用 `schema.TP51TimestampsTZ(t)`（`create_time`/`update_time` 为 `TIMESTAMPTZ NOT NULL DEFAULT now()`，`delete_time` 可空），也可继续使用 `t.TimestampTZNow("create_time")` / `t.TimestampTZ("delete_time").Nullable()` 等显式列名（不要使用 `Default("now()")`，普通字符串会被加引号）。默认列名与 `TimestampsTZ`/`SoftDeletesTZ` 行为不变；TP 预设仅在迁移场景显式使用，Starter/Skills 默认仍推荐 `created_at`/`updated_at`/`deleted_at`。
+- TP5.1 默认是 `create_time` / `update_time` / `delete_time`（源码 `TimeStamp.php:31,37`、`SoftDelete.php:213` 已核实）。`orm.WithTimestampColumns` / `orm.WithDeletedAtColumn` 与显式预设 `orm.WithTP51Timestamps[T]()`（等价于同时设置 `create_time`/`update_time`/`delete_time` 三个覆盖列名）是**每个 `orm.New` 单独传入的 `RepositoryOption`**（无全局配置）；模型仍嵌入 `orm.Model`，仅 DB 列名映射改变；事务内重绑仓储推荐用 `repo.WithExecutor(tx)` 自动继承全部 `RepositoryOption`（不必重复抄写选项，ADR-096），子仓储未显式指定列名时在 Preload 中自动继承父仓储的非默认列名（子显式指定的列优先）；`WithTP51Timestamps` 与 `WithTimestampColumns`/`WithDeletedAtColumn` 在同一个 `orm.New` 混用会在构造期 panic（明确列出冲突选项），重复传入同一预设幂等。Schema 迁移可使用 `schema.TP51TimestampsTZ(t)`（`create_time`/`update_time` 为 `TIMESTAMPTZ NOT NULL DEFAULT now()`，`delete_time` 可空），也可继续使用 `t.TimestampTZNow("create_time")` / `t.TimestampTZ("delete_time").Nullable()` 等显式列名（不要使用 `Default("now()")`，普通字符串会被加引号）。默认列名与 `TimestampsTZ`/`SoftDeletesTZ` 行为不变；TP 预设仅在迁移场景显式使用，Starter/Skills 默认仍推荐 `created_at`/`updated_at`/`deleted_at`。
 
 ```go
 package tpdoc

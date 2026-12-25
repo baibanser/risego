@@ -5,6 +5,10 @@
 `docs/04-数据库与ORM设计规范.md` §0.1，模板/验证/路由的 V2.0 裁决见 `docs/adr/ADR-073`–`ADR-088`。
 本页 Go 代码块由 `doctest -strict` 编译，Shell/YAML 片段标注 `text`。
 
+> **迁移两大高频踩坑点（先看这里）**：
+> 1. **TP `where` 不是单一方言**：TP 的 `where('age', '>', 18)` 三参写法与 `where(['k'=>v])` 数组写法在 RiseGo `QueryBuilder.Where(col string, val any)` **不存在**（只有两参 `=` 或命名方法），硬搬会编译报错或把操作符当值绑定。对照表见下方 §3.1。
+> 2. **时间戳列名默认不同**：TP5.1 默认 `create_time`/`update_time`/`delete_time`，RiseGo 新项目默认 `created_at`/`updated_at`/`deleted_at`。迁移既有 TP 表时必须显式使用 `rise make:resource ... --timestamps=tp51` 与 `orm.WithTP51Timestamps[T]()`（事务内用 `repo.WithExecutor(tx)`，子关联未显式指定列名时自动继承，ADR-096）；新建表请沿用默认列名，不要全局开启 TP 预设。
+
 ## 0. 先建立心智模型：保留什么、放弃什么
 
 | TP5.1 习惯 | RiseGo 做法 | 说明 |
@@ -42,6 +46,55 @@
 - 新代码请求读取：`ctx.Bind(&dto)` + DTO 标签 / `QueryInt`、`ParamInt64E`、`ParamUUID` 等强类型读取器；不要在新代码使用返回 `any` 的 `ctx.Input/All/Only/Except`（仅旧 TP 迁移兼容）。
 - PUT/PATCH 语义：PUT 用 `UpdateFields` 完整更新；PATCH 用 `orm.Optional[T]` + `orm.PatchOf` + `UpdatePatch`（缺键不改、显式 `null` 仅 `:nullable` 允许、空补丁 422）；更新与回查在同一 `db.Transaction` 中。
 - 生成 CRUD 默认经认证包装（`routes.RequireAuth`）；`--auth=none` 仅本地原型（路由不接收认证包装、文件头 `//rise:auth=none`，`rise doctor --security` 告警），禁止生产默认使用。
+
+### 3.1 TP5.1 `where` 三种常见写法到 RiseGo 的对照
+
+RiseGo `QueryBuilder.Where` 签名固定为 `Where(column string, value any)`（两参等值；传 `nil` 生成 `IS NULL`），参数值一律走占位符绑定（防 SQL 注入），不提供 TP 三参比较符与数组条件重载。常用对照如下：
+
+| TP5.1 写法 | RiseGo QueryBuilder（`db.Table(...)` 或事务 `tx.Table(...)`） | 说明 |
+| --- | --- | --- |
+| `where('status', 1)`（两参等值） | `.Where("status", 1)` | 两参同名方法，直接等价 |
+| `where('status', null)` | `.Where("archived_at", nil)` | 传 `nil` 自动转为 `IS NULL`（等价 `WhereNull`） |
+| `where('age', '>', 18)` / `['age', '<=', 60]` | `.WhereRaw("age > ?", 18)` 或 `.WhereBetween("age", 18, 30)` | **不要写 `Where("age", ">", 18)`（编译失败）**；比较符写在固定 SQL 片段中，值走 `?` 绑定；`IN` 用 `.WhereIn("id", ids...)`，模糊匹配用 `.WhereLike("name", "%kw%")` |
+| `where(['status' => 1, 'type' => 'vip'])`（关联数组） | `.Where("status", 1).Where("type", "vip")` | 逐字段链式调用，语义同为 `AND` |
+| `whereOr('status', 9)` / 闭包 `where(function($q){...})` | `.WhereOr("status", 9)` / `.WhereGroup(func(q *database.QueryBuilder) { ... })` | 注意 `WhereOr` 也是两参等值 OR；分组括号用 `WhereGroup` |
+
+```go
+package tpwhere
+
+import (
+	"context"
+
+	"github.com/baibanser/risego/v2/database"
+)
+
+// BuildTPWhereQueries 把 TP 常见 where 查询映射为参数化 QueryBuilder（离线可构建，运行时不连接 DB）。
+func BuildTPWhereQueries(ctx context.Context, db *database.DB) error {
+	// 1) where(['status' => 1, 'name' => '张三']) 等值组合 + Limit
+	rows, err := db.Table("user").
+		Where("status", 1).
+		Where("name", "张三").
+		Limit(20).
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+	_ = rows
+
+	// 2) where('age', '>=', 18) + whereIn('role', ['admin', 'editor']) + whereOr('vip', 1)
+	qb := db.Table("user").
+		WhereRaw("age >= ?", 18).
+		WhereIn("role", "admin", "editor").
+		WhereOr("vip", 1).
+		WhereGroup(func(q *database.QueryBuilder) {
+			q.Where("region", "cn").WhereNull("deleted_at")
+		}).
+		Limit(50)
+	// 可离线检查生成的 SQL 与参数绑定（默认严格范围已满足 Limit）：
+	_, _, err = qb.Build()
+	return err
+}
+```
 
 ## 4. 验证：`validate` 主路径与 TP 兼容层
 
@@ -110,7 +163,7 @@ func CreateLegacyOrderTable(b *schema.Builder) {
 
 ## 6. 模板与分页
 
-- 显式路由/控制器仍用 `ctx.View("index/index", data)`；视图装配用 `risego.WithViewConfig(view.Config{...})`。`risego.WithTemplates` 已 Deprecated（1.x 保留的手工逃生口，二者互斥），新项目与新代码一律用 `WithViewConfig`（Web/Admin Starter 已使用）。
+- 显式路由/控制器仍用 `ctx.View("index/index", data)`；视图装配用 `risego.WithViewConfig(view.Config{...})`。`risego.WithTemplates` 已 Deprecated（v2.x 内保留兼容的手工逃生口，二者互斥，后续 major 评审清退计划），新项目与新代码一律用 `WithViewConfig`（Web/Admin Starter 已使用）。
 - 模板 L2 子集（ADR-076/093）：`switch/case/default`（`case` 可选 `{/case}` 闭合，与省略闭合等价）、`compare`、`range/in/notin/between/notbetween`、`volist offset/length/mod/empty`、`include var/value`；`{defined}`/`{notdefined}` 检查 PHP 常量而非变量，**不照搬**——数据存在性用 `{present}`/`{notpresent}`/`{empty}`/`{notempty}` 或 `volist empty`。
 - 不提供 `{php}`、任意表达式、动态函数、`{load}`、`raw`/`html` 过滤器、通用 `template.HTML` 直通；自动转义默认开启。允许属性/标签列表见 `docs/template/` 各文件。
 - 分页 HTML：`paginate.Result[T].PageInfo(baseURL)` + `paginate.Links(pageInfo, opts...)`；Web/Admin Starter 通过 `WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`，`view` 不依赖 `paginate`）。默认只渲染当前页前后各 2 页并以首尾页与省略号折叠（`WithWindow` 可调）；分页参数超出末页时钳制；空/单页返回空 HTML。

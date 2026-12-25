@@ -11,11 +11,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -26,6 +28,7 @@ import (
 // packageSurface api-surface.json 的单包条目（字段缺省为空）。
 type packageSurface struct {
 	Package    string            `json:"package"`
+	Name       string            `json:"name"`
 	Types      []string          `json:"types"`
 	Funcs      []string          `json:"funcs"`
 	Consts     []string          `json:"consts"`
@@ -76,9 +79,12 @@ func (s *surface) add(p packageSurface) {
 			syms[sym] = true
 		}
 	}
-	seg := p.Package
-	if i := strings.LastIndex(seg, "/"); i >= 0 {
-		seg = seg[i+1:]
+	seg := p.Name
+	if seg == "" {
+		seg = p.Package
+		if i := strings.LastIndex(seg, "/"); i >= 0 {
+			seg = seg[i+1:]
+		}
 	}
 	s.segToPkgs[seg] = appendUnique(s.segToPkgs[seg], p.Package)
 	if s.methodReceivers[seg] == nil {
@@ -167,20 +173,115 @@ func (s *surface) merge(other *surface) {
 	}
 }
 
-func loadSurface(path string) (*surface, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // path 为 CLI 显式传入的 api-surface.json 路径
-	if err != nil {
-		return nil, fmt.Errorf("读取 %s: %w", path, err)
+// decodeSurfaceRaw 解析 schema_version: 2 对象或历史裸数组 api-surface 清单。
+func decodeSurfaceRaw(raw []byte) ([]packageSurface, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		var file struct {
+			SchemaVersion int              `json:"schema_version"`
+			Packages      []packageSurface `json:"packages"`
+		}
+		if err := json.Unmarshal(trimmed, &file); err != nil {
+			return nil, err
+		}
+		return file.Packages, nil
 	}
 	var pkgs []packageSurface
-	if err := json.Unmarshal(raw, &pkgs); err != nil {
-		return nil, fmt.Errorf("解析 %s: %w", path, err)
+	if err := json.Unmarshal(trimmed, &pkgs); err != nil {
+		return nil, err
+	}
+	return pkgs, nil
+}
+
+func loadSurfaceBytes(raw []byte) (*surface, error) {
+	pkgs, err := decodeSurfaceRaw(raw)
+	if err != nil {
+		return nil, err
 	}
 	s := newSurface()
 	for _, p := range pkgs {
 		s.add(p)
 	}
 	return s, nil
+}
+
+func loadSurface(path string) (*surface, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // path 为 CLI 显式传入的 api-surface.json 路径
+	if err != nil {
+		return nil, fmt.Errorf("读取 %s: %w", path, err)
+	}
+	s, lerr := loadSurfaceBytes(raw)
+	if lerr != nil {
+		return nil, fmt.Errorf("解析 %s: %w", path, lerr)
+	}
+	return s, nil
+}
+
+// releaseCheck 表示按“声明最低适用版本”对应的已发布 api-surface 校验符号可达性。
+type releaseCheck struct {
+	surface *surface
+	version [3]int
+	tag     string
+}
+
+// loadReleaseSurface 通过 git show <tag>:<surface> 读取已发布 tag 的 api-surface（支持逗号多清单）。
+func loadReleaseSurface(tag, surfacePaths string) (*surface, error) {
+	s := newSurface()
+	for _, path := range strings.Split(surfacePaths, ",") {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		cmd := exec.Command("git", "show", tag+":"+path) //nolint:gosec // tag/path 来自受控 CLI 参数与仓库配置
+		raw, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("读取发布面 %s:%s 失败（需在含标签 %s 的 git 仓库根目录运行）: %w", tag, path, tag, err)
+		}
+		part, lerr := loadSurfaceBytes(raw)
+		if lerr != nil {
+			return nil, fmt.Errorf("解析发布面 %s:%s: %w", tag, path, lerr)
+		}
+		s.merge(part)
+	}
+	return s, nil
+}
+
+func (s *surface) knowsSegment(pkg string) bool {
+	_, ok := s.segToPkgs[pkg]
+	return ok
+}
+
+func (s *surface) hasValueSym(pkg, sym string) bool {
+	for _, p := range s.segToPkgs[pkg] {
+		if s.byPkg[p][sym] {
+			if s.hasSignatures && !s.signatureSyms[pkg][sym] {
+				return false
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func (s *surface) hasTypeMethod(pkg, typ, method string) bool {
+	for _, p := range s.segToPkgs[pkg] {
+		if !s.byPkg[p][typ] {
+			continue
+		}
+		for _, recv := range s.methodReceivers[pkg][method] {
+			base := strings.TrimPrefix(recv, "*")
+			if i := strings.Index(base, "["); i >= 0 {
+				base = base[:i]
+			}
+			if base == typ {
+				if s.hasSignatures && !s.signatureSyms[pkg][method] {
+					return false
+				}
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkValueSym 判断 pkg.Symbol 是否存在；未知前缀（ctx/repo 等变量或标准库）直接放行。
@@ -236,6 +337,10 @@ func (s *surface) checkTypeMethod(pkg, typ, method string) (bool, string) {
 
 // check 扫描 skillsDir 下全部 SKILL.md，返回问题清单与统计。
 func check(skillsDir, surfacePath, maxVersion string) (issues []string, refs, files int, err error) {
+	return checkInternal(skillsDir, surfacePath, maxVersion, nil)
+}
+
+func checkInternal(skillsDir, surfacePath, maxVersion string, release *releaseCheck) (issues []string, refs, files int, err error) {
 	s := newSurface()
 	for _, path := range strings.Split(surfacePath, ",") {
 		path = strings.TrimSpace(path)
@@ -264,6 +369,19 @@ func check(skillsDir, surfacePath, maxVersion string) (issues []string, refs, fi
 		}
 		lines := strings.Split(string(raw), "\n")
 		declared := false
+		declaredVer := [3]int{}
+		declaredOK := false
+		for _, ln := range lines {
+			if m := versionRe.FindStringSubmatch(ln); m != nil {
+				major, _ := strconv.Atoi(m[1])
+				minor, _ := strconv.Atoi(m[2])
+				patch, _ := strconv.Atoi(m[3])
+				declaredVer = [3]int{major, minor, patch}
+				declaredOK = true
+				break
+			}
+		}
+		releaseApplies := release != nil && declaredOK && !versionLess(release.version, declaredVer)
 		requiredSections := []string{"模块用途", "正确 API", "常见反例", "参考"}
 		sectionSeen := map[string]bool{}
 		inFence, fenceLang, hasPackage, fenceStart := false, "", false, 0
@@ -315,6 +433,9 @@ func check(skillsDir, surfacePath, maxVersion string) (issues []string, refs, fi
 				if ok, reason := s.checkTypeMethod(q[1], q[2], q[3]); !ok {
 					issues = append(issues, fmt.Sprintf("%s:%d: 未定义符号 %s.%s.%s（%s）",
 						path, i+1, q[1], q[2], q[3], reason))
+				} else if releaseApplies && s.knowsSegment(q[1]) && !release.surface.hasTypeMethod(q[1], q[2], q[3]) {
+					issues = append(issues, fmt.Sprintf("%s:%d: 符号 %s.%s.%s 在声明最低版本 v%d.%d.%d 的发布面（%s）中不存在；若为新增 API 请提升适用版本",
+						path, i+1, q[1], q[2], q[3], declaredVer[0], declaredVer[1], declaredVer[2], release.tag))
 				}
 			}
 			for _, m := range tokenRe.FindAllStringSubmatch(sanitized, -1) {
@@ -322,6 +443,9 @@ func check(skillsDir, surfacePath, maxVersion string) (issues []string, refs, fi
 				if ok, reason := s.checkValueSym(m[1], m[2]); !ok {
 					issues = append(issues, fmt.Sprintf("%s:%d: 未定义符号 %s.%s（%s）",
 						path, i+1, m[1], m[2], reason))
+				} else if releaseApplies && s.knowsSegment(m[1]) && !release.surface.hasValueSym(m[1], m[2]) {
+					issues = append(issues, fmt.Sprintf("%s:%d: 符号 %s.%s 在声明最低版本 v%d.%d.%d 的发布面（%s）中不存在；若为新增 API 请提升适用版本",
+						path, i+1, m[1], m[2], declaredVer[0], declaredVer[1], declaredVer[2], release.tag))
 				}
 			}
 		}
@@ -380,9 +504,25 @@ func main() {
 	skills := flag.String("skills", ".agents/skills", "Skill 目录")
 	surfacePath := flag.String("surface", "api-surface.json", "API 面清单（支持逗号分隔多个）")
 	version := flag.String("version", "", "当前发布版本（如 v1.4.0；空则跳过版本下限校验）")
+	releaseTag := flag.String("release-tag", "", "已发布 tag（如 v2.0.4）：校验声明最低版本不高于该 tag 的 Skill 所引符号在发布面中存在")
 	flag.Parse()
 
-	issues, refs, files, err := check(*skills, *surfacePath, *version)
+	var release *releaseCheck
+	if tag := strings.TrimSpace(*releaseTag); tag != "" {
+		major, minor, patch, ok := parseVersion(tag)
+		if !ok {
+			fmt.Fprintln(os.Stderr, "skillcheck: -release-tag 版本非法:", tag)
+			os.Exit(1)
+		}
+		relSurface, rerr := loadReleaseSurface(tag, *surfacePath)
+		if rerr != nil {
+			fmt.Fprintln(os.Stderr, "skillcheck:", rerr)
+			os.Exit(1)
+		}
+		release = &releaseCheck{surface: relSurface, version: [3]int{major, minor, patch}, tag: tag}
+	}
+
+	issues, refs, files, err := checkInternal(*skills, *surfacePath, *version, release)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "skillcheck:", err)
 		os.Exit(1)

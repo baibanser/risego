@@ -57,9 +57,10 @@ func WithDeletedAtColumn[T any](col string) RepositoryOption[T] {
 // WithTP51Timestamps 是 TP5.1 时间戳列显式预设（ADR-078）：
 // 等价于同时 WithTimestampColumns("create_time", "update_time") 与
 // WithDeletedAtColumn("delete_time")；默认列名仍为 created_at/updated_at/deleted_at，
-// 无全局配置。仍须对每个 orm.New（含事务内重建仓储/子仓储）显式传入；与显式
-// WithTimestampColumns/WithDeletedAtColumn 混用在构造期 panic（列出冲突选项）；
-// 重复传入本预设幂等。
+// 无全局配置。事务内重绑同一仓储用 repo.WithExecutor(tx)（自动继承全部选项，无需重复传参）；
+// 关联 Preload 时，未显式指定列名的子仓储会继承父仓储的非默认时间戳/软删除列名（子仓储已显式
+// 指定的列名保持不变）；与显式 WithTimestampColumns/WithDeletedAtColumn 混用在构造期 panic
+// （列出冲突选项）；重复传入本预设幂等。
 func WithTP51Timestamps[T any]() RepositoryOption[T] {
 	return func(o *modelOpts[T]) {
 		o.tp51Timestamps = true
@@ -92,6 +93,8 @@ func WithRequireQueryLimit[T any]() RepositoryOption[T] {
 // Limit/Page/NoLimit 时恢复 1.x 的 LIMIT 0 安全空集（不生成无 LIMIT 查询；
 // 明确不限行数请用 NoLimit()）。嵌入子查询/CTE/UNION 分支不放宽；与
 // WithRequireQueryLimit 在同一个 orm.New 中按传入顺序后写者生效。
+//
+// Deprecated: 名称易被误读为“取消行数限制”，实际只恢复 LIMIT 0 空集；显式不限行请使用 Builder.NoLimit()，常规查询请使用 Limit/Page（严格范围默认已启用）。
 func WithoutRequireQueryLimit[T any]() RepositoryOption[T] {
 	return func(o *modelOpts[T]) { o.queryLimitMode = queryLimitAllowMissing }
 }
@@ -117,6 +120,12 @@ type Repository[T any] struct {
 	versionCol     string
 	versionIdx     []int
 	queryLimitMode int8
+
+	// opts 与显式列标记供 WithExecutor 与关联时间戳列继承使用（只读，构造后不变）。
+	opts                  []RepositoryOption[T]
+	timestampColsExplicit bool
+	deletedColExplicit    bool
+	tp51Timestamps        bool
 }
 
 // New 构造仓储。模型元数据首次解析并缓存（D06：反射仅此处）。
@@ -174,7 +183,11 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 		autoPreload: o.autoPreload, relationByName: map[string]*relation[T]{},
 		tenantCol: o.tenantCol, tenantIdx: tenantIdx, tenantExempt: o.tenantExempt,
 		versionCol: o.versionCol, versionIdx: versionIdx,
-		queryLimitMode: o.queryLimitMode,
+		queryLimitMode:        o.queryLimitMode,
+		opts:                  append([]RepositoryOption[T](nil), opts...),
+		timestampColsExplicit: o.timestampColsExplicit,
+		deletedColExplicit:    o.deletedColExplicit,
+		tp51Timestamps:        o.tp51Timestamps,
 	}
 	for _, prep := range o.relationSpecs {
 		rel, rerr := prep(repo)
@@ -192,6 +205,24 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 
 // Table 模型表名（D20）。
 func (r *Repository[T]) Table() string { return r.meta.table }
+
+// WithExecutor 在保留当前仓储全部 RepositoryOption（含 WithTP51Timestamps、
+// WithTimestampColumns、WithUUIDPK、租户、版本列、Hooks、关联声明等）的前提下，
+// 返回绑定到新 Executor（如事务 *database.Tx）的仓储实例，避免事务内用 orm.New
+// 重建时漏传列名/主键等选项。原仓储实例不被修改，仍可在事务外继续使用。
+// 新实例与原实例共享同一 Hooks 容器，因此构造后通过 repo.Hooks() 运行时注册的
+// 钩子在事务实例上同样生效。
+func (r *Repository[T]) WithExecutor(exec database.Executor) *Repository[T] {
+	if r == nil {
+		return nil
+	}
+	nr := New[T](exec, r.opts...)
+	// 复用原实例的 Hooks 容器：WithHooks 选项已由 opts 重放，且运行时经
+	// repo.Hooks().BeforeCreate(...) 等方式注册的钩子只存在于 r.hooks。
+	// Hooks 内部加锁，允许事务实例与原实例并发读取共享。
+	nr.hooks = r.hooks
+	return nr
+}
 
 // Hooks 返回钩子容器（注册方法内部加锁，支持启动期与运行期安全注册）。
 func (r *Repository[T]) Hooks() *Hooks[T] {
