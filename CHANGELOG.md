@@ -2,6 +2,32 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.1.6] — 2026-12-26 官方示例按 v2.1.5 推荐默认路径重建
+
+> 本版仅重建官方示例与示例文档，框架公开 API 与行为与 `v2.1.5` 完全一致（`api-surface.json` 无 diff）；示例统一对齐 v2.1.5 的推荐默认路径与现行 ADR 契约。
+
+### Added
+
+- **blog-api 严格配置与可切换缓存**：`config.LoadDotenv(".env")` 启动最早加载；`app/auth/cache/database/queue/view` 六份配置由 `config.Load[T]` 严格加载并登记 `cli.Options.ConfigSchemas`；`cache.driver` 支持 `memory`（默认）与 `redis`，队列配置转换为 `queue.NewWorker` 选项；数据库与 Redis 客户端经 `app.OnShutdown(risego.StageClose, ...)` 显式释放；新增 `routes/openapi.go` 显式登记 `/openapi.json`。
+- **multi-module 模块级配置与可选 ORM**：`examples/multi-module/config/catalog.yaml`、`orders.yaml`、`database.yaml` 按 `config.Load` 加载，配置 DSN 时启用 PostgreSQL + ORM 仓储，未配置时保持内存仓储；`New` 返回 `(*risego.App, error)`，数据库在 `StageClose` 关闭。
+- **示例矩阵补录**：`examples/README.md` 补入 `snippets/request`、`snippets/lifecycle` 与 T10 模板 L2 参照，更新重建后的推荐验证命令。
+
+### Changed
+
+- **基础设施双链与生命周期契约**：`blog-api` 改用 `app.UseInfrastructure` 装配 `RequestID`/`AccessLog`/`Recover`/`SecurityHeaders`/`BodyLimit`，事务内仓储统一经 `repo.WithExecutor(tx)` 重建；模板示例同步 `UseInfrastructure` 装配；插件示例遵循 `Register` 不调用 `app.Routes`、单次 `app.Routes` 组合插件路由与 `Dependent` 依赖拓扑排序（ADR-102）。
+- **idempotency 示例改用框架可选包**：以 `idempotency.Run/RunTx`、`HashRequest`、`WithScope`、`Cleanup` 替代手写幂等状态机，覆盖载荷冲突、失败回滚与并发重放（ADR-047）。
+- **文档口径对齐**：示例 README 去除过时版本/ADR 编号与已弃用 API 表述，补充配置与装配说明；`examples/blog-api/.risego-version` 与版本声明同步 `v2.1.6`。
+
+### Fixed
+
+- 修复 `blog-api` 全新数据库上 `migrate` 子命令因装配期无条件执行种子而失败的问题（种子仅经 `db:seed` 执行）。
+- 修复示例中使用旧 RBAC/TP 兼容入口与 `FromRules` 等已弃用路径的问题，全部切换至推荐默认路径。
+
+### 升级说明
+
+- 无框架公开 API 或行为变更；`examples/multi-module/bootstrap.New` 属于示例应用内部函数，签名由 `*risego.App` 调整为 `(*risego.App, error)`，示例调用方改用 `Run()` 或处理错误。
+- 重建后的示例验证命令：`go test -short ./examples/... -count=1`、`go test ./internal/examplecheck -count=1`、`gofmt -l .`、`go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills ./internal/templates/appskills`。
+
 ## [v2.1.5] — 2026-12-26 替代发布：修复 v2.1.4 的 CI 门禁
 
 > `v2.1.4` tag 已推送但远端 Actions `quality` 与 `cross-platform (macOS)` 的 `Unit tests` 失败（新增用例 `migrate/review_v213_test.go`）。按“标签只增不改”政策不移动 `v2.1.4`，由 `v2.1.5` 替代发布；功能、公开 API 与 `v2.1.4` 相同，仅修复测试隔离与 `-short` 门禁。

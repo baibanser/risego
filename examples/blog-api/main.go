@@ -1,6 +1,6 @@
 // examples/blog-api 官方完整示例：展示 route → controller → bind/validate →
-// service → orm → 响应/错误包络端到端，外加 RBAC（ADR-013）、Migration、
-// Seed 与 Queue 异步任务（post.summarize）全流程。
+// service → orm → 响应/错误包络端到端，外加 RBAC、Migration、Seed、
+// Transactional Outbox 异步任务与 Web MVC 页面。
 package main
 
 import (

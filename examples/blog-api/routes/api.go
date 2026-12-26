@@ -1,6 +1,5 @@
 // Package routes 路由注册（bootstrap 调用；controller 依赖经参数注入）。
-// /api/v1 分组整体挂 RBAC 认证中间件；RBAC 权限逐路由声明：
-// post.create / post.update（种子见 bootstrap）。
+// /api/v1 分组整体挂 RBAC 认证中间件（Bearer JWT + 权限注入）。
 package routes
 
 import (
@@ -10,14 +9,17 @@ import (
 	"github.com/baibanser/risego/v2/middleware"
 )
 
+// Register 注册 OpenAPI、公开只读接口与需要 JWT/RBAC 的 /api/v1 接口。
+// authMW 由 bootstrap 显式传入（rbac.Middleware）；权限逐路由声明：
+// post.create / post.update（种子见 bootstrap）。
 func Register(r *risego.Router, authMW risego.Middleware, users *controller.UserController, posts *controller.PostController) {
-	// OpenAPI 文档：显式登记 operation 后经 Handler 提供 /openapi.json（示例接入）。
+	// OpenAPI 文档：显式登记 operation 后经 Handler 提供 /openapi.json。
 	spec := OpenAPI()
 	r.Get("/openapi.json", func(c *risego.Context) error {
 		c.ServeHTTP(spec.Handler())
 		return nil
 	})
-	// 公开只读：博客首页文章列表与详情页，不校验 Bearer JWT（与 Web 首页/详情页一致）。
+	// 公开只读：博客文章列表与详情，不校验 Bearer JWT（与 Web 首页/详情页一致）。
 	r.Group("/api/v1", func(g *risego.Group) {
 		g.Get("/posts", posts.Index)
 		g.Get("/posts/{id}", posts.Show)
@@ -27,8 +29,7 @@ func Register(r *risego.Router, authMW risego.Middleware, users *controller.User
 	r.Group("/api/v1", func(g *risego.Group) {
 		g.Use(authMW)
 
-		// API 分组根路径返回接口索引 JSON（未带 Bearer Token 时由 authMW 返回 401 JSON，
-		// 不再回落到 Web 首页）。
+		// API 分组根路径返回接口索引 JSON（未带 Bearer Token 时由 authMW 返回 401 JSON）。
 		g.Get("", func(c *risego.Context) error {
 			return c.Success("API 索引", map[string]any{
 				"name":    "blog-api",

@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -11,9 +10,7 @@ import (
 )
 
 func TestHomeRenders(t *testing.T) {
-	if err := os.Chdir(".."); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("TEMPLATE_DIR", "../view")
 	app := New(risego.WithErrorHandler(risego.DevErrorHandler{}))
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

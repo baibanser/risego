@@ -58,7 +58,7 @@ if err != nil {
 ### 安装与首次运行
 
 ```bash
-go install github.com/baibanser/risego/v2/cmd/rise@v2.1.5
+go install github.com/baibanser/risego/v2/cmd/rise@v2.1.6
 
 rise new myapp --module github.com/you/myapp
 cd myapp

@@ -28,8 +28,6 @@ nav a {
   color: var(--accent-dark);
   font-size: 14px;
   text-decoration: none;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
-  transition: background .15s ease, color .15s ease, border-color .15s ease;
 }
 nav a:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 .card {
@@ -40,7 +38,7 @@ nav a:hover { background: var(--accent); border-color: var(--accent); color: #ff
   padding: 34px 38px 38px;
   text-align: center;
 }
-h1 { font-size: 26px; font-weight: 700; margin: 0 0 10px; text-align: center; letter-spacing: .02em; }
+h1 { font-size: 26px; font-weight: 700; margin: 0 0 10px; text-align: center; }
 h2 { font-size: 18px; font-weight: 600; margin: 34px 0 14px; text-align: center; color: #334155; }
 .lead { color: var(--muted); font-size: 14px; max-width: 600px; margin: 0 auto 26px; text-align: center; }
 ul.posts { list-style: none; padding: 0; margin: 0; text-align: left; }
@@ -77,7 +75,6 @@ button {
   background: #fff;
   font: inherit;
   cursor: pointer;
-  transition: border-color .15s ease, color .15s ease, background .15s ease;
 }
 button:hover { border-color: var(--accent); color: var(--accent); }
 .search button { border-color: var(--accent); background: var(--accent); color: #fff; }
@@ -96,7 +93,6 @@ button.danger:hover { border-color: #dc2626; color: #dc2626; }
   text-decoration: none;
   color: var(--accent);
   font-size: 14px;
-  transition: border-color .15s ease, background .15s ease, color .15s ease;
 }
 .pagination li a:hover { border-color: var(--accent); background: #eff6ff; }
 .pagination li.current span { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -121,7 +117,6 @@ ul.comments li strong { color: #0f172a; }
 ul.comments p { margin: 6px 0 0; color: #334155; }
 .back-link { text-align: center; margin: 26px 0 0; }
 .back-link a { color: var(--accent); text-decoration: none; font-size: 14px; }
-.back-link a:hover { text-decoration: underline; }
 form.stack { max-width: 620px; margin: 0 auto; text-align: left; }
 form.stack label { display: block; margin-bottom: 18px; font-weight: 500; color: #334155; }
 form.stack input, form.stack textarea {

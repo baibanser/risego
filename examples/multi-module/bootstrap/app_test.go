@@ -25,8 +25,11 @@ func doRequest(t *testing.T, app *risego.App, method, target, body string) (*htt
 }
 
 func TestMultiModuleRoutesAuthAndFlow(t *testing.T) {
-	// 未认证：模块路由已注册但被 RequireAuth 拒绝（401，而不是 404）。
-	unauth := New()
+	// New 从 config/catalog.yaml、orders.yaml、database.yaml 加载配置并构造应用。
+	unauth, err := New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
 	for _, target := range []string{"/api/v1/products", "/api/v1/orders"} {
 		res, _ := doRequest(t, unauth, http.MethodGet, target, "")
 		if res.StatusCode != http.StatusUnauthorized {

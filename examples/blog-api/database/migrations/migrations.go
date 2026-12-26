@@ -1,5 +1,4 @@
-// Package migrations 迁移清单：新增迁移在此追加（编号 %04d 递增，
-// 编号可用 rise make:migration 生成）。
+// Package migrations 迁移清单：新增迁移在此追加（编号 %04d 递增）。
 package migrations
 
 import "github.com/baibanser/risego/v2/migrate"

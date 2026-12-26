@@ -9,7 +9,6 @@ import (
 )
 
 // 示例配置文件的全部字段应可被 bootstrap 的 Config 结构严格加载并保持预期默认/示例值。
-// 修改 examples/blog-api/config/*.yaml 或 Config 字段时同步更新本测试。
 func TestBlogConfigFilesCompleteAndLoadable(t *testing.T) {
 	dir := filepath.Join("..", "config")
 	dbCfg, err := config.Load[DatabaseConfig]("database", config.WithDir(dir))
@@ -44,5 +43,35 @@ func TestBlogConfigFilesCompleteAndLoadable(t *testing.T) {
 	}
 	if viewCfg.Directory != "view" {
 		t.Fatalf("view.yaml directory=%q，期望 view", viewCfg.Directory)
+	}
+
+	cacheCfg, err := config.Load[CacheConfig]("cache", config.WithDir(dir))
+	if err != nil {
+		t.Fatalf("加载 cache.yaml: %v", err)
+	}
+	if cacheCfg.Driver != "memory" {
+		t.Fatalf("cache.yaml driver=%q，期望 memory", cacheCfg.Driver)
+	}
+	store, closeFn, err := newCacheStore(cacheCfg)
+	if err != nil || store == nil || closeFn != nil {
+		t.Fatalf("memory 缓存构造失败: store=%v closeFnSet=%v err=%v", store, closeFn != nil, err)
+	}
+
+	queueCfg, err := config.Load[QueueConfig]("queue", config.WithDir(dir))
+	if err != nil {
+		t.Fatalf("加载 queue.yaml: %v", err)
+	}
+	if queueCfg.Concurrency != 4 || queueCfg.PollInterval != 500*time.Millisecond ||
+		queueCfg.Lease != 5*time.Minute || queueCfg.ShutdownTimeout != 30*time.Second {
+		t.Fatalf("queue.yaml 配置不符: %+v", queueCfg)
+	}
+	if _, err := workerOptions(queueCfg); err != nil {
+		t.Fatalf("queue 配置应可转为 Worker Option: %v", err)
+	}
+	if _, _, err := newCacheStore(CacheConfig{Driver: "invalid"}); err == nil {
+		t.Fatal("非法 cache.driver 应被拒绝")
+	}
+	if _, err := workerOptions(QueueConfig{}); err == nil {
+		t.Fatal("零值 queue 配置应被拒绝")
 	}
 }

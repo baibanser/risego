@@ -12,8 +12,8 @@ import (
 	"github.com/baibanser/risego/v2/paginate"
 )
 
-// PostResponse 响应 DTO（总纲 §7.3：不直接编码 Model）。
-// Author/CommentCount 仅在请求 include 时填充，未请求时 omitempty 保持既有响应不变。
+// PostResponse 响应 DTO（不直接编码 Model）。
+// Author/CommentCount 仅在请求 include 时填充，未请求时 omitempty 保持默认响应不变。
 type PostResponse struct {
 	ID           int64               `json:"id"`
 	UserID       int64               `json:"user_id"`
@@ -61,6 +61,7 @@ type PostController struct {
 	svc *service.PostService
 }
 
+// NewPostController 构造文章控制器。
 func NewPostController(svc *service.PostService) *PostController {
 	return &PostController{svc: svc}
 }
@@ -108,11 +109,11 @@ func parsePostInclude(raw string) (service.PostInclude, error) {
 func (h *PostController) Show(c *risego.Context) error {
 	id, err := c.ParamInt64E("id")
 	if err != nil {
-		return err // 非法 id → 422 包络
+		return err
 	}
 	p, err := h.svc.Find(c, id)
 	if err != nil {
-		return err // errs.ErrNotFound → 404 包络
+		return err
 	}
 	return c.Success("操作成功", toPostResponse(p))
 }
@@ -121,7 +122,7 @@ func (h *PostController) Show(c *risego.Context) error {
 func (h *PostController) Create(c *risego.Context) error {
 	var req validate.CreatePostRequest
 	if err := c.Bind(&req); err != nil {
-		return err // *validate.Errors → 422
+		return err
 	}
 	id, err := h.svc.Create(c, req)
 	if err != nil {

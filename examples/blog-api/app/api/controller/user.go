@@ -1,4 +1,4 @@
-// Package controller 解析输入、调用 Service、组织响应；不写 SQL（总纲 §7.2）。
+// Package controller 解析输入、调用 Service、组织响应；不写 SQL、不开事务。
 package controller
 
 import (
@@ -18,6 +18,7 @@ type UserController struct {
 	svc *service.UserService
 }
 
+// NewUserController 构造用户控制器。
 func NewUserController(svc *service.UserService) *UserController {
 	return &UserController{svc: svc}
 }
@@ -33,7 +34,11 @@ func (h *UserController) Index(c *risego.Context) error {
 
 // Show GET /api/v1/users/{id}
 func (h *UserController) Show(c *risego.Context) error {
-	u, err := h.svc.Find(c, c.ParamInt64("id"))
+	id, err := c.ParamInt64E("id")
+	if err != nil {
+		return err
+	}
+	u, err := h.svc.Find(c, id)
 	if err != nil {
 		return err // errs.ErrNotFound → 404 包络
 	}
@@ -58,7 +63,7 @@ func (h *UserController) Create(c *risego.Context) error {
 	return c.Created("创建成功", map[string]any{"id": id})
 }
 
-// Update PUT /api/v1/users/{id}（完整更新语义）。
+// Update PUT /api/v1/users/{id}（完整替换语义）。
 func (h *UserController) Update(c *risego.Context) error {
 	id, err := c.ParamInt64E("id")
 	if err != nil {
@@ -66,7 +71,7 @@ func (h *UserController) Update(c *risego.Context) error {
 	}
 	var req validate.UpdateUserRequest
 	if err := c.Bind(&req); err != nil {
-		return err // *validate.Errors → 422
+		return err
 	}
 	u, err := h.svc.Update(c, id, service.UpdateUserInput{
 		Username: req.Username,

@@ -1,5 +1,4 @@
-// Package service 业务逻辑层：签名只接受 context.Context 与业务参数
-// （文档 03 §11）；数据访问经 orm.Repository（软删除过滤自动生效）。
+// Package service 业务逻辑层：数据访问经 orm.Repository，事务显式传参（D10）。
 package service
 
 import (
@@ -26,11 +25,12 @@ type UserService struct {
 	cache cache.Store
 }
 
+// NewUserService 构造用户服务；cacheStore 为 nil 时关闭详情缓存。
 func NewUserService(db *database.DB, repo *orm.Repository[model.User], store cache.Store) *UserService {
 	return &UserService{db: db, repo: repo, cache: store}
 }
 
-// Paginate 分页列表（count + data 两条 SQL，不保证快照强一致——文档 04 §6）。
+// Paginate 分页列表（count + data 两条 SQL）。
 func (s *UserService) Paginate(ctx context.Context, page, perPage int) (*paginate.Result[model.User], error) {
 	return s.repo.Query(ctx).OrderBy("id", orm.Desc).Paginate(ctx, page, perPage)
 }
@@ -74,14 +74,14 @@ type updateUserMask struct {
 	Email    bool `db:"email"`
 }
 
-// Update 按 PUT 完整更新语义写入 username/email；写入与读取在同一显式事务内完成，
-// 成功后失效详情缓存。
+// Update 按 PUT 完整更新语义写入 username/email；写入与回查在同一显式事务内完成，
+// 成功后失效详情缓存。事务内经 repo.WithExecutor(tx) 沿用同一仓储配置。
 func (s *UserService) Update(ctx context.Context, id int64, in UpdateUserInput) (*model.User, error) {
 	m := &model.User{Username: in.Username, Email: in.Email}
 	mask := &updateUserMask{Username: true, Email: true}
 	var out *model.User
 	err := s.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
-		repo := orm.New[model.User](tx)
+		repo := s.repo.WithExecutor(tx)
 		if _, err := repo.UpdateFields(ctx, id, m, orm.FieldsOf[model.User](mask)); err != nil {
 			return err
 		}
@@ -105,12 +105,11 @@ type PatchUserInput struct {
 	Email    orm.Optional[string] `db:"email"`
 }
 
-// Patch 按 PATCH 三态仅更新已提交字段；更新与返回查询在同一显式事务内完成，
-// 成功后失效详情缓存。
+// Patch 按 PATCH 三态仅更新已提交字段；更新与回查在同一显式事务内完成，成功后失效详情缓存。
 func (s *UserService) Patch(ctx context.Context, id int64, in PatchUserInput) (*model.User, error) {
 	var out *model.User
 	err := s.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
-		repo := orm.New[model.User](tx)
+		repo := s.repo.WithExecutor(tx)
 		if _, err := repo.UpdatePatch(ctx, id, orm.PatchOf[model.User](&in)); err != nil {
 			return err
 		}
@@ -137,7 +136,7 @@ func (s *UserService) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-// FirstOrCreateByUsername 供 Seeder 使用（幂等）。
+// FirstOrCreateByUsername 供 Seeder 使用（按 username 幂等）。
 func (s *UserService) FirstOrCreateByUsername(ctx context.Context, username, email string) (*model.User, error) {
 	u, err := s.repo.Query(ctx).Where("username", username).First(ctx)
 	if err == nil {

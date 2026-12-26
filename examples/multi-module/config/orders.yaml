@@ -1,4 +1,5 @@
 # 模块级配置示例（ADR-068）：orders 与 catalog 配置互相独立，由 bootstrap 分别显式加载。
-# 环境变量覆盖按 Go 字段名大写：RISEGO_ORDERS_DEFAULTQUANTITY / RISEGO_ORDERS_ALLOWBACKORDER（Go 字段名整体大写；嵌套字段用 _ 连接）。
+# 环境变量覆盖按 Go 字段名大写：RISEGO_ORDERS_DEFAULTQUANTITY / RISEGO_ORDERS_ALLOWBACKORDER
+# （Go 字段名整体大写；嵌套字段用 _ 连接）。
 default_quantity: 1
 allow_backorder: false

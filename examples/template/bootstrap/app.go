@@ -18,7 +18,7 @@ import (
 // 可追加 risego.Option（例如开发环境 risego.WithErrorHandler(risego.DevErrorHandler{})）。
 func New(opts ...risego.Option) *risego.App {
 	base := []risego.Option{
-		risego.WithAddr(envOr("APP_ADDR", ":8080")),
+		risego.WithAddr(envOr("RISEGO_APP_ADDR", envOr("APP_ADDR", ":8080"))),
 		risego.WithViewConfig(view.Config{
 			Directory: templateDir(),
 			Globals: map[string]any{
@@ -26,14 +26,14 @@ func New(opts ...risego.Option) *risego.App {
 				"year":      2026,
 			},
 		}),
-		// 自定义模板函数可在 Go 原生动作或条件表达式中调用
+		// 自定义模板函数可在 Go 原生动作中调用
 		risego.WithViewFuncs(map[string]any{"shout": func(s string) string { return strings.ToUpper(s) + "!" }}),
 	}
 	app := risego.New(append(base, opts...)...)
-	app.Use(
-		middleware.Recover(),
+	app.UseInfrastructure(
 		middleware.RequestID(),
 		middleware.AccessLog(slog.Default()),
+		middleware.Recover(),
 		middleware.SecurityHeaders(),
 	)
 	home := controller.HomeController{}
@@ -48,7 +48,7 @@ func Execute() error {
 	return cli.Execute(cli.Options{App: New()})
 }
 
-// templateDir 兼容从仓库根运行示例（go run ./examples/template）与在示例目录内运行。
+// templateDir 兼容从仓库根运行示例与在示例目录内运行；TEMPLATE_DIR 可显式覆盖。
 func templateDir() string {
 	if d := os.Getenv("TEMPLATE_DIR"); d != "" {
 		return d

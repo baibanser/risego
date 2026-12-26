@@ -1,3 +1,5 @@
+//go:build integration
+
 package service_test
 
 import (
@@ -17,12 +19,11 @@ import (
 	"github.com/baibanser/risego/v2/queue"
 )
 
-// v1.7.x Outbox 示例回归：PostService.Create 在单一事务内写 post 并经 DispatchTx
-// 投递任务；投递失败必须回滚文章写入（文档 queue-contract.md / ADR-018）。
+// Outbox 示例回归：PostService.Create 在单一事务内写 post 并经 DispatchTx
+// 投递任务；投递失败必须回滚文章写入（docs/queue-contract.md §6）。
 func TestPostServiceCreateOutboxAtomic(t *testing.T) {
 	ctx := context.Background()
-	dsn := testpg.DSN(t)
-	pool, err := database.Open(ctx, database.Options{DSN: dsn})
+	pool, err := database.Open(ctx, database.Options{DSN: testpg.DSN(t)})
 	if err != nil {
 		t.Fatalf("打开测试库失败: %v", err)
 	}

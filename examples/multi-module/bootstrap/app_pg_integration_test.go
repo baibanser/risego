@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -62,7 +63,7 @@ func TestMultiModuleORMWithPostgres(t *testing.T) {
 		t.Fatalf("校验失败应 422，实际 %d", res.StatusCode)
 	}
 
-	orderBody := `{"product_id":` + strconvFormatInt(productID) + `,"quantity":2}`
+	orderBody := `{"product_id":` + strconv.FormatInt(productID, 10) + `,"quantity":2}`
 	res, body = doRequest(t, app, http.MethodPost, "/api/v1/orders", orderBody)
 	if res.StatusCode != http.StatusCreated || !strings.Contains(body, `"product_name":"pg-book"`) || !strings.Contains(body, `"quantity":2`) {
 		t.Fatalf("创建订单失败: status=%d body=%s", res.StatusCode, body)
@@ -73,18 +74,4 @@ func TestMultiModuleORMWithPostgres(t *testing.T) {
 	if res, _ = doRequest(t, app, http.MethodPost, "/api/v1/orders", `{"product_id":999999,"quantity":1}`); res.StatusCode != http.StatusNotFound {
 		t.Fatalf("不存在商品下单应 404，实际 %d", res.StatusCode)
 	}
-}
-
-func strconvFormatInt(v int64) string {
-	if v == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	return string(buf[i:])
 }

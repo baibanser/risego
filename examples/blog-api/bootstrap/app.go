@@ -1,4 +1,5 @@
-// Package bootstrap 应用唯一装配点（文档 02 §6）：显式装配，无全局容器（D03）。
+// Package bootstrap 应用唯一装配点：显式装配配置、数据库、缓存、视图、中间件、
+// RBAC、队列 Worker 与路由；无全局容器（D03）。
 // 全部子命令（serve/migrate/db:seed/queue:work/route:list/...）共用本装配。
 package bootstrap
 
@@ -9,12 +10,15 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/baibanser/risego/v2"
 	"github.com/baibanser/risego/v2/auth"
 	"github.com/baibanser/risego/v2/auth/rbac"
+	"github.com/baibanser/risego/v2/cache"
 	"github.com/baibanser/risego/v2/cache/memory"
+	cacheredis "github.com/baibanser/risego/v2/cache/redis"
 	"github.com/baibanser/risego/v2/cli"
 	"github.com/baibanser/risego/v2/config"
 	"github.com/baibanser/risego/v2/database"
@@ -32,11 +36,10 @@ import (
 	"github.com/baibanser/risego/v2/paginate"
 	"github.com/baibanser/risego/v2/queue"
 	"github.com/baibanser/risego/v2/view"
+	goredis "github.com/redis/go-redis/v9"
 )
 
-// DatabaseConfig 数据库配置（config/database.yaml）：
-// dsn 必填；其余字段空/零值使用 database.Options 默认值（20/2/30m/0/100ms）。
-// 环境变量覆盖：RISEGO_DATABASE_<FIELD大写>（如 RISEGO_DATABASE_DSN）。
+// DatabaseConfig 数据库配置（config/database.yaml；env RISEGO_DATABASE_DSN 覆盖优先）。
 type DatabaseConfig struct {
 	DSN                 string        `yaml:"dsn" config:"required"`
 	MaxConns            int           `yaml:"max_conns"`
@@ -46,7 +49,7 @@ type DatabaseConfig struct {
 	ConnectRetryBackoff time.Duration `yaml:"connect_retry_backoff"`
 }
 
-// AuthConfig JWT 认证配置（config/auth.yaml）：secret 必填且 ≥32 字节，audience 默认 blog-api。
+// AuthConfig JWT 认证配置（config/auth.yaml）：secret 必填且 ≥32 字节。
 type AuthConfig struct {
 	Secret   string `yaml:"secret" config:"required"`
 	Audience string `yaml:"audience"`
@@ -62,10 +65,29 @@ type ViewConfig struct {
 	Directory string `yaml:"directory"`
 }
 
+// CacheConfig 缓存配置（config/cache.yaml）：driver 为 memory（默认）或 redis。
+type CacheConfig struct {
+	Driver   string `yaml:"driver"`
+	Addr     string `yaml:"addr"`
+	Password string `yaml:"password"`
+	DB       int    `yaml:"db"`
+}
+
+// QueueConfig 队列 Worker 配置（config/queue.yaml）：轮询、租约与停机预算。
+type QueueConfig struct {
+	Concurrency     int           `yaml:"concurrency"`
+	PollInterval    time.Duration `yaml:"poll_interval"`
+	Lease           time.Duration `yaml:"lease"`
+	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
+}
+
 // Execute 装配并进入 CLI 分发（cli.Execute 不返回直至命令结束）。
 func Execute() error {
 	ctx := context.Background()
-
+	// 启动最早阶段显式加载 .env（进程环境变量优先；RISEGO_NO_DOTENV=1 可关闭）。
+	if _, err := config.LoadDotenv(".env"); err != nil {
+		return err
+	}
 	cfgDir := resolveConfigDir()
 	dbCfg, err := config.Load[DatabaseConfig]("database", config.WithDir(cfgDir))
 	if err != nil {
@@ -80,6 +102,14 @@ func Execute() error {
 		return err
 	}
 	viewCfg, err := config.Load[ViewConfig]("view", config.WithDir(cfgDir))
+	if err != nil {
+		return err
+	}
+	cacheCfg, err := config.Load[CacheConfig]("cache", config.WithDir(cfgDir))
+	if err != nil {
+		return err
+	}
+	queueCfg, err := config.Load[QueueConfig]("queue", config.WithDir(cfgDir))
 	if err != nil {
 		return err
 	}
@@ -104,9 +134,13 @@ func Execute() error {
 		return err
 	}
 	db := database.New(pool)
-	defer db.Close()
 
-	// ORM 仓储：业务依赖经构造函数注入，不经全局容器
+	cacheStore, closeCache, err := newCacheStore(cacheCfg)
+	if err != nil {
+		return err
+	}
+
+	// ORM 仓储：业务依赖经构造函数注入，不经全局容器。
 	// Post 仓储声明 Author/Comments 关系，仅在查询显式 Preload 时加载（ADR-046）。
 	userRepo := orm.New[model.User](db)
 	commentRepo := orm.New[model.Comment](db)
@@ -114,9 +148,8 @@ func Execute() error {
 		orm.WithBelongsTo[model.Post, model.User]("Author", "UserID", "id", userRepo),
 		orm.WithHasMany[model.Post, model.Comment]("Comments", "ID", "post_id", commentRepo),
 	)
-	cacheStore := memory.New() // 演示用内存缓存（单实例；生产替换为 cache/redis）
-	// 用户详情缓存与种子/路由共用同一 Service 与缓存实例（写路径失效才有效）。
 	userSvc := service.NewUserService(db, userRepo, cacheStore)
+	postSvc := service.NewPostService(db, postRepo, commentRepo, cacheStore)
 
 	// RBAC（ADR-013）：建表 + 幂等种子 + Store
 	if err := rbac.EnsureTables(ctx, db); err != nil {
@@ -143,18 +176,19 @@ func Execute() error {
 		}
 		return nil
 	}
-	// 种子经 db:seed 子命令执行：迁移前 user/post 表可能尚不存在，
-	// 装配期无条件运行会导致全新数据库上 `migrate` 失败。
-	postSvc := service.NewPostService(db, postRepo, commentRepo, cacheStore)
 
-	// JWT issuer（S07）：密钥经 env 注入，不落盘；audience 默认 blog-api。
+	// JWT issuer：密钥经 env 注入，不落盘；audience 默认 blog-api。
 	issuer, err := auth.NewHS256([]byte(authCfg.Secret), defaultString(authCfg.Audience, "blog-api"))
 	if err != nil {
 		return err
 	}
 
-	// 队列：PG 后端（D13）+ HandlerRegistry 显式注册（payload → Job 重建）
+	// 队列：PG 后端 + HandlerRegistry 显式注册（payload → Job 重建）。
 	if err := queue.EnsureTables(ctx, db); err != nil {
+		return err
+	}
+	workerOpts, err := workerOptions(queueCfg)
+	if err != nil {
 		return err
 	}
 	worker := queue.NewWorker(queue.NewPostgresBackend(db), queue.HandlerRegistry{
@@ -165,27 +199,37 @@ func Execute() error {
 			}
 			return j, nil
 		},
-	})
+	}, workerOpts...)
 
 	app := risego.New(
-		risego.WithDB(db), // 框架内部使用；业务依赖经构造函数注入
+		risego.WithDB(db),
 		risego.WithAddr(defaultString(appCfg.Addr, ":8080")),
 		risego.WithViewConfig(view.Config{
 			Directory: resolveViewDir(viewCfg.Directory),
 			Globals:   map[string]any{"site_name": "RiseGo 博客"},
 		}),
-		// V2.0/ADR-076：分页 HTML 由应用层显式注册受控函数（paginate.Links），
-		// 默认 ±2 页码窗口 + 首尾页/省略号折叠（ADR-093），view 包本身不依赖 paginate。
+		// 分页 HTML 由应用层显式注册受控函数（paginate.Links）；view 包不依赖 paginate。
 		risego.WithViewFuncs(template.FuncMap{
 			"pagination": func(p paginate.PageInfo) template.HTML { return paginate.Links(p) },
 		}),
 	)
-	app.Use(
-		middleware.Recover(),
+	// 基础设施全局链（ADR-102）：作用于健康检查、静态资源与全部业务请求。
+	app.UseInfrastructure(
 		middleware.RequestID(),
 		middleware.AccessLog(slog.Default()),
+		middleware.Recover(),
 		middleware.SecurityHeaders(),
+		middleware.BodyLimit(1<<20),
 	)
+	app.OnShutdown(risego.StageClose, "database", func(ctx context.Context) error {
+		db.Close()
+		return nil
+	})
+	if closeCache != nil {
+		app.OnShutdown(risego.StageClose, "cache", func(ctx context.Context) error {
+			return closeCache()
+		})
+	}
 	app.Routes(func(r *risego.Router) {
 		// API：JWT + RBAC（仅 /api/v1 分组）
 		routes.Register(r, rbac.Middleware(issuer, rbacStore),
@@ -196,18 +240,78 @@ func Execute() error {
 		routes.RegisterWeb(r, resolveAssetsDir(), webcontroller.NewPostController(postSvc))
 	})
 
-	// D14：内置子命令（serve/migrate/migrate:status/db:seed/queue:work/route:list/...）
+	// 内置子命令（serve/migrate/migrate:status/db:seed/queue:work/route:list/...）
 	return cli.Execute(cli.Options{
 		App:        app,
 		DB:         db,
 		Migrations: migrations.All(),
 		Worker:     worker,
 		Seeder:     seed,
+		ConfigDir:  cfgDir,
+		ConfigSchemas: []config.Schema{
+			{Name: "app", Validate: validateConfig[AppConfig]("app")},
+			{Name: "auth", Validate: validateConfig[AuthConfig]("auth")},
+			{Name: "cache", Validate: validateConfig[CacheConfig]("cache")},
+			{Name: "database", Validate: validateConfig[DatabaseConfig]("database")},
+			{Name: "queue", Validate: validateConfig[QueueConfig]("queue")},
+			{Name: "view", Validate: validateConfig[ViewConfig]("view")},
+		},
 	})
 }
 
+// newCacheStore 按配置构造缓存驱动；redis 驱动返回关闭函数。
+func newCacheStore(cfg CacheConfig) (cache.Store, func() error, error) {
+	switch strings.ToLower(strings.TrimSpace(cfg.Driver)) {
+	case "", "memory":
+		return memory.New(), nil, nil
+	case "redis":
+		if strings.TrimSpace(cfg.Addr) == "" {
+			return nil, nil, errs.NewError("invalid_argument", "blog-api: cache.driver=redis 时 addr 必填")
+		}
+		client := goredis.NewClient(&goredis.Options{
+			Addr:     cfg.Addr,
+			Password: cfg.Password,
+			DB:       cfg.DB,
+		})
+		return cacheredis.New(client), client.Close, nil
+	default:
+		return nil, nil, errs.NewError("invalid_argument", "blog-api: 不支持的 cache.driver "+cfg.Driver)
+	}
+}
+
+// workerOptions 校验队列配置并转换为 Worker Option。
+func workerOptions(cfg QueueConfig) ([]queue.WorkerOption, error) {
+	if cfg.Concurrency <= 0 {
+		return nil, errs.NewError("invalid_argument", "blog-api: queue.concurrency 必须 > 0")
+	}
+	if cfg.PollInterval <= 0 {
+		return nil, errs.NewError("invalid_argument", "blog-api: queue.poll_interval 必须 > 0")
+	}
+	if cfg.Lease <= 0 {
+		return nil, errs.NewError("invalid_argument", "blog-api: queue.lease 必须 > 0")
+	}
+	if cfg.ShutdownTimeout <= 0 {
+		return nil, errs.NewError("invalid_argument", "blog-api: queue.shutdown_timeout 必须 > 0")
+	}
+	return []queue.WorkerOption{
+		queue.WithConcurrency(cfg.Concurrency),
+		queue.WithPollInterval(cfg.PollInterval),
+		queue.WithLease(cfg.Lease),
+		queue.WithShutdownTimeout(cfg.ShutdownTimeout),
+	}, nil
+}
+
+func validateConfig[T any](name string) func(dir string) []string {
+	return func(dir string) []string {
+		if _, err := config.Load[T](name, config.WithDir(dir)); err != nil {
+			return []string{err.Error()}
+		}
+		return nil
+	}
+}
+
 // seedDemoUsers 演示用户：admin/admin@blog.local、editor/editor@blog.local，
-// 关联角色后签发 JWT（sub=<用户 ID>）即可演示 RBAC（无需手工 psql）。
+// 关联角色后签发 JWT（sub=<用户 ID>）即可演示 RBAC。
 // 返回 admin 用户 ID，供示例文章作为作者。
 func seedDemoUsers(ctx context.Context, store *rbac.Store, users *service.UserService) (int64, error) {
 	demo := []struct{ username, email, role string }{
@@ -244,8 +348,7 @@ func resolveConfigDir() string {
 	return "config"
 }
 
-// resolveAssetsDir 定位静态资源目录（/assets → public/assets）；
-// 兼容仓库根、示例目录与包测试目录运行，BLOG_ASSETS_DIR 可显式覆盖。
+// resolveAssetsDir 定位静态资源目录（/assets → public/assets）；BLOG_ASSETS_DIR 可显式覆盖。
 func resolveAssetsDir() string {
 	if d := os.Getenv("BLOG_ASSETS_DIR"); d != "" {
 		return d
@@ -258,8 +361,7 @@ func resolveAssetsDir() string {
 	return "public/assets"
 }
 
-// resolveViewDir 兼容从仓库根（go run ./examples/blog-api）、示例目录与包测试目录运行。
-// 优先级：config/view.yaml（或 RISEGO_VIEW_DIRECTORY）→ BLOG_VIEW_DIR → 自动探测。
+// resolveViewDir 定位模板目录：config/view.yaml → BLOG_VIEW_DIR → 自动探测。
 func resolveViewDir(configured string) string {
 	candidates := make([]string, 0, 5)
 	if configured != "" {

@@ -1,5 +1,4 @@
-// Package model ORM 模型（嵌入 orm.Model；表名经 parseName 推导，
-// D20：snake_case 单数——User→user、Post→post、Comment→comment）。
+// Package model ORM 模型（嵌入 orm.Model；表名按 D20 推导为 snake_case 单数）。
 package model
 
 import "github.com/baibanser/risego/v2/orm"
@@ -11,7 +10,7 @@ type User struct {
 	Email    string `db:"email"    json:"email"`
 }
 
-// Post 文章；summary 由 post.summarize 异步任务回填（queue:work）。
+// Post 文章；summary 由 post.summarize 异步任务回填。
 // Author/Comments 为声明式关系（ADR-046）：仅在显式 Preload 时加载，不映射数据库列。
 type Post struct {
 	orm.Model
@@ -24,7 +23,7 @@ type Post struct {
 	Comments []Comment `db:"-" json:"-"`
 }
 
-// StatusText 状态文案（模型层简单领域行为，对应参考项目的获取器）。
+// StatusText 状态文案（模型层简单领域行为）。
 func (p *Post) StatusText() string {
 	if p.Status == 1 {
 		return "已发布"

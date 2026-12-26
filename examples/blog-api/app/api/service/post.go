@@ -17,7 +17,7 @@ import (
 
 const totalCacheTTL = time.Minute
 
-// PostService 文章模块：创建后经队列派发摘要任务（异步解耦）；
+// PostService 文章模块：创建后经队列派发摘要任务（Transactional Outbox）；
 // 同时为 API 与 Web MVC 页面提供查询/缓存能力。
 type PostService struct {
 	db       *database.DB
@@ -27,6 +27,7 @@ type PostService struct {
 	totalKey string
 }
 
+// NewPostService 构造文章服务。
 func NewPostService(
 	db *database.DB,
 	repo *orm.Repository[model.Post],
@@ -53,8 +54,7 @@ func (s *PostService) Paginate(ctx context.Context, page, perPage int) (*paginat
 	return s.PaginateWithRelations(ctx, page, perPage, PostInclude{})
 }
 
-// PaginateWithRelations API 分页列表：仅对请求的 include 项显式 Preload，
-// 每个关联一次批量查询（避免 N+1）；未请求时查询与响应保持默认形态。
+// PaginateWithRelations 仅对请求的 include 项显式 Preload，每个关联一次批量查询（避免 N+1）。
 func (s *PostService) PaginateWithRelations(ctx context.Context, page, perPage int, include PostInclude) (*paginate.Result[model.Post], error) {
 	q := s.repo.Query(ctx)
 	if include.Author {
@@ -75,12 +75,12 @@ func (s *PostService) Search(ctx context.Context, kw string, page, perPage int) 
 	return q.OrderBy("id", orm.Desc).Paginate(ctx, page, perPage)
 }
 
+// Find 按主键查询文章。
 func (s *PostService) Find(ctx context.Context, id int64) (*model.Post, error) {
 	return s.repo.Find(ctx, id)
 }
 
-// FindWithComments 详情 + 声明式 Comments 显式 Preload（一次批量 IN 查询，避免 N+1；
-// 推荐路径见 docs/04 §5.7，不依赖注释/手工 Load*）。
+// FindWithComments 详情 + 声明式 Comments 显式 Preload（一次批量 IN 查询，避免 N+1）。
 func (s *PostService) FindWithComments(ctx context.Context, id int64) (*model.Post, []model.Comment, error) {
 	if s.comments == nil {
 		p, err := s.repo.Find(ctx, id)
@@ -114,21 +114,19 @@ func (s *PostService) SiteTotal(ctx context.Context) (int64, error) {
 }
 
 // Create 在单一事务内创建文章并经 DispatchTx 投递 post.summarize 任务
-// （Transactional Outbox，ADR-018）：业务写与任务同事务原子提交，
-// 任一步失败则整体回滚，消除「文章已落库但任务未投递」的丢失窗口。
+// （Transactional Outbox）：业务写与任务同事务原子提交，任一步失败整体回滚。
 func (s *PostService) Create(ctx context.Context, in validate.CreatePostRequest) (int64, error) {
 	return s.create(ctx, model.Post{UserID: in.UserID, Title: in.Title, Body: in.Body, Status: 1})
 }
 
-// Publish Web 表单发布文章：演示页未接入登录，user_id 记 0（匿名作者）；
-// 与 API 共用同一事务 + Outbox 投递逻辑。
+// Publish Web 表单发布文章：演示页未接入登录，user_id 记 0（匿名作者）。
 func (s *PostService) Publish(ctx context.Context, title, body string) (int64, error) {
 	return s.create(ctx, model.Post{Title: title, Body: body, Status: 1})
 }
 
 func (s *PostService) create(ctx context.Context, p model.Post) (int64, error) {
 	if err := s.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
-		txRepo := orm.New[model.Post](tx)
+		txRepo := s.repo.WithExecutor(tx)
 		if err := txRepo.Create(ctx, &p); err != nil {
 			return err
 		}
@@ -145,16 +143,30 @@ type updatePostMask struct {
 	Body  bool `db:"body"`
 }
 
-// Update 禁改 user_id/summary（summary 由异步任务维护）；PUT 使用推荐 UpdateFields 投影更新。
+// Update 禁改 user_id/summary（summary 由异步任务维护）；PUT 使用 UpdateFields 投影更新，
+// 写入与回查在同一显式事务内完成。
 func (s *PostService) Update(ctx context.Context, id int64, in validate.UpdatePostRequest) (*model.Post, error) {
-	if _, err := s.repo.Find(ctx, id); err != nil {
+	var out *model.Post
+	err := s.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
+		repo := s.repo.WithExecutor(tx)
+		if _, err := repo.Find(ctx, id); err != nil {
+			return err
+		}
+		m := &model.Post{Title: in.Title, Body: in.Body}
+		if _, err := repo.UpdateFields(ctx, id, m, orm.FieldsOf[model.Post](&updatePostMask{Title: true, Body: true})); err != nil {
+			return err
+		}
+		got, err := repo.Find(ctx, id)
+		if err != nil {
+			return err
+		}
+		out = got
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	m := &model.Post{Title: in.Title, Body: in.Body}
-	if _, err := s.repo.UpdateFields(ctx, id, m, orm.FieldsOf[model.Post](&updatePostMask{Title: true, Body: true})); err != nil {
-		return nil, err
-	}
-	return s.repo.Find(ctx, id)
+	return out, nil
 }
 
 // Delete 软删除；成功后失效文章总数缓存。

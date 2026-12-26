@@ -1,18 +1,17 @@
-# ── 队列配置说明（config/queue.yaml）────────────────────────────────────
-# 本示例 bootstrap 当前不读取本文件（无 config.Load[QueueConfig]），固定使用 PostgreSQL 队列；
-# 因此本文件没有已接入的 YAML 键（严格配置模式也不要添加未接入的键）。
+# ── 队列配置（config/queue.yaml）──────────────────────────────────────────
+# 加载方式：bootstrap 通过 config.Load[QueueConfig]("queue") 读取并传给 queue.NewWorker。
+# 覆盖优先级：环境变量 RISEGO_QUEUE_<字段名大写> > 本文件 > 默认值。
 #
-# 当前固定行为：
-#   后端            queue.NewPostgresBackend(db)（框架仅支持 PostgreSQL，ADR-035）
-#   表              queue.EnsureTables 幂等创建 rise_jobs / rise_failed_jobs
-#   任务            post.summarize（文章创建后生成摘要；业务写与 DispatchTx 同事务 Outbox，消费幂等）
-#   Worker          queue:work 子命令；默认并发 4、轮询 500ms、租约 5m、优雅停机 30s、开启租约续期
-#   重试            投递默认 max_attempts=5；租约过期按失败重试路径重排
+# 可配置项：
+#   concurrency       Worker 并发消费数，必须 > 0；环境变量 RISEGO_QUEUE_CONCURRENCY 覆盖。
+#   poll_interval     空闲轮询间隔，必须 > 0；环境变量 RISEGO_QUEUE_POLLINTERVAL 覆盖。
+#   lease             任务租约时长（超时后由 RequeueExpired 重排），必须 > 0；环境变量 RISEGO_QUEUE_LEASE 覆盖。
+#   shutdown_timeout  停机宽限期，必须 > 0（严格小于 App 阶段预算）；环境变量 RISEGO_QUEUE_SHUTDOWNTIMEOUT 覆盖。
 #
-# 生产调优参考（以下为 queue.NewWorker Option 对应能力，本示例当前未读取、修改不生效；
-# 如需配置请新增 QueueConfig 读取本文件，并在 bootstrap 传入对应 Option）：
-#   driver: postgres               # 框架仅支持 PostgreSQL
-#   concurrency: 4                 # queue.WithConcurrency
-#   poll_interval: 500ms           # queue.WithPollInterval
-#   lease: 5m                      # queue.WithLease
-#   shutdown_timeout: 30s          # queue.WithShutdownTimeout
+# 后端固定为 PostgreSQL：queue.NewPostgresBackend(db)，表由 queue.EnsureTables 幂等创建
+# （rise_jobs / rise_failed_jobs）。任务 post.summarize 由文章创建事务经 queue.DispatchTx
+# 同事务投递（Transactional Outbox）；queue:work 独立进程消费，Handler 幂等回填摘要。
+concurrency: 4
+poll_interval: 500ms
+lease: 5m
+shutdown_timeout: 30s

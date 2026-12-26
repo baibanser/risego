@@ -5,7 +5,7 @@
 - `view/layout/base.html`：布局/基础模板（`{block}` + `{__CONTENT__}`）
 - `view/index/index.html`：`{extend}` 继承 + 变量/条件/循环 + 过滤器
 - `view/partials/footer.html`：`{include}` 片段
-- `bootstrap/app.go`：`WithViewConfig`（`Globals`）与 `WithViewFuncs` 显式装配
+- `bootstrap/app.go`：`WithViewConfig`（`Globals`）与 `WithViewFuncs` 显式装配，基础设施中间件经 `UseInfrastructure` 装配
 
 ## 运行
 
@@ -13,6 +13,9 @@
 go run ./examples/template serve
 curl http://localhost:8080/
 ```
+
+从示例目录内运行也可（`cd examples/template && go run . serve`）；可用环境变量 `TEMPLATE_DIR` 指定模板目录，
+`RISEGO_APP_ADDR`（兼容 `APP_ADDR`）指定监听地址。
 
 ## 模板门禁与诊断
 

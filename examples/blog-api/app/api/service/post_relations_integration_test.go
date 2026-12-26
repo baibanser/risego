@@ -4,17 +4,15 @@ package service_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/baibanser/risego/v2/cache/memory"
-	"github.com/baibanser/risego/v2/errs"
 	"github.com/baibanser/risego/v2/examples/blog-api/app/api/model"
 	"github.com/baibanser/risego/v2/examples/blog-api/app/api/service"
 	"github.com/baibanser/risego/v2/orm"
 )
 
-// 文章列表声明式关联：Paged index 按 include 显式 Preload，批量查询避免 N+1；
+// 文章列表声明式关联：分页按 include 显式 Preload，批量查询避免 N+1；
 // 未请求 include 时查询数不增加，缺失作者不 panic。
 func TestPostServicePaginateWithRelations(t *testing.T) {
 	ctx := context.Background()
@@ -87,19 +85,5 @@ func TestPostServicePaginateWithRelations(t *testing.T) {
 	}
 	if plain.Items[0].Author != nil || plain.Items[0].Comments != nil {
 		t.Fatalf("未请求 include 时不应加载关系字段: %+v", plain.Items[0])
-	}
-}
-
-// 不存在的用户更新/删除应保持 ErrNotFound 语义。
-func TestUserServiceUpdateMissing(t *testing.T) {
-	ctx := context.Background()
-	db := openBlogTestDB(t)
-	repo := orm.New[model.User](db)
-	svc := service.NewUserService(db, repo, memory.New())
-	if _, err := svc.Update(ctx, 123456, service.UpdateUserInput{Username: "nobody", Email: "nobody@example.com"}); !errors.Is(err, errs.ErrNotFound) {
-		t.Fatalf("Update 不存在用户应 ErrNotFound，实际: %v", err)
-	}
-	if _, err := svc.Patch(ctx, 123456, service.PatchUserInput{Email: orm.Some("nobody@example.com")}); !errors.Is(err, errs.ErrNotFound) {
-		t.Fatalf("Patch 不存在用户应 ErrNotFound，实际: %v", err)
 	}
 }

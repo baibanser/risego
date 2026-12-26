@@ -10,7 +10,8 @@ import (
 	"github.com/baibanser/risego/v2/migrate"
 )
 
-// v1.7.11 P3：官方 blog-api 迁移烟雾测试（隔离 schema；testing.Short 自动跳过）。
+// 官方 blog-api 迁移烟雾测试（隔离 schema；testing.Short 自动跳过）：
+// Migrate → 表存在 → Status 全部 applied → Rollback 清理。
 func TestBlogAPIMigrationsSmoke(t *testing.T) {
 	ctx := context.Background()
 	pool, err := database.Open(ctx, database.Options{DSN: testpg.DSN(t)})
@@ -38,12 +39,13 @@ WHERE table_schema = current_schema() AND table_name IN ('user', 'post', 'commen
 			t.Fatalf("第 %d 条迁移未应用: %+v", i, row)
 		}
 	}
+	// 单次 Migrate 为一个批次，Rollback(step=1) 回滚该批次全部 4 个迁移。
 	if err := r.Rollback(ctx, ms, 1); err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
 	tables, err = db.QueryRaw(ctx, `SELECT table_name FROM information_schema.tables
 WHERE table_schema = current_schema() AND table_name IN ('user', 'post', 'comment')`)
 	if err != nil || len(tables) != 0 {
-		t.Fatalf("回滚后 user/post/comment 应删除: %v err=%v", tables, err)
+		t.Fatalf("回滚后 user/post/comment 应全部删除: %v err=%v", tables, err)
 	}
 }

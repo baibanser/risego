@@ -77,3 +77,17 @@ func TestUserServiceCRUDAndDetailCache(t *testing.T) {
 		t.Fatalf("重复 Delete 应返回 ErrNotFound，实际: %v", err)
 	}
 }
+
+// 不存在的用户更新/删除应保持 ErrNotFound 语义。
+func TestUserServiceUpdateMissing(t *testing.T) {
+	ctx := context.Background()
+	db := openBlogTestDB(t)
+	repo := orm.New[model.User](db)
+	svc := service.NewUserService(db, repo, memory.New())
+	if _, err := svc.Update(ctx, 123456, service.UpdateUserInput{Username: "nobody", Email: "nobody@example.com"}); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("Update 不存在用户应 ErrNotFound，实际: %v", err)
+	}
+	if _, err := svc.Patch(ctx, 123456, service.PatchUserInput{Email: orm.Some("nobody@example.com")}); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("Patch 不存在用户应 ErrNotFound，实际: %v", err)
+	}
+}

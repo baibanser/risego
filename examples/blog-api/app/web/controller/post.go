@@ -66,9 +66,8 @@ func (c *PostController) Index(ctx *risego.Context) error {
 	if curPage > lastPage {
 		curPage = lastPage
 	}
-	// 分页基址使用路由静态路径，不取请求 URL.Path（P2-01：避免不可信路径进入受信分页 HTML）。
-	// V2.0.1/ADR-093：分页 HTML 交给 paginate.Links（±2 窗口 + 首尾页/省略号折叠），
-	// 控制器只负责构造 PageInfo 并保留 kw 搜索词，不再手写页码链接。
+	// 分页基址使用路由静态路径，不取请求 URL.Path（避免不可信路径进入受信分页 HTML）。
+	// 分页 HTML 交给 paginate.Links（当前页 ±2 + 首尾页/省略号折叠），保留 kw 搜索词。
 	pageInfo := res.PageInfo("/")
 	if kw != "" {
 		pageInfo.Query.Set("kw", kw)
@@ -88,7 +87,7 @@ func (c *PostController) Index(ctx *risego.Context) error {
 func (c *PostController) Show(ctx *risego.Context) error {
 	id, err := ctx.ParamInt64E("id")
 	if err != nil {
-		return err // 非法 id → 422
+		return err
 	}
 	if id <= 0 {
 		return errs.ErrNotFound.WithMessage("文章不存在")
@@ -154,7 +153,7 @@ func (c *PostController) Create(ctx *risego.Context) error {
 func (c *PostController) Delete(ctx *risego.Context) error {
 	id, err := ctx.ParamInt64E("id")
 	if err != nil {
-		return err // 非法 id → 422
+		return err
 	}
 	if id <= 0 {
 		return errs.ErrNotFound.WithMessage("文章不存在")

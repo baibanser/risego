@@ -7,19 +7,19 @@ PostgreSQL + 泛型 ORM 的可选后端与 `-tags integration` 集成测试。
 
 ## 目录结构
 
-~~~text
+```text
 examples/multi-module/
 ├── main.go
 ├── config/
 │   ├── catalog.yaml        # catalog 模块配置示例（RISEGO_CATALOG_* 覆盖）
 │   ├── orders.yaml         # orders 模块独立配置示例（RISEGO_ORDERS_* 覆盖）
-│   └── database.yaml       # 可选 PostgreSQL 配置示例
+│   └── database.yaml       # 可选 PostgreSQL 配置示例（DSN 为空时使用内存仓储）
 ├── bootstrap/
-│   ├── app.go              # 唯一显式装配点：New（内存）/ NewWithDB（ORM）
-│   ├── config_test.go      # 模块配置加载/覆盖测试
-│   ├── app_test.go         # 未认证 401 / 认证后业务流程 / 校验失败
+│   ├── app.go              # 唯一显式装配点：New（读模块配置，可选 DSN）/ NewWithDB（ORM）
+│   ├── config_test.go      # 模块配置加载/覆盖/未知字段拒绝测试
+│   ├── app_test.go         # New 加载配置 + 未认证 401 / 认证后业务流程 / 校验失败
 │   ├── app_pg_integration_test.go # -tags integration：迁移 + ORM + HTTP 全链路
-│   └── module_boundary_test.go # 跨模块与模块内依赖方向守卫
+│   └── module_boundary_test.go # 跨模块与模块内依赖方向守卫（与 starter 模板一致）
 ├── database/migrations/    # catalog_products / multi_orders 迁移
 ├── routes/auth.go          # 共享 RequireAuth 认证包装
 └── app/
@@ -36,7 +36,7 @@ examples/multi-module/
         ├── service/        # 定义 Catalog 接口，由 bootstrap 注入 catalog 实现；支持 ORM
         ├── validate/
         └── routes/order.go
-~~~
+```
 
 ## 模块边界
 
@@ -49,11 +49,11 @@ examples/multi-module/
 
 ## 生成与接线
 
-`rise make:module <module>` 只创建标准目录/`app/<module>/routes/doc.go`/基础测试与 README，不修改 bootstrap；
-资源路由由 `rise make:crud <Name> --dir <module>` 生成到 `app/<module>/routes/<table>.go`。
-装配层显式构造并注册（伪代码）：
+`rise make:module <module>` 只创建标准目录/`app/<module>/module.go`/基础测试与 README，不修改 bootstrap；
+资源路由由 `rise make:resource <Name> --dir <module>` 生成到 `app/<module>/routes/<table>.go`。
+装配层显式构造并注册（示意）：
 
-~~~text
+```text
 catalogSvc := catalogservice.NewProductService()
 orderSvc := ordersservice.NewOrderService(catalogSvc)
 app.Routes(func(r *risego.Router) {
@@ -62,34 +62,38 @@ app.Routes(func(r *risego.Router) {
         ordersroutes.RegisterOrderRoutes(g, orderscontroller.NewOrderController(orderSvc), routes.RequireAuth)
     })
 })
-~~~
+```
 
 ## 运行与测试
 
-~~~bash
+```bash
 cd examples/multi-module
-go run .                    # 内存仓储：监听 :8080；/healthz 公开，/api/v1/products 与 /api/v1/orders 需认证
-go test ./...               # 覆盖 HTTP 冒烟、校验、模块配置、模块依赖方向（由根模块 go test ./... 一并执行）
+go run .                    # 读取模块配置；默认内存仓储：/healthz 公开，/api/v1/products 与 /api/v1/orders 需认证
+go test ./...               # HTTP 冒烟、模块配置、模块依赖方向（由根模块 go test ./... 一并执行）
 
 # 本机 PostgreSQL 集成（迁移 + ORM + HTTP；复用 internal/testpg 隔离 schema）
 RISEGO_TEST_PG_DSN='postgres://root:root@localhost:5432/risego_gov_test?sslmode=disable' \
   go test -tags integration ./examples/multi-module/... -count=1
-~~~
+```
+
+配置了 `RISEGO_DATABASE_DSN`（或 `config/database.yaml` 的 `dsn`）时，`bootstrap.New` 会打开 PostgreSQL
+并启用 ORM 仓储（同时注册 `StageClose` 关闭钩子）；DSN 为空时保持内存仓储。
 
 ## 模块配置约定（ADR-068）
 
 模块配置文件固定 `config/<module>.yaml`，由模块消费方定义类型并在 bootstrap 显式加载：
 
-~~~text
+```text
 type CatalogConfig struct {
     Currency     string        `yaml:"currency"`
     RefreshAfter time.Duration `yaml:"refresh_after"`
 }
 cfg, err := config.Load[CatalogConfig]("catalog", config.WithDir("config"))
-~~~
+```
 
 - 环境变量覆盖按 Go 字段名大写：`RISEGO_CATALOG_CURRENCY` / `RISEGO_CATALOG_REFRESHAFTER`、`RISEGO_ORDERS_DEFAULTQUANTITY`（Go 字段名整体大写；嵌套字段用 `_` 连接）。
-- 每个模块使用独立 `config/<module>.yaml`（示例含 `catalog.yaml` 与 `orders.yaml`）与独立 env 前缀（`RISEGO_CATALOG_*` / `RISEGO_ORDERS_*`），互不串扰；与全局基础设施配置（`database.yaml`/`auth.yaml` 等）不隐式合并；未知 YAML 字段在 `config.Load` 启动期报错。
+- 每个模块使用独立 `config/<module>.yaml`（示例含 `catalog.yaml` 与 `orders.yaml`）与独立 env 前缀（`RISEGO_CATALOG_*` / `RISEGO_ORDERS_*`），互不串扰；与全局基础设施配置不隐式合并；未知 YAML 字段在 `config.Load` 启动期报错。
+- 本示例的 `bootstrap.New` 在启动时严格加载 `catalog.yaml`、`orders.yaml`、`database.yaml`，未知键或非法值会直接返回错误（fail-fast）。
 
 接口：
 
@@ -98,8 +102,3 @@ cfg, err := config.Load[CatalogConfig]("catalog", config.WithDir("config"))
 - `GET /api/v1/orders`、`GET /api/v1/orders/{id}`、`POST /api/v1/orders`
 
 `POST /api/v1/orders` 会通过注入的 `Catalog` 接口读取商品名称（已验证跨模块经接口协作，无内部包 import）。
-
-## 对应 AI 任务
-
-- 模块化结构与边界：[T01-user-crud](../../docs/ai-tasks/T01-user-crud.md)（多模块/CRUD 目录与依赖方向参照）
-- 任务集总入口：[docs/ai-tasks.md](../../docs/ai-tasks.md)；示例矩阵见 [examples/README.md](../README.md)

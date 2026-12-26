@@ -8,8 +8,7 @@ import (
 	"github.com/baibanser/risego/v2/paginate"
 )
 
-// V2.0.1/ADR-093：分页 HTML 由 paginate.Links 统一生成，默认 ±2 窗口、
-// 首尾页与省略号折叠；本测试锁定示例依赖的该能力，替代已移除的手写 buildPageLinks。
+// 分页 HTML 由 paginate.Links 统一生成，默认 ±2 窗口、首尾页与省略号折叠。
 func TestPaginationLinksWindow(t *testing.T) {
 	pi := paginate.PageInfo{
 		Page: 5, PerPage: 5, Total: 100, BaseURL: "/", Query: url.Values{"kw": {"Go 入门"}},
@@ -31,7 +30,6 @@ func TestPaginationLinksWindow(t *testing.T) {
 	if strings.Contains(got, ">11<") {
 		t.Fatalf("窗口外页码不应渲染: %s", got)
 	}
-
 	// 非页码查询参数保留并转义；page 参数不重复。
 	if !strings.Contains(got, "kw=Go+%E5%85%A5%E9%97%A8") {
 		t.Fatalf("搜索词未保留: %s", got)
@@ -39,7 +37,6 @@ func TestPaginationLinksWindow(t *testing.T) {
 	if !strings.Contains(got, "page=6") {
 		t.Fatalf("缺少下一页链接: %s", got)
 	}
-
 	// 单页返回空 HTML。
 	if got := string(paginate.Links(paginate.PageInfo{Page: 1, PerPage: 5, Total: 3, BaseURL: "/"})); got != "" {
 		t.Fatalf("单页不应输出分页条: %q", got)
