@@ -1,0 +1,3960 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架">
+      
+      
+      
+        <link rel="canonical" href="https://baibanser.github.io/risego/02-%E6%80%BB%E4%BD%93%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/">
+      
+      
+        <link rel="prev" href="../01-%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82%E4%B8%8E%E6%80%BB%E4%BD%93%E8%A7%84%E5%88%92/">
+      
+      
+        <link rel="next" href="../architecture-boundaries/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>架构设计 - RiseGo Framework</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../css/manual.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#02risego-framework" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href=".." title="RiseGo Framework" class="md-header__button md-logo" aria-label="RiseGo Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            RiseGo Framework
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              架构设计
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/baibanser/risego" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    baibanser/risego
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="RiseGo Framework" class="md-nav__button md-logo" aria-label="RiseGo Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    RiseGo Framework
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/baibanser/risego" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    baibanser/risego
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    首页
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    快速开始
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发手册
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    开发手册
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    手册序言
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/01-basics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    基础
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/02-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/03-routing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    路由
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/04-controller/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    控制器
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/05-request/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    请求
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/06-response/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    响应
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/07-database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数据库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/08-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/09-view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    视图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/10-template/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    模板
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/11-errors-logging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误和日志
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/12-debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    调试
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/13-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    验证
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/14-misc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    杂项
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/15-cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    命令行
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/16-extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    扩展库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/17-security-performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全和性能
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/18-appendix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    附录
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    按任务指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    迁移与弃用
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    迁移与弃用
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    迁移总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/tp51-to-risego/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TP5.1 → RiseGo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v1-to-v2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v1.x → v2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 开发任务
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI 开发任务
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-context/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 上下文入口
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    总入口
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T01-user-crud/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T01 用户完整 CRUD
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T02-order-outbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T02 订单 + Outbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T03-relation-list/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T03 关联列表
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T04-cache-detail/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T04 详情缓存
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T05-race-fix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T05 并发修复
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T06-zero-wire-module/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T06 零接线模块
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T07-pagination-filter-sort/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T07 分页过滤排序
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T08-tp-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T08 TP 验证
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T09-route-options-patch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T09 路由选项与 PATCH
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T10-template-l2-pagination/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T10 模板 L2 与分页
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T11-tp51-legacy-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T11 TP5.1 旧库迁移
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T12-add-tests-no-api-change/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T12 增补测试
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T13-pg18-orm-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T13 PG18 ORM 集成
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T14-second-module-boundary-conflict/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T14 模块边界与冲突
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T15-docs-skills-fix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T15 文档/Skills 修复
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-task-ledger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    任务结果台账
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-task-runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    运行证据约定
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    参考手册
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    参考手册
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    参考总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../01-%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82%E4%B8%8E%E6%80%BB%E4%BD%93%E8%A7%84%E5%88%92/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    总体规划
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0. 文档信息
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-31" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 技术选型（冻结，继承总纲 §3.1）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 分层与依赖规则（强制）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. 分层与依赖规则（强制）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 包依赖图
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-depguard-ci" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 规则（关键分层由 depguard/架构测试校验，违反即 CI 失败）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-adr-063v180" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 包层级清单（ADR-063，v1.8.0）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 设计原则
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 应用生命周期
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 优雅停机（顺序固定，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 装配（唯一合法形态）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-d09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 请求生命周期（D09 缓冲模型）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. 请求生命周期（D09 缓冲模型）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#71-tp51-hook-adr-080rg20-044" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.1 TP5.1 Hook 映射（ADR-080，RG20-044 已落地）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-71" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. 应用目录约定（总纲 §7.1，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-123" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. 框架仓库结构（总纲 §12.3，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-d16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. 配置（D16，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#v175" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        附：v1.7.5 生命周期与全局状态约定
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture-boundaries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构边界与包层级
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03-API%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API 设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../04-%E6%95%B0%E6%8D%AE%E5%BA%93%E4%B8%8EORM%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数据库与 ORM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../05-%E5%AE%9E%E6%96%BD%E4%B8%8E%E8%B4%A8%E9%87%8F%E9%AA%8C%E6%94%B6%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实施与验收
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06-%E9%94%99%E8%AF%AF%E6%A8%A1%E5%9E%8B%E4%B8%8E%E9%94%99%E8%AF%AF%E7%A0%81%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_7_9" id="__nav_7_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    模板系统
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    模板系统
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    专项设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构与流水线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API 与诊断
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/syntax/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    语法与词法
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/variables/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    变量与空值
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/conditions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    条件与表达式
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/loops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    循环
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/include/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    include
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/layout/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    布局
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/inheritance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    继承
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/functions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    模板函数
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/filters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    过滤器
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/errors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误码与排查
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/migration-thinkphp51/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TP5.1 迁移对照
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/ai-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 规则
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    可运行示例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能基线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    覆盖率
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security-checklist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全清单
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../queue-contract/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    队列契约
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../idempotency/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    幂等处理规范
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-checklist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    发布清单
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-2026-12-12/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    验收审计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-2026-12-17/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    治理审计（2026-12-17）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-2026-12-18/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    能力复核与整改（2026-12-18）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    English
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    English
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/handler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Handlers & Context
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/routing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Routing & Groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/middleware/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Middleware
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/orm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Database & ORM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Queue & Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/error-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Error Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security & Identity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/support/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Support Policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0. 文档信息
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-31" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 技术选型（冻结，继承总纲 §3.1）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 分层与依赖规则（强制）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. 分层与依赖规则（强制）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 包依赖图
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-depguard-ci" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 规则（关键分层由 depguard/架构测试校验，违反即 CI 失败）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-adr-063v180" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 包层级清单（ADR-063，v1.8.0）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 设计原则
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 应用生命周期
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 优雅停机（顺序固定，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 装配（唯一合法形态）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-d09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 请求生命周期（D09 缓冲模型）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. 请求生命周期（D09 缓冲模型）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#71-tp51-hook-adr-080rg20-044" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.1 TP5.1 Hook 映射（ADR-080，RG20-044 已落地）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-71" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. 应用目录约定（总纲 §7.1，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-123" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. 框架仓库结构（总纲 §12.3，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-d16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. 配置（D16，已定）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#v175" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        附：v1.7.5 生命周期与全局状态约定
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="02risego-framework">文档 02：RiseGo Framework 总体架构设计规范<a class="headerlink" href="#02risego-framework" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>现行设计规范 · 分层、依赖规则、生命周期、装配</p>
+</blockquote>
+<hr />
+<h2 id="0">0. 文档信息<a class="headerlink" href="#0" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>文档编号</td>
+<td>02</td>
+</tr>
+<tr>
+<td>版本</td>
+<td>2.1.6（现行，随框架版本更新）</td>
+</tr>
+<tr>
+<td>状态</td>
+<td>现行（持续维护，M0 初稿已作废）</td>
+</tr>
+<tr>
+<td>上游依据</td>
+<td>总纲 §3、§4、§7、§11.5、§12.3</td>
+</tr>
+<tr>
+<td>关联文档</td>
+<td>03（HTTP 层 API）、04（数据层）、06（错误模型）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1-31">1. 技术选型（冻结，继承总纲 §3.1）<a class="headerlink" href="#1-31" title="Permanent link">&para;</a></h2>
+<p>Go ≥ 1.27（v1.3.3 起，原 D15 废止）· <code>net/http</code>（D01）· 自研路由适配 + <code>ServeMux</code>（D02）· <code>pgx/v5</code> + <code>pgxpool</code> · <code>go-playground/validator/v10</code>（D08）· <code>cobra</code> · <code>slog</code> · Prometheus · OTel · <code>shopspring/decimal</code>（D18）· Argon2id · 集成测试通过 <code>RISEGO_TEST_*</code> 环境变量接入真实 PostgreSQL/Redis（CI services；v1.7.7 起移除 testcontainers 自动容器依赖）。</p>
+<p>明确不引入（总纲 §3.2）：Gin/Echo/Chi/Fiber、GORM/Ent、sqlx、任何全局注册表、<code>init()</code> 副作用、包级可变单例。已登记存量兼容例外仅限 ADR-025/ADR-052（<code>auth.SetCanFunc</code>/<code>auth.Can</code>/<code>middleware.RequirePermission</code>），v2.x 内保留兼容、后续 major 评审清退计划；不得新增包级可变状态。</p>
+<hr />
+<h2 id="2">2. 分层与依赖规则（强制）<a class="headerlink" href="#2" title="Permanent link">&para;</a></h2>
+<h3 id="21">2.1 包依赖图<a class="headerlink" href="#21" title="Permanent link">&para;</a></h3>
+<div class="language-text highlight"><pre><span></span><code>            ┌──────────────────────────────┐
+            │  risego（根包）               │
+            │  App / Context / Handler     │
+            └──────────────┬───────────────┘
+                           │ 只允许根包向下依赖
+   ┌───────────┬───────────┼───────────┬────────────┐
+   ▼           ▼           ▼           ▼            ▼
+router    middleware   database     validate    session/cache
+   │           │           │            │            │
+   └───────────┴─────┬─────┴────────────┴────────────┘
+                     ▼
+              internal/*（实现细节）
+
+  第 0 层：errs（ADR-001）——可被任何包引用，自身零框架依赖
+</code></pre></div>
+<h3 id="22-depguard-ci">2.2 规则（关键分层由 depguard/架构测试校验，违反即 CI 失败）<a class="headerlink" href="#22-depguard-ci" title="Permanent link">&para;</a></h3>
+<ol>
+<li><code>errs</code>（第 0 层）：不 import 任何框架包；被所有层引用。</li>
+<li><code>database</code>、<code>orm</code>、<code>validate</code>、<code>cache</code>、<code>queue</code> MUST NOT 依赖根包 <code>risego</code>（可依赖 <code>errs</code>）；可选集成包 <code>plugin</code>、<code>openapi</code> 允许单向依赖根包且根包不得反向依赖（ADR-039；<code>orm/cache/queue/view/plugin/openapi</code> 与根包依赖边界由 depguard 门禁）。</li>
+<li>需要 <code>*risego.Context</code> 的能力（如 <code>ctx.Bind</code>）由根包实现，底层调用 <code>validate</code>，不得反向。</li>
+<li><code>internal/</code> 不对外承诺；公开包 MUST NOT 导出 <code>internal</code> 类型（评审规范）。</li>
+<li>框架包 MUST NOT import 任何 <code>app/...</code> 或 <code>examples/...</code> 路径（由 <code>internal/archcheck</code> 测试校验）；<code>database</code> MUST NOT import <code>router</code>（P1）。</li>
+<li>可选重依赖隔离（总纲 §3.5）：云 SDK 类驱动独立 module（如 <code>risego-storage-s3</code>），核心 <code>require</code> 不出现。</li>
+<li>可选顶层 <code>idempotency</code> 包（ADR-047）：仅依赖 <code>errs</code>、<code>database</code> 与标准库，MUST NOT 依赖根包 <code>risego</code>（depguard 校验）；不提供隐式 HTTP 中间件，控制器/服务通过 <code>Run/RunTx</code> 在业务事务内组合（幂等记录、业务写、Outbox 同事务）。</li>
+<li>多租户底层包 <code>tenant</code>（ADR-048）：仅依赖标准库与 <code>errs</code>，MUST NOT 依赖根包 <code>risego</code> 或中间件/数据层（depguard 校验）；提供租户 ID 校验、<code>context.Context</code> 传播（<code>WithID/FromContext/Require</code>）与幂等 scope/唯一键命名空间辅助（<code>Scope/UniqueKey</code>）。<code>orm</code>/<code>middleware</code>/<code>idempotency</code> 等可单向引用；缺失/非法租户 MUST fail-closed，不得回退默认租户。</li>
+</ol>
+<h3 id="23-adr-063v180">2.3 包层级清单（ADR-063，v1.8.0）<a class="headerlink" href="#23-adr-063v180" title="Permanent link">&para;</a></h3>
+<p>权威机器清单见 <a href="../package-layers.json"><code>docs/package-layers.json</code></a>，人类说明与新增准入清单见 <a href="../architecture-boundaries/"><code>docs/architecture-boundaries.md</code></a>：</p>
+<ul>
+<li><strong>core（核心包集合）</strong>：全部 Starter 模板（<code>minimal</code> 与 <code>api/web/admin</code>）及 <code>make:resource</code>（<code>make:crud</code> 兼容别名）模板允许直接 import 的公开包集合及其传递依赖；包级 import 闭包不等于默认装配清单（<code>minimal</code> 仅装配其中最小子集，是否默认装配见 <code>docs/architecture-boundaries.md</code> §2 与 <code>symbol_exceptions</code>）；模板只允许 import core，core 不得依赖 optional/professional。</li>
+<li><strong>optional（可选设施层）</strong>：通用但需显式 import/配置才生效的设施、驱动与扩展；可依赖 core/optional，不得依赖 professional。</li>
+<li><strong>professional（专业层）</strong>：企业治理、安全协议与契约扩展能力；显式 opt-in、默认关闭/不装配。</li>
+<li>混合包（根包、<code>middleware</code>、<code>database</code>、<code>orm</code>、<code>auth</code>、<code>metrics</code> 等）中的专业/可选能力登记于 <code>symbol_exceptions</code>（有效层 + 默认状态 + 理由）；当前 <code>queue/driver/redisbackend</code> 在 <code>surface_exempt</code> 中登记为 api-surface 深度例外。</li>
+<li>新增公开包/符号/Option 必须归层、附 ADR、默认行为不变（显式 opt-in）、同步文档/Skills/示例，且不得让默认模板引入非 core 包；详见 ADR-063/ADR-064。</li>
+<li>默认 API 入口唯一表见 <code>docs/04-数据库与ORM设计规范.md</code> §0.1。</li>
+<li>Starter 模板分层（ADR-067）：<code>minimal</code> 为默认（仅 core 核心层），<code>api</code> 为生产设施模板，<code>web</code>/<code>admin</code> 为页面模板；三层入门见 <code>docs/quickstart.md</code>。模板只允许 import core 包；应用默认生成 <code>bootstrap/module_boundary_test.go</code>（ADR-068）。</li>
+</ul>
+<hr />
+<h2 id="3">3. 设计原则<a class="headerlink" href="#3" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>P1 核心不依赖业务</strong>：见 §2.2.5。</li>
+<li><strong>P2 应用级依赖与请求级数据分离</strong>：应用级（<code>*database.DB</code>、<code>cache.Store</code>、<code>queue.Backend</code>、<code>mail.Mailer</code>）启动期构造注入 Service；请求级（<code>*risego.Context</code>）只在 HTTP 层流动，可作 <code>context.Context</code> 传递；事务级（<code>*database.Tx</code>）显式参数，仅事务闭包内有效。</li>
+<li><strong>P3 显式依赖</strong>：不存在 <code>risego.Xxx()</code> 全局获取；依赖关系在 <code>bootstrap</code> 一处可读（D03）。存量包级兼容例外仅限 ADR-052 登记项（计划 v2.0 移除），新代码禁止使用或新增。</li>
+<li><strong>P4 接口只在解耦边界引入</strong>：仅 <code>cache.Store</code>、<code>queue.Backend</code>、<code>storage.Store</code>、<code>mail.Mailer</code>、<code>database.Executor</code>、<code>session.Store</code> 必须接口化；禁止为每个 Service 造接口。</li>
+<li><strong>P5 公开 API 稳定优先</strong>：兼容政策见文档 05 §8。</li>
+</ul>
+<hr />
+<h2 id="4">4. 应用生命周期<a class="headerlink" href="#4" title="Permanent link">&para;</a></h2>
+<div class="language-text highlight"><pre><span></span><code>New（装配：config → pool → db → components → services → routes）
+  → 可选校验（config:check 语义内嵌）
+  → Run：http.Server ListenAndServe
+  → SIGTERM / SIGINT
+  → 优雅停机（顺序固定，见 §5）
+</code></pre></div>
+<ol>
+<li>装配发生在 <code>bootstrap</code>，运行期无容器解析（D03）。草稿架构图中的 <code>Container</code> 已移除。</li>
+<li><code>App</code> 持有的 <code>DatabasePinger</code>（通常为 <code>*database.DB</code>，经 <code>WithDB</code> 注入）用于 <code>/readyz</code> 健康检查（ADR-024），并在 StageFlush 前自动调用可选的 <code>WaitOnCommit</code>；<code>App</code> <strong>不负责</strong> <code>Close</code> DB/Redis，资源关闭必须由 bootstrap 注册 <code>StageClose</code> hook（Starter 默认注册）或在退出路径自行完成。业务代码从 bootstrap 注入获取自己的引用，MUST NOT 经 <code>App</code> 取用（文档 03 §4.2）。迁移、队列 worker 装配等由 bootstrap 经 <code>cli.Options</code> 等显式注入，不由 <code>App</code> 持有。</li>
+<li>子进程模式（推荐默认）：<code>queue:work</code>、<code>schedule:run</code> 为独立进程，复用同一 <code>bootstrap.New</code>，跳过 HTTP Server；由 CLI 信号 context 驱动组件自身 <code>Run</code>/<code>WithShutdownTimeout</code> 排空。</li>
+<li><code>StageScheduler</code>/<code>StageQueue</code> 只是停机阶段 hook 顺序槽位，App 不拥有也不自动排空 Scheduler/Queue；进程内使用时必须由 bootstrap 显式注册取消+等待 hook，且组件 <code>WithShutdownTimeout</code> 必须严格小于 <code>min(App 阶段预算, HookTimeout, 剩余 TotalTimeout)</code>，否则 App 超时后可能继续关闭 DB 与组件收尾重叠。注意：App 默认 <code>StageScheduler=15s</code>/<code>StageQueue=30s</code>，而 Queue Worker 与 Scheduler Runner 的默认 <code>WithShutdownTimeout</code> 均为 30s，<strong>默认值不能直接组合</strong>；独立 <code>schedule:run</code>/<code>queue:work</code> 进程不受此组合约束（由组件自身排空）。</li>
+<li>全局中间件双链（ADR-102）：<code>App.UseInfrastructure</code> 装配基础设施链（观测/恢复/安全头/CORS/BodyLimit 等，作用于全部请求含内置 <code>/healthz</code>、<code>/readyz</code> 与自鉴权 <code>/metrics</code>）；<code>App.Use</code> 装配业务链（TokenAuth/RateLimit/Session/CSRF 等，不作用于上述基础设施端点）。保留端点 <code>/healthz</code>、<code>/readyz</code>、<code>/metrics</code> 必须独立于业务鉴权/限流/Session，其 405 兜底同样仅应用基础设施链（ADR-103）；Starter <code>api/web/admin</code> 按双链装配，<code>minimal</code> 基础中间件走基础设施链。请求级身份（<code>Context</code> 内嵌 context 与 <code>Request().Context()</code>）经 <code>SetUser</code>/<code>SetTenantID</code>/<code>SetContext</code> 单一入口同步（ADR-103）。</li>
+</ol>
+<hr />
+<h2 id="5">5. 优雅停机（顺序固定，已定）<a class="headerlink" href="#5" title="Permanent link">&para;</a></h2>
+<div class="language-text highlight"><pre><span></span><code>SIGTERM
+ → 停止接受新连接（Server.Shutdown 带超时）
+ → 等待 in-flight 请求完成（默认 15s）
+ → 执行 StageScheduler hook（如进程内 schedule.Runner 取消+等待；默认独立进程自行排空）
+ → 执行 StageQueue hook（如进程内 queue.Worker 取消+等待；默认独立进程自行排空）
+ → 自动排空 OnCommit 回调（WithDB 句柄实现 WaitOnCommit；使用剩余总预算）
+ → 刷新日志与 trace exporter
+ → 执行 StageClose hook（Starter 中关闭 DB 池、Redis；App 本身不 Close）
+ → 退出
+</code></pre></div>
+<p>超时超过时记录 <code>shutdown_timeout</code>，强制退出非零码。</p>
+<p>v1.7.11（ADR-036）：queue worker 停机由 <code>WithShutdownTimeout</code> 控制宽限期（默认 30s，与上图一致）：
+停止认领后在途任务不立即取消，宽限期满取消任务 ctx 并通过显式失败/重试路径立即重排（不再依赖租约过期）。
+V2.0/ADR-084 加固：宽限期从停机信号开始计时（含清理阶段），已认领未派发任务共享单次 5s 预算立即重排（耗尽后依赖租约过期），续期协程在任务收尾前取消并 join；构造器 panic/nil Job 按 payload 还原失败归档，不击穿 worker 进程。</p>
+<p>v1.7.19 复核整改（ADR-053）：<code>schedule.Runner</code> 同样提供 <code>WithShutdownTimeout</code>（默认 30s）：停机后停止新调度，任务执行 ctx 与停机信号解耦并在宽限期内等待在跑任务完成，宽限期满才取消任务 ctx 并等待退出；锁续期与释放使用与停机信号解耦的 ctx。ADR-103 补充：宽限期满取消后再做同长度硬等待，任务仍不响应取消则返回 <code>timeout</code> 错误（未退出 goroutine 仍在后台运行）；<code>RunOnce</code> 的任务 ctx 直接继承调用方取消，不再用 <code>context.WithoutCancel</code> 解耦。StageScheduler hook 应返回 <code>runner.Run(ctx)</code> 的 error，使其进入 <code>App.Shutdown</code> 的 <code>shutdownErr</code> 错误汇总（可参考示例 <code>examples/snippets/lifecycle</code> 的 <code>AttachScheduler</code> 模式）。</p>
+<p>v1.7.0（ADR-025）：可用 <code>risego.WithShutdownConfig(ShutdownConfig{TotalTimeout, StageTimeout, HookTimeout})</code>
+配置总预算（默认 60s）与阶段/hook 超时；忽略 ctx 的 hook 超时后不再阻塞后续阶段。
+即使未显式调用，v1.7.1 起 App.Shutdown 也会在 StageFlush 前自动等待 WithDB 句柄的
+<code>WaitOnCommit</code>（*database.DB 已实现）；<code>DB.Close</code> 在启用有界执行器时另以 5s 宽限期排空。
+<code>config.Check</code> 仅校验 YAML 语法/存在性；类型化校验需经 <code>Options.ConfigSchemas</code> 显式注入。</p>
+<p><code>App.Shutdown</code> 只执行 HTTP 排空与已注册阶段 hook 顺序，不拥有 DB/Redis/Queue/Scheduler；<code>WithDB</code> 仅提供 readyz 与自动 <code>WaitOnCommit</code>，不调用 <code>Close</code>。Starter 在 bootstrap 注册 DB/Redis <code>StageClose</code> 与 OTel <code>StageFlush</code>；未注入 App 的资源由调用方关闭。进程内组件 hook 的取消等待超时 MUST 严格小于 App 阶段/Hook/剩余总预算，否则改用独立 <code>queue:work</code>/<code>schedule:run</code> 进程；hook MUST 尊重传入 ctx（Go 无法强制终止忽略 ctx 的 goroutine，超时后仅返回错误并允许其自行退出，契约见 ADR-083 与相关生命周期实现/测试；V2.0 历史审计记录位于仓库外工作区，未随仓库版本化）。</p>
+<p>v1.8 生命周期联动标准（F-14，<code>lifecycle_integration_test.go</code> 真实 PG/Redis/Queue/Scheduler 验收）：保持 App 与组件默认值不变，进程内同用按以下组合显式覆盖（10s &lt; 15s，20s &lt; 30s，且总和落在 60s 总预算内）：</p>
+<div class="language-text highlight"><pre><span></span><code>app := risego.New(risego.WithDB(db), risego.WithShutdownConfig(risego.ShutdownConfig{
+    TotalTimeout: 60 * time.Second,
+    StageTimeout: map[risego.ShutdownStage]time.Duration{
+        risego.StageScheduler: 15 * time.Second,
+        risego.StageQueue:     30 * time.Second,
+    },
+}))
+runner := schedule.New().WithShutdownTimeout(10 * time.Second) // 10s &lt; StageScheduler 15s
+worker := queue.NewWorker(queue.NewPostgresBackend(db), handlers,
+    queue.WithShutdownTimeout(20*time.Second)) // 20s &lt; StageQueue 30s
+// StageScheduler hook：cancel → 等待 runner.Run 返回并把其 error 作为 hook 错误返回（纳入 App shutdown 错误汇总，
+// 含任务忽略取消时的 timeout 错误，ADR-103）；StageQueue hook：cancel → 等待 worker.Run 返回。
+// StageClose hook 负责 db.Close()/redis.Close()；正在排空的组件先退出，DB/Redis 最后关闭。
+</code></pre></div>
+<hr />
+<h2 id="6">6. 装配（唯一合法形态）<a class="headerlink" href="#6" title="Permanent link">&para;</a></h2>
+<div class="language-text highlight"><pre><span></span><code>// bootstrap/app.go（示意；完整可编译实现见 examples/blog-api/bootstrap/app.go）
+func New(ctx context.Context) (*risego.App, error) {
+    cfg, err := config.Load[Config]("config")
+    if err != nil {
+        return nil, err
+    }
+    pool, err := database.Open(ctx, database.Options{
+        DSN: cfg.DB.DSN, MaxConns: cfg.DB.MaxConns,
+        MinConns: cfg.DB.MinConns, ConnMaxLifetime: cfg.DB.ConnMaxLifetime,
+    })
+    if err != nil {
+        return nil, err
+    }
+    db := database.New(pool)
+
+    cacheStore := memory.New()              // 生产替换 redis；见 cache/memory 包
+    users := service.NewUser(db, cacheStore) // 构造函数注入
+    api := handler.NewUserController(users)
+
+    app := risego.New(risego.WithDB(db)) // 其他 Option 按需传入，如 WithAddr/WithServerConfig
+    app.Routes(func(r *risego.Router) {
+        r.Group("/api/v1", func(g *risego.Group) {
+            g.Get("/users", api.Index)
+            g.Get("/users/{id}", api.Show)
+            g.Post("/users", api.Create)
+        })
+    })
+    return app, nil
+}
+</code></pre></div>
+<p><code>main.go</code> 只调用 <code>bootstrap.Run()</code>。</p>
+<hr />
+<h2 id="7-d09">7. 请求生命周期（D09 缓冲模型）<a class="headerlink" href="#7-d09" title="Permanent link">&para;</a></h2>
+<div class="language-text highlight"><pre><span></span><code>Accept → 全局中间件（Recover/RequestID/AccessLog/SecurityHeaders/CORS）
+ → 分组中间件 → Router 匹配 → 每请求新建 *Context（不池化）
+ → Handler（Bind → Service → 响应方法记录意图）
+ → 返回 error？丢弃缓冲响应，ErrorHandler 映射写出
+ → 缓冲响应写出（JSON/HTML/文件）→ 后置中间件（压缩/缓存头/指标）→ 请求结束丢弃 Context
+</code></pre></div>
+<p>流式例外（<code>ctx.Stream</code>/<code>ctx.SSE</code>）与 Context 生命周期规则（SEC-004 起每请求新建、不池化）见文档 03 §4.3/§5.3。</p>
+<h3 id="71-tp51-hook-adr-080rg20-044">7.1 TP5.1 Hook 映射（ADR-080，RG20-044 已落地）<a class="headerlink" href="#71-tp51-hook-adr-080rg20-044" title="Permanent link">&para;</a></h3>
+<p>RiseGo <strong>不新增通用 Hook/Behavior/标签总线</strong>，不提供 <code>Hook::add/listen</code> 全局注册表、行为类扫描、标签配置文件或请求级动态 Hook；拦截/事件/收尾分别由既有显式组件承担。10 个 TP5.1 Hook 固定替代位置：</p>
+<table>
+<thead>
+<tr>
+<th>TP Hook</th>
+<th>触发时机</th>
+<th>RiseGo 替代位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>app_init</code></td>
+<td>应用初始化后</td>
+<td><code>bootstrap.New</code> 中的显式初始化函数/依赖构造</td>
+</tr>
+<tr>
+<td><code>app_dispatch</code></td>
+<td>路由调度前</td>
+<td>最外层全局中间件或 <code>Router.Fallback</code>（ADR-074）</td>
+</tr>
+<tr>
+<td><code>app_begin</code></td>
+<td>请求开始</td>
+<td>全局中间件（<code>RequestID</code>/<code>AccessLog</code>/鉴权/限流等）</td>
+</tr>
+<tr>
+<td><code>module_init</code></td>
+<td>模块初始化</td>
+<td><code>app/&lt;module&gt;/module.go</code> 的 <code>Register</code>（装配期显式调用）</td>
+</tr>
+<tr>
+<td><code>action_begin</code></td>
+<td>控制器动作前</td>
+<td>路由/分组中间件；Handler 内显式前置调用</td>
+</tr>
+<tr>
+<td><code>view_filter</code></td>
+<td>视图输出过滤</td>
+<td>响应中间件改写缓冲响应；模板函数/配置（<code>WithViewFuncs</code> 等）</td>
+</tr>
+<tr>
+<td><code>app_end</code></td>
+<td>响应完成</td>
+<td>中间件 <code>next</code> 之后的收尾逻辑（<code>AccessLog</code>/<code>Metrics</code> 等）</td>
+</tr>
+<tr>
+<td><code>log_write</code></td>
+<td>写日志</td>
+<td><code>slog.Handler</code> 包装 / OTel</td>
+</tr>
+<tr>
+<td><code>response_send</code></td>
+<td>发送响应</td>
+<td>流式 <code>Stream</code>/<code>SSE</code> writer 包装或中间件后置处理</td>
+</tr>
+<tr>
+<td><code>response_end</code></td>
+<td>输出结束</td>
+<td><code>AccessLog</code> 等中间件收尾；不提供全局回调</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>拦截用中间件、领域事件用 <code>event.Bus</code>、写入/删除事件用 <code>orm.Hooks</code>、资源收尾用 <code>App.OnShutdown</code>/<code>bootstrap</code>；Hook 失败/取消语义由对应组件契约承担（ADR-066/083）。</li>
+<li><code>DevErrorHandler</code>（仅开发环境显式装配，<code>risego.WithErrorHandler(risego.DevErrorHandler{})</code>，生产 MUST 使用默认处理器）：<code>view.*</code> 错误输出转义 HTML 错误页，展示 <code>request_id</code>（若已写入）、路由模板/方法/路径、HTTP 状态、错误码、验证字段、完整 <code>cause</code> 链与文件/行列/片段/包含链；非 <code>view.*</code> 错误保持 <code>DefaultErrorHandler</code> 的产生安全包络与状态码，并在 JSON 顶层附加 <code>debug</code> 对象（<code>request_id</code>/<code>route</code>/<code>method</code>/<code>path</code>/<code>status</code>/<code>code</code>/<code>fields</code>/<code>cause</code> 链）。不实现 TP Trace 调试工具栏，不新增全局 Hook/Behavior 总线；生产默认处理器不泄漏 SQL/堆栈/内部路径（S17）。</li>
+</ul>
+<hr />
+<h2 id="8-71">8. 应用目录约定（总纲 §7.1，已定）<a class="headerlink" href="#8-71" title="Permanent link">&para;</a></h2>
+<div class="language-text highlight"><pre><span></span><code>myapp/
+├── app/{common,api,admin,&lt;module&gt;}/{controller,service,model,validate}/
+├── app/&lt;module&gt;/routes/&lt;resource&gt;.go   # make:resource 生成的模块路由（独立 routes 子包）
+├── app/command/{commands.go,&lt;name&gt;.go}  # make:command 生成命令与 commands.All() 注册表
+├── app/http/middleware/&lt;name&gt;.go        # make:middleware 生成中间件（func(next risego.Handler) risego.Handler）
+├── bootstrap/app.go      # 唯一装配点
+├── config/*.yaml
+├── database/{migrations,seeders,factories}/
+├── public/  view/  routes/{api,web,auth}.go  storage/{app,logs}/
+├── tests/  .env.example  go.mod  main.go
+</code></pre></div>
+<ol>
+<li>模块间 MUST NOT import 彼此 <code>service</code>；共享逻辑上移 <code>app/common</code>。</li>
+<li>v1 只有显式路由注册；TP 的 controller/action 习惯由 <code>rise make:resource</code>（<code>make:crud</code> 为兼容别名）展开为显式路由（D06，不反射扫描）。</li>
+<li>Controller/Service/Model/Validate 职责矩阵与禁止项见总纲 §7.2；Service 签名规范见文档 03 §11。</li>
+<li><code>make:resource</code>（<code>make:crud</code> 兼容别名）与 <code>make:model/service/controller/validate</code> 的 <code>--dir &lt;module&gt;</code> 为模块标识符（小写字母开头，仅 <code>a-z</code>、<code>0-9</code>、<code>_</code>），文件统一落到 <code>app/&lt;module&gt;/...</code>；绝对路径、路径穿越、分隔符与大写标识符在写入前拒绝。生成器先完成全部目标冲突预检，失败时不得遗留半套文件或覆盖已有文件。</li>
+<li>不同模块拥有各自 <code>app/&lt;module&gt;/...</code> 文件与独立 <code>config/&lt;module&gt;.yaml</code>；但 <code>make:resource</code> 默认路由路径为共享 <code>/api/v1/&lt;table&gt;</code>，跨模块生成同名资源（相同路由路径）会在写入前返回 <code>conflict</code>（提示已有模块与路由路径），不得生成半套文件；需要同表名多模块时使用不同资源名，或手写带独立前缀的显式路由（生成器当前不提供前缀选项）。<code>make:resource</code> 不向根 <code>routes/</code> 生成文件。</li>
+<li>模块路由生成到 <code>app/&lt;module&gt;/routes/&lt;resource&gt;.go</code>（<code>package routes</code>），导出 <code>Register&lt;Name&gt;Routes(g *risego.Group, ctrl *controller.&lt;Name&gt;Controller, auth func(risego.Handler) risego.Handler)</code>；认证包装由生成的 <code>bootstrap/modules_gen.go</code> 显式传入（starter 根 <code>routes/auth.go</code> 导出 <code>RequireAuth</code>），不依赖根 <code>routes</code> 私有 helper。已有旧项目根路由文件不自动迁移，按迁移说明人工接线。</li>
+<li>模块依赖方向（ADR-061）：<code>controller</code> 可依赖本模块 <code>service</code>/<code>validate</code>/<code>model</code> 与框架包；<code>service</code> 可依赖本模块 <code>model</code> 与 <code>app/common</code>/框架包；<code>validate</code>/<code>model</code> 只依赖框架/标准库；<code>routes</code> 只依赖本模块 <code>controller</code> 与框架路由包。模块 MUST NOT import 其他模块的 <code>controller</code>/<code>service</code>/<code>model</code>/<code>validate</code> 内部包；跨模块协作通过消费方定义的接口（<code>bootstrap</code> 注入实现）或 <code>app/common</code> 公共契约完成，事务边界保持在 <code>service</code> 层。</li>
+<li><code>app/common</code> 只放真正跨模块复用的模型、服务契约和支持代码，不提供 <code>controller</code>/<code>routes</code>，不属于业务模块；共享层不是 <code>make:module</code> 目标（使用 <code>make:module common</code> 返回 <code>invalid_argument</code>）。</li>
+<li><code>rise make:module &lt;module&gt;</code> 创建标准模块骨架 <code>app/&lt;module&gt;/{controller,service,model,validate,routes}/.gitkeep</code>、<code>app/&lt;module&gt;/routes/doc.go</code>（<code>package routes</code>）、<code>app/&lt;module&gt;/routes/routes_test.go</code>、生成式模块入口 <code>app/&lt;module&gt;/module.go</code>、模块 <code>README.md</code> 与 <code>config/&lt;module&gt;.yaml</code> 注释占位（已有配置不覆盖），并维护 <code>bootstrap/modules_gen.go</code> 标记区；不生成假业务代码、不修改 <code>bootstrap/app.go</code> 或根 <code>routes/*.go</code>。<code>make:resource</code> 为新模块生成资源时同样创建配置占位并在写入前执行跨模块路由冲突预检。模块标识符规则与 <code>--dir</code> 相同（小写字母开头，仅 <code>a-z0-9_</code>，拒绝 Go 关键字/<code>main</code>/<code>common</code>）；<code>make:module</code> 与 <code>make:resource</code> 可任意顺序，对已由 rise 生成的 module.go/README/routes 骨架幂等跳过/补齐（保留已生成的资源注册），已有用户手写文件冲突时拒绝且不留下半套文件。<code>api</code>/<code>admin</code> 允许幂等补齐骨架。</li>
+<li>模块配置约定（ADR-068）：模块配置文件固定 <code>config/&lt;module&gt;.yaml</code>，由模块消费方定义类型并在 bootstrap 显式 <code>config.Load[ModuleConfig](moduleDir)</code>；覆盖顺序为模块 env（<code>RISEGO_&lt;MODULE大写&gt;_&lt;Go字段名大写&gt;</code>，嵌套用 <code>_</code> 连接）&gt; 模块 YAML &gt; 零值/<code>config:"required"</code>；未知 YAML 字段启动期报错；与全局 <code>database/auth/app</code> 配置不做隐式合并；<code>config:check</code> 需经 <code>cli.Options.ConfigSchemas</code> 显式注册模块配置 Schema。</li>
+<li>接线与边界守卫（ADR-068，经 ADR-073 修订）：生成器自动创建/维护显式的 <code>app/&lt;module&gt;/module.go</code> 与 <code>bootstrap/modules_gen.go</code> 标记区（不修改 <code>bootstrap/app.go</code> 或根 <code>routes/*.go</code>，不做运行时扫描/隐式自动聚合）；<code>make:resource</code> 路由注释/模块 README/starter README 仍提供含根与模块 <code>routes</code> alias 的完整可复制接线片段。Starter 默认生成 <code>bootstrap/module_boundary_test.go</code>，校验跨模块禁止 import 其他模块内部包（<code>app/common</code> 除外）与模块内依赖方向（允许模块根装配入口 import 本模块子包）；<code>make:module</code> 新模块自动纳入。</li>
+<li>CLI 生成器扩展（ADR-079，RG20-038）：<code>make:resource</code> 为资源生成主入口（<code>make:crud</code> 保留兼容别名），支持 <code>--uuid</code>、<code>--auth=required|none</code>（默认 <code>required</code>；显式 <code>--auth=none</code> 仅本地学习/原型，生成路由不接收认证包装且文件头带 <code>//rise:auth=none</code> 标记，<code>rise doctor --security</code> 扫描告警，禁止生产默认推荐）、<code>--timestamps=laravel|tp51</code>（默认 laravel；tp51 生成 <code>create_time/update_time/delete_time</code> 迁移列（<code>schema.TP51TimestampsTZ</code>）与 Service <code>orm.WithTP51Timestamps</code> 仓储选项）；单项 <code>make:model/service/controller/validate</code> 生成不引用同层缺失文件的独立可编译最小骨架；<code>make:command &lt;name&gt;</code> 生成 <code>app/command/&lt;name&gt;.go</code>（<code>*cobra.Command</code> 构造函数）并维护 <code>app/command/commands.go</code> 的 <code>&lt;rise:commands&gt;</code> 标记区，Starter <code>bootstrap.Execute</code> 经 <code>cli.Options.Commands: commands.All()</code> 显式注册（无 init/全局自动注册）；<code>make:middleware &lt;name&gt;</code> 生成 <code>app/http/middleware/&lt;name&gt;.go</code>（<code>func(next risego.Handler) risego.Handler</code>）；生成器不修改 <code>bootstrap/app.go</code>/根 <code>routes/*.go</code>，冲突/标记区损坏整体回滚，<code>doctor</code> 校验 <code>app/&lt;module&gt;/module.go</code> 与 <code>bootstrap/modules_gen.go</code> 注册表一致性。</li>
+<li>Starter 模板配置边界（ADR-067/087，RG20-010/011）：<code>minimal</code> 只生成实际读取的 <code>config/database.yaml</code> 与最小 <code>.env.example</code>（<code>RISEGO_DATABASE_DSN</code> 启用数据库/<code>/readyz</code>/迁移，<code>RISEGO_APP_ADDR</code> 可选默认 <code>:8080</code>，连接池 <code>RISEGO_DATABASE_MAXCONNS/MINCONNS</code> 可选），不生成 auth/cache/log/queue/session/app 配置模板；<code>api</code>/<code>web</code>/<code>admin</code> 生成完整七件套配置模板与对应 <code>.env.example</code>。<code>bootstrap/app.go</code> 中 <code>config.Load[T]("name")</code> 引用的配置名必须有对应生成文件；各层导入/初始化/配置/资源关闭约定见 <code>docs/architecture-boundaries.md</code> §2.1，依赖闭包与模板配置由 <code>internal/archcheck/closure_test.go</code>、<code>internal/scaffold/template_files_test.go</code> 守卫。</li>
+</ol>
+<hr />
+<h2 id="9-123">9. 框架仓库结构（总纲 §12.3，已定）<a class="headerlink" href="#9-123" title="Permanent link">&para;</a></h2>
+<div class="language-text highlight"><pre><span></span><code>risego/
+├── cmd/rise/
+├── app.go context.go response.go errors.go handler.go router.go stream.go static.go form.go  # 根包（re-export errs）
+├── middleware/ config/ database/{decimal} orm/ validate/ paginate/ schema/ migrate/
+├── cache/{memory,redis,database}/ session/{memory,redis,database}/ auth/{mfa,oidc,rbac}/ audit/ crypt/
+├── errs/                 # ADR-001：第 0 层错误包
+├── queue/{driver/redisbackend}/ schedule/ event/ storage/local/ mail/smtp/ tenant/ idempotency/ plugin/ openapi/
+├── view/ metrics/ lang/ cli/
+├── internal/{apisurface,doctest,scaffold,skillcheck,templates,testpg,upload}/
+├── examples/{blog-api,multi-module,idempotency,plugin-hello,template}/  docs/  .agents/skills/
+├── AGENTS.md CONTRIBUTING.md SECURITY.md LICENSE
+└── go.mod go.sum
+</code></pre></div>
+<blockquote>
+<p>实现说明：<code>storage/s3</code> 为独立 module（不在核心 <code>require</code>）；SQL 方言仅 PostgreSQL（ADR-035）。</p>
+</blockquote>
+<p>框架仓库与应用模板仓库（<code>risego-starter</code>）分离。</p>
+<hr />
+<h2 id="10-d16">10. 配置（D16，已定）<a class="headerlink" href="#10-d16" title="Permanent link">&para;</a></h2>
+<ol>
+<li>YAML + 环境变量（前缀 <code>RISEGO_</code>），类型化加载 <code>config.Load[T](name)</code>，启动期校验，无热更新。</li>
+<li>密钥支持环境变量/文件读取；<code>.env</code> 不入库；<code>config:check</code> 校验强度（S20）。</li>
+<li>配置样例 MUST 给出三层超时默认值（Server/单请求/SQL，总纲 §6.3）与连接池公式（文档 04 §9）。</li>
+<li>模块级配置（ADR-068）：固定 <code>config/&lt;module&gt;.yaml</code>，由模块消费方在 bootstrap 显式 <code>config.Load[ModuleConfig](moduleDir)</code>；env 覆盖为 <code>RISEGO_&lt;MODULE大写&gt;_&lt;Go字段名大写&gt;</code>（嵌套用 <code>_</code> 连接）；与全局配置不隐式合并。<code>config:check</code> 不自动校验 typed 未知字段，需在 <code>cli.Options.ConfigSchemas</code> 注册模块 Schema。</li>
+</ol>
+<hr />
+<h2 id="v175">附：v1.7.5 生命周期与全局状态约定<a class="headerlink" href="#v175" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Go 支持策略（ADR-052）：最低 Go 1.27，CI 以 <code>GOTOOLCHAIN=local</code> 固定验证 1.27.x，不承诺更低版本。</li>
+<li>
+<p>PostgreSQL 高级能力（COPY/LISTEN/全文检索/pgvector 等）不扩大核心 <code>Executor</code> API，边界与配方见 <code>docs/pg-advanced.md</code>（ADR-051）。</p>
+</li>
+<li>
+<p><code>App</code> 支持 <code>WithListener</code>/<code>RunContext(ctx)</code>；停机总预算由 <code>ShutdownConfig.TotalTimeout</code> 从停机开始统一计时（覆盖 HTTP 排空与阶段/hook）。</p>
+</li>
+<li><code>auth.SetCanFunc</code> 与包级全局策略仅为兼容保留，计划 <strong>v2.0 移除</strong>；新代码使用实例级 <code>auth.Policy</code>（<code>middleware.RequirePermissionWithPolicy</code>）与显式依赖注入。插件包级注册表已随 ADR-047（<code>App.ClaimPluginRegistration</code> 内聚状态）移除，v2 清退矩阵见 ADR-052。</li>
+<li><code>config.Load</code> 默认严格解析 YAML（未知字段报错）；嵌套结构 env 覆盖命名为 <code>PREFIX_&lt;NAME&gt;_&lt;OUTER&gt;_&lt;INNER&gt;</code>，<code>time.Duration</code> 使用 Go duration 字符串。</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": [], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

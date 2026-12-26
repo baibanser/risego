@@ -1,0 +1,29 @@
+div.highlight {
+  position: relative;
+}
+
+div.highlight pre {
+  padding-top: 2.1rem;
+}
+
+div.highlight[class*="language-"]::before {
+  position: absolute;
+  top: 0.45rem;
+  left: 1rem;
+  pointer-events: none;
+  font: 600 0.65rem/1.2 var(--md-code-font-family, monospace);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--md-default-fg-color--light);
+  opacity: 0.8;
+}
+
+div.language-go::before { content: "Go"; }
+div.language-php::before { content: "PHP"; }
+div.language-bash::before { content: "Bash"; }
+div.language-yaml::before { content: "YAML"; }
+div.language-json::before { content: "JSON"; }
+div.language-sql::before { content: "SQL"; }
+div.language-html::before { content: "HTML"; }
+div.language-http::before { content: "HTTP"; }
+div.language-text::before { content: "TEXT"; }

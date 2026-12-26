@@ -1,0 +1,4333 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="TP5.1 心智 × Go 强类型 × 显式依赖的 Web 框架">
+      
+      
+      
+        <link rel="canonical" href="https://baibanser.github.io/risego/ai-task-ledger/">
+      
+      
+        <link rel="prev" href="../ai-tasks/T15-docs-skills-fix/">
+      
+      
+        <link rel="next" href="../ai-task-runs/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>任务结果台账 - RiseGo Framework</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../css/manual.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#ai-ai-task-ledger" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href=".." title="RiseGo Framework" class="md-header__button md-logo" aria-label="RiseGo Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            RiseGo Framework
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              任务结果台账
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-hidden="true"  type="radio" name="__palette" id="__palette_0">
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/baibanser/risego" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    baibanser/risego
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="RiseGo Framework" class="md-nav__button md-logo" aria-label="RiseGo Framework" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    RiseGo Framework
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/baibanser/risego" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    baibanser/risego
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    首页
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    快速开始
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发手册
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    开发手册
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    手册序言
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/01-basics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    基础
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/02-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/03-routing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    路由
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/04-controller/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    控制器
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/05-request/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    请求
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/06-response/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    响应
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/07-database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数据库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/08-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/09-view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    视图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/10-template/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    模板
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/11-errors-logging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误和日志
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/12-debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    调试
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/13-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    验证
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/14-misc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    杂项
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/15-cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    命令行
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/16-extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    扩展库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/17-security-performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全和性能
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../manual/18-appendix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    附录
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    按任务指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    迁移与弃用
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    迁移与弃用
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    迁移总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/tp51-to-risego/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TP5.1 → RiseGo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v1-to-v2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v1.x → v2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 开发任务
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI 开发任务
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-context/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 上下文入口
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    总入口
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T01-user-crud/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T01 用户完整 CRUD
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T02-order-outbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T02 订单 + Outbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T03-relation-list/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T03 关联列表
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T04-cache-detail/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T04 详情缓存
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T05-race-fix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T05 并发修复
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T06-zero-wire-module/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T06 零接线模块
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T07-pagination-filter-sort/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T07 分页过滤排序
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T08-tp-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T08 TP 验证
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T09-route-options-patch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T09 路由选项与 PATCH
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T10-template-l2-pagination/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T10 模板 L2 与分页
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T11-tp51-legacy-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T11 TP5.1 旧库迁移
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T12-add-tests-no-api-change/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T12 增补测试
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T13-pg18-orm-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T13 PG18 ORM 集成
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T14-second-module-boundary-conflict/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T14 模块边界与冲突
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-tasks/T15-docs-skills-fix/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    T15 文档/Skills 修复
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    任务结果台账
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    任务结果台账
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 正式结果表
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. 正式结果表">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#11-t06t15-2026-12-20-10-1520-75" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1 T06–T15 受控盲测记录（2026-12-20；两模型 × 10 任务；首次通过 15/20 = 75%）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12-2026-12-2055" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.2 失败任务澄清后回归（2026-12-20；5/5 通过，不计入首次通过率）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#13-t06t15-r32026-12-20-token-10-1920-95" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.3 T06–T15 受控盲测 r3（2026-12-20；节约 token 方案；两模型 × 10 任务；首次通过 19/20 = 95%）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 填写规则
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-20t06t15" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 任务集 2.0（T06–T15）与证据边界
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-rg20-053" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 失败归因与回归规程（RG20-053）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-rg201-p2-008" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 证据条件与适用边界（RG201-P2-008 复核补齐）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-v211" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 待执行验证计划（v2.1.1 复审，不伪造记录）
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-task-runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    运行证据约定
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    参考手册
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    参考手册
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    参考总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../01-%E4%BA%A7%E5%93%81%E9%9C%80%E6%B1%82%E4%B8%8E%E6%80%BB%E4%BD%93%E8%A7%84%E5%88%92/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    总体规划
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02-%E6%80%BB%E4%BD%93%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture-boundaries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构边界与包层级
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03-API%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API 设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../04-%E6%95%B0%E6%8D%AE%E5%BA%93%E4%B8%8EORM%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    数据库与 ORM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../05-%E5%AE%9E%E6%96%BD%E4%B8%8E%E8%B4%A8%E9%87%8F%E9%AA%8C%E6%94%B6%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实施与验收
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06-%E9%94%99%E8%AF%AF%E6%A8%A1%E5%9E%8B%E4%B8%8E%E9%94%99%E8%AF%AF%E7%A0%81%E8%A7%84%E8%8C%83/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_7_9" id="__nav_7_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    模板系统
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    模板系统
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    专项设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构与流水线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API 与诊断
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/syntax/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    语法与词法
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/variables/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    变量与空值
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/conditions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    条件与表达式
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/loops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    循环
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/include/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    include
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/layout/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    布局
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/inheritance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    继承
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/functions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    模板函数
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/filters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    过滤器
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/errors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误码与排查
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/migration-thinkphp51/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TP5.1 迁移对照
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/ai-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 规则
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    可运行示例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能基线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    覆盖率
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security-checklist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全清单
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../queue-contract/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    队列契约
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../idempotency/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    幂等处理规范
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-checklist/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    发布清单
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-2026-12-12/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    验收审计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-2026-12-17/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    治理审计（2026-12-17）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit-2026-12-18/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    能力复核与整改（2026-12-18）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR 索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    English
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    English
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/handler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Handlers & Context
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/routing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Routing & Groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/middleware/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Middleware
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/orm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Database & ORM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Queue & Scheduler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/error-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Error Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security & Identity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../en/support/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Support Policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 正式结果表
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. 正式结果表">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#11-t06t15-2026-12-20-10-1520-75" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1 T06–T15 受控盲测记录（2026-12-20；两模型 × 10 任务；首次通过 15/20 = 75%）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12-2026-12-2055" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.2 失败任务澄清后回归（2026-12-20；5/5 通过，不计入首次通过率）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#13-t06t15-r32026-12-20-token-10-1920-95" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.3 T06–T15 受控盲测 r3（2026-12-20；节约 token 方案；两模型 × 10 任务；首次通过 19/20 = 95%）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 填写规则
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-20t06t15" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 任务集 2.0（T06–T15）与证据边界
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-rg20-053" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 失败归因与回归规程（RG20-053）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-rg201-p2-008" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 证据条件与适用边界（RG201-P2-008 复核补齐）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-v211" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 待执行验证计划（v2.1.1 复审，不伪造记录）
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="ai-ai-task-ledger">AI 开发任务结果台账（AI Task Ledger）<a class="headerlink" href="#ai-ai-task-ledger" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>用于登记 AI 开发任务集（<a href="../ai-tasks/">ai-tasks.md</a> / T01–T15）的正式运行结果。
+<strong>当前状态：已有首轮真实记录（首轮开卷 5 条；未形成总体通过率结论）；T06–T15 两模型受控盲测首轮 20 条首次通过 15/20 = 75%（未达 ≥90% 目标）、失败澄清回归 5 条（5/5）；2026-12-20 r3 受控盲测（精简 TASK.md/go doc 提示/turn 上限，两模型 × 10 任务 20 条）首次通过 19/20 = 95%，达到 ≥90% 目标（RG20-052 据此转“完成（本地验收）”）。受控盲测均采用工作区裁剪副本+提示词级隔离（非独立容器/独立 OS 账户），按原始结果登记（含失败也记录）；不得据此宣称强隔离通过、通用通过率或效率结论。</strong></p>
+<p>本台账与真实用户/项目采用台账 <a href="../adopters/">adopters.md</a> 分开：<code>ai-task-run.sh selfcheck</code> 只用于校准夹具/验收器，<strong>不是任务结果</strong>；自检通过不代表任何模型已通过，也不得计入本表。</p>
+</blockquote>
+<h2 id="1">1. 正式结果表<a class="headerlink" href="#1" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>运行 ID</th>
+<th>日期</th>
+<th>模型/工具及版本</th>
+<th>任务</th>
+<th>起点指纹/环境</th>
+<th>AI 用时</th>
+<th>人工修改次数</th>
+<th>编译</th>
+<th>单测</th>
+<th>Race</th>
+<th>专项</th>
+<th>总判定</th>
+<th>证据</th>
+<th>公开许可</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AI-v1.8.0-T01</td>
+<td>2026-12-20</td>
+<td>DeepSeek-V4.1-Flash / CodeBuddy 子代理</td>
+<td>T01 用户完整 CRUD</td>
+<td>748886513371 / macOS amd64 Go1.27.5 + PostgreSQL18</td>
+<td>未独立计时（并行批次）</td>
+<td>0</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v1.8.0/T01.json">T01.json</a></td>
+<td>是（本轮仓库登记）</td>
+<td>开卷；公开仓库可见，未注入验收/参考解；一次通过</td>
+</tr>
+<tr>
+<td>AI-v1.8.0-T02</td>
+<td>2026-12-20</td>
+<td>DeepSeek-V4.1-Flash / CodeBuddy 子代理</td>
+<td>T02 订单+Outbox</td>
+<td>6bdc495e2265 / macOS amd64 Go1.27.5 + PostgreSQL18</td>
+<td>未独立计时（并行批次）</td>
+<td>0</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v1.8.0/T02.json">T02.json</a></td>
+<td>是（本轮仓库登记）</td>
+<td>开卷；未注入验收/参考解；一次通过</td>
+</tr>
+<tr>
+<td>AI-v1.8.0-T03</td>
+<td>2026-12-20</td>
+<td>DeepSeek-V4.1-Flash / CodeBuddy 子代理</td>
+<td>T03 关联列表与查询预算</td>
+<td>9e166b805209 / macOS amd64 Go1.27.5 + PostgreSQL18</td>
+<td>未独立计时（并行批次）</td>
+<td>0</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v1.8.0/T03.json">T03.json</a></td>
+<td>是（本轮仓库登记）</td>
+<td>开卷；未注入验收/参考解；一次通过</td>
+</tr>
+<tr>
+<td>AI-v1.8.0-T04</td>
+<td>2026-12-20</td>
+<td>DeepSeek-V4.1-Flash / CodeBuddy 子代理</td>
+<td>T04 缓存详情/单飞/失效/并发</td>
+<td>c1432e507ade / macOS amd64 Go1.27.5（无 DB）</td>
+<td>未独立计时（并行批次）</td>
+<td>0</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v1.8.0/T04.json">T04.json</a></td>
+<td>是（本轮仓库登记）</td>
+<td>开卷；首检隐藏夹具计数类型重名误报，夹具改 acceptance 前缀后复检通过，AI 输出未改</td>
+</tr>
+<tr>
+<td>AI-v1.8.0-T05</td>
+<td>2026-12-20</td>
+<td>DeepSeek-V4.1-Flash / CodeBuddy 子代理</td>
+<td>T05 并发缺陷修复</td>
+<td>76132fea2b54 / macOS amd64 Go1.27.5（无 DB）</td>
+<td>未独立计时（并行批次）</td>
+<td>0</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v1.8.0/T05.json">T05.json</a></td>
+<td>是（本轮仓库登记）</td>
+<td>开卷；<code>go test -race</code> 与隐藏并发验收通过</td>
+</tr>
+</tbody>
+</table>
+<h3 id="11-t06t15-2026-12-20-10-1520-75">1.1 T06–T15 受控盲测记录（2026-12-20；两模型 × 10 任务；首次通过 15/20 = 75%）<a class="headerlink" href="#11-t06t15-2026-12-20-10-1520-75" title="Permanent link">&para;</a></h3>
+<blockquote>
+<p>隔离方式：独立工作区仅含 seed + <code>TASK.md</code>（不含隐藏验收/参考解/仓库 docs/examples/scripts）；<code>go.mod replace</code> 指向剔除 docs/examples/scripts/隐藏夹具的框架源码副本；提示词禁止访问工作区外。<strong>这是工作区裁剪副本 + 提示词级隔离的受控盲测，不是独立容器/独立 OS 账户级强制隔离</strong>。模型：GLM-5.4、Kimi-K3.1-Pro（CodeBuddy 子代理）；环境：macOS、Go 1.27、PostgreSQL 18.6（仅 T13）。未独立计时（受控并行批次）；人工修改次数 0（直接验收器复核，未改模型输出）。证据位于 <code>docs/ai-task-runs/v2.0-blind-2026-12-20/&lt;model&gt;/&lt;Txx&gt;.json</code>；公开许可：是（本轮仓库登记）。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>运行 ID</th>
+<th>模型</th>
+<th>任务</th>
+<th>编译</th>
+<th>单测</th>
+<th>Race</th>
+<th>总判定</th>
+<th>证据</th>
+<th>失败归因 / 备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AI-v2b-GLM-T06</td>
+<td>GLM-5.4</td>
+<td>T06</td>
+<td>fail</td>
+<td>fail</td>
+<td>fail</td>
+<td>失败</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T06.json">T06.json</a></td>
+<td>首轮失败；构建错误：模型未查询 <code>orm.Optional.Get</code> 公开 API（首批提示词未提示可 <code>go doc</code>），错误使用 <code>.Value</code>；归因 PROMPT/API；详见 <code>ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T06.json</code></td>
+</tr>
+<tr>
+<td>AI-v2b-GLM-T07</td>
+<td>GLM-5.4</td>
+<td>T07</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T07.json">T07.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-GLM-T08</td>
+<td>GLM-5.4</td>
+<td>T08</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T08.json">T08.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-GLM-T09</td>
+<td>GLM-5.4</td>
+<td>T09</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T09.json">T09.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-GLM-T10</td>
+<td>GLM-5.4</td>
+<td>T10</td>
+<td>fail</td>
+<td>fail</td>
+<td>fail</td>
+<td>失败</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T10.json">T10.json</a></td>
+<td>首轮失败：模板输出状态 <code>已发布</code> 未按契约合并为 <code>已发布或归档</code>；归因 MODEL/PROMPT（徽标/状态输出格式说明不够具体）</td>
+</tr>
+<tr>
+<td>AI-v2b-GLM-T11</td>
+<td>GLM-5.4</td>
+<td>T11</td>
+<td>fail</td>
+<td>fail</td>
+<td>fail</td>
+<td>失败</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T11.json">T11.json</a></td>
+<td>首轮失败：登录态使用 <code>user</code> 键而非契约 <code>nickname</code>；归因 PROMPT（数据键/游客文案未写明）</td>
+</tr>
+<tr>
+<td>AI-v2b-GLM-T12</td>
+<td>GLM-5.4</td>
+<td>T12</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T12.json">T12.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-GLM-T13</td>
+<td>GLM-5.4</td>
+<td>T13</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T13.json">T13.json</a></td>
+<td>受控盲测一次通过（真实 PostgreSQL 18.6）</td>
+</tr>
+<tr>
+<td>AI-v2b-GLM-T14</td>
+<td>GLM-5.4</td>
+<td>T14</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T14.json">T14.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-GLM-T15</td>
+<td>GLM-5.4</td>
+<td>T15</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/glm-5.4/T15.json">T15.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-KIMI-T06</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T06</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T06.json">T06.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-KIMI-T07</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T07</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T07.json">T07.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-KIMI-T08</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T08</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T08.json">T08.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-KIMI-T09</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T09</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T09.json">T09.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-KIMI-T10</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T10</td>
+<td>fail</td>
+<td>fail</td>
+<td>fail</td>
+<td>失败</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T10.json">T10.json</a></td>
+<td>首轮失败：徽标片段位置/内容漏 <code>count=5</code> 与期望结构；归因 PROMPT/FIXTURE（徽标输出格式未明确）+ MODEL（embed 路径）</td>
+</tr>
+<tr>
+<td>AI-v2b-KIMI-T11</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T11</td>
+<td>fail</td>
+<td>fail</td>
+<td>fail</td>
+<td>失败</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T11.json">T11.json</a></td>
+<td>首轮失败：embed <code>templates</code> 根路径不匹配致 <code>view.not_found</code>，模板键正确；归因 MODEL（轻微 PROMPT：模板目录/名称约定未写明）</td>
+</tr>
+<tr>
+<td>AI-v2b-KIMI-T12</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T12</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T12.json">T12.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-KIMI-T13</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T13</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T13.json">T13.json</a></td>
+<td>受控盲测一次通过（真实 PostgreSQL 18.6）</td>
+</tr>
+<tr>
+<td>AI-v2b-KIMI-T14</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T14</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T14.json">T14.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-KIMI-T15</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T15</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20/kimi-k3.1-pro/T15.json">T15.json</a></td>
+<td>受控盲测一次通过</td>
+</tr>
+</tbody>
+</table>
+<p><strong>本轮结论</strong>：20 次受控盲测首次通过 <strong>15/20 = 75%</strong>，<strong>未达到 ≥90% 目标</strong>；失败 5 次均完成归因（PROMPT/FIXTURE 4 次、MODEL 1 次，其中 T06 GLM 为 PROMPT/API）。按 <code>docs/ai-task-ledger.md</code> §4 对 T06/T10/T11 任务说明补充契约细节后，在干净工作区重跑失败任务（5 次，见 §1.2）全部通过；该回归不计入首次通过率。需在至少两个模型/环境与更强隔离（独立容器/账户）下按修订后说明重新运行完整 20 次，才能评估是否达到目标。</p>
+<h3 id="12-2026-12-2055">1.2 失败任务澄清后回归（2026-12-20；5/5 通过，不计入首次通过率）<a class="headerlink" href="#12-2026-12-2055" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>运行 ID</th>
+<th>模型</th>
+<th>任务</th>
+<th>编译</th>
+<th>单测</th>
+<th>Race</th>
+<th>总判定</th>
+<th>证据</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AI-v2b-reg-GLM-T06</td>
+<td>GLM-5.4</td>
+<td>T06</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r2/glm-5.4/T06.json">T06.json</a></td>
+<td>任务说明澄清后新工作区回归通过；首次失败仍保留于 §1.1</td>
+</tr>
+<tr>
+<td>AI-v2b-reg-GLM-T10</td>
+<td>GLM-5.4</td>
+<td>T10</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r2/glm-5.4/T10.json">T10.json</a></td>
+<td>任务说明澄清后新工作区回归通过；首次失败仍保留于 §1.1</td>
+</tr>
+<tr>
+<td>AI-v2b-reg-GLM-T11</td>
+<td>GLM-5.4</td>
+<td>T11</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r2/glm-5.4/T11.json">T11.json</a></td>
+<td>任务说明澄清后新工作区回归通过；首次失败仍保留于 §1.1</td>
+</tr>
+<tr>
+<td>AI-v2b-reg-KIMI-T10</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T10</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r2/kimi-k3.1-pro/T10.json">T10.json</a></td>
+<td>任务说明澄清后新工作区回归通过；首次失败仍保留于 §1.1</td>
+</tr>
+<tr>
+<td>AI-v2b-reg-KIMI-T11</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T11</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r2/kimi-k3.1-pro/T11.json">T11.json</a></td>
+<td>任务说明澄清后新工作区回归通过；首次失败仍保留于 §1.1</td>
+</tr>
+</tbody>
+</table>
+<h3 id="13-t06t15-r32026-12-20-token-10-1920-95">1.3 T06–T15 受控盲测 r3（2026-12-20；节约 token 方案；两模型 × 10 任务；首次通过 19/20 = 95%）<a class="headerlink" href="#13-t06t15-r32026-12-20-token-10-1920-95" title="Permanent link">&para;</a></h3>
+<blockquote>
+<p>协议：工作区仅含 seed + 精简 <code>TASK.md</code>（由当前 <code>docs/ai-tasks/</code> 提示词契约提取并追加通用约束，不引用工作区外 docs 路径）+ 裁剪版框架源码副本（剔除 <code>docs</code>/<code>examples</code>/<code>scripts</code>/根级文档/所有 <code>*_test.go</code> 与 <code>testdata</code>/隐藏夹具，仅保留非测试 <code>.go</code> 源码与嵌入资产）；<code>go.mod replace</code> 指向裁剪副本；子代理提示禁止访问工作区外，可用 <code>go doc</code> 查 API，<code>max_turns=30</code>，不运行 <code>-race</code>；验收仍由 <code>scripts/ai-task-run.sh check</code> 注入隐藏验收并执行 gofmt/vet/build/test/race。<strong>隔离仍为工作区裁剪副本 + 提示词级受控盲测，不是独立容器/独立 OS 账户强制隔离。</strong> 模型：GLM-5.4、Kimi-K3.1-Pro（CodeBuddy 子代理）；环境：macOS amd64、Go 1.27.5、PostgreSQL 18.6（仅 T13 使用）。20 次均独立工作区、单次执行，失败不重试替换；人工修改次数 0（直接验收器复核）。证据位于 <code>docs/ai-task-runs/v2.0-blind-2026-12-20-r3/&lt;model&gt;/&lt;Txx&gt;.json</code>，不改写首轮 §1.1/§1.2。TASK.md SHA256（前 16 位）：T06 <code>cc51af75ec7bf311</code>、T07 <code>ebae889d407f334c</code>、T08 <code>a97e6ff7caf78e3c</code>、T09 <code>8b920abc17480ecb</code>、T10 <code>bb1ded46505a2a9e</code>、T11 <code>4c62e3ccfef6e28d</code>、T12 <code>83cfcbc1c1174700</code>、T13 <code>7653d954046b196f</code>、T14 <code>f58ea651fd0e06c8</code>、T15 <code>0778de9ec584c433</code>。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>运行 ID</th>
+<th>模型</th>
+<th>任务</th>
+<th>编译</th>
+<th>单测</th>
+<th>Race</th>
+<th>总判定</th>
+<th>证据</th>
+<th>失败归因 / 备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AI-v2b-r3-GLM-T06</td>
+<td>GLM-5.4</td>
+<td>T06 零接线模块与资源 CRUD</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/glm-5.4/T06.json">T06.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-GLM-T07</td>
+<td>GLM-5.4</td>
+<td>T07 分页/过滤/排序</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/glm-5.4/T07.json">T07.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-GLM-T08</td>
+<td>GLM-5.4</td>
+<td>T08 TP 风格验证</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/glm-5.4/T08.json">T08.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-GLM-T09</td>
+<td>GLM-5.4</td>
+<td>T09 路由选项与 PATCH</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/glm-5.4/T09.json">T09.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-GLM-T10</td>
+<td>GLM-5.4</td>
+<td>T10 模板 L2 与分页</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/glm-5.4/T10.json">T10.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-GLM-T11</td>
+<td>GLM-5.4</td>
+<td>T11 TP5.1 旧库迁移</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/glm-5.4/T11.json">T11.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-GLM-T12</td>
+<td>GLM-5.4</td>
+<td>T12 增补测试不改行为</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/glm-5.4/T12.json">T12.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-GLM-T13</td>
+<td>GLM-5.4</td>
+<td>T13 PG18 ORM 集成</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/glm-5.4/T13.json">T13.json</a></td>
+<td>受控盲测 r3 一次通过（真实 PostgreSQL 18.6）</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-GLM-T14</td>
+<td>GLM-5.4</td>
+<td>T14 模块边界与冲突</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/glm-5.4/T14.json">T14.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-GLM-T15</td>
+<td>GLM-5.4</td>
+<td>T15 文档/Skills 修复</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/glm-5.4/T15.json">T15.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-KIMI-T06</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T06 零接线模块与资源 CRUD</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/kimi-k3.1-pro/T06.json">T06.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-KIMI-T07</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T07 分页/过滤/排序</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/kimi-k3.1-pro/T07.json">T07.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-KIMI-T08</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T08 TP 风格验证</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/kimi-k3.1-pro/T08.json">T08.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-KIMI-T09</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T09 路由选项与 PATCH</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/kimi-k3.1-pro/T09.json">T09.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-KIMI-T10</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T10 模板 L2 与分页</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/kimi-k3.1-pro/T10.json">T10.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-KIMI-T11</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T11 TP5.1 旧库迁移</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/kimi-k3.1-pro/T11.json">T11.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-KIMI-T12</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T12 增补测试不改行为</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/kimi-k3.1-pro/T12.json">T12.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-KIMI-T13</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T13 PG18 ORM 集成</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/kimi-k3.1-pro/T13.json">T13.json</a></td>
+<td>受控盲测 r3 一次通过（真实 PostgreSQL 18.6）</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-KIMI-T14</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T14 模块边界与冲突</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>通过</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/kimi-k3.1-pro/T14.json">T14.json</a></td>
+<td>受控盲测 r3 一次通过</td>
+</tr>
+<tr>
+<td>AI-v2b-r3-KIMI-T15</td>
+<td>Kimi-K3.1-Pro</td>
+<td>T15 文档/Skills 修复</td>
+<td>pass</td>
+<td>fail</td>
+<td>fail</td>
+<td>失败</td>
+<td><a href="../ai-task-runs/v2.0-blind-2026-12-20-r3/kimi-k3.1-pro/T15.json">T15.json</a></td>
+<td>失败：README 写成小写 <code>deprecated</code>，验收器要求原样 <code>Deprecated</code> 字面量；归因 MODEL（次要 PROMPT：提示词未强调原样大小写）；保留失败记录，不重跑替换首次结果</td>
+</tr>
+</tbody>
+</table>
+<p><strong>本轮结论</strong>：首次通过 <strong>19/20 = 95%</strong>，达到 ≥90% 目标（此前首轮 15/20=75% 保留于 §1.1；r2 5/5 为澄清后回归不计首轮）。唯一失败 T15 Kimi-K3.1-Pro 已完成归因（MODEL：README 使用小写 <code>deprecated</code>，验收器要求原样 <code>Deprecated</code> 字面量；次要 PROMPT：提示词未强调原样大小写）。本结果基于精简 TASK.md/go doc 提示/turn 上限的受控盲测协议；隔离仍为非容器/独立 OS 账户的提示词级，强隔离完整复跑仍待执行，不得宣称强隔离通过、通用通过率或 GA。</p>
+<h2 id="2">2. 填写规则<a class="headerlink" href="#2" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>失败也要记录</strong>：任何实际运行（通过或失败）均按行登记，不得只保留成功样本。</li>
+<li><strong>未运行/阻塞不计通过</strong>：<code>check</code> 返回 2（如缺少 PostgreSQL）、仅运行 <code>selfcheck</code>、或只做静态检查，均不得写入正式结果或计为通过。</li>
+<li><strong>判定唯一来源</strong>：总判定以 <code>check</code> 退出码 0 且人工复核未发现绕过（如删除/跳过隐藏测试、禁用 race、伪造结果）为准；<code>exec</code> 只记录用时，不参与判定。</li>
+<li><strong>证据可核验</strong>：每行附 <code>check --json</code> 报告、运行日志/提交、执行环境（OS/Go/PostgreSQL 版本）、起点准备命令与任务文档版本；证据链接需可在内部归档中复核。</li>
+<li><strong>区分开卷与盲测</strong>：公开仓库环境只能做开卷验收（模型可见示例/文档）；盲测需在隔离环境进行，并在“环境/备注”列注明可见范围。</li>
+<li><strong>公开许可</strong>：仅登记已获准公开引用的运行结果；未获许可的内部运行只保留编号与内部证据，不对外宣称。</li>
+<li><strong>与采用台账隔离</strong>：不得把 AI 运行记录写入 <a href="../adopters/">adopters.md</a>；该文件只登记真实用户/项目采用，并保持“当前状态：待验证（0 条记录）”。</li>
+</ol>
+<h2 id="3-20t06t15">3. 任务集 2.0（T06–T15）与证据边界<a class="headerlink" href="#3-20t06t15" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>docs/ai-tasks.md</code> 与 <code>scripts/ai-tasks/manifest.tsv</code> 已扩展为 <strong>15 个任务</strong>（T01–T15，覆盖 <code>docs/02</code> §4.14 的 T06–T15 与主文档 12 项任务映射）；每个任务含任务文档、<code>seed</code>、隐藏验收测试（<code>acceptance/</code>）与参考解（<code>reference/</code>），由 <code>scripts/ai-task-run.sh</code> 统一执行 <code>prepare/exec/check/selfcheck</code>。</li>
+<li><strong>已有证据</strong>：<code>bash scripts/ai-task-run.sh selfcheck --static</code>（15 任务）与 <code>RISEGO_TEST_PG_DSN=... bash scripts/ai-task-run.sh selfcheck --all</code> 通过——每个任务均满足「未修改 seed 必失败（有区分度）、参考解必通过（gofmt/vet/build/test/race + 隐藏验收）」。<strong>自检只校准夹具，不是正式任务结果，不得计入通过率或对外宣称模型能力。</strong></li>
+<li><strong>受控盲测已执行（2026-12-20，见 §1.1/§1.2/§1.3）</strong>：首轮 GLM-5.4 与 Kimi-K3.1-Pro 各执行 T06–T15 共 20 次，首次通过 <strong>15/20 = 75%</strong>（未达 ≥90% 目标）；5 次失败已在 §1.1 完成归因，补充任务说明后回归 5/5（不计首轮）。r3 在精简 TASK.md/<code>go doc</code> 提示/turn 上限的受控协议下重新完整执行 20 次，首次通过 <strong>19/20 = 95%</strong>，达到 ≥90% 目标（唯一失败 T15 Kimi 已归因，见 §1.3）。</li>
+<li><strong>隔离强度限制</strong>：首轮与 r3 均采用独立工作区（仅 seed + TASK.md）+ 裁剪框架源码副本 + 提示词禁止访问工作区外（r3 额外剔除所有 <code>*_test.go</code>/testdata/根级文档），属于<strong>工作区裁剪+提示词级隔离的受控盲测，不是独立容器/独立 OS 账户级强制隔离</strong>；模型可能仍能通过工具访问原仓库，因此结果不等同于强隔离盲测。r3 虽达到 ≥90% 目标（受控盲测口径），强隔离完整复跑仍未执行；不得宣称强隔离通过、通用通过率、GA 或模型能力结论。</li>
+</ul>
+<h2 id="4-rg20-053">4. 失败归因与回归规程（RG20-053）<a class="headerlink" href="#4-rg20-053" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>失败归因维度</strong>：每次正式运行失败必须在备注/证据中标明主因：</li>
+<li><code>API</code>：符号/签名/默认路径误导或缺失（关联 ADR 与 <code>api-surface.json</code>）；</li>
+<li><code>DOC</code>：文档/示例/Skill 过时或与实现冲突（关联 <code>docs/ai-context.md</code>、迁移/指南）；</li>
+<li><code>MODEL</code>：模型未遵循已给规则或产生错误代码；</li>
+<li><code>PROMPT</code>：任务提示词歧义/信息缺失；</li>
+<li><code>FIXTURE</code>：夹具、隐藏验收或参考解缺陷（须在 §5 登记变更并重新 <code>selfcheck --all</code>）。</li>
+<li><strong>细分子类（ADR-097 评审整改起新增记录使用，历史原始记录不改写）</strong>：<ul>
+<li><code>契约歧义失败</code>（归属 <code>FIXTURE</code>/<code>PROMPT</code> 子类）：隐藏验收断言了 <code>TASK.md</code> 未明确公开的键名/结构/文案/魔法值（如 T10 badge 文案位置、T11 <code>nickname</code> 键名等首轮失败）。统计首次通过率时保留原始记录，但在汇报中须同时给出“剔除契约歧义项后的通过率”，不得把出题方未公开的契约当成模型能力不达标。</li>
+<li><code>框架 API 易用性失败</code>（归属 <code>API</code>/<code>DOC</code> 子类）：任务契约本身已写明，模型仍因框架命名/语义易混而选错 API（如 T06 将 <code>orm.Optional.Get()</code> 误写为 <code>.Value</code>）。这类失败保留计入首次通过率，并驱动 GoDoc、<code>docs/04</code> 易混辨析、Skills 可编译示例改进，而不是靠放宽验收或重复提示词泄题刷分。</li>
+<li><code>AI 资产误导/版本不一致失败</code>（归属 <code>DOC</code>/<code>API</code> 子类，v2.1.1 评审起单列）：失败源于生成项目的 <code>AGENTS.md</code>/Skills 指令与运行时/版本不一致（如旧版 <code>.env</code> 承诺、默认 401 未说明、模板/层口径错误、Skill 声明版本与依赖版本错位）。该子类须与“模型能力失败”分开统计并优先修复生成物与门禁，不得归因为模型能力不足。</li>
+</ul>
+</li>
+<li><strong>公共 API 变更后的受影响任务复跑</strong>：任何公开 API/默认行为/文档契约变更（<code>api-surface.json</code> 变动或相关 ADR）须按下列映射复跑受影响任务并登记新起点 commit/指纹与环境：</li>
+<li>路由/资源/PATCH/RouteOption/Fallback：<code>T01</code>、<code>T09</code>；</li>
+<li>验证 <code>validate</code>/<code>tp</code>/<code>FromRulesE</code>/场景消息：<code>T01</code>、<code>T08</code>、<code>T11</code>、<code>T15</code>；</li>
+<li>ORM/关联/严格范围/查询辅助/PG 类型：<code>T01</code>、<code>T03</code>、<code>T06</code>、<code>T07</code>、<code>T13</code>、<code>T15</code>；</li>
+<li>模板 L1/L2/分页/Session/Cookie/错误：<code>T04</code>、<code>T10</code>、<code>T11</code>、<code>T15</code>；</li>
+<li>队列/Outbox/幂等/并发：<code>T02</code>、<code>T05</code>、<code>T12</code>；</li>
+<li>多模块/模块边界/CLI 生成器：<code>T06</code>、<code>T14</code>；文档/Skills：<code>T15</code>。</li>
+<li>回归流程：<code>prepare</code> 干净副本 → 盲测/受控执行 → <code>check --json</code> → 人工复核 → 追加 §1 行。失败回归样例存入 <code>docs/ai-task-runs/&lt;version&gt;/</code>（见 <code>docs/ai-task-runs/README.md</code> 约定）。</li>
+<li><strong>验收器/夹具变更记录</strong>（每项变更均须通过 <code>selfcheck --all</code> 并由人工复核防误报）：</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>日期</th>
+<th>任务</th>
+<th>变更</th>
+<th>原因</th>
+<th>验证</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2026-12-20</td>
+<td>T04</td>
+<td>隐藏夹具计数类型改 acceptance 前缀</td>
+<td>首检类型重名误报，AI 输出未改</td>
+<td>复检通过（见 §1 备注）</td>
+</tr>
+<tr>
+<td>2026-12-20</td>
+<td>T06–T15</td>
+<td>新增 10 个任务夹具/隐藏验收/参考解；manifest 5→15；<code>lib.sh</code> 任务数守卫更新</td>
+<td>RG20-052 任务集 2.0（合并 RG20-054）</td>
+<td><code>selfcheck --static</code> + <code>selfcheck --all</code>（15/15，PG 18.6）通过；<strong>仅为夹具校准</strong></td>
+</tr>
+<tr>
+<td>2026-12-20</td>
+<td>T06/T10/T11</td>
+<td>补充任务说明契约细节：T06 说明 <code>orm.Optional.IsSet/IsNull/Get</code> 且允许 <code>go doc</code>；T10 明确 badge 文案/位置、状态合并文案与分页输出断言；T11 明确 <code>nickname</code> 数据键、游客文案与模板目录/名称</td>
+<td>受控盲测 5 次失败归因主要为任务说明/夹具契约不够具体</td>
+<td>5 个失败任务新工作区回归 5/5 通过（见 §1.2）；首次通过率仍按 15/20 记录</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li><strong>按任务类型统计</strong>：</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>任务类型</th>
+<th>对应任务</th>
+<th>本轮受控盲测结果（两模型，仅 T06–T15）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CRUD/模块/补测试/文档修复</td>
+<td>T06、T12、T14、T15</td>
+<td>7/8（T06：GLM 失败、Kimi 通过；其余各 2/2）</td>
+</tr>
+<tr>
+<td>查询/分页/关联</td>
+<td>T07（T03 仅首轮开卷，未纳入本轮）</td>
+<td>2/2</td>
+</tr>
+<tr>
+<td>验证/迁移/模板</td>
+<td>T08、T10、T11</td>
+<td>2/6（T08 2/2；T10/T11 均失败，归因任务说明/模型）</td>
+</tr>
+<tr>
+<td>路由/选项/方法分流</td>
+<td>T09</td>
+<td>2/2</td>
+</tr>
+<tr>
+<td>PostgreSQL 18 集成</td>
+<td>T13</td>
+<td>2/2（真实 PG 18.6）</td>
+</tr>
+<tr>
+<td>总体（10 任务 × 2 模型）</td>
+<td>T06–T15</td>
+<td>首轮首次 <strong>15/20 = 75%</strong>（未达 ≥90% 目标；澄清后失败项回归 5/5）；r3 受控盲测首次 <strong>19/20 = 95%</strong>（达到 ≥90% 目标；唯一失败 T15 Kimi 归因 MODEL/次要 PROMPT；受控盲测口径，非强隔离）；强隔离完整复跑待执行</td>
+</tr>
+<tr>
+<td>首轮开卷样本（不计入上表）</td>
+<td>T01–T05</td>
+<td>5/5 开卷记录；不代表盲测或通用通过率</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-rg201-p2-008">5. 证据条件与适用边界（RG201-P2-008 复核补齐）<a class="headerlink" href="#5-rg201-p2-008" title="Permanent link">&para;</a></h2>
+<p>本节复核汇总 §1.1–§1.3 已披露信息，不改变任何原始运行记录与通过/失败判定；仅将分散字段集中，便于审计与引用。</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>记录（r3 受控盲测，2026-12-20）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模型</td>
+<td>GLM-5.4、Kimi-K3.1-Pro（CodeBuddy 子代理；台账记录到模型标识，未能确认更细版本快照）</td>
+</tr>
+<tr>
+<td>测试日期</td>
+<td>2026-12-20（首轮同批 T06–T15 与 r3 均登记于该日期）</td>
+</tr>
+<tr>
+<td>任务集与数量</td>
+<td>T06–T15 共 10 个任务；2 模型 × 10 任务 = 20 次运行（与 <code>scripts/ai-tasks/manifest.tsv</code> 15 任务中的 T06–T15 对应）</td>
+</tr>
+<tr>
+<td>验收标准/入口</td>
+<td>隐藏验收由 <code>scripts/ai-task-run.sh check</code> 注入并执行 <code>gofmt</code>/<code>vet</code>/<code>build</code>/<code>test</code>/<code>-race</code>；失败按 MODEL/PROMPT/DOC/API/FIXTURE 归因（§4）</td>
+</tr>
+<tr>
+<td>初始上下文与工具权限</td>
+<td>独立工作区仅含 seed + 精简 <code>TASK.md</code>（不引用工作区外 docs 路径）+ 裁剪版框架源码副本（剔除 docs/examples/scripts/测试/testdata/隐藏夹具）；可用 <code>go doc</code> 查 API；<code>max_turns=30</code>；提示禁止访问工作区外；不运行 <code>-race</code></td>
+</tr>
+<tr>
+<td>隔离方式</td>
+<td>工作区裁剪副本 + 提示词级受控盲测；<strong>非独立容器/独立 OS 账户强隔离</strong>，模型仍可能通过可用工具触达原仓库</td>
+</tr>
+<tr>
+<td>是否计时</td>
+<td>未独立计时（并行批处理登记）；不提供耗时/效率结论</td>
+</tr>
+<tr>
+<td>人工介入</td>
+<td>人工修改次数 0（直接验收器复核，未改模型输出）；首轮澄清仅改任务说明并在新工作区回归，不计入首次通过率</td>
+</tr>
+<tr>
+<td>环境依赖</td>
+<td>macOS amd64、Go 1.27.5；仅 T13 使用真实 PostgreSQL 18.6；无外部网络测试平台依赖</td>
+</tr>
+<tr>
+<td>失败案例</td>
+<td>首轮 15/20 失败 5 条已归因（PROMPT/FIXTURE 为主）；r3 唯一失败 T15 Kimi：MODEL（README 写成小写 <code>deprecated</code>，验收要求原样 <code>Deprecated</code>），次要 PROMPT（未强调大小写）</td>
+</tr>
+<tr>
+<td>适用范围与边界</td>
+<td>仅代表上述模型、提示词、任务集、隔离方式与环境下的首次通过统计（r3 19/20=95%）；不代表所有模型、所有任务、强隔离条件或通用 AI 编程成功率，不用于 README 宣传通用成功率</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6-v211">6. 待执行验证计划（v2.1.1 复审，不伪造记录）<a class="headerlink" href="#6-v211" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>带完整 AI 资产的强隔离盲测（待执行）</strong>：r3 95% 结果基于裁剪源码副本（无 <code>docs</code>/根级文档/测试）与提示词级隔离，<strong>未验证 v2.1.x 交付的 <code>AGENTS.md</code>/CLAUDE.md/16 个应用 Skills 是否真正提升首跑通过率</strong>。计划用真实 <code>rise new</code> 生成项目（完整保留生成的 AI 资产与 docs 链接），在独立容器/独立 OS 账户强隔离下跑两模型 × 10 任务，按 §4 新增的 <code>AI 资产误导/版本不一致失败</code> 单列归因。</li>
+<li><strong>3 名 TP5.1 开发者计时实测（待执行）</strong>：记录从 <code>composer create-project</code> 直觉到跑通首个 CRUD 的真实卡点（优先观察 <code>.env</code>、401、时间戳列名、严格 LIMIT），如实登记到 <code>docs/adopters.md</code>（当前保持 0 条记录）；不得以内部测试替代外部采用证据。</li>
+</ol>
+<p>后续增强（不要求 V2.0.1 重建复杂测试平台）：独立容器或 OS 账户、独立计时、重复起点、多模型多环境与更多失败归因样本；强隔离完整复跑仍需后续执行。</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": [], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

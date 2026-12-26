@@ -1,0 +1,20 @@
+{
+  "task": "T04",
+  "status": "pass",
+  "exit_code": 0,
+  "message": "gofmt/vet/build/test/race 与隐藏验收测试全部通过",
+  "duration_seconds": 5.0,
+  "required_tests": [
+    "TestAcceptanceCacheDetail",
+    "TestAcceptanceErrorsNotCached",
+    "TestAcceptanceSingleflight",
+    "TestAcceptanceConcurrentSafety"
+  ],
+  "steps": {
+    "gofmt": "pass",
+    "vet": "pass",
+    "build": "pass",
+    "test": "pass",
+    "race": "pass"
+  }
+}

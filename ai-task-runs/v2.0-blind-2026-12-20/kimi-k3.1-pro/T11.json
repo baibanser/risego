@@ -1,0 +1,18 @@
+{
+  "task": "T11",
+  "status": "fail",
+  "exit_code": 1,
+  "message": "checks failed: gofmt=pass vet=pass build=pass test=fail race=fail",
+  "duration_seconds": 4.0,
+  "required_tests": [
+    "TestAcceptanceTP51SchemaAndValidation",
+    "TestAcceptanceTemplatePresentNotPresent"
+  ],
+  "steps": {
+    "gofmt": "pass",
+    "vet": "pass",
+    "build": "pass",
+    "test": "fail",
+    "race": "fail"
+  }
+}
