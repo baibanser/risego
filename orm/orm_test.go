@@ -211,7 +211,7 @@ func TestUpdateByIDAndDeleteSoft(t *testing.T) {
 	if err := repo.Delete(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
-	if !contains(fe.execSQL[1], `UPDATE "user" SET "deleted_at" = $1 WHERE "id" = $2`) {
+	if !contains(fe.execSQL[1], `UPDATE "user" SET "deleted_at" = $1, "updated_at" = $1 WHERE "id" = $2`) {
 		t.Fatalf("Delete 应为软删除: %s", fe.execSQL[1])
 	}
 	// 未知列拒绝

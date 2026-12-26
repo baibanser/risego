@@ -422,8 +422,8 @@ func (s *Store) AcquireLock(ctx context.Context, key string, ttl time.Duration) 
 	if _, err := cachekey.LockKey(key); err != nil {
 		return "", false, err
 	}
-	if ttl <= 0 {
-		return "", false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数")
+	if ttl < time.Millisecond {
+		return "", false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数且至少 1ms")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -467,8 +467,8 @@ func (s *Store) ExtendLock(ctx context.Context, key, token string, ttl time.Dura
 	if _, err := cachekey.LockKey(key); err != nil {
 		return false, err
 	}
-	if ttl <= 0 {
-		return false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数")
+	if ttl < time.Millisecond {
+		return false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数且至少 1ms")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

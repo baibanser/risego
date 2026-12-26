@@ -2,8 +2,6 @@ package orm
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"reflect"
 	"sort"
 	"time"
@@ -437,7 +435,7 @@ func (r *Repository[T]) UpdateByIDs(ctx context.Context, ids []any, data map[str
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	ids = dedupeIDs(ids)
+	ids = r.dedupeIDs(ids)
 	if r.hooks.has(hookBeforeUpdate) || r.hooks.has(hookAfterUpdate) {
 		if len(data) == 0 {
 			return 0, errs.NewError("invalid_argument", "UpdateByIDs 数据不能为空")
@@ -465,20 +463,16 @@ func batchIDChunkSize(fixedParams, extraParams int) int {
 	return n
 }
 
-// dedupeIDs 去重批量主键并保持首次出现顺序，避免跨块重复更新/删除。
-func dedupeIDs(ids []any) []any {
+// dedupeIDs 去重批量主键并保持首次出现顺序，避免跨块重复更新/删除（键归一与
+// idLookupKey 一致，UUID 大小写/[]byte 视作同一主键；ADR-101）。
+func (r *Repository[T]) dedupeIDs(ids []any) []any {
 	if len(ids) < 2 {
 		return ids
 	}
-	seen := make(map[any]struct{}, len(ids))
+	seen := make(map[string]struct{}, len(ids))
 	out := make([]any, 0, len(ids))
 	for _, id := range ids {
-		key := id
-		if id != nil {
-			if t := reflect.TypeOf(id); !t.Comparable() {
-				key = fmt.Sprintf("%T:%v", id, id)
-			}
-		}
+		key := r.idLookupKey(id)
 		if _, dup := seen[key]; dup {
 			continue
 		}
@@ -531,14 +525,15 @@ func (r *Repository[T]) updateByIDsRaw(ctx context.Context, ids []any, data map[
 }
 
 func (r *Repository[T]) updateByIDsWithHooks(ctx context.Context, ids []any, data map[string]any, tid string) (int64, error) {
+	models, err := r.prefetchByIDs(ctx, ids)
+	if err != nil {
+		return 0, err
+	}
 	var affected int64
 	for _, id := range ids {
-		m, err := r.Find(ctx, id)
-		if errors.Is(err, errs.ErrNotFound) {
+		m, ok := models[r.idLookupKey(id)]
+		if !ok {
 			continue
-		}
-		if err != nil {
-			return affected, err
 		}
 		eff, baseline, err := r.validateAndApplyData(m, data)
 		if err != nil {

@@ -2,11 +2,14 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/baibanser/risego/v2/errs"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ---- 连接（文档 04 §4.1「连接」组） ----
@@ -24,7 +27,7 @@ func On(left, op, right string) JoinOn { return JoinOn{Left: left, Op: op, Right
 var joinOps = map[string]bool{"=": true, "!=": true, "<>": true, ">": true, ">=": true, "<": true, "<=": true}
 
 func (b *QueryBuilder) join(kind, table string, ons []JoinOn) *QueryBuilder {
-	t := b.checkIdent("表", table)
+	t := b.checkTableIdent(table)
 	if b.err != nil {
 		return b
 	}
@@ -191,6 +194,8 @@ func Min[T any](ctx context.Context, b *QueryBuilder, col string) (T, error) {
 
 // InsertAll 批量插入：以首行列为列序，行键不一致报错；
 // 超过 500 行自动分块（PG 65535 参数上限防护）。
+// 注意：非事务 Executor 下分块之间不保证原子性（后块失败时前块已提交）；
+// 需要原子批量写入请显式使用 db.Transaction(..., func(ctx, tx) ...)。
 func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (int64, error) {
 	b.guardCheck(ctx)
 	if b.err != nil {
@@ -218,10 +223,10 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 	for k := range rows[0] {
 		cols = append(cols, k)
 	}
-	sortStrings(cols)
+	slices.Sort(cols)
 	qcols := make([]string, len(cols))
 	for i, c := range cols {
-		qcols[i] = b.checkIdent("列", c)
+		qcols[i] = b.checkWriteIdent("列", c)
 	}
 	if b.err != nil {
 		return 0, b.err
@@ -279,8 +284,38 @@ func (b *QueryBuilder) InsertAll(ctx context.Context, rows []map[string]any) (in
 	return affected, nil
 }
 
-// buildUpsert 构造 PostgreSQL ON CONFLICT SQL（Upsert / UpsertReturning 共用）。
-func (b *QueryBuilder) buildUpsert(data map[string]any, conflictCols, updateCols []string) (string, []any, error) {
+// UpsertOption Upsert 选项（ADR-100）。
+type UpsertOption func(*upsertOptions)
+
+type upsertOptions struct {
+	conflictWhere     string
+	conflictWhereArgs []any
+	conflictWhereSet  bool
+}
+
+// WithConflictWhere 为 ON CONFLICT 冲突目标指定 WHERE 谓词（PostgreSQL 部分唯一索引
+// 冲突推断要求谓词匹配，例如软删除唯一索引 `deleted_at IS NULL`）。谓词支持 `?`
+// 占位符与参数绑定（与 WhereRaw 相同渲染规则）。仅用于 UpsertWithOptions。
+func WithConflictWhere(where string, args ...any) UpsertOption {
+	return func(o *upsertOptions) {
+		o.conflictWhere = where
+		o.conflictWhereArgs = append([]any(nil), args...)
+		o.conflictWhereSet = true
+	}
+}
+
+func applyUpsertOptions(opts []UpsertOption) upsertOptions {
+	var o upsertOptions
+	for _, f := range opts {
+		if f != nil {
+			f(&o)
+		}
+	}
+	return o
+}
+
+// buildUpsert 构造 PostgreSQL ON CONFLICT SQL（Upsert / UpsertWithOptions 共用）。
+func (b *QueryBuilder) buildUpsert(data map[string]any, conflictCols, updateCols []string, opts upsertOptions) (string, []any, error) {
 	if b.err != nil {
 		return "", nil, b.err
 	}
@@ -296,6 +331,9 @@ func (b *QueryBuilder) buildUpsert(data map[string]any, conflictCols, updateCols
 	if len(conflictCols) == 0 {
 		return "", nil, errs.NewError("invalid_argument", "Upsert 需要至少一个冲突列")
 	}
+	if opts.conflictWhereSet && strings.TrimSpace(opts.conflictWhere) == "" {
+		return "", nil, errs.NewError("invalid_argument", "WithConflictWhere 谓词不能为空")
+	}
 	if err := b.validateUpsertScopes(data, conflictCols); err != nil {
 		return "", nil, err
 	}
@@ -307,13 +345,13 @@ func (b *QueryBuilder) buildUpsert(data map[string]any, conflictCols, updateCols
 	for k := range data {
 		cols = append(cols, k)
 	}
-	sortStrings(cols)
+	slices.Sort(cols)
 	qcols := make([]string, 0, len(cols))
 	ph := make([]string, 0, len(cols))
 	args := make([]any, 0, len(data))
 	phs := b.newPH(false)
 	for _, c := range cols {
-		qcols = append(qcols, b.checkIdent("列", c))
+		qcols = append(qcols, b.checkWriteIdent("列", c))
 		ph = append(ph, phs.next())
 		args = append(args, data[c])
 	}
@@ -322,18 +360,26 @@ func (b *QueryBuilder) buildUpsert(data map[string]any, conflictCols, updateCols
 	}
 	qconf := make([]string, 0, len(conflictCols))
 	for _, c := range conflictCols {
-		qconf = append(qconf, b.checkIdent("列", c))
+		qconf = append(qconf, b.checkWriteIdent("列", c))
 	}
 	if b.err != nil {
 		return "", nil, b.err
 	}
 	sql := "INSERT INTO " + tbl + " (" + strings.Join(qcols, ", ") + ") VALUES (" + strings.Join(ph, ", ") + ") ON CONFLICT (" + strings.Join(qconf, ", ") + ")"
+	if opts.conflictWhere != "" {
+		r := &renderCtx{ph: phs, args: args}
+		if err := renderRawPlaceholders(r, opts.conflictWhere, opts.conflictWhereArgs); err != nil {
+			return "", nil, err
+		}
+		sql += " WHERE " + r.sb.String()
+		args = r.args
+	}
 	if len(updateCols) == 0 {
 		sql += " DO NOTHING"
 	} else {
 		sets := make([]string, 0, len(updateCols))
 		for _, c := range updateCols {
-			qc := b.checkIdent("列", c)
+			qc := b.checkWriteIdent("列", c)
 			if b.err != nil {
 				return "", nil, b.err
 			}
@@ -400,17 +446,93 @@ func scopeColumnName(col string) string {
 
 // Upsert 插入或更新：ON CONFLICT (conflictCols) DO UPDATE SET updateCols；
 // updateCols 为空 → DO NOTHING。
+// 注意：软删除部分唯一索引（如 UniqueIndex("email").Where("deleted_at IS NULL")）
+// 的冲突推断要求谓词匹配，应改用 UpsertWithOptions(..., WithConflictWhere("deleted_at IS NULL"))；
+// 若未显式提供谓词且遇到 42P10，仅在非事务执行器（*DB）下会在唯一匹配的部分唯一索引存在时
+// 自动推断该谓词重试一次；事务执行器（*Tx）内 42P10 已中止当前事务，不做目录查询推断，
+// 直接返回 conflict(409, Meta.sqlstate=42P10) 并提示显式传入 WithConflictWhere（ADR-101）。
 func (b *QueryBuilder) Upsert(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (int64, error) {
+	return b.UpsertWithOptions(ctx, data, conflictCols, updateCols)
+}
+
+// UpsertWithOptions 与 Upsert 相同，并支持冲突目标/写语义选项（当前支持
+// WithConflictWhere 指定部分唯一索引的冲突推断谓词）。ADR-100/101。
+func (b *QueryBuilder) UpsertWithOptions(ctx context.Context, data map[string]any, conflictCols, updateCols []string, opts ...UpsertOption) (int64, error) {
 	b.guardCheck(ctx)
-	sql, args, err := b.buildUpsert(data, conflictCols, updateCols)
+	uo := applyUpsertOptions(opts)
+	sql, args, err := b.buildUpsert(data, conflictCols, updateCols, uo)
 	if err != nil {
 		return 0, err
 	}
 	tag, err := b.exec(ctx, sql, args...)
 	if err != nil {
-		return 0, wrapDB(err)
+		if !uo.conflictWhereSet && isPgCode(err, "42P10") {
+			if b.boundToTx() {
+				return 0, errs.NewError("conflict",
+					"database: 事务内 ON CONFLICT 冲突目标与部分唯一索引不匹配；42P10 已中止当前事务，事务内不做自动谓词推断，请改用 UpsertWithOptions + WithConflictWhere(...)",
+					errs.WithCause(err)).WithMeta("sqlstate", "42P10")
+			}
+			if pred, ok := b.inferPartialUniqueWhere(ctx, conflictCols); ok {
+				uo.conflictWhere = pred
+				uo.conflictWhereSet = true
+				if sql2, args2, berr := b.buildUpsert(data, conflictCols, updateCols, uo); berr == nil {
+					tag, err = b.exec(ctx, sql2, args2...)
+				}
+			}
+		}
+		if err != nil {
+			return 0, wrapDB(err)
+		}
 	}
 	return tag.RowsAffected(), nil
+}
+
+// boundToTx 报告当前 Builder 是否绑定事务执行器（Tx.Table 构造时 db=nil 且 q!=nil）。
+// 事务内 42P10 后同事务目录查询必然返回 25P02，自动谓词推断只能用于非事务执行器。
+func (b *QueryBuilder) boundToTx() bool {
+	return b != nil && b.q != nil && b.db == nil
+}
+
+func isPgCode(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
+}
+
+// inferPartialUniqueWhere 在 42P10 后查询目录，寻找与 conflictCols 完全匹配且
+// 唯一的有效部分唯一索引谓词；仅用于非事务执行器未显式传 WithConflictWhere 的兼容回退。
+func (b *QueryBuilder) inferPartialUniqueWhere(ctx context.Context, conflictCols []string) (string, bool) {
+	if b.q == nil {
+		return "", false
+	}
+	tbl, err := b.quoteTable()
+	if err != nil {
+		return "", false
+	}
+	rows, err := b.rows(ctx, `SELECT pg_get_expr(i.indpred, i.indrelid) AS pred
+FROM pg_index i
+JOIN pg_class c ON c.oid = i.indrelid
+WHERE c.oid = to_regclass($1)
+  AND i.indisunique AND i.indisvalid AND i.indpred IS NOT NULL
+  AND (SELECT array_agg(a.attname::text ORDER BY k.ord)
+       FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+       JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum) = $2::text[]`,
+		[]any{tbl, conflictCols})
+	if err != nil {
+		return "", false
+	}
+	defer rows.Close()
+	var preds []string
+	for rows.Next() {
+		var pred string
+		if err := rows.Scan(&pred); err != nil {
+			return "", false
+		}
+		preds = append(preds, pred)
+	}
+	if rows.Err() != nil || len(preds) != 1 || strings.TrimSpace(preds[0]) == "" {
+		return "", false
+	}
+	return preds[0], true
 }
 
 // Increment 原子自增（UPDATE ... SET col = col + ?）；amount 必须 > 0。
@@ -446,7 +568,7 @@ func (b *QueryBuilder) incr(ctx context.Context, col string, amount int64, sign 
 	if err != nil {
 		return 0, err
 	}
-	qc := b.checkIdent("列", col)
+	qc := b.checkWriteIdent("列", col)
 	if b.err != nil {
 		return 0, b.err
 	}
@@ -527,20 +649,5 @@ func (b *QueryBuilder) OrJSONContains(col string, val any) *QueryBuilder {
 	}
 	b.conds = append(b.conds, cond{conn: "OR", kind: condRaw,
 		raw: c + ` @> ?`, vals: []any{val}})
-	return b
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
 	return b
 }

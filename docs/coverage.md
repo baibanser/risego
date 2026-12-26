@@ -13,6 +13,7 @@
    - **语义是防回归棘轮，不是目标值**——核心包 ≥80%、数据层 ≥85%（docs/05 §1）
      为逐步逼近目标，只允许上调基线、禁止下调（有意下调须 CHANGELOG 说明）。
    - `-coverpkg=./...` 的重复块按位置去重取 max count 后语句加权聚合。
+   - ADR-102：除顶层包聚合外，脚本同时按模块相对子包聚合；基线可按需登记公开/专业子包条目（当前 `auth/oidc`、`auth/rbac`、`auth/mfa` 已单列），避免子包回归被同目录高覆盖包平均掩盖。
 
 ## 逐包现状（v1.7.15 未发布增量实测，2026-12-18）
 
@@ -113,7 +114,7 @@ v1.7.24（2026-12-19）多模块与 ORM 开发体验专项整改（ADR-058–061
 
 ## 结论
 
-顶层公开包全部纳入分项棘轮（`docs/coverage-baseline.txt` 共 28 个基线包，含 v1.7.18 新增顶层 `idempotency` 与 `tenant` 包）；2026-12-18 质量口径
+顶层公开包全部纳入分项棘轮，并新增 professional 子包（`auth/oidc`、`auth/rbac`、`auth/mfa`）单列棘轮（ADR-102，`docs/coverage-baseline.txt` 共 31 条基线，含 v1.7.18 新增顶层 `idempotency` 与 `tenant` 包）；2026-12-18 质量口径
 total **82.7%**（阈值 61%），各登记包全部 ≥ 基线，数据层 quality 口径
 （database 88.48%、migrate 85.90%、orm 89.89%、queue 87.20%）均已达到 ≥85% 目标；
 integration 口径 total **88.8%**（六包基线 cache/database/migrate/orm/queue/session 均通过）。

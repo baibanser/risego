@@ -24,8 +24,7 @@ Build 内 args 切片 1；strings.Builder Grow+String 2；WhereIn/Between 可变
 allocs 预算修订为 <12 并记录于本文件——降低分配需引入 sync.Pool 复用条件切片，
 与「链式对象不复用」的终止语义存在风险，留待 v1.1 评估。
 
-路由匹配 + Context 构造（<1µs/<3 allocs）：ServeMux 原生匹配，框架层无额外
-分配点（SEC-004 起 Context 每请求新建、不使用 sync.Pool；Response 缓冲随请求释放）；未单列基准，端到端空 handler p99 见 M10 基准报告。
+路由匹配 + Context 构造（ADR-102 补测）：ServeMux 原生匹配 + Context 每请求新建（SEC-004，不使用 sync.Pool）+ 缓冲响应写出，隔离基准 `BenchmarkRouteMatchContext`（不含 httptest Recorder/日志格式化/JSON 序列化）实测约 **0.78µs/op，5 allocs/op**（框架 Context/Response/Header 占 3 次分配，其余为 ServeMux 内部路径参数解析）；时间预算 <1µs 达标，allocs 预算按实测口径记录为 ≤5（框架层无额外分配点，Response 缓冲随请求释放）。该基准与根包 `BenchmarkHTTPRouterDispatch`（整条 `ServeHTTP` 含 Recorder/日志/JSON，约 6µs/41 allocs）、`BenchmarkHTTPMiddlewareChain`、`BenchmarkContextPerRequest` 及 view 模板基准均已纳入 `scripts/bench-check.sh` 门禁（ns/op 与 allocs/op 双阈值）。请求级 context 采用惰性物化（ADR-103）：`Trace`/`RequestTimeout`/`SetUser`/`SetTenantID`/`TokenAuth` 的多次写入在 `Request()` 时合并为至多一次 `req.WithContext` 拷贝，复现包 Starter 拓扑基准由 5.3µs/45 allocs/4548B 降至约 5.0µs/42 allocs/3651B。
 
 ## 模板系统基准（M4，2026-12-15）
 
@@ -49,8 +48,9 @@ struct 合并/反射路径成本更高但仅发生在数据准备与取值处。
 ## 复现
 
 ```bash
-go test ./database/ ./cache/ ./orm/ -bench . -benchtime=200000x -run '^$' -count=3
+go test ./database/ ./cache/ ./orm/ . -bench . -benchmem -benchtime=200000x -run '^$' -count=3
 go test ./view -run '^$' -bench=. -benchmem -count=3
+bash scripts/bench-check.sh
 ```
 
-CI 以同一 runner 的配对基线（`BENCH_BASE_REF` / `CI=true` 时上一提交）对比，回归 > 15% 失败；本地无配对基线时回退 `docs/perf-baseline.txt`。15% 判定包含 sub-µs 基准跨机器/负载噪声余量（脚本注释记录），真实回归仍会拦截。
+CI 以同一 runner 的配对基线（`BENCH_BASE_REF`；本地默认与同机 `HEAD` 配对，`--static` 或无 git 时使用 `docs/perf-baseline.txt`）对比，`ns/op` 与 `allocs/op` 回归 > 15% 失败；门禁覆盖数据层 4 项、根包 HTTP/路由 4 项与 view 模板 7 项，脚本使用 min-of-10（view min-of-5）并按 `-benchmem` 校验分配数。周任务 `perf.yml` 以最新已发布 release tag 作为配对基线（不再使用 `HEAD^`）。`go test` 失败会直接终止门禁且不回退静态基线；配对基线缺少新增基准条目时输出 `SKIP` 而非跨机静态比对（ADR-103）。15% 判定包含 sub-µs 基准跨机器/负载噪声余量（脚本注释记录），真实回归仍会拦截。

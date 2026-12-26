@@ -41,7 +41,7 @@ func Scan[T any](rows Rows) ([]T, error) {
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
-			return nil, err
+			return nil, wrapDB(err)
 		}
 		if len(vals) != len(cols) {
 			return nil, errs.NewError("internal_error",
@@ -58,7 +58,7 @@ func Scan[T any](rows Rows) ([]T, error) {
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, wrapDB(err)
 	}
 	return out, nil
 }

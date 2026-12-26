@@ -10,15 +10,14 @@ import (
 	"context"
 
 	"github.com/baibanser/risego/v2/database"
-	"github.com/baibanser/risego/v2/errs"
 	"github.com/baibanser/risego/v2/schema"
 )
 
 // EnsureTables 幂等创建 RBAC 四表（ADR-013 表约定；DDL 经 schema.Builder 渲染）。
 func EnsureTables(ctx context.Context, db *database.DB) error {
 	for _, stmt := range rbacTablesDDL() {
-		if _, err := db.Raw(ctx, stmt); err != nil {
-			return errs.Wrap(err, "internal_error", "rbac: 建表失败")
+		if _, err := db.ExecObserved(ctx, "roles", stmt); err != nil {
+			return wrapKeep(err, "rbac: 建表失败")
 		}
 	}
 	return nil

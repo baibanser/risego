@@ -20,14 +20,19 @@ import (
 func RegisterPlugins(app *risego.App) error {
 	hello := plugin.Func("hello", "v0.1.0", func(a *risego.App, deps plugin.Deps) error {
 		deps.Logger.Info("plugin registered", "name", "hello")
-		a.Routes(func(r *risego.Router) {
-			r.Get("/hello-plugin", func(ctx *risego.Context) error {
-				return ctx.JSON(map[string]string{"plugin": "hello"})
-			})
-		})
+		// Register 只做中间件/关闭钩子/驱动装配，不调用 a.Routes。
 		return nil
 	})
-	return plugin.Register(app, plugin.Deps{Logger: slog.Default()}, hello)
+	if err := plugin.Register(app, plugin.Deps{Logger: slog.Default()}, hello); err != nil {
+		return err
+	}
+	// 插件路由由导出的参数化函数在唯一一次 app.Routes 中组合。
+	app.Routes(func(r *risego.Router) {
+		r.Get("/hello-plugin", func(ctx *risego.Context) error {
+			return ctx.JSON(map[string]string{"plugin": "hello"})
+		})
+	})
+	return nil
 }
 ```
 
@@ -35,6 +40,7 @@ func RegisterPlugins(app *risego.App) error {
 - 在插件里依赖框架 `internal/...` 包（外部 module 无法 import 且违反边界）。
 - 用 `init()` 偷偷把插件塞进全局 map（破坏显式装配与可测试性）。
 - 把核心生产稳定性完全押在实验性插件生命周期上而不做接口隔离。
+- 在插件 `Register` 内调用 `app.Routes`（`App.Routes` 只能调用一次；应导出路由函数由 bootstrap 组合，ADR-102）。
 
 ## 参考
 - https://pkg.go.dev/github.com/baibanser/risego/v2/plugin

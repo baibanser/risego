@@ -417,7 +417,7 @@ func (db *DB) WithRetry(ctx context.Context, attempts int, fn func(ctx context.C
 	backoff := 50 * time.Millisecond
 	for i := 0; i < attempts; i++ {
 		if err := ctx.Err(); err != nil {
-			return err
+			return wrapDB(err)
 		}
 		last = fn(ctx)
 		if last == nil {
@@ -430,7 +430,7 @@ func (db *DB) WithRetry(ctx context.Context, attempts int, fn func(ctx context.C
 			select {
 			case <-time.After(backoff):
 			case <-ctx.Done():
-				return ctx.Err()
+				return wrapDB(ctx.Err())
 			}
 			if backoff < time.Second {
 				backoff *= 2

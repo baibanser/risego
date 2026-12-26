@@ -62,6 +62,10 @@ TP5.1 时间戳列迁移项目：模型仍嵌 `orm.Model`（Go 字段不变）�
 
 软删除与写路径（ADR-099）：默认软删除位于受保护 scope，`WhereOr`/`Scope` 无法绕过，`Unscoped()` 保留租户；`Update`/`Delete` 携带 `Limit`/`OrderBy` 等读修饰会报 `invalid_argument`；`Create` 只补零值时间戳，`UpdateByID`/`UpdateByIDs` 的 `AfterUpdate` 读到已持久化的 `updated_at`。
 
+v2.1.3 数据层治理（ADR-100）：模型 `*float32`/`*float64` 同样按 D18 拒绝；`CursorPaginate`/`Chunk` keyset 条件受保护且主键带表限定名；软删除/恢复刷新 `updated_at`；软删除部分唯一索引的 Upsert 使用 Builder.UpsertWithOptions 显式冲突谓词（docs/04 §5.8）。
+
+v2.1.3 复审残余（ADR-101）：Join 下 `CursorPaginate`/`Chunk` 必须显式 `Field` 指定主表列（未显式选列 `invalid_argument`，避免 `SELECT *` 同名列覆盖主键与游标）；带钩子 `UpdateByIDs`/`DeleteByIDs` 对 UUID 大小写变体与 `[]byte` 主键入参按 SQL 语义归一匹配。
+
 ## 常见反例
 - 嵌 `orm.Model` 同时重复声明 `ID`/`CreatedAt`（字段冲突/重复列）。
 - 用 `float64` 做金额字段（D18 构造期拒绝；金额使用高精度十进制类型（如 `shopspring/decimal` 库的 Decimal））。

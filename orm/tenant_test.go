@@ -434,7 +434,7 @@ func TestTenantSaveUpdateDeleteRestore(t *testing.T) {
 		t.Fatalf("Restore: %v", err)
 	}
 	call = e.lastExec()
-	if !strings.Contains(call.sql, `"tenant_id" = $2`) || len(call.args) != 2 || call.args[1] != "tenant-a" {
+	if !strings.Contains(call.sql, `"tenant_id" = $3`) || len(call.args) != 3 || call.args[2] != "tenant-a" {
 		t.Fatalf("Restore SQL/参数错误: %s %#v", call.sql, call.args)
 	}
 	if err := repo.Restore(context.Background(), 5); tnCode(err) != "unauthorized" {

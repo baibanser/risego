@@ -53,11 +53,11 @@ func (s *Store) Load(ctx context.Context, id string) (*session.Data, bool, error
 		if err == goredis.Nil {
 			return nil, false, nil
 		}
-		return nil, false, errs.Wrap(err, "internal_error", "session: Redis 读取失败")
+		return nil, false, wrapKeep(err, "session: Redis 读取失败")
 	}
 	var d session.Data
 	if err := json.Unmarshal(raw, &d); err != nil {
-		return nil, false, errs.Wrap(err, "internal_error", "session: 数据损坏")
+		return nil, false, wrapKeep(err, "session: 数据损坏")
 	}
 	return &d, true, nil
 }
@@ -75,7 +75,7 @@ return {data, ver}
 func (s *Store) LoadVersion(ctx context.Context, id string) (*session.Data, int64, bool, error) {
 	res, err := s.client.Eval(ctx, loadVersionLua, []string{s.key(id), s.verKey(id)}).Result()
 	if err != nil {
-		return nil, 0, false, errs.Wrap(err, "internal_error", "session: Redis 读取失败")
+		return nil, 0, false, wrapKeep(err, "session: Redis 读取失败")
 	}
 	arr, ok := res.([]interface{})
 	if !ok || len(arr) == 0 {
@@ -84,7 +84,7 @@ func (s *Store) LoadVersion(ctx context.Context, id string) (*session.Data, int6
 	raw, _ := arr[0].(string)
 	var d session.Data
 	if err := json.Unmarshal([]byte(raw), &d); err != nil {
-		return nil, 0, false, errs.Wrap(err, "internal_error", "session: 数据损坏")
+		return nil, 0, false, wrapKeep(err, "session: 数据损坏")
 	}
 	var ver int64
 	if len(arr) > 1 {
@@ -101,7 +101,7 @@ func (s *Store) LoadVersion(ctx context.Context, id string) (*session.Data, int6
 func (s *Store) saveRaw(ctx context.Context, id string, d *session.Data, expected int64) (int64, error) {
 	raw, err := json.Marshal(d)
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "session: 序列化失败")
+		return 0, wrapKeep(err, "session: 序列化失败")
 	}
 	ttl := s.ttl
 	if ttl <= 0 {
@@ -115,7 +115,7 @@ func (s *Store) saveRaw(ctx context.Context, id string, d *session.Data, expecte
 		[]string{s.key(id), s.verKey(id)},
 		string(raw), strconv.FormatInt(expected, 10), strconv.FormatInt(ms, 10)).Int64()
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "session: Redis 写入失败")
+		return 0, wrapKeep(err, "session: Redis 写入失败")
 	}
 	if expected >= 0 && nv == 0 {
 		return 0, errs.NewError("conflict", "session: 并发更新冲突（版本已变化）", errs.WithStatus(409))
@@ -135,7 +135,7 @@ func (s *Store) SaveVersion(ctx context.Context, id string, d *session.Data, exp
 
 func (s *Store) Destroy(ctx context.Context, id string) error {
 	if err := s.client.Del(ctx, s.key(id), s.verKey(id)).Err(); err != nil && err != goredis.Nil {
-		return errs.Wrap(err, "internal_error", "session: Redis 删除失败")
+		return wrapKeep(err, "session: Redis 删除失败")
 	}
 	return nil
 }

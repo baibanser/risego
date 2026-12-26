@@ -45,7 +45,7 @@ curl -s -i -X DELETE http://127.0.0.1:8080/api/v1/invoice/1
 ### 1.2 基础层模板与生成器
 
 ```bash
-go install github.com/baibanser/risego/v2/cmd/rise@v2.1.3
+go install github.com/baibanser/risego/v2/cmd/rise@v2.1.4
 rise new myapp --module github.com/you/myapp   # 默认模板即 minimal（也可显式 --template minimal）
 cd myapp
 cp .env.example .env

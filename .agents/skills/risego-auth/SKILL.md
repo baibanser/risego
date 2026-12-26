@@ -7,13 +7,13 @@ S03–S08 用例为门禁；登录后必须 Session.Regenerate()。
 
 ## 正确 API（示意，符号与接收者由 skillcheck 校验）
 ```text
-app.Use(middleware.Session(store, session.Config{Secure: true}), middleware.CSRF())
-app.Use(middleware.TokenAuth(issuer))
+// 认证必须在 CSRF 之前；基础设施中间件放 UseInfrastructure（ADR-102）
+app.Use(middleware.TokenAuth(issuer), middleware.Session(store, session.Config{Secure: true}), middleware.CSRF())
 app.Use(middleware.RequirePermissionWithPolicy(auth.DefaultPolicy(), "user.update"))
 ```
 
 ## 常见反例
-JWT 当 Web 默认认证（Cookie+Session 才是）；CSRF 中间件后于 Session；Alg 白名单外 token。
+JWT 当 Web 默认认证（Cookie+Session 才是）；CSRF 中间件后于 Session；TokenAuth 放在 CSRF 之后导致合法 Bearer 被 403；Alg 白名单外 token。
 
 ## 代码规范
 - 强制约束遵循 docs/01–06 与 ADR；`MUST/MUST NOT` 以总纲 §2 为准。

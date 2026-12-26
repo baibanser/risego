@@ -2,7 +2,6 @@ package orm
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/baibanser/risego/v2/database"
@@ -23,16 +22,17 @@ func (r *Repository[T]) DeleteByIDs(ctx context.Context, ids []any) (int64, erro
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	ids = dedupeIDs(ids)
+	ids = r.dedupeIDs(ids)
 	if r.hooks.has(hookBeforeDelete) || r.hooks.has(hookAfterDelete) {
+		models, err := r.prefetchByIDs(ctx, ids)
+		if err != nil {
+			return 0, err
+		}
 		var affected int64
 		for _, id := range ids {
-			m, err := r.Find(ctx, id)
-			if errors.Is(err, errs.ErrNotFound) {
+			m, ok := models[r.idLookupKey(id)]
+			if !ok {
 				continue
-			}
-			if err != nil {
-				return affected, err
 			}
 			if r.hooks.has(hookBeforeDelete) {
 				if err := r.hooks.run(ctx, m, hookBeforeDelete); err != nil {
@@ -82,7 +82,11 @@ func (r *Repository[T]) deleteByIDsRaw(ctx context.Context, ids []any, tid strin
 		if soft {
 			args = append(args, now)
 			phBase = 1
-			sqlStr = "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = " + r.ph(1) +
+			sets := r.qIdent(r.meta.deleted) + " = " + r.ph(1)
+			if r.meta.updated != "" {
+				sets += ", " + r.qIdent(r.meta.updated) + " = " + r.ph(1)
+			}
+			sqlStr = "UPDATE " + r.qIdent(r.meta.table) + " SET " + sets +
 				" WHERE " + r.qIdent(r.meta.pkCol) + " IN ("
 		} else {
 			sqlStr = "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " IN ("
@@ -115,7 +119,11 @@ func (r *Repository[T]) deleteByIDRows(ctx context.Context, id any, tid string) 
 	var sql string
 	if r.meta.deleted != "" {
 		args = append(args, time.Now().UTC())
-		sql = "UPDATE " + r.qIdent(r.meta.table) + " SET " + r.qIdent(r.meta.deleted) + " = " + r.ph(1) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(2) + " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
+		sets := r.qIdent(r.meta.deleted) + " = " + r.ph(1)
+		if r.meta.updated != "" {
+			sets += ", " + r.qIdent(r.meta.updated) + " = " + r.ph(1)
+		}
+		sql = "UPDATE " + r.qIdent(r.meta.table) + " SET " + sets + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(2) + " AND " + r.qIdent(r.meta.deleted) + " IS NULL"
 		args = append(args, id)
 	} else {
 		sql = "DELETE FROM " + r.qIdent(r.meta.table) + " WHERE " + r.qIdent(r.meta.pkCol) + " = " + r.ph(1)

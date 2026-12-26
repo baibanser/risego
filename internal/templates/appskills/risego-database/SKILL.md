@@ -48,6 +48,8 @@ func QueryBuilderPatterns(qb *database.QueryBuilder) (*database.QueryBuilder, er
 
 写路径与 JSONPath（ADR-099）：`Update`/`Delete`/`Increment`/`Decrement` 携带 `Limit`/`Page`/`OrderBy`/`Join`/`GroupBy` 等读修饰会返回 `invalid_argument`；`WhereJSONPath` 对数值/数字形态字符串按数值比较 JSON number、bool 按布尔、其他字符串按文本，需要文本字典序用 `WhereJSONTextPath`/`OrJSONTextPath`。
 
+v2.1.3 数据层治理（ADR-100）：写路径列名必须单段、表名最多 `schema.table`；软删除部分唯一索引的 Upsert 使用 UpsertWithOptions 显式传入冲突谓词（docs/04 §5.8）；db.Raw/QueryRaw 在 WithTxGuard 下同样 panic，默认状态码按已知通用码统一。v2.1.3 复审残余（ADR-101）：普通 Upsert 的 42P10 自动谓词推断仅非事务执行器生效，事务内须显式使用 UpsertWithOptions+WithConflictWhere（否则直接返回带提示的 conflict/409）。
+
 ## 常见反例
 - 事务闭包里误用外层 `db` 而非传入的 `tx`（写出事务边界，回滚不完整）。
 - 省略 `Limit/Page/NoLimit` 期望全表扫描（默认返回 `invalid_argument`；确实需要全量才显式 `NoLimit()`）。

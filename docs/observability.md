@@ -18,7 +18,7 @@
 | `user_id` | AccessLog | 认证后（*auth.Principal） |
 | `message` / `cause` | DefaultErrorHandler 错误日志（R-03） | `message` 为错误包络消息；`cause` 为完整错误链文本（有 cause 时输出，支持 `errors.Join`） |
 | `msg` | 各组件 | 万能文本键 |
-| `table` / `op` / `duration_ms` / `sql` | database 慢查询（v1.7.4） | 超过阈值（默认 200ms）Warn 日志；SQL 仅含占位符不含参数值 |
+| `table` / `op` / `duration_ms` / `sql` | database 慢查询（v1.7.4） | 超过阈值（默认 200ms）Warn 日志；SQL 仅含占位符不含参数值；`op` 解析 `WITH` 主语句与写 CTE（写操作不记为 `select`），queue/cache/session/rbac 经 `QueryObserved/ExecObserved` 传固定表名标签（ADR-100） |
 | `name` / `id` / `panic` | queue worker | 任务日志（v1.4.0 E2 起带 trace_id） |
 | `task` / `started_at` / `error` | schedule | 调度记录 |
 | `stage` / `hook` | app 停机钩子 | 优雅停机日志 |

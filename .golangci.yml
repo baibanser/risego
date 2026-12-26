@@ -10,6 +10,8 @@ linters:
     - depguard
     - misspell
     - gosec
+    - funlen
+    - gocyclo
   exclusions:
     rules:
       # 测试夹具中的弱密钥/不安全 Cookie/子进程等仅用于验证框架拒绝与回归路径；
@@ -18,6 +20,13 @@ linters:
         linters:
           - gosec
   settings:
+    # 复杂度/函数长度约束（ADR-103 MAIN-04）：存量最大约 gocyclo 99 / funlen 543 行 / 223 语句，
+    # 先设置基线天花板拦截新增超大函数，后续重构时逐步收紧（只降不升）。
+    gocyclo:
+      min-complexity: 100
+    funlen:
+      lines: 600
+      statements: 250
     depguard:
       rules:
         # 第 0 层：errs 只依赖标准库，不依赖任何框架包（文档 02 §2.2.1）

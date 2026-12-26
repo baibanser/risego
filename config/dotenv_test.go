@@ -145,6 +145,11 @@ func TestParseDotenvLineBranches(t *testing.T) {
 		{"RISEGO_F=postgres://u:p#w@localhost:5432/db # comment", "RISEGO_F", "postgres://u:p#w@localhost:5432/db", true, false},
 		{"RISEGO_G=value\t# tab comment", "RISEGO_G", "value", true, false},
 		{"RISEGO_H=value\tno-hash", "RISEGO_H", "value\tno-hash", true, false},
+		{`RISEGO_I="quoted" # trailing comment`, "RISEGO_I", "quoted", true, false},
+		{`RISEGO_J='single' # trailing comment`, "RISEGO_J", "single", true, false},
+		{`RISEGO_K="esc\"quote" # comment`, "RISEGO_K", `esc"quote`, true, false},
+		{`RISEGO_L="quoted" garbage`, "", "", false, true},
+		{`RISEGO_M='single' garbage`, "", "", false, true},
 	}
 	for _, tc := range cases {
 		key, val, ok, err := parseDotenvLine(tc.line)

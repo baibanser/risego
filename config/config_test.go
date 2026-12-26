@@ -117,6 +117,19 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+func TestCheckRejectsInvalidConfigName(t *testing.T) {
+	dir := t.TempDir()
+	problems := config.Check(dir, "", "../escape", `sub\name`, "missing")
+	if len(problems) != 4 {
+		t.Fatalf("应报 4 个问题（3 个非法名 + 1 个不存在）: %v", problems)
+	}
+	for i := 0; i < 3; i++ {
+		if !strings.Contains(problems[i], "非法配置名") {
+			t.Fatalf("第 %d 个问题应为非法配置名: %v", i, problems)
+		}
+	}
+}
+
 // v1.6.1（ADR-024）：Load 指针泛型必须返回明确错误而不是反射 panic。
 func TestLoadPointerTypeRejected(t *testing.T) {
 	dir := setupDir(t, map[string]string{"database.yaml": "dsn: x\n"})

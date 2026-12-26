@@ -189,6 +189,9 @@ func TestSQLOpAndNoopSpanFastPath(t *testing.T) {
 		"":                         "other",
 		"  ":                       "other",
 		"VACUUM":                   "other",
+		"WITH ins AS (INSERT INTO t VALUES (1) RETURNING id) SELECT count(*) FROM ins":  "insert",
+		"WITH moved AS (DELETE FROM a RETURNING id) INSERT INTO b SELECT id FROM moved": "insert",
+		"WITH locked AS (SELECT id FROM a FOR UPDATE) UPDATE a SET x = 1":               "update",
 	}
 	for sql, want := range cases {
 		if got := sqlOp(sql); got != want {

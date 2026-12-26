@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 03 |
-| 版本 | 2.1.3（现行，随框架版本更新） |
+| 版本 | 2.1.4（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 《RiseGo Framework 建设方案》§2（决策 D01–D22）、§4、§5、§6、§7.2 |
 | 关联文档 | 02《总体架构设计规范》、04《数据库与 ORM 设计规范》、06《错误模型与错误码规范》 |
@@ -111,8 +111,11 @@ type Context struct {
 | `Session() *session.Session` | 会话（M5 实装，签名不变；v2.0 新增 `Has/Delete/Pull/Clear` 便利方法，`Clear` 保留会话 ID 与 CSRF 令牌，销毁用 `Destroy`；ADR-082） | 已定 |
 | `Locale() string` | 当前 locale | 已定 |
 | `User() any` | 当前认证用户；未认证返回 `nil`（M5 实装，签名不变） | 已定 |
+| `SetUser(u any)` | 由认证中间件/自定义认证装配用户；`u` 实现 `WithContext(context.Context) context.Context`（如 `*auth.Principal`）时同步写入内嵌 Context 与 `Request().Context()`，保证 `c.User()` 与 `auth.CurrentUser(c)` 同源；`SetUser(nil)` 或切换到自定义主体时经 `ClearContext` 清除旧 Principal，旧权限立即失效（ADR-102/ADR-103） | 已定 |
 | `TenantID() tenant.ID` | 当前请求租户（`middleware.TenantFromClaim`/`RequireTenant` 装配；每请求重置，未为空）；跨层隔离以标准 `context.Context` 的 `tenant.FromContext/Require` 为准（ADR-048） | 已定（v1.7.18 增量） |
-| `SetTenantID(id tenant.ID)` | 由框架中间件/自定义认证装配租户；同时应写入 `tenant.WithID(c.Context, id)` | 已定（v1.7.18 增量） |
+| `SetTenantID(id tenant.ID)` | 由框架中间件/自定义认证装配租户；同步 `tenant.WithID(c.Context, id)` 与 `Request().Context()`（ADR-102/ADR-103），无需调用方二次写入 | 已定（v1.7.18 增量） |
+| `SetContext(ctx context.Context) func()` | 替换内嵌 `context.Context` 并返回恢复函数；`Request().Context()` 在调用 `Request()` 时按需惰性物化（合并多层 context 为至多一次拷贝）。请求级 context 中间件应 `defer restore()`。恢复只撤销本次临时 deadline/span 并保留内层写入的主体/租户；改写 context MUST 经 `SetContext`/`SetUser`/`SetTenantID`，直接赋值 `c.Context` 不会同步 `Request().Context()`（ADR-102/ADR-103） | 已定（ADR-102 增量） |
+| `SetBodyLimit(n int64) error` | 记录当前请求体最严上限（只收紧不放松；由 `middleware.BodyLimit` 调用）；请求体已被预解析且已读字节超过上限返回 `*http.MaxBytesError`（映射 413）；已读恰好等于上限不报错、后续再读出字节才触发超限（ADR-102/ADR-103） | 已定（ADR-102 增量） |
 | `ResponseCommitted() bool` | 流式响应是否已 commit | 已定 |
 | `SetCookie(name, value string, opts ...CookieOption)` | 写入缓冲 `Response.Header().Add("Set-Cookie", ...)`（RG20-045/ADR-082）；默认 `HttpOnly=true`、`SameSite=Lax`、`Path=/`、`Secure=true`；本地 HTTP 仅显式 `WithInsecure`/`WithSecure(false)`；非法名称/值/属性/`__Host-`/`__Secure-`/`SameSite=None` 规则在写入前 panic；流式已 commit 后 no-op | 已定（v2.0） |
 | `ClearCookie(name string, opts ...CookieOption)` | 写入过期 Cookie（`MaxAge=-1`/过期头，渲染为 `Max-Age=0` + `Expires=Thu, 01 Jan 1970 00:00:00 GMT`），沿用同次选项属性；同样缓冲写出与安全校验 | 已定（v2.0） |
@@ -160,7 +163,7 @@ func WithInsecure() CookieOption                 // 仅本地 HTTP 开发显式�
 | `SSE(fn func(ev *SSEWriter) error) error` | Server-Sent Events，立即 commit | 200 | 已定 |
 | `ServeHTTP(h http.Handler)` | 标准库 `http.Handler` 直写：先复制缓冲 Header 并标记 committed，再直写底层 ResponseWriter；首写状态码同步到 `Response` 供观测中间件读取，HEAD 丢弃 body（v1.7.7，ADR-031） | 由 h 决定 | 已定（v1.7.7） |
 
-`*SSEWriter` 的方法面（`Event(name, data string) error`、`Retry(ms int)`）已于 M2 实装并冻结，状态：已定。
+`*SSEWriter` 的方法面（`Event(name, data string) error`、`Retry(ms int)`）已于 M2 实装并冻结，状态：已定。`Event` 对 `data` 中的 CRLF/裸 CR 归一为 LF 后逐行写 `data:`，并将 `event` 名称中的 CR/LF 替换为空格以防止字段/事件注入（ADR-102）。
 
 `View/Download/Stream/SSE` 与 `File/UploadedFile`（`OriginalName/Size/ContentType/Extension/Save`）均已于 M2 实装并纳入测试（§17 门禁）。
 
@@ -168,9 +171,10 @@ func WithInsecure() CookieOption                 // 仅本地 HTTP 开发显式�
 
 1. 除 `Stream`/`SSE` 外，响应方法**只记录意图**，不写 `http.ResponseWriter`；handler 返回后框架统一写出。
 2. 同一 handler 内多次设置响应，最后一次生效。
-3. handler 返回非 nil error 时缓冲响应 MUST 被丢弃；已 commit（流式）时 MUST 只记录日志并断开连接。
+3. handler 返回非 nil error 时缓冲响应 MUST 被丢弃并清理旧响应的实体头（`Content-Length`/`Content-Encoding`/`Transfer-Encoding`/`ETag`/`Content-Range`/`Content-MD5`/`Digest`），仅保留 `Set-Cookie`/`Retry-After`/CORS/安全头等非实体头（ADR-102）；已 commit（流式）时 MUST 只记录日志并断开连接。
 4. `JSON` 与 `Success` 的区别 MUST 在文档显著提示：前者无包络，后者包 `code/message/data`。
 5. 包络结构 MUST 可经 `WithEncoder(encoder Encoder)` 配置；编码失败降级为 500 纯文本。
+6. `Compress` MUST 按最终缓冲响应属性（状态码、`Content-Type`、是否已有 `Content-Encoding`、长度）决定压缩，覆盖由 `wrapMapped` 映射的 JSON 错误包络并保留 `Vary: Accept-Encoding`；不得二次压缩已有编码的响应，跳过 `1xx/204/206/304`，且 `Vary` 已有 `Accept-Encoding`/`*` 时不重复追加（ADR-102/ADR-103）。
 
 ```text
 // 已定（实现见 response.go）
@@ -192,8 +196,8 @@ type Encoder interface {
 | 中间件 | 直写响应下的行为 |
 | --- | --- |
 | `Compress` | 只处理未 commit 的缓冲响应；直写/流式响应 MUST NOT 压缩（仍可带 `Vary` 之外不做处理） |
-| `RequestTimeout` | 对 handler 的 `ctx` 设置 deadline；已 commit 的直写输出无法被撤销/改写，只影响后续未写出的处理 |
-| `Trace` | 记录 span 属性与最终状态码；直写首写状态码同步到 `Response` 供其读取 |
+| `RequestTimeout` | 通过 `Context.SetContext` 对 handler 的 `ctx` 与 `Request().Context()` 设置 deadline，并在 `next` 返回后恢复原 Context/请求（ADR-102）；已 commit 的直写输出无法被撤销/改写，只影响后续未写出的处理 |
+| `Trace` | 记录 span 属性与最终状态码；经 `Context.SetContext` 同步请求上下文并在返回时恢复（ADR-102）；直写首写状态码同步到 `Response` 供其读取 |
 | `AccessLog` / `Metrics` | 读取最终状态码（`ServeHTTP` 写出状态会同步）；panic 恢复依赖 `Recover` 位于观测中间件内侧时仍产生 500 记录 |
 | `SecurityHeaders` | 直写前已写入的缓冲 Header（含安全头）由 `ServeHTTP`/flushHeaders 复制到底层响应 |
 
@@ -232,8 +236,10 @@ func Wrap(err error, code, message string) *errs.Error               // 已定
 
 ```text
 // 已定
-func (app *App) Routes(fn func(r *Router))          // 注册期一次性调用
-func (r *Router) Get(pattern string, h Handler)     // 同理有 Post/Put/Patch/Delete/Head/Options
+func (app *App) Routes(fn func(r *Router))                 // 注册期一次性调用
+func (app *App) Use(mw ...Middleware)                      // 业务全局中间件（构建后 panic）
+func (app *App) UseInfrastructure(mw ...Middleware)        // 基础设施全局中间件（ADR-102 增量）
+func (r *Router) Get(pattern string, h Handler)            // 同理有 Post/Put/Patch/Delete/Head/Options
 func (r *Router) Group(prefix string, fn func(g *Group), opts ...GroupOption) *Group
 
 // 已定
@@ -251,9 +257,10 @@ func Name(s string) GroupOption                // 分组名（v1 用于 route:li
 3. 优先级由 `ServeMux`「更具体者胜」决定，框架不自定义排序（已定）。
 4. 尾部斜杠默认严格匹配（`/a` 与 `/a/` 严格区分，405 判定同样保持）；`WithTrailingSlashRedirect()` 仅在去尾斜杠后的路径存在已注册路由时重定向：GET/HEAD 用 301、其他方法用 308（保留方法语义）；重定向目标拒绝 `//host`、反斜杠与控制字符等站外/畸形形式，否则返回 404 包络（ADR-040）。
 5. 命名路由与 URL 反向生成 v1.1（P1）；`{path...}` 多段通配反向生成保留 `/` 分段、逐段转义并拒绝 `.`/`..`/空段（ADR-040）；路由缓存 v2（P2）。
-6. 资源路由 `r.Resource("/users", ctrl, opts...)` v2.0（ADR-074）：核心 `ResourceHandler` 五方法 Index/Store/Show/Update/Destroy 不变，按实现的方法集注册；另支持可选动作 `Create`（GET prefix/create）、`Edit`（GET prefix/{id}/edit）、`Patch`（PATCH prefix/{id}：实现 Patch 走 Patch，否则回落 Update）；PUT 走 Update。Resource 接受 `opts ...RouteOption`（`Use` 应用于全部资源路由；`Where` 仅作用于含对应参数的路由（参数名不存在于资源 item 路由 pattern 时注册期 panic）；`RouteName` 不适用于资源并在注册期 panic）。v1 由 `rise make:resource`（`make:crud` 兼容别名）展开为显式路由（已定；`--auth=required|none` 默认 required，`--auth=none` 仅本地原型并带 `//rise:auth=none` 标记；`--timestamps=laravel|tp51` 默认 laravel，tp51 使用 `orm.WithTP51Timestamps`/`schema.TP51TimestampsTZ`）。生成路由位于 `app/<moduleDir>/routes/<resource>.go`，导出 `Register<Name>Routes(g *risego.Group, ctrl *controller.<Name>Controller, auth func(risego.Handler) risego.Handler)`，显式传入认证包装（starter 为 `routes.RequireAuth`），不依赖根 `routes` 私有 helper；`make:resource` 生成 GET 列表/详情、POST、PUT 完整更新与 DELETE 路由与对应 Controller/Service/Validate 链路；PATCH 三态 DTO（`orm.Optional[T]`：缺键不更新、显式 `null` 仅 `:nullable` 字段允许、提交值更新）及生成 `Validate()` 投影校验已由生成器支持（ADR-060），`ctx.Bind` 的 JSON/表单路径支持 Optional 三态反序列化。分组支持 `Group.Head/Options/Group/Static`（嵌套 `Group.Group` 继承父前缀与当前父中间件快照，执行顺序 父→子→路由）；分组前缀须 `/` 开头、禁止 `//` 并自动去尾斜杠；`Static` 不允许根/空前缀，`/prefix/` 与 `/prefix` 一致尝试 `index.html`（ADR-040）。
-7. `r.Static("/assets", "./public")`：内部 `http.FileServer` 包路径规范化 + 符号链接拒绝（S11）（已定）。
-8. `HEAD` 自动由 `GET` 路由承接并丢弃 body；`Group.Head/Options` 可显式注册；`OPTIONS` 在启用 CORS 中间件时自动响应（已定）。路由级选项 v2.0（ADR-074）：`Router/Group` 的 `Get/Post/Put/Patch/Delete/Head/Options` 支持 `opts ...RouteOption`——`Use(...)` 路由级中间件（执行顺序 全局 → 父分组 → 子分组 → 路由选项 → Handler，逆序收尾）、`RouteName(name)` 命名路由（与 `Named` 共用名称表，重复名称注册期 panic，`App.RouteURL`/`Router.URL` 反向生成）、`Where(param, pattern)` 参数约束（在 ServeMux 命中后、实际 Handler 前完整匹配校验；不匹配返回现有 `not_found` 404 包络且不进入 Handler，全局/分组/路由中间件仍执行到校验点；**不改变 ServeMux 匹配优先级/回退**；非法正则注册期 panic；`Where` 参数名必须存在于归一化后的路由 pattern，否则注册期 panic）；`Router.Fallback(h, opts...)` 设置未匹配路径处理器（全局中间件仍生效，可选 `Use`；405 仍走 405 不走 Fallback；RouteName/Where 不适用于 Fallback）。注册只能在 `App.Routes` 阶段，构建后注册/修改 panic；`route:list` 展示路由名/分组/执行链中间件数量。
+6. 全局中间件双链（ADR-102）：`UseInfrastructure` 链作用于全部请求（含保留路径 `/healthz`、`/readyz` 与自鉴权 `/metrics`），`Use` 业务链仅作用于业务路由；执行顺序 `infrastructure → business → 分组/路由 → Handler`。保留路径 `/healthz`、`/readyz`、`/metrics` 不经过业务全局链（鉴权/限流/Session/CSRF），其 405 兜底同样只走基础设施链（ADR-103）；`/metrics` 处理器 MUST 自行鉴权。插件 MUST NOT 在 `Register` 内调用 `app.Routes`，路由由导出函数在唯一一次 `app.Routes` 中组合（ADR-102）。
+7. 资源路由 `r.Resource("/users", ctrl, opts...)` v2.0（ADR-074）：核心 `ResourceHandler` 五方法 Index/Store/Show/Update/Destroy 不变，按实现的方法集注册；另支持可选动作 `Create`（GET prefix/create）、`Edit`（GET prefix/{id}/edit）、`Patch`（PATCH prefix/{id}：实现 Patch 走 Patch，否则回落 Update）；PUT 走 Update。Resource 接受 `opts ...RouteOption`（`Use` 应用于全部资源路由；`Where` 仅作用于含对应参数的路由（参数名不存在于资源 item 路由 pattern 时注册期 panic）；`RouteName` 不适用于资源并在注册期 panic）。v1 由 `rise make:resource`（`make:crud` 兼容别名）展开为显式路由（已定；`--auth=required|none` 默认 required，`--auth=none` 仅本地原型并带 `//rise:auth=none` 标记；`--timestamps=laravel|tp51` 默认 laravel，tp51 使用 `orm.WithTP51Timestamps`/`schema.TP51TimestampsTZ`）。生成路由位于 `app/<moduleDir>/routes/<resource>.go`，导出 `Register<Name>Routes(g *risego.Group, ctrl *controller.<Name>Controller, auth func(risego.Handler) risego.Handler)`，显式传入认证包装（starter 为 `routes.RequireAuth`），不依赖根 `routes` 私有 helper；`make:resource` 生成 GET 列表/详情、POST、PUT 完整更新与 DELETE 路由与对应 Controller/Service/Validate 链路；PATCH 三态 DTO（`orm.Optional[T]`：缺键不更新、显式 `null` 仅 `:nullable` 字段允许、提交值更新）及生成 `Validate()` 投影校验已由生成器支持（ADR-060），`ctx.Bind` 的 JSON/表单路径支持 Optional 三态反序列化。分组支持 `Group.Head/Options/Group/Static`（嵌套 `Group.Group` 继承父前缀与当前父中间件快照，执行顺序 父→子→路由）；分组前缀须 `/` 开头、禁止 `//` 并自动去尾斜杠；`Static` 不允许根/空前缀，`/prefix/` 与 `/prefix` 一致尝试 `index.html`（ADR-040）。
+8. `r.Static("/assets", "./public")`：内部 `os.Root` 限制在 root 目录内（目录句柄随 `App.Shutdown` 的 StageClose 关闭，ADR-102）（已定）。
+9. `HEAD` 自动由 `GET` 路由承接并丢弃 body；`Group.Head/Options` 可显式注册；`OPTIONS` 在启用 CORS 中间件时自动响应（已定）。路由级选项 v2.0（ADR-074）：`Router/Group` 的 `Get/Post/Put/Patch/Delete/Head/Options` 支持 `opts ...RouteOption`——`Use(...)` 路由级中间件（执行顺序 全局 → 父分组 → 子分组 → 路由选项 → Handler，逆序收尾）、`RouteName(name)` 命名路由（与 `Named` 共用名称表，重复名称注册期 panic，`App.RouteURL`/`Router.URL` 反向生成）、`Where(param, pattern)` 参数约束（在 ServeMux 命中后、实际 Handler 前完整匹配校验；不匹配返回现有 `not_found` 404 包络且不进入 Handler，全局/分组/路由中间件仍执行到校验点；405 判定同样按 `Where` 过滤候选且支持 `GET` 的 `Allow` 头包含自动承接的 `HEAD`，ADR-102；**不改变 ServeMux 匹配优先级/回退**；非法正则注册期 panic；`Where` 参数名必须存在于归一化后的路由 pattern，否则注册期 panic）；`Router.Fallback(h, opts...)` 设置未匹配路径处理器（全局中间件仍生效，可选 `Use`；405 仍走 405 不走 Fallback；RouteName/Where 不适用于 Fallback）。注册只能在 `App.Routes` 阶段，构建后注册/修改 panic；`route:list` 展示路由名/分组/执行链中间件数量。
 
 ---
 
@@ -298,7 +305,7 @@ func (c *Context) Bind(dst any) error
 
 ### 8.3 上传安全（S10）
 
-上传 MUST 校验大小上限（默认 8MB，可配）：`WithMaxUpload` 控制整个请求体/上传总大小（经 `http.MaxBytesReader` 统一施加，超限映射 413 `payload_too_large`，v1.7.2）；扩展名白名单、内容嗅探（`http.DetectContentType`）、随机重命名保留扩展名；临时文件由框架在请求结束时清理。（已定）
+上传 MUST 校验大小上限（默认 8MB，可配）：`WithMaxUpload` 控制整个请求体/上传总大小（`n <= 0` 构造期 panic，ADR-102；经 `http.MaxBytesReader` 统一施加，超限映射 413 `payload_too_large`，v1.7.2）；扩展名白名单、内容嗅探（`http.DetectContentType`）、随机重命名保留扩展名；临时文件由框架在请求结束时清理。（已定）
 
 ### 8.4 兼容层（P1，文档标注「不推荐用于新代码」）
 
@@ -380,7 +387,7 @@ func (v *Validator) ValidateMap(ctx context.Context, rules map[string]string, da
 type Middleware func(next Handler) Handler
 ```
 
-1. 执行顺序 = 全局 → 分组（父到子）→ 路由（已定）。
+1. 执行顺序 = 基础设施全局（`UseInfrastructure`）→ 业务全局（`Use`）→ 分组（父到子）→ 路由（已定；双链与基础设施端点隔离见 ADR-102）。
 2. **不提供** `ctx.Next()`（避免双执行语义）；中间件 MUST `return next(ctx)` 严格单链（已定）。
 3. 后置处理（改状态码、加头、压缩）通过 `defer` 或 `next` 返回后操作 `ctx.Response()` 实现，依赖 D09 缓冲模型（已定）。
 4. 与 `net/http` 互操作（已定）：
@@ -399,7 +406,7 @@ func (c *Context) ServeHTTP(h http.Handler)    // v1.7.7（ADR-031）：handler 
 > **修订（ADR-031，v1.7.7）**：`WrapHTTP` 与 `Context.ServeHTTP` 均先复制缓冲
 > Header、标记 committed 并同步最终状态码；不再绕过安全头或导致重复写出。
 
-5. v1 内置中间件清单（均已定，M2 实装）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`（v1.7.3 默认含 HSTS/Permissions-Policy/CSP，可覆盖/禁用）、`CORS`（v1.7.3 `AllowHeaders` 白名单与 `ExposeHeaders`）、`RateLimit(n, window)`/`RateLimitKey`/`RedisRateLimit`、`LoginRateLimitDual`（v1.7.3 纯 IP + IP+账号双层）、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5；v1.7.3：仅已验证主体跳过，JSON 仅接受 `X-Csrf-Token` 头）、`TokenAuth(issuer)`/`TokenAuthWithEnrich`（M5，认证中间件；与 `Session`、`RequirePermissionWithPolicy` 等组合使用）、`TenantFromClaim(claim)`/`RequireTenant()`（v1.7.18，ADR-048：从已认证主体 Extra 的 string claim 或自定义认证写入的标准 ctx 读取并校验租户，缺失/非法 401；不使用请求头/query 作为租户来源）；另含 `Session`、`Compress`、`Trace`、`Metrics`、`Locale` 等，完整清单以 `api-surface.json` 与 `middleware` 包导出为准。
+5. v1 内置中间件清单（均已定，M2 实装；`BodyLimit` 经 `Context.SetBodyLimit` 与顺序无关且精确边界不误杀、`RequestTimeout`/`Trace` 恢复临时 Context 并保留内层身份、`Compress` 覆盖映射错误/跳过已编码与 206/不重复 Vary，见 ADR-102/ADR-103）：`Recover`、`RequestID`、`AccessLog`、`SecurityHeaders`（v1.7.3 默认含 HSTS/Permissions-Policy/CSP，可覆盖/禁用）、`CORS`（v1.7.3 `AllowHeaders` 白名单与 `ExposeHeaders`）、`RateLimit(n, window)`/`RateLimitKey`/`RedisRateLimit`、`LoginRateLimitDual`（v1.7.3 纯 IP + IP+账号双层）、`RequestTimeout(d)`、`BodyLimit(n)`、`CSRF`（M5；v1.7.3：仅已验证主体跳过，JSON 仅接受 `X-Csrf-Token` 头）、`TokenAuth(issuer)`/`TokenAuthWithEnrich`（M5，认证中间件；与 `Session`、`RequirePermissionWithPolicy` 等组合使用）、`TenantFromClaim(claim)`/`RequireTenant()`（v1.7.18，ADR-048：从已认证主体 Extra 的 string claim 或自定义认证写入的标准 ctx 读取并校验租户，缺失/非法 401；不使用请求头/query 作为租户来源）；另含 `Session`、`Compress`、`Trace`、`Metrics`、`Locale` 等，完整清单以 `api-surface.json` 与 `middleware` 包导出为准。
 6. panic 恢复边界：`Recover` MUST 覆盖 handler、中间件、监听器三个位置；Job 内 panic 由 worker 恢复（文档 05 失败矩阵）。
 
 ---

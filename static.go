@@ -1,6 +1,7 @@
 package risego
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -52,6 +53,10 @@ func (r *Router) registerStatic(basePrefix string, mws []Middleware, group, pref
 	if err != nil {
 		panic(fmt.Sprintf("router: Static root 打开失败 %q: %v", root, err))
 	}
+	// 目录句柄在 StageClose（HTTP 排空之后）确定性关闭，避免仅依赖 GC finalizer（ADR-102）。
+	r.app.OnShutdown(StageClose, "static:"+full, func(context.Context) error {
+		return rootFS.Close()
+	})
 	pattern := full + "/{path...}"
 	r.register(http.MethodGet, pattern, func(c *Context) error {
 		rel := c.Param("path")

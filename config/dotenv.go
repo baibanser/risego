@@ -74,15 +74,23 @@ func parseDotenvLine(line string) (key, val string, ok bool, err error) {
 	}
 	switch val[0] {
 	case '\'':
-		if len(val) < 2 || val[len(val)-1] != '\'' {
+		inner, rest, ok := splitQuotedDotenv(val, '\'')
+		if !ok {
 			return "", "", false, fmt.Errorf("单引号未闭合")
 		}
-		return key, val[1 : len(val)-1], true, nil
+		if err := validateDotenvQuoteTail(rest); err != nil {
+			return "", "", false, err
+		}
+		return key, inner, true, nil
 	case '"':
-		if len(val) < 2 || val[len(val)-1] != '"' {
+		inner, rest, ok := splitQuotedDotenv(val, '"')
+		if !ok {
 			return "", "", false, fmt.Errorf("双引号未闭合")
 		}
-		return key, unescapeDotenvQuoted(val[1 : len(val)-1]), true, nil
+		if err := validateDotenvQuoteTail(rest); err != nil {
+			return "", "", false, err
+		}
+		return key, unescapeDotenvQuoted(inner), true, nil
 	default:
 		// 未加引号的值允许包含 #（如 DSN 密码）；仅当 " #" 前有空白时才视为行尾注释。
 		if idx := strings.Index(val, " #"); idx >= 0 {
@@ -95,6 +103,40 @@ func parseDotenvLine(line string) (key, val string, ok bool, err error) {
 		}
 		return key, val, true, nil
 	}
+}
+
+// splitQuotedDotenv 扫描引号字符串（val[0]==quote），返回引号内文本与闭合引号后的剩余部分。
+// 双引号支持反斜杠转义；单引号按字面量直到下一个单引号。
+func splitQuotedDotenv(val string, quote byte) (inner, rest string, ok bool) {
+	if len(val) < 2 || val[0] != quote {
+		return "", "", false
+	}
+	if quote == '\'' {
+		idx := strings.IndexByte(val[1:], '\'')
+		if idx < 0 {
+			return "", "", false
+		}
+		return val[1 : 1+idx], val[2+idx:], true
+	}
+	for i := 1; i < len(val); i++ {
+		if val[i] == '\\' {
+			i++
+			continue
+		}
+		if val[i] == '"' {
+			return val[1:i], val[i+1:], true
+		}
+	}
+	return "", "", false
+}
+
+// validateDotenvQuoteTail 校验闭合引号后仅允许空白或 # 行尾注释。
+func validateDotenvQuoteTail(rest string) error {
+	rest = strings.TrimSpace(rest)
+	if rest == "" || strings.HasPrefix(rest, "#") {
+		return nil
+	}
+	return fmt.Errorf("引号后存在非法内容 %q", rest)
 }
 
 func validEnvKey(k string) bool {

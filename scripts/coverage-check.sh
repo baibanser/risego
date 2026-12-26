@@ -8,13 +8,21 @@
 # 目标（见 docs/coverage.md），只允许上调基线、禁止下调。
 #
 # -coverpkg=./... 会为每个测试二进制重复记录同一代码块：按块位置去重取
-# max count（与 go tool cover 的合并语义一致）后按语句数加权聚合到顶层包
-# （模块路径首段；仓库根包计为 risego）。cmd/internal/examples 不设基线。
+# max count（与 go tool cover 的合并语义一致）后按语句数加权聚合：
+#   - 顶层包（模块路径首段；仓库根包计为 risego）全部纳入分项棘轮；
+#   - 公开子包（如 auth/oidc、auth/rbac 等，含路径分隔符）可按需在基线中
+#     单列覆盖值（ADR-102），防止子包回归被同目录高覆盖包平均掩盖。
+# cmd/internal/examples 不设基线。
 set -euo pipefail
 
 COV_FILE="${COV_FILE:-coverage.txt}"
 MIN_COVERAGE="${MIN_COVERAGE:-61}"
 BASELINE="${BASELINE:-docs/coverage-baseline.txt}"
+
+# 临时文件使用 mktemp + trap 清理，避免并发工作区共用固定 /tmp 文件名互相覆盖
+# 及符号链接预置风险（MAIN-01，ADR-103）。
+PKG_TMP=$(mktemp)
+trap 'rm -f "$PKG_TMP"' EXIT
 
 if [[ ! -f "$COV_FILE" ]]; then
   echo "coverage-check: 缺少 $COV_FILE（先运行 go test -coverpkg=./... -coverprofile=$COV_FILE ./...）" >&2
@@ -45,18 +53,30 @@ END {
   for (p in maxc) {
     file=substr(p,1,index(p,":")-1)
     sub(/^github\.com\/baibanser\/risego(\/v2)?\//,"",file)
-    if (file ~ /\//) pkg=substr(file,1,index(file,"/")-1); else pkg="risego"
-    if (st[p] > 0) { tot[pkg]+=st[p]; cov[pkg]+= (maxc[p]>0 ? st[p] : 0) }
+    # 顶层包聚合
+    if (file ~ /\//) top=substr(file,1,index(file,"/")-1); else top="risego"
+    if (st[p] > 0) { tot[top]+=st[p]; cov[top]+= (maxc[p]>0 ? st[p] : 0) }
+    # 子包（模块相对目录）聚合：仅输出至少两级的子包（auth/oidc 等），
+    # 顶层包（file 为 pkg/x.go）不在此重复输出。
+    n=split(file, parts, "/")
+    if (n > 2) {
+      subpkg=parts[1]
+      for (i=2; i<n; i++) subpkg=subpkg "/" parts[i]
+      if (subpkg !~ /^(internal|cmd|examples)(\/|$)/ && st[p] > 0) {
+        ptot[subpkg]+=st[p]; pcov[subpkg]+= (maxc[p]>0 ? st[p] : 0)
+      }
+    }
   }
   for (k in tot) if (tot[k] > 0) printf "%s %.2f\n", k, 100*cov[k]/tot[k]
-}' "$COV_FILE" > /tmp/coverage-pkg.txt
+  for (k in ptot) if (ptot[k] > 0) printf "%s %.2f\n", k, 100*pcov[k]/ptot[k]
+}' "$COV_FILE" > "$PKG_TMP"
 
 failed=0
 # 正向：基线中每个包不得低于其基线值（+0.001 容浮点表示误差）
 while IFS=$'\t' read -r pkg min; do
   [[ "$pkg" =~ ^# ]] && continue
   [[ -z "${pkg// }" ]] && continue
-  cur=$(awk -v p="$pkg" '$1==p {print $2}' /tmp/coverage-pkg.txt)
+  cur=$(awk -v p="$pkg" '$1==p {print $2}' "$PKG_TMP")
   if [[ -z "$cur" ]]; then
     echo "✗ $pkg: profile 中无该包（代码被删或包名变更？请核对 ${BASELINE}）"
     failed=1
@@ -70,8 +90,8 @@ while IFS=$'\t' read -r pkg min; do
   fi
 done < "$BASELINE"
 
-# 反向：profile 中出现但基线未登记的包必须补登记（防绕过）
-for pkg in $(awk '{print $1}' /tmp/coverage-pkg.txt | grep -vE '^(cmd|internal|examples)$' || true); do
+# 反向：profile 中出现的顶层包必须登记（防绕过）；子包按需在基线单列（ADR-102）
+for pkg in $(awk '$1 !~ /\// {print $1}' "$PKG_TMP" | grep -vE '^(cmd|internal|examples)$' || true); do
   if ! grep -q "^${pkg}$(printf '\t')" "$BASELINE"; then
     echo "✗ $pkg: 分项基线缺失（新包请在 $BASELINE 登记初始值）"
     failed=1

@@ -309,11 +309,15 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 			}
 			continue
 		}
-		// D18：float 一律拒绝（金额必须 decimal/pgtype.Numeric）
-		switch f.Type.Kind() {
+		// D18：float 一律拒绝（含 *float32/*float64 指针字段；金额必须 decimal/pgtype.Numeric）
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		switch ft.Kind() {
 		case reflect.Float32, reflect.Float64:
 			return errs.NewError("invalid_argument",
-				fmt.Sprintf("orm: %s.%s 为 %s——D18 禁止 float（金额用 decimal/pgtype.Numeric）",
+				fmt.Sprintf("orm: %s.%s 为 %s——D18 禁止 float（含指针；金额用 decimal/pgtype.Numeric）",
 					m.typ, f.Name, f.Type))
 		}
 		col := f.Tag.Get("db")

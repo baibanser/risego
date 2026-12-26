@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/baibanser/risego/v2/database"
@@ -36,6 +37,9 @@ type Runner struct {
 	db          *database.DB
 	logger      *slog.Logger
 	lockTimeout time.Duration // 等待迁移锁超时；0 = 等待至 ctx 取消
+
+	tableMu   sync.Mutex
+	tableName string // 解析后的唯一版本表限定名（schema.rise_migrations）
 }
 
 // NewRunner 构造执行器。
@@ -82,26 +86,119 @@ type StatusRow struct {
 	AppliedAt string
 }
 
+// resolveMigrationsTable 解析唯一版本表限定名（schema.rise_migrations）：
+// search_path 中已有可见 rise_migrations 时沿用其所在 schema（to_regclass 按
+// search_path 顺序解析）；否则落到 current_schema()（首个有效 schema）。
+// 多段 search_path（如 tenant_x,public）下不会在首段另建空版本表遮蔽已有历史。
+func resolveMigrationsTable(ctx context.Context, db *database.DB) (string, error) {
+	rows, err := db.QueryObserved(ctx, migrationsTable, `SELECT COALESCE(
+  (SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.oid = to_regclass('rise_migrations')),
+  current_schema(), 'public') AS schema`)
+	if err != nil {
+		return "", wrapKeep(err, "migrate: 解析版本表 schema 失败")
+	}
+	defer rows.Close()
+	schemaName := ""
+	if rows.Next() {
+		if err := rows.Scan(&schemaName); err != nil {
+			return "", wrapKeep(err, "migrate: 解析版本表 schema 失败")
+		}
+	} else if err := rows.Err(); err != nil {
+		return "", wrapKeep(err, "migrate: 解析版本表 schema 失败")
+	}
+	if schemaName == "" {
+		schemaName = "public"
+	}
+	qualified := schemaName + "." + migrationsTable
+	if _, err := database.QuoteIdent(qualified); err != nil {
+		return "", err
+	}
+	return qualified, nil
+}
+
+// tableQualified 返回本 Runner 固定的版本表限定名（首次解析后缓存）。
+func (r *Runner) tableQualified(ctx context.Context) (string, error) {
+	r.tableMu.Lock()
+	if r.tableName != "" {
+		name := r.tableName
+		r.tableMu.Unlock()
+		return name, nil
+	}
+	r.tableMu.Unlock()
+	name, err := resolveMigrationsTable(ctx, r.db)
+	if err != nil {
+		return "", err
+	}
+	r.tableMu.Lock()
+	if r.tableName == "" {
+		r.tableName = name
+	}
+	name = r.tableName
+	r.tableMu.Unlock()
+	return name, nil
+}
+
 // ensureTable 版本表（幂等；DDL 经 schema.Builder 渲染，v1.4.0 C1b：
 // 消除第三份方言类型映射副本——列语义与旧硬编码 DDL 逐列等价）。
 func ensureTable(ctx context.Context, db *database.DB) error {
-	for _, ddl := range migrationsTableDDL() {
-		if _, err := db.Raw(ctx, ddl); err != nil {
-			return errs.Wrap(err, "internal_error", "migrate: 创建版本表失败")
+	table, err := resolveMigrationsTable(ctx, db)
+	if err != nil {
+		return err
+	}
+	return ensureTableAt(ctx, db, table)
+}
+
+func (r *Runner) ensureTable(ctx context.Context) error {
+	table, err := r.tableQualified(ctx)
+	if err != nil {
+		return err
+	}
+	return ensureTableAt(ctx, r.db, table)
+}
+
+func ensureTableAt(ctx context.Context, db *database.DB, table string) error {
+	for _, ddl := range migrationsTableDDLFor(table) {
+		if _, err := db.ExecObserved(ctx, migrationsTable, ddl); err != nil {
+			return wrapKeep(err, "migrate: 创建版本表失败")
 		}
 	}
-	return ensureChecksumColumn(ctx, db)
+	return ensureChecksumColumnAt(ctx, db, table)
 }
 
 // ensureChecksumColumn 为 v1.7.8 及更早的版本表补 checksum 列，并把旧 VARCHAR(64)
 // 扩到可容纳 v2 双向校验值（幂等）。
 func ensureChecksumColumn(ctx context.Context, db *database.DB) error {
-	rows, err := db.QueryRaw(ctx, `SELECT character_maximum_length::bigint AS len FROM information_schema.columns
-WHERE table_schema = current_schema() AND table_name = 'rise_migrations' AND column_name = 'checksum'`)
+	table, err := resolveMigrationsTable(ctx, db)
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "migrate: 检查版本表 checksum 列失败")
+		return err
 	}
-	tbl, qerr := database.QuoteIdent(migrationsTable)
+	return ensureChecksumColumnAt(ctx, db, table)
+}
+
+func ensureChecksumColumnAt(ctx context.Context, db *database.DB, table string) error {
+	schemaName := table
+	if i := strings.LastIndexByte(schemaName, '.'); i >= 0 {
+		schemaName = schemaName[:i]
+	}
+	rows, err := db.QueryObserved(ctx, migrationsTable, `SELECT character_maximum_length::bigint AS len FROM information_schema.columns
+WHERE table_schema = $1 AND table_name = $2 AND column_name = 'checksum'`, schemaName, migrationsTable)
+	if err != nil {
+		return wrapKeep(err, "migrate: 检查版本表 checksum 列失败")
+	}
+	defer rows.Close()
+	lengths := make([]int64, 0, 1)
+	for rows.Next() {
+		var n int64
+		if err := rows.Scan(&n); err != nil {
+			return wrapKeep(err, "migrate: 检查版本表 checksum 列失败")
+		}
+		lengths = append(lengths, n)
+	}
+	if err := rows.Err(); err != nil {
+		return wrapKeep(err, "migrate: 检查版本表 checksum 列失败")
+	}
+	tbl, qerr := database.QuoteIdent(table)
 	if qerr != nil {
 		return qerr
 	}
@@ -109,33 +206,31 @@ WHERE table_schema = current_schema() AND table_name = 'rise_migrations' AND col
 	if qerr != nil {
 		return qerr
 	}
-	if len(rows) == 0 {
-		if _, err := db.Raw(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s VARCHAR(%d)", tbl, col, checksumColumnWidth)); err != nil {
-			return errs.Wrap(err, "internal_error", "migrate: 版本表增加 checksum 列失败")
+	if len(lengths) == 0 {
+		if _, err := db.ExecObserved(ctx, migrationsTable, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s VARCHAR(%d)", tbl, col, checksumColumnWidth)); err != nil {
+			return wrapKeep(err, "migrate: 版本表增加 checksum 列失败")
 		}
 		return nil
 	}
-	width := int64(0)
-	switch v := rows[0]["len"].(type) {
-	case int64:
-		width = v
-	case int32:
-		width = int64(v)
-	}
+	width := lengths[0]
 	// 只扩不缩：width==0 表示无长度限制（如 TEXT），>= 目标宽度不改；仅窄列扩展一次。
 	if width <= 0 || width >= checksumColumnWidth {
 		return nil
 	}
-	if _, err := db.Raw(ctx, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE VARCHAR(%d)", tbl, col, checksumColumnWidth)); err != nil {
-		return errs.Wrap(err, "internal_error", "migrate: 扩展版本表 checksum 列失败")
+	if _, err := db.ExecObserved(ctx, migrationsTable, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE VARCHAR(%d)", tbl, col, checksumColumnWidth)); err != nil {
+		return wrapKeep(err, "migrate: 扩展版本表 checksum 列失败")
 	}
 	return nil
 }
 
 // migrationsTableDDL 版本表 DDL（纯函数供离线断言）。
 func migrationsTableDDL() []string {
+	return migrationsTableDDLFor(migrationsTable)
+}
+
+func migrationsTableDDLFor(table string) []string {
 	b := schema.NewBuilder()
-	b.Create("rise_migrations", func(t *schema.Table) {
+	b.Create(table, func(t *schema.Table) {
 		t.BigIncrements("version")
 		t.String("name", 255).Unique()
 		t.BigInteger("batch")
@@ -183,7 +278,7 @@ func (r *Runner) withAdvisoryLock(ctx context.Context, fn func() error) error {
 			if lockCtx.Err() != nil {
 				return lockWaitErr()
 			}
-			return errs.Wrap(err, "internal_error", "migrate: 获取连接失败")
+			return wrapKeep(err, "migrate: 获取连接失败")
 		}
 		var locked bool
 		if qerr := conn.QueryRow(lockCtx, "SELECT pg_try_advisory_lock($1)", advisoryKey).Scan(&locked); qerr != nil {
@@ -191,7 +286,7 @@ func (r *Runner) withAdvisoryLock(ctx context.Context, fn func() error) error {
 			if lockCtx.Err() != nil {
 				return lockWaitErr()
 			}
-			return errs.Wrap(qerr, "internal_error", "migrate: 获取迁移锁失败")
+			return wrapKeep(qerr, "migrate: 获取迁移锁失败")
 		}
 		if locked {
 			defer func() {
@@ -224,13 +319,17 @@ func (r *Runner) withAdvisoryLock(ctx context.Context, fn func() error) error {
 
 // waitLockCanceledErr 统一等待迁移锁期间的 ctx 取消/超时诊断，
 // 覆盖取消恰好发生在 Acquire/QueryRow 内部（底层返回 context 错误）的窗口。
+// 取消映射 client_closed（499），超时映射 timeout（504），保留 context cause。
 func waitLockCanceledErr(ctx context.Context, start time.Time) error {
 	err := ctx.Err()
 	if err == nil {
 		err = context.Canceled
 	}
-	return errs.Wrap(err, "internal_error",
-		fmt.Sprintf("migrate: 等待迁移锁被取消（已等待 %s）", time.Since(start).Round(time.Millisecond)))
+	msg := fmt.Sprintf("migrate: 等待迁移锁被取消（已等待 %s）", time.Since(start).Round(time.Millisecond))
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errs.NewError("timeout", msg, errs.WithCause(err))
+	}
+	return errs.NewError("client_closed", msg, errs.WithCause(err))
 }
 
 // Migrate 执行全部未应用迁移：整体按迁移逐个包事务（PG DDL 可事务化，文档 04 §8.3）。
@@ -240,7 +339,7 @@ func (r *Runner) Migrate(ctx context.Context, ms []Migration, opts ...Option) er
 	}
 	o := applyRunnerOptions(opts)
 	return r.withLock(ctx, func() error {
-		if err := ensureTable(ctx, r.db); err != nil {
+		if err := r.ensureTable(ctx); err != nil {
 			return err
 		}
 		batch, applies, upgrades, err := r.planMigrate(ctx, ms, o)
@@ -378,14 +477,18 @@ func (r *Runner) checkAppliedForMigrate(m Migration, info appliedInfo) (*checksu
 }
 
 func (r *Runner) applyChecksumUpgrades(ctx context.Context, ups []checksumUpgrade) error {
+	table, terr := r.tableQualified(ctx)
+	if terr != nil {
+		return terr
+	}
 	for _, u := range ups {
 		// COALESCE 同时匹配 NULL 与空字符串旧值；影响行数必须恰为 1，避免静默跳过升级。
-		n, uerr := r.db.Table(migrationsTable).
+		n, uerr := r.db.Table(table).
 			Where("name", u.name).
 			WhereRaw("COALESCE(checksum, '') = ?", u.from).
 			Update(ctx, map[string]any{"checksum": u.to})
 		if uerr != nil {
-			return errs.Wrap(uerr, "internal_error", "migrate: 升级迁移 checksum 失败 "+u.name)
+			return wrapKeep(uerr, "migrate: 升级迁移 checksum 失败 "+u.name)
 		}
 		if n != 1 {
 			return errs.NewError("conflict",
@@ -411,10 +514,10 @@ func buildMigrationBranch(m Migration, up bool) ([]string, error) {
 	var err error
 	if up {
 		if err = m.Up(b); err != nil {
-			return nil, errs.Wrap(err, "internal_error", "migrate: 生成 Up 失败 "+m.Name())
+			return nil, wrapKeep(err, "migrate: 生成 Up 失败 "+m.Name())
 		}
 	} else if err = m.Down(b); err != nil {
-		return nil, errs.Wrap(err, "internal_error", "migrate: 生成 Down 失败 "+m.Name())
+		return nil, wrapKeep(err, "migrate: 生成 Down 失败 "+m.Name())
 	}
 	return append([]string(nil), b.Statements()...), nil
 }
@@ -479,6 +582,10 @@ func isV2Checksum(s string) bool {
 }
 
 func (r *Runner) runStatements(ctx context.Context, m Migration, batch int64, up bool, stmts []string, checksum string) error {
+	table, terr := r.tableQualified(ctx)
+	if terr != nil {
+		return terr
+	}
 	return r.db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 		for _, stmt := range stmts {
 			if _, err := tx.Raw(ctx, stmt); err != nil {
@@ -491,42 +598,67 @@ func (r *Runner) runStatements(ctx context.Context, m Migration, batch int64, up
 				"batch":    batch,
 				"checksum": checksum,
 			}
-			_, err := tx.Table(migrationsTable).Insert(ctx, data)
+			_, err := tx.Table(table).Insert(ctx, data)
 			return err
 		}
-		_, err := tx.Table(migrationsTable).Where("name", m.Name()).Delete(ctx)
+		_, err := tx.Table(table).Where("name", m.Name()).Delete(ctx)
 		return err
 	})
 }
 
-// Status 输出 migrate:status 视图。
+// Status 输出 migrate:status 视图（纯只读：不抢占迁移排他锁、不执行 DDL；
+// 版本表不存在时返回全部未应用，单次读取版本表）。
 func (r *Runner) Status(ctx context.Context, ms []Migration) ([]StatusRow, error) {
-	var rows []StatusRow
-	err := r.withLock(ctx, func() error {
-		if err := ensureTable(ctx, r.db); err != nil {
-			return err
-		}
-		applied, err := r.appliedNames(ctx)
+	table, err := r.tableQualified(ctx)
+	if err != nil {
+		return nil, err
+	}
+	exists, err := migrationsTableExists(ctx, r.db, table)
+	if err != nil {
+		return nil, err
+	}
+	detail := map[string]appliedInfo{}
+	if exists {
+		detail, err = r.appliedDetailAt(ctx, table)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		detail, err := r.appliedDetail(ctx)
-		if err != nil {
-			return err
+	}
+	rows := make([]StatusRow, 0, len(ms))
+	for _, m := range ms {
+		row := StatusRow{Name: m.Name()}
+		if info, ok := detail[m.Name()]; ok {
+			row.Applied = true
+			row.Batch = info.batch
+			row.AppliedAt = info.at
 		}
-		rows = make([]StatusRow, 0, len(ms))
-		for _, m := range ms {
-			row := StatusRow{Name: m.Name()}
-			if applied[m.Name()] {
-				row.Applied = true
-				row.Batch = detail[m.Name()].batch
-				row.AppliedAt = detail[m.Name()].at
-			}
-			rows = append(rows, row)
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// migrationsTableExists 只读探测版本表是否存在（不创建、不持锁）。
+func migrationsTableExists(ctx context.Context, db *database.DB, table string) (bool, error) {
+	q, qerr := database.QuoteIdent(table)
+	if qerr != nil {
+		return false, qerr
+	}
+	rows, err := db.QueryObserved(ctx, migrationsTable, `SELECT to_regclass($1) IS NOT NULL AS exists`, q)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return false, err
 		}
-		return nil
-	})
-	return rows, err
+		return false, nil
+	}
+	var exists bool
+	if err := rows.Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
 }
 
 type appliedInfo struct {
@@ -535,22 +667,18 @@ type appliedInfo struct {
 	checksum string
 }
 
-func (r *Runner) appliedNames(ctx context.Context) (map[string]bool, error) {
-	detail, err := r.appliedDetail(ctx)
+func (r *Runner) appliedDetail(ctx context.Context) (map[string]appliedInfo, error) {
+	table, err := r.tableQualified(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]bool, len(detail))
-	for k := range detail {
-		out[k] = true
-	}
-	return out, nil
+	return r.appliedDetailAt(ctx, table)
 }
 
-func (r *Runner) appliedDetail(ctx context.Context) (map[string]appliedInfo, error) {
+func (r *Runner) appliedDetailAt(ctx context.Context, table string) (map[string]appliedInfo, error) {
 	// 修复（v1.3.2，safe-LIMIT-0 家族）：无界 Get 受默认 LIMIT 0 影响 →
 	// appliedNames 恒空集 → 幂等重跑必然重复应用（UNIQUE 冲突）。显式 NoLimit。
-	rows, err := r.db.Table(migrationsTable).Field("name", "batch", "applied_at", "checksum").NoLimit().Get(ctx)
+	rows, err := r.db.Table(table).Field("name", "batch", "applied_at", "checksum").NoLimit().Get(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -559,12 +687,15 @@ func (r *Runner) appliedDetail(ctx context.Context) (map[string]appliedInfo, err
 		name, _ := row["name"].(string)
 		batch, _ := row["batch"].(int64)
 		at := ""
-		if t, ok := row["applied_at"].([]byte); ok {
-			at = string(t)
-		} else if s, ok := row["applied_at"].(string); ok {
-			at = s
-		} else if t, ok := row["applied_at"].(fmt.Stringer); ok {
-			at = t.String()
+		switch v := row["applied_at"].(type) {
+		case time.Time:
+			at = v.UTC().Format(time.RFC3339Nano)
+		case []byte:
+			at = string(v)
+		case string:
+			at = v
+		case fmt.Stringer:
+			at = v.String()
 		}
 		checksum := ""
 		if s, ok := row["checksum"].(string); ok {
@@ -589,29 +720,31 @@ func batchSQL() (string, error) {
 func (r *Runner) currentBatch(ctx context.Context) (int64, error) {
 	// 修复（v1.3.2）：原实现用 SUM(batch) 当批次号——Rollback/Fresh 定位错批次
 	// （batch>1 时静默 no-op）、Migrate 批次号错乱。MAX 才是「当前批次」语义。
-	sql, err := batchSQL()
-	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "migrate: 版本表名非法")
+	table, terr := r.tableQualified(ctx)
+	if terr != nil {
+		return 0, terr
 	}
-	rows, err := r.db.QueryRaw(ctx, sql)
+	q, err := database.QuoteIdent(table)
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "migrate: 批次查询失败")
+		return 0, wrapKeep(err, "migrate: 版本表名非法")
 	}
-	if len(rows) == 0 {
+	sql := "SELECT COALESCE(MAX(batch), 0) AS b FROM " + q
+	rows, err := r.db.QueryObserved(ctx, migrationsTable, sql)
+	if err != nil {
+		return 0, wrapKeep(err, "migrate: 批次查询失败")
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, wrapKeep(err, "migrate: 批次查询失败")
+		}
 		return 0, nil
 	}
-	if n, ok := rows[0]["b"].(int64); ok {
-		return n, nil
+	var n int64
+	if err := rows.Scan(&n); err != nil {
+		return 0, wrapKeep(err, "migrate: 批次查询失败")
 	}
-	for _, v := range rows[0] {
-		switch x := v.(type) {
-		case int64:
-			return x, nil
-		case float64:
-			return int64(x), nil
-		}
-	}
-	return 0, nil
+	return n, nil
 }
 
 type appliedRow struct {
@@ -620,7 +753,11 @@ type appliedRow struct {
 }
 
 func (r *Runner) appliedRowsDesc(ctx context.Context) ([]appliedRow, error) {
-	rows, err := r.db.Table(migrationsTable).
+	table, terr := r.tableQualified(ctx)
+	if terr != nil {
+		return nil, terr
+	}
+	rows, err := r.db.Table(table).
 		Field("name", "batch").
 		OrderBy("version", database.Desc).
 		NoLimit().Get(ctx)
@@ -659,7 +796,7 @@ func (r *Runner) RollbackWithOptions(ctx context.Context, ms []Migration, step i
 	}
 	o := applyRunnerOptions(opts)
 	return r.withLock(ctx, func() error {
-		if err := ensureTable(ctx, r.db); err != nil {
+		if err := r.ensureTable(ctx); err != nil {
 			return err
 		}
 		plans, err := r.planRollback(ctx, ms, step, o)
@@ -782,7 +919,7 @@ func (r *Runner) FreshWithOptions(ctx context.Context, ms []Migration, opts ...O
 	}
 	o := applyRunnerOptions(opts)
 	return r.withLock(ctx, func() error {
-		if err := ensureTable(ctx, r.db); err != nil {
+		if err := r.ensureTable(ctx); err != nil {
 			return err
 		}
 		detail, err := r.appliedDetail(ctx)

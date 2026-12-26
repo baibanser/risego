@@ -2,7 +2,14 @@
 //
 // 插件 = 普通 Go module + 显式注册：应用在 bootstrap 中列出插件，按顺序
 // 调用 Register；无全局注册表、无反射发现、无运行时加载。Register 阶段
-// 只做装配（路由/中间件/关闭钩子/驱动注入），MUST NOT 发起网络请求。
+// 只做装配（中间件/关闭钩子/驱动注入），MUST NOT 发起网络请求。
+//
+// 路由扩展契约（ADR-102 修订 ADR-021）：App.Routes 是单次调用且必须在全部
+// 全局中间件（App.Use/App.UseInfrastructure）之后执行，因此插件 MUST NOT 在
+// Register 内调用 app.Routes。插件以参数化路由函数（如 RegisterRoutes(r, deps)）
+// 暴露路由，由 bootstrap 在唯一一次 app.Routes(func(r *risego.Router){ ... })
+// 中按依赖顺序显式组合调用；Register 内只允许 app.Use（先于 Routes）与
+// app.OnShutdown 等装配动作。
 //
 // 注册失败语义：Register 返回错误后 bootstrap MUST 立即停止，不再调用后续
 // 插件；当前 App 实例视为不可启动并整体丢弃，调用方不得继续 Run。框架不
@@ -30,9 +37,10 @@ import (
 type Plugin interface {
 	// Name 唯一标识（如 "storage-s3"）；重复注册在 Register 阶段报错。
 	Name() string
-	// Version 插件自身版本（SemVer）。
+	// Version 插件自身版本（建议 SemVer，仅用于展示/诊断；Register 不校验其格式）。
 	Version() string
-	// Register 装配插件；只注册能力，不发起网络请求。
+	// Register 装配插件；只注册中间件/关闭钩子/驱动等能力，不发起网络请求；
+	// MUST NOT 调用 app.Routes（路由由 bootstrap 通过插件导出的路由函数组合注册）。
 	Register(app *risego.App, deps Deps) error
 }
 

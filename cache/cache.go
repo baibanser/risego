@@ -206,6 +206,9 @@ func Remember[T any](ctx context.Context, store Store, key string, ttl time.Dura
 // Lock 分布式锁：store 须实现 LockStore。
 // release 幂等（重复调用安全）；ttl 到期自动释放防死锁。
 func Lock(ctx context.Context, store LockStore, key string, ttl time.Duration) (release func(), err error) {
+	if ttl < time.Millisecond {
+		return nil, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数且至少 1ms")
+	}
 	token, ok, err := store.AcquireLock(ctx, key, ttl)
 	if err != nil {
 		return nil, err

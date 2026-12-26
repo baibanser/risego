@@ -29,6 +29,7 @@ type Builder[T any] struct {
 	preloads         []string
 	autoMode         int8
 	customProjection bool
+	hasJoin          bool     // Join/LeftJoin/RightJoin 已添加（分页/分块须显式 Field，ADR-101）
 	fieldCols        []string // Field 显式选列（未导出；游标分页校验键列是否入选）
 	tenantID         string
 	tenantErr        error
@@ -204,20 +205,25 @@ func (b *Builder[T]) WithoutAutoPreload() *Builder[T] {
 // Join/LeftJoin/RightJoin 连接（表名列名走 database 层标识符校验）。
 // Join 后结果集多出的列由 mapRows 按列名匹配模型，未知列自动跳过——
 // 不做隐式赋值（ADR-009 显式哲学）。
+// 注意：Join 下 CursorPaginate/Chunk 必须显式 Field 指定主表列，否则返回
+// invalid_argument（默认 SELECT * 的同名列会覆盖模型主键与游标；ADR-101）。
 func (b *Builder[T]) Join(table string, ons ...database.JoinOn) *Builder[T] {
 	b.customProjection = true
+	b.hasJoin = true
 	b.qb.Join(table, ons...)
 	return b
 }
 
 func (b *Builder[T]) LeftJoin(table string, ons ...database.JoinOn) *Builder[T] {
 	b.customProjection = true
+	b.hasJoin = true
 	b.qb.LeftJoin(table, ons...)
 	return b
 }
 
 func (b *Builder[T]) RightJoin(table string, ons ...database.JoinOn) *Builder[T] {
 	b.customProjection = true
+	b.hasJoin = true
 	b.qb.RightJoin(table, ons...)
 	return b
 }
@@ -318,7 +324,15 @@ func (b *Builder[T]) WithCTE(name string, sub *database.QueryBuilder) *Builder[T
 // Upsert 写终结（database 层：PostgreSQL ON CONFLICT）。
 // 列校验（updateCols ⊆ data）由 database 层负责；主键/软删列由调用方自律。
 // Builder.Upsert 不触发模型事件钩子（与 ADR-037 锁定的 1.x 覆盖矩阵一致）。
+// 部分唯一索引（如软删除唯一索引 deleted_at IS NULL）请使用 Builder.UpsertWithOptions
+// 并经 database.WithConflictWhere 显式传入谓词（ADR-100）。
 func (b *Builder[T]) Upsert(ctx context.Context, data map[string]any, conflictCols, updateCols []string) (int64, error) {
+	return b.UpsertWithOptions(ctx, data, conflictCols, updateCols)
+}
+
+// UpsertWithOptions 与 Upsert 相同，透传 database 层 Upsert 选项（如
+// database.WithConflictWhere("deleted_at IS NULL")）。ADR-100。
+func (b *Builder[T]) UpsertWithOptions(ctx context.Context, data map[string]any, conflictCols, updateCols []string, opts ...database.UpsertOption) (int64, error) {
 	if err := b.verifyTenant(ctx); err != nil {
 		return 0, err
 	}
@@ -365,7 +379,7 @@ func (b *Builder[T]) Upsert(ctx context.Context, data map[string]any, conflictCo
 	if b.repo.meta.deleted != "" {
 		uq.DropNullCond(b.repo.meta.deleted)
 	}
-	return uq.Upsert(ctx, data, conflictCols, updateCols)
+	return uq.UpsertWithOptions(ctx, data, conflictCols, updateCols, opts...)
 }
 
 // Increment/Decrement 原子增减（amount>0；空条件 panic——database 层守卫）。
@@ -412,7 +426,7 @@ func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
 	defer rows.Close()
 	list, err := mapRows[T](rows, b.repo.meta)
 	if err != nil {
-		return nil, err
+		return nil, wrapDB(err)
 	}
 	plan, err := b.prepareLoadPlan()
 	if err != nil {
@@ -444,8 +458,8 @@ func (b *Builder[T]) First(ctx context.Context) (*T, error) {
 	defer rows.Close()
 	list, err := mapRows[T](rows, b.repo.meta)
 	if err != nil {
-		// 映射错误（含 Scanner/列上下文）直传——wrapDB 会吞掉非 DB 错误的上下文
-		return nil, err
+		// wrapDB 对已是 *errs.Error 的映射错误幂等透传（不吞上下文）
+		return nil, wrapDB(err)
 	}
 	plan, err := b.prepareLoadPlan()
 	if err != nil {

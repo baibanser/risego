@@ -77,3 +77,20 @@
 - **防绕过**：`database.QueryBuilder.ScopeWhere` 把用户条件整体加括号后 AND 租户条件，`WhereOr` 无法绕过；`Insert`/`InsertGetID`/`InsertAll` 携带 `ScopeWhere` 返回 `invalid_argument`，`Upsert` 要求作用域列同时进入 `data` 与 `conflictCols` 且值匹配（N-02/ADR-055，不静默忽略）；`Unscoped()` 不解除租户；`UpdateByID(s)` 禁止更新租户列；租户仓储 `Upsert` 要求冲突列含租户列且禁止更新租户列。
 - **测试**：`tenant/tenant_test.go`、`middleware/tenant_test.go`、`database/scope_test.go`、`orm/tenant_test.go`、`orm/tenant_integration_test.go`（真实 PostgreSQL 跨租户隔离/OR 绕过/Upsert 隔离）。
 - **边界**：Join 附加表须显式 `Builder.ScopeWhere`；原生 `DB.Query/Raw/Exec` 与 `LoadManyToMany` 中间表不自动过滤；后台任务使用租户仓储须在 ctx 携带租户。多租户不替代 RBAC/授权。
+
+## 2026-12-26 架构/性能/统一性审查治理（ADR-102）
+
+- **健康检查与监控端点隔离业务链**：内置 `/healthz`、`/readyz` 与自鉴权 `/metrics` 仅应用 `App.UseInfrastructure` 基础设施链，不受全局 `TokenAuth`/`RateLimit`/`Session`/`CSRF` 影响；Starter `/metrics` 自身以 `METRICS_TOKEN` 常量时间校验（`review_arch_perf_test.go`、`scripts/dast-baseline.sh`、e2e）。
+- **错误响应实体头与 SSE 注入**：`Response.Abandon`/错误包络清理旧 `Content-Length`/`ETag`/`Content-Encoding` 等实体头；SSE `data` 归一 CR/CRLF、`event` 换行清洗（`review_arch_perf_test.go`）。
+- **请求体上限顺序无关**：`Context.SetBodyLimit` 记录最严上限并统计已读字节，CSRF/表单预解析在前仍返回 413（`review_arch_perf_test.go`、`middleware_security` 复现用例）。
+- **中间件顺序与上下文恢复**：`TokenAuth` MUST 在 `CSRF` 之前；`RequestTimeout`/`Trace` 经 `Context.SetContext` 同步请求上下文并在返回时恢复（`middleware/review_trace_test.go`）。
+- **统一性**：`SetUser`/`SetTenantID` 单一数据源、内存/Redis 限流 `Retry-After` 同口径、405 `Allow` 含 `HEAD` 且遵循 `Where`、`.env` 引号行尾注释（`review_arch_perf_test.go`、`middleware/review_arch_perf_test.go`、`config/dotenv_test.go`）。
+- **资源卫生**：静态目录 `os.Root` 随 `StageClose` 关闭、`WithMaxUpload(<=0)` 构造期 panic（`review_arch_perf_test.go`）。
+
+## 2026-12-26 四维评审治理（ADR-103）
+
+- **OIDC 重定向凭证防护**：`Exchange` 专用客户端不跟随重定向（令牌端点 307/308 视为失败），通用策略限制跨源重定向同源；`verifySignature` 校验 ECDSA 曲线与算法匹配，`matchKey` 兜底分支过滤 `Use`/`Alg`（`auth/oidc/review_csp_maint_test.go`、`auth/oidc/review_csp_maint_internal_test.go`）。
+- **身份上下文一致性**：`SetUser(nil)`/切换自定义主体经 `(*auth.Principal).ClearContext` 清除旧 Principal，`auth.Can` 不再放行旧权限；`SetUser`/`SetTenantID`/`SetContext` 同步 `Request().Context()`，`restore` 保留内层身份/租户（`review_csp_maint_test.go`）。
+- **MFA 重放防护**：`ReplayGuard` key 为域分离 SHA-256 摘要（不含明文 secret）；TTL 按命中 counter 最后可接受时刻覆盖完整 Skew 窗口；非整秒/`<1s` `Period` 返回 `invalid_argument`/`false`；`mfa.NewAttemptLimiter` 提供内置失败计数/锁定校验器（内存单实例，多实例配合共享限流）；业务限流要求见包文档（`auth/mfa/review_csp_maint_test.go`、`auth/mfa/review_csp_maint_internal_test.go`）。
+- **边界与资源**：`SetBodyLimit` 恰好等限不误报 413；`Session.Set` 兼容外部 Store 返回 nil `Values`；`schedule.Runner` 停机硬超时返回 `timeout` 且 `RunOnce` 透传调用方取消；`rbac` 兼容缓存有界且返回副本（`review_csp_maint_test.go`、`session/review_csp_maint_test.go`、`schedule/review_csp_maint_test.go`、`auth/rbac/review_csp_maint_internal_test.go`）。
+- **门禁与契约**：基础设施端点 405 仅走基础设施链；`Compress` 跳过 206 且不重复 `Vary`；`coverage-check.sh` 使用 `mktemp`；`bench-check.sh` 默认同机配对/禁吞错/缺失新增基准 `SKIP`（`review_csp_maint_test.go`、`middleware/review_csp_maint_test.go`、`scripts/`）。

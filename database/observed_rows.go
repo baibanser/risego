@@ -83,7 +83,16 @@ func (r *observedRows) Values() ([]any, error) {
 }
 
 func (r *observedRows) Err() error {
-	return r.finalErr
+	if r.finalErr != nil {
+		return r.finalErr
+	}
+	if err := r.Rows.Err(); err != nil {
+		return wrapDB(err)
+	}
+	if r.methodErr != nil {
+		return wrapDB(r.methodErr)
+	}
+	return nil
 }
 
 func (r *observedRows) Close() {
@@ -102,7 +111,7 @@ func (r *observedRows) finish(fromNext bool) {
 			recorded = r.methodErr
 		}
 		wrapped := r.obs.finish(recorded)
-		if iterErr != nil {
+		if recorded != nil {
 			r.finalErr = wrapped
 		}
 	})

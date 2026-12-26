@@ -53,7 +53,7 @@ return [
 
 ### 17.2 插件契约
 
-`Plugin` 接口只有三个方法：`Name()` 唯一标识、`Version()` SemVer、`Register(app, deps) error`。`Register` 只做装配（路由/中间件/关闭钩子/驱动注入），MUST NOT 发起网络请求。可选 `Dependent` 接口声明依赖的其他插件名，必须在同次注册列表中且先于本插件。
+`Plugin` 接口只有三个方法：`Name()` 唯一标识、`Version()` 版本展示（建议 SemVer，`Register` 不校验格式）、`Register(app, deps) error`。`Register` 只做装配（中间件/关闭钩子/驱动注入），MUST NOT 发起网络请求，且 MUST NOT 调用 `app.Routes`（`App.Routes` 只能调用一次且在全部全局中间件之后执行，ADR-102）。插件路由以参数化函数（如 `func RegisterRoutes(r *risego.Router, deps Deps)`）导出，由 bootstrap 在唯一一次 `app.Routes(func(r *risego.Router){ ... })` 中按依赖顺序显式组合调用。可选 `Dependent` 接口声明依赖的其他插件名，必须在同次注册列表中且先于本插件。
 
 ```go
 package extensiondoc
@@ -104,6 +104,7 @@ func (typedPlugin) Register(app *risego.App, deps plugin.Deps) error {
 
 - `app` 为 nil、插件为 nil、`Name()` 为空、同名重复注册都返回 `invalid_argument`。
 - 同一 App 实例只允许成功进入一次 `Register`（`ClaimPluginRegistration`）；重复调用返回错误。
+- `Register` 内禁止调用 `app.Routes`；路由扩展通过插件导出的路由函数在 bootstrap 唯一 `app.Routes` 中组合（避免 `Routes 只能调用一次` 或 `路由已构建后不得再注册全局中间件` panic）。
 - 依赖按拓扑排序，缺失依赖或循环依赖返回 `invalid_argument`；无依赖约束时保持声明顺序。
 - 任一插件返回错误即停止，不再调用后续插件；已发生的外副作用不回滚，当前 App 视为不可启动并整体丢弃，不得再 `Run`。
 - 插件返回 `*errs.Error` 时保留原业务码；未知错误包装为 `internal_error` 并附插件名。
@@ -154,6 +155,7 @@ app.Routes(func(r *risego.Router) {
 | --- | --- | --- |
 | `plugin: 插件 "xxx" 重复注册` | 同名插件传入两次 | 检查 `Name()` 唯一性 |
 | `plugin: 同一 App 只能调用一次 Register` | 对同一 App 二次注册 | 合并为一次调用，或新建 App |
+| `app: Routes 只能调用一次` / `路由已构建后不得再注册全局中间件` | 插件在 `Register` 内调用了 `app.Routes` | 插件改为导出路由函数，由 bootstrap 唯一一次 `app.Routes` 组合调用（ADR-102） |
 | `循环依赖: a -> b -> a` | `Dependent.Dependencies()` 成环 | 调整依赖声明，确保被依赖者先注册 |
 | 注册返回 `invalid_argument` 但无业务码 | 插件返回了普通 error | 用 `*errs.Error` 携带稳定业务码 |
 | 根包 import 可选包被 depguard 拦截 | 依赖方向反了 | 改为在应用/bootstrap 层装配 |

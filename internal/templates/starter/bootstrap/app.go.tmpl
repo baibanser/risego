@@ -200,7 +200,8 @@ func New() (*risego.App, *database.DB, error) {
 		slog.Warn("默认内存 Session 仅适合单实例/开发；生产请配置 REDIS_ADDR 使用 Redis Session")
 	}
 
-	middlewares := []risego.Middleware{
+	// 基础设施全局链（ADR-102）：作用于全部请求，包括内置 /healthz、/readyz 与自鉴权 /metrics。
+	app.UseInfrastructure(
 		middleware.RequestID(),
 		middleware.AccessLog(logger),
 		middleware.Metrics(mt),
@@ -209,8 +210,11 @@ func New() (*risego.App, *database.DB, error) {
 		middleware.Recover(),
 		middleware.SecurityHeaders(),
 		middleware.BodyLimit(1 << 20),
-		middleware.RateLimit(600, time.Minute),
 		middleware.CORS(middleware.CORSOptions{}),
+	)
+	// 业务全局链：鉴权/限流/Session/CSRF 不作用于健康检查与 /metrics；TokenAuth 必须在 CSRF 之前。
+	middlewares := []risego.Middleware{
+		middleware.RateLimit(600, time.Minute),
 	}
 	// 认证：配置 RISEGO_AUTH_SECRET（≥32 字节）后启用 Bearer JWT；未配置时生成的 CRUD 路由返回 401。
 	if authCfg.Secret != "" {

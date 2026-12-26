@@ -93,7 +93,9 @@ func buildApp() *risego.App {
 func main() {}
 ```
 
-`WithTrustedProxies` 接收 CIDR，非法值在构造期 panic；配置后 `Context.ClientIP()` 取最右非可信跳。上传总上限另由 `risego.WithMaxUpload(n)` 控制；超限由 `middleware.MaxBytesErr` 判定并映射为 413。
+`WithTrustedProxies` 接收 CIDR，非法值在构造期 panic；配置后 `Context.ClientIP()` 取最右非可信跳。上传总上限另由 `risego.WithMaxUpload(n)` 控制（`n <= 0` 构造期 panic）；超限由 `middleware.MaxBytesErr` 判定并映射为 413。
+
+全局中间件分为两条链（ADR-102）：基础设施链 `app.UseInfrastructure(...)`（RequestID/AccessLog/Metrics/Trace/Recover/SecurityHeaders/CORS/BodyLimit）作用于全部请求，包括内置 `/healthz`、`/readyz` 与自鉴权 `/metrics`；业务链 `app.Use(...)`（RateLimit/TokenAuth/Session/CSRF 等）作用于业务路由，MUST NOT 包裹健康检查与 `/metrics`。`BodyLimit` 通过 `Context.SetBodyLimit` 记录最严上限并按已读字节校验，不再依赖中间件先后顺序（推荐仍放 `CSRF` 之前）；`RequestTimeout`/`Trace` 在 `next` 返回后恢复原 `Context` 与 `Request().Context()`。
 
 ### 跨站与跨域：CSRF、CORS、安全头
 
@@ -140,7 +142,7 @@ func checkPassword(h *crypt.Hasher, hash, password string) bool {
 func main() {}
 ```
 
-多实例部署有几条硬性边界：`jti` 吊销只通过 `auth.WithRevocationCheck` 回调，需要业务提供共享吊销源；`rbac.NewStoreWithCache` 已标记弃用，仅限单实例且共用同一 Store，多实例用 `rbac.NewStore` 实时查库；`mfa.MemoryReplayGuard` 仅单实例有效，多实例需共享 `ReplayGuard`；OIDC 的 `MemoryStateStore` 有容量上限与过期清理，多实例需共享 Store。OIDC 默认强制 HTTPS，本地测试才显式设置 `AllowInsecureHTTP: true`。
+多实例部署有几条硬性边界：`jti` 吊销只通过 `auth.WithRevocationCheck` 回调，需要业务提供共享吊销源；`rbac.NewStoreWithCache` 已标记弃用，仅限单实例且共用同一 Store，多实例用 `rbac.NewStore` 实时查库（弃用兼容缓存有 4096 条容量上限/过期淘汰并返回切片副本，ADR-103）；`mfa.MemoryReplayGuard` 仅单实例有效，多实例需共享 `ReplayGuard`（key 为 SHA-256 摘要不含明文密钥，TTL 覆盖完整 Skew 窗口，ADR-103）；OIDC 的 `MemoryStateStore` 有容量上限与过期清理，多实例需共享 Store。OIDC 默认强制 HTTPS，本地测试才显式设置 `AllowInsecureHTTP: true`；令牌端点 `Exchange` 不跟随任何重定向，discovery/JWKS 重定向仅限同源（ADR-103）；业务 OIDC/MFA 端点应叠加限流与失败锁定：`mfa.Validate` 本身无状态不限流，推荐使用 `mfa.NewAttemptLimiter(maxFailures, window, lockout)` 后调用 `limiter.Validate(key, secret, code, at, cfg, guard...)`（内置按账号/IP 失败计数与锁定，内存实现单实例有效），并配合 `middleware.LoginRateLimitDual`（ADR-103）。
 
 ```go
 package main
@@ -196,12 +198,12 @@ func main() {}
 `docs/performance.md` 冻结了预算与实测口径（i5-10500、Go 1.27、多次取中位数）：QueryBuilder 构建 10 条件 SQL 实测 1.55µs/10 allocs（时间达标，allocs 预算已修订为 <12）；ORM 单行 20 字段映射 1.48µs/3 allocs；Memory Cache 字节级 Get 110ns。模板侧启动编译 3 个模板约 81.9µs，缓存命中渲染约 4–18µs。
 
 ```bash
-go test ./database/ ./cache/ ./orm/ -bench . -benchtime=200000x -run '^$' -count=3
+go test ./database/ ./cache/ ./orm/ . -bench . -benchmem -benchtime=200000x -run '^$' -count=3
 go test ./view -run '^$' -bench=. -benchmem -count=3
 bash scripts/bench-check.sh
 ```
 
-CI 以同一 runner 的配对基线比较（`BENCH_BASE_REF`/`CI=true`），回归超过 15% 失败；本地无配对基线时回退 `docs/perf-baseline.txt`。性能相关纪律：关联查询用 `With*` + 显式 `Preload` 批量 IN 避免 N+1；顶层读必须声明 `Limit/Page/NoLimit`，无限读取只能显式 `NoLimit()`；指标 `route` 标签使用路由模板，`method` 标签归一为 `OTHER` 以控制基数。
+CI 以同一 runner 的配对基线比较（`BENCH_BASE_REF`/`CI=true`），`ns/op` 或 `allocs/op` 回归超过 15% 失败；本地默认与同机 `HEAD` 配对，显式 `--static` 或无 git 时回退 `docs/perf-baseline.txt`；基准执行失败直接终止且不回退静态基线，配对基线缺新增基准条目时打印 `SKIP`（ADR-103）。门禁覆盖数据层、根包 HTTP/路由（含 `BenchmarkRouteMatchContext`）与 view 模板基准。性能相关纪律：关联查询用 `With*` + 显式 `Preload` 批量 IN 避免 N+1；顶层读必须声明 `Limit/Page/NoLimit`，无限读取只能显式 `NoLimit()`；指标 `route` 标签使用路由模板，`method` 标签归一为 `OTHER` 以控制基数。
 
 ```http
 GET /metrics HTTP/1.1
@@ -232,14 +234,15 @@ MIN_COVERAGE=61 bash scripts/coverage-check.sh
     - **CSRF 跳过条件更严**：只有 `TokenAuth` 真正验签通过才跳过；伪造的 `Authorization` 头或业务 `SetUser` 都不能绕过。JSON 写请求必须从请求头传令牌。
     - **代理头默认不可信**：未配置 `WithTrustedProxies` 时，限流键与 `ClientIP()` 都忽略 XFF。直接迁移 TP5.1 的「取第一个 XFF」逻辑会开放限流绕过。
     - **弱算法与魔术查询不可用**：MD5/SHA1/bcrypt、`{raw}`、字符串拼接 SQL、`Db::name` 魔术方法都没有等价入口；参见 `docs/migration/tp51-to-risego.md`。
-    - 迁移期建议的中间件顺序（示意，具体以业务为准）：`SecurityHeaders → CORS → Session → CSRF → TokenAuth/RBAC → RateLimit → RequestTimeout → BodyLimit → Metrics/Trace → Handler`。
+    - 迁移期建议的中间件顺序（示意，具体以业务为准）：`SecurityHeaders → CORS → TokenAuth/RBAC → BodyLimit → Session → CSRF → RateLimit → RequestTimeout → Metrics/Trace → Handler`。
+    - **强约束（ADR-102）**：`TokenAuth` MUST 在 `CSRF` 之前（否则合法 Bearer 未及验签即被 CSRF 拦截）；`BodyLimit` 建议在 `CSRF`/任何表单读取之前，且 `Context.SetBodyLimit` 保证即使表单预解析在前仍按最严上限返回 413。基础设施中间件用 `app.UseInfrastructure`，业务中间件用 `app.Use`。
     - 多实例部署不要把单实例组件当共享组件：`NewStoreWithCache`、`MemoryReplayGuard`、`MemoryStateStore` 都需要替换为共享实现。
 
     顺序示意（纯文本，非可执行代码）：
 
     ```text
-    SecurityHeaders → CORS → Session → CSRF → TokenAuth/RBAC → RateLimit
-      → RequestTimeout → BodyLimit → Metrics/Trace → Handler
+    SecurityHeaders → CORS → TokenAuth/RBAC → BodyLimit → Session
+      → CSRF → RateLimit → RequestTimeout → Metrics/Trace → Handler
     ```
 
 ## 常见错误与排查
@@ -251,7 +254,7 @@ MIN_COVERAGE=61 bash scripts/coverage-check.sh
 | 限流按代理 IP 统计 | 未配置 `WithTrustedProxies` | 只登记真实反向代理 CIDR；默认拒绝 XFF 是安全行为 |
 | 登录响应时间随用户是否存在显著变化 | 自行实现了「查不到即返回」 | 使用 `crypt.Hasher.VerifyOrDummy` 走同参数路径 |
 | 多实例下 MFA/OIDC 偶发重放成功 | 使用内存 `ReplayGuard`/`StateStore` | 换用共享实现；MFA 可设 `Strict: true` |
-| `/metrics` 返回 404 或 401 | Starter 未配置 `METRICS_TOKEN`，或用了 minimal 模板 | 按模板说明显式启用；API 分组保持 Bearer/RBAC |
+| `/metrics` 返回 404 或 401 | Starter 未配置 `METRICS_TOKEN`，或用了 minimal 模板 | 按模板说明显式启用；`/metrics` 为基础设施端点（不经业务全局链），处理器自身按 `METRICS_TOKEN` 鉴权；API 分组保持 Bearer/RBAC |
 | 幂等请求返回 409 | 同键载荷不一致（`ErrPayloadMismatch`）或记录仍为 `processing` | 核对 `request_hash`；`processing` 残留需配置过期清理 |
 | 租户查询返回 0 行或写入 403 | 使用请求头传租户，或跨租户写 | 使用 `TenantFromClaim`；租户来源必须是已认证 claim |
 | CI 基准门禁失败 | 配对基线上回归超过 15%，或机器噪声 | 用 `scripts/bench-check.sh` 在本地按相同命令复现后再判断 |

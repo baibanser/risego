@@ -22,6 +22,37 @@ func NewPostgresBackend(db *database.DB) *PostgresBackend {
 	return &PostgresBackend{db: db}
 }
 
+const (
+	jobsTable       = "rise_jobs"
+	failedJobsTable = "rise_failed_jobs"
+)
+
+// execObserved 经 ExecObserved 执行写语句（携带表名标签用于指标/慢日志/Trace）。
+func (b *PostgresBackend) execObserved(ctx context.Context, table, sql string, args ...any) (int64, error) {
+	tag, err := b.db.ExecObserved(ctx, table, sql, args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (b *PostgresBackend) execObservedTx(ctx context.Context, tx *database.Tx, table, sql string, args ...any) (int64, error) {
+	tag, err := tx.ExecObserved(ctx, table, sql, args...)
+	if err != nil {
+		return 0, wrapDB(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// queryObserved 经 QueryObserved 执行查询（携带表名标签）。
+func (b *PostgresBackend) queryObserved(ctx context.Context, table, sql string, args ...any) (database.Rows, error) {
+	rows, err := b.db.QueryObserved(ctx, table, sql, args...)
+	if err != nil {
+		return nil, wrapDB(err)
+	}
+	return rows, nil
+}
+
 func (b *PostgresBackend) Ensure(ctx context.Context) error {
 	return EnsureTables(ctx, b.db)
 }
@@ -38,20 +69,17 @@ func (b *PostgresBackend) Enqueue(ctx context.Context, spec EnqueueSpec) error {
 		insert["unique_key"] = spec.UniqueKey
 		// 唯一任务：partial unique index（WHERE unique_key IS NOT NULL）要求
 		// conflict target 带同款谓词（修复：QueryBuilder.Upsert 无谓词导致 PG 报错）
-		_, err := b.db.Raw(ctx, `INSERT INTO "rise_jobs"
+		_, err := b.execObserved(ctx, jobsTable, `INSERT INTO "rise_jobs"
   (name, payload, run_at, max_attempts, priority, unique_key, trace_id)
 VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
 ON CONFLICT (unique_key) WHERE unique_key IS NOT NULL DO NOTHING`,
 			spec.Name, string(spec.Payload), spec.RunAt, spec.MaxAttempts, spec.Priority, spec.UniqueKey, spec.TraceID)
-		if err != nil {
-			return wrapDB(err)
-		}
-		return nil
+		return err
 	}
 	if spec.TraceID != "" {
 		insert["trace_id"] = spec.TraceID
 	}
-	if _, err := b.db.Table("rise_jobs").Insert(ctx, insert); err != nil {
+	if _, err := b.db.Table(jobsTable).Insert(ctx, insert); err != nil {
 		return wrapDB(err)
 	}
 	return nil
@@ -67,15 +95,12 @@ func (b *PostgresBackend) EnqueueTx(ctx context.Context, tx *database.Tx, spec E
 	if spec.UniqueKey != "" {
 		uniqueKey = spec.UniqueKey
 	}
-	_, err := tx.Raw(ctx, `INSERT INTO "rise_jobs"
+	_, err := b.execObservedTx(ctx, tx, jobsTable, `INSERT INTO "rise_jobs"
   (name, payload, run_at, max_attempts, priority, unique_key, trace_id)
 VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
 ON CONFLICT (unique_key) WHERE unique_key IS NOT NULL DO NOTHING`,
 		spec.Name, string(spec.Payload), spec.RunAt, spec.MaxAttempts, spec.Priority, uniqueKey, spec.TraceID)
-	if err != nil {
-		return wrapDB(err)
-	}
-	return nil
+	return err
 }
 
 // claimBatchSQL 批量认领：FOR UPDATE SKIP LOCKED 子查询按优先级取最多 $2 条；
@@ -97,9 +122,9 @@ func (b *PostgresBackend) ClaimBatch(ctx context.Context, lease time.Duration, l
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := b.db.Query(ctx, claimBatchSQL, lease.Seconds(), limit)
+	rows, err := b.queryObserved(ctx, jobsTable, claimBatchSQL, lease.Seconds(), limit)
 	if err != nil {
-		return nil, wrapDB(err)
+		return nil, err
 	}
 	defer rows.Close()
 	var out []Claimed
@@ -136,17 +161,17 @@ func (b *PostgresBackend) Claim(ctx context.Context, lease time.Duration) (*Clai
 }
 
 func (b *PostgresBackend) Complete(ctx context.Context, id string) error {
-	_, err := b.db.Raw(ctx, `DELETE FROM "rise_jobs" WHERE id = $1`, id)
-	return wrapDB(err)
+	_, err := b.execObserved(ctx, jobsTable, `DELETE FROM "rise_jobs" WHERE id = $1`, id)
+	return err
 }
 
 // CompleteClaimed 带租约所有权校验的完成（ADR-024）。
 func (b *PostgresBackend) CompleteClaimed(ctx context.Context, c Claimed) error {
-	n, err := b.db.Raw(ctx,
+	n, err := b.execObserved(ctx, jobsTable,
 		`DELETE FROM "rise_jobs" WHERE id = $1 AND claim_token = $2 AND status = 'running'`,
 		c.ID, c.ClaimToken)
 	if err != nil {
-		return wrapDB(err)
+		return err
 	}
 	if n == 0 {
 		return errLeaseLost()
@@ -159,12 +184,12 @@ func (b *PostgresBackend) RenewLease(ctx context.Context, c Claimed, lease time.
 	if c.ClaimToken == "" {
 		return errLeaseLost()
 	}
-	n, err := b.db.Raw(ctx, `UPDATE "rise_jobs"
+	n, err := b.execObserved(ctx, jobsTable, `UPDATE "rise_jobs"
 SET lease_until = now() + make_interval(secs => $3)
 WHERE id = $1 AND claim_token = $2 AND status = 'running'`,
 		c.ID, c.ClaimToken, lease.Seconds())
 	if err != nil {
-		return wrapDB(err)
+		return err
 	}
 	if n == 0 {
 		return errLeaseLost()
@@ -184,7 +209,7 @@ func (b *PostgresBackend) Fail(ctx context.Context, c Claimed, nextAttempt int, 
 func (b *PostgresBackend) FailClaimed(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
 	if nextAttempt >= c.MaxAttempts {
 		// 单条 CTE：仅当 token/status 匹配时删除并归档，原子且防旧 Worker 归档新租约任务。
-		n, err := b.db.Raw(ctx, `WITH del AS (
+		n, err := b.execObserved(ctx, jobsTable, `WITH del AS (
   DELETE FROM "rise_jobs"
   WHERE id = $1 AND claim_token = $2 AND status = 'running'
   RETURNING name, payload, max_attempts, priority, trace_id
@@ -192,19 +217,19 @@ func (b *PostgresBackend) FailClaimed(ctx context.Context, c Claimed, nextAttemp
 INSERT INTO "rise_failed_jobs" (name, payload, error, max_attempts, priority, trace_id)
 SELECT name, payload, $3, max_attempts, priority, trace_id FROM del`, c.ID, c.ClaimToken, lastErr)
 		if err != nil {
-			return wrapDB(err)
+			return err
 		}
 		if n == 0 {
 			return errLeaseLost()
 		}
 		return nil
 	}
-	n, err := b.db.Raw(ctx, `UPDATE "rise_jobs" SET status = 'pending', attempts = $2,
+	n, err := b.execObserved(ctx, jobsTable, `UPDATE "rise_jobs" SET status = 'pending', attempts = $2,
 run_at = $3, last_error = $4, lease_until = NULL, claim_token = NULL
 WHERE id = $1 AND claim_token = $5 AND status = 'running'`,
 		c.ID, nextAttempt, runAt, lastErr, c.ClaimToken)
 	if err != nil {
-		return wrapDB(err)
+		return err
 	}
 	if n == 0 {
 		return errLeaseLost()
@@ -215,46 +240,49 @@ WHERE id = $1 AND claim_token = $5 AND status = 'running'`,
 func (b *PostgresBackend) failUnfenced(ctx context.Context, c Claimed, nextAttempt int, runAt time.Time, lastErr string) error {
 	if nextAttempt >= c.MaxAttempts {
 		// 超过最大次数 → rise_failed_jobs（总纲 §9.2）
-		if _, err := b.db.Raw(ctx, `INSERT INTO "rise_failed_jobs" (name, payload, error, max_attempts, priority, trace_id)
+		if _, err := b.execObserved(ctx, failedJobsTable, `INSERT INTO "rise_failed_jobs" (name, payload, error, max_attempts, priority, trace_id)
 SELECT name, payload, $2, max_attempts, priority, trace_id FROM "rise_jobs" WHERE id = $1`, c.ID, lastErr); err != nil {
-			return wrapDB(err)
+			return err
 		}
-		_, err := b.db.Raw(ctx, `DELETE FROM "rise_jobs" WHERE id = $1`, c.ID)
-		return wrapDB(err)
+		_, err := b.execObserved(ctx, jobsTable, `DELETE FROM "rise_jobs" WHERE id = $1`, c.ID)
+		return err
 	}
-	_, err := b.db.Raw(ctx, `UPDATE "rise_jobs" SET status = 'pending', attempts = $2,
+	_, err := b.execObserved(ctx, jobsTable, `UPDATE "rise_jobs" SET status = 'pending', attempts = $2,
 run_at = $3, last_error = $4 WHERE id = $1`, c.ID, nextAttempt, runAt, lastErr)
-	return wrapDB(err)
+	return err
 }
 
 // RequeueExpired 租约过期的 running 任务重投（v1.6.1，ADR-024）：
 // 租约过期视为一次尝试：attempts+1，达到 max_attempts 的毒任务移入失败归档；
 // 其余置回 pending 并清空 lease/claim_token。返回实际重投数量。
 // v1.7.4 P-06：合并为单条数据修改 CTE 语句（单往返、原子，无空转多语句事务）。
+// ADR-100：FOR UPDATE 先按 id 顺序锁定本批待处理行（并按更新后状态由行锁
+// 重检过滤，多实例并发不重复归档、不重复累加 attempts），归档只消费
+// DELETE ... RETURNING 真正删除的行。
 func (b *PostgresBackend) RequeueExpired(ctx context.Context) (int64, error) {
-	n, err := b.db.Raw(ctx, `WITH expired AS (
-  SELECT id, attempts, max_attempts
-  FROM "rise_jobs"
+	n, err := b.execObserved(ctx, "rise_jobs", `WITH locked AS (
+  SELECT id FROM "rise_jobs"
   WHERE status = 'running' AND lease_until IS NOT NULL AND lease_until < now()
+  ORDER BY id
+  LIMIT 500
+  FOR UPDATE
+),
+del AS (
+  DELETE FROM "rise_jobs" j
+  USING locked l
+  WHERE j.id = l.id AND j.attempts + 1 >= j.max_attempts
+  RETURNING j.name, j.payload, j.max_attempts, j.priority, j.trace_id
 ),
 archived AS (
   INSERT INTO "rise_failed_jobs" (name, payload, error, max_attempts, priority, trace_id)
-  SELECT j.name, j.payload, $1, j.max_attempts, j.priority, j.trace_id
-  FROM "rise_jobs" j
-  JOIN expired e ON e.id = j.id
-  WHERE e.attempts + 1 >= e.max_attempts
-),
-deleted AS (
-  DELETE FROM "rise_jobs" j
-  USING expired e
-  WHERE j.id = e.id AND e.attempts + 1 >= e.max_attempts
+  SELECT name, payload, $1, max_attempts, priority, trace_id FROM del
 )
 UPDATE "rise_jobs" j
 SET status = 'pending', attempts = j.attempts + 1, lease_until = NULL, claim_token = NULL
-FROM expired e
-WHERE j.id = e.id AND e.attempts + 1 < e.max_attempts`, "租约过期且达到最大尝试次数")
+FROM locked l
+WHERE j.id = l.id AND j.attempts + 1 < j.max_attempts`, "租约过期且达到最大尝试次数")
 	if err != nil {
-		return 0, wrapDB(err)
+		return 0, err
 	}
 	return n, nil
 }
@@ -266,10 +294,10 @@ func (b *PostgresBackend) Failed(ctx context.Context, limit int) ([]FailedJob, e
 	if limit > 500 {
 		limit = 500
 	}
-	rows, err := b.db.Query(ctx,
+	rows, err := b.queryObserved(ctx, failedJobsTable,
 		`SELECT id, name, payload::text AS payload, error, failed_at, max_attempts, priority, trace_id FROM "rise_failed_jobs" ORDER BY id DESC LIMIT $1`, limit)
 	if err != nil {
-		return nil, wrapDB(err)
+		return nil, err
 	}
 	defer rows.Close()
 	cols := rows.Columns()
@@ -318,7 +346,10 @@ func (b *PostgresBackend) Failed(ctx context.Context, limit int) ([]FailedJob, e
 		}
 		out = append(out, fj)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, wrapDB(err)
+	}
+	return out, nil
 }
 
 func (b *PostgresBackend) RetryFailed(ctx context.Context, ids []string) (int64, error) {
@@ -335,14 +366,14 @@ func (b *PostgresBackend) RetryFailed(ctx context.Context, ids []string) (int64,
 	}
 	// P-10：单条 CTE 原子完成 DELETE failed RETURNING → INSERT jobs，
 	// 保留 max_attempts/priority/trace_id；重复/缺失 ID 仅移动一次。
-	n, err := b.db.Raw(ctx, `WITH moved AS (
+	n, err := b.execObserved(ctx, failedJobsTable, `WITH moved AS (
   DELETE FROM "rise_failed_jobs" WHERE id = ANY($1::bigint[])
   RETURNING id, name, payload, max_attempts, priority, trace_id
 )
 INSERT INTO "rise_jobs" (name, payload, run_at, max_attempts, priority, trace_id)
 SELECT name, payload, now(), max_attempts, priority, trace_id FROM moved ORDER BY id`, intIDs)
 	if err != nil {
-		return 0, wrapDB(err)
+		return 0, err
 	}
 	return n, nil
 }
@@ -350,10 +381,10 @@ SELECT name, payload, now(), max_attempts, priority, trace_id FROM moved ORDER B
 func (b *PostgresBackend) Lag(ctx context.Context) (float64, error) {
 	// v1.7.7 P1-09：空队列时 MIN(created_at) 为 NULL，COALESCE 避免把 NULL
 	// 扫描到 float64 报错（空闲队列应返回 0）。
-	rows, err := b.db.Query(ctx, `SELECT COALESCE(EXTRACT(EPOCH FROM now() - MIN(created_at)), 0)
+	rows, err := b.queryObserved(ctx, jobsTable, `SELECT COALESCE(EXTRACT(EPOCH FROM now() - MIN(created_at)), 0)
 FROM "rise_jobs" WHERE status = 'pending'`)
 	if err != nil {
-		return 0, wrapDB(err)
+		return 0, err
 	}
 	defer rows.Close()
 	if rows.Next() {
@@ -363,7 +394,10 @@ FROM "rise_jobs" WHERE status = 'pending'`)
 		}
 		return lag, nil
 	}
-	return 0, rows.Err()
+	if err := rows.Err(); err != nil {
+		return 0, wrapDB(err)
+	}
+	return 0, nil
 }
 
 func toString(v any) string {

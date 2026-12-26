@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 04 |
-| 版本 | 2.1.3（现行，随框架版本更新） |
+| 版本 | 2.1.4（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 总纲 §8、附录 B；D05/D07/D10/D18/D19/D20；ADR-002/004/005 |
 | 关联文档 | 03（Executor 与 Service 契约）、06（`errs` 错误哨兵） |
@@ -133,7 +133,7 @@ func (User) TableName() string { return "user" }
 3. 时间 `time.Time` + `timestamptz` + UTC（D19）；禁止字符串存时间；写入自动时间戳统一 UTC，读映射保持驱动返回值、不做隐式时区转换（ADR-065）。
 4. 主键默认 int64 自增；UUID 需显式 `orm.WithUUIDPK[T]()`。
 5. 软删除：`DeletedAt IS NULL` 自动追加到受保护 scope 层（`WhereOr`/`WhereOrGroup`/`Scope` 无法绕过）；`Unscoped()` 只移除软删除条件并保留租户等其它 scope；`OnlyTrashed()` 替换为受保护的 `IS NOT NULL`。
-6. 时间戳在 Create/Update 路径自动维护；批量 Update 也 MUST 更新 `updated_at`。
+6. 时间戳在 Create/Update 路径自动维护；批量 Update 也 MUST 更新 `updated_at`；软删除（`Delete`/`DeleteByIDs`）与 `Restore` 同样刷新 `updated_at`（模型存在时间戳列时，ADR-100）。
 7. JSONB 使用 `map[string]any`（与生成器及 §5.x 示例一致）；`.JSONPath()` 查询扩展 P1。
 8. v1.7.7：`UpdateByID`/`UpdateByIDs` 拒绝主键、软删除与自动维护时间戳列并固定 SET 列顺序；模型缺少默认时间戳/软删除字段时关闭对应能力（不生成不存在的列条件），显式列覆盖选项缺少对应字段时构造期报错。
 
@@ -225,12 +225,12 @@ users, err := db.Table("user").
 | 复合查询 | `Union(other)` / `UnionAll(other)` 返回 `CompoundQuery`（`OrderBy`/`Limit`/`Page`/`NoLimit`/`Build`/`SQL`/`Query`/`Get`） | 分支冻结并括号包裹；分支需显式行数范围；顶层默认严格（缺失范围构建期报错）；仅首分支显式 `WithoutRequireQueryLimit` 时顶层恢复 `LIMIT 0`；分支不受逃生口放宽（ADR-045/058/086）；不接受行锁；执行配置取首个分支 | 已定 |
 | 窗口 | `WindowFunc` 枚举 + `NewWindow(fn, col)`（`.Offset/.PartitionBy/.OrderBy/.As/.RowsBetween/.RangeBetween`）+ `SelectWindow(expr)` | 仅允许 SELECT 列表；函数白名单；别名必填；列/偏移校验；`ROWS/RANGE BETWEEN` 固定 frame 边界校验（起终点顺序、非负偏移；RANGE 带偏移要求恰一个 ORDER BY）；`Count`/聚合遇窗口或 CTE 返回 `invalid_argument`（ADR-045/ADR-047） | 已定 |
 | 分组/锁 | `Distinct(cols...)` / `GroupBy(cols...)` / `Having(col, val)` / `HavingRaw(sql, args...)` / `ForUpdate()` / `ForShare()` | `Distinct(cols...)` 生成 `DISTINCT ON`；`Having` 支持比较/NULL，聚合表达式用 `HavingRaw`；行锁须在事务内使用（ADR-043）；非事务 `db.Table(...)` 执行 `ForUpdate`/`ForShare` 构建/执行期返回 `invalid_argument`（ADR-094） | 已定 |
-| 连接 | `Join` / `LeftJoin` / `RightJoin` | 表名列名走标识符校验 | 已定 |
+| 连接 | `Join` / `LeftJoin` / `RightJoin` | 表名列名走标识符校验（表名最多 `schema.table` 两段，列名允许限定；ADR-100） | 已定 |
 | 聚合 | `Count` / `Sum` / `Avg` / `Max` / `Min` | 返回 `(T, error)`，空集返回 0 | 已定 |
 | 排序 | `OrderBy(col, dir)` | 方向为枚举 `database.Asc/Desc`，禁止字符串拼接 | 已定 |
-| 受保护条件 | `ScopeWhere(col, val)` / `ScopeWhereCompare(col, op, val)` | 渲染在全部用户条件括号之外（AND），`WhereOr/WhereOrGroup` 无法绕过；`ScopeWhereCompare` 仅支持 `=, <>, >, >=, <, <=`，`nil` 仅 `=`→`IS NULL`、`<>`→`IS NOT NULL`；非法运算符/nil 组合返回 `invalid_argument`（ADR-048/077） | 已定（V2.0/ADR-077 增量） |
+| 受保护条件 | `ScopeWhere(col, val)` / `ScopeWhereCompare(col, op, val)` / `ScopeWhereRaw(raw, args...)` | 渲染在全部用户条件括号之外（AND），`WhereOr/WhereOrGroup` 无法绕过；`ScopeWhereCompare` 仅支持 `=, <>, >, >=, <, <=`，`nil` 仅 `=`→`IS NULL`、`<>`→`IS NOT NULL`；`ScopeWhereRaw` 支持 `?` 参数绑定（空片段拒绝，复合 keyset 游标使用，ADR-100）；非法运算符/nil 组合返回 `invalid_argument`（ADR-048/077） | 已定（V2.0/ADR-077/ADR-100 增量） |
 | 分页 | `Page(page, perPage)` / `Paginate` | `Paginate` 额外执行 count | 已定 |
-| 写 | `Insert` / `InsertAll` / `Update` / `Delete` / `Increment` / `Decrement` / `Upsert` | `Increment` 原子；金额仍 decimal 运算 | 已定 |
+| 写 | `Insert` / `InsertAll` / `Update` / `Delete` / `Increment` / `Decrement` / `Upsert` / `UpsertWithOptions` | `Increment` 原子；金额仍 decimal 运算；写列名（INSERT 列清单/SET/冲突与更新列/自增列）MUST 单段标识符（`a.b` 构建期 `invalid_argument`），表名最多 `schema.table` 两段；部分唯一索引用 `UpsertWithOptions(..., database.WithConflictWhere("deleted_at IS NULL"))`（ADR-100） | 已定 |
 | 返回 | `Get` / `First` / `Value` / `Scan(&dst)` | `Get` 返回 `[]map[string]any`（TP 心智）；强类型用 `Scan`；主键查询 `Find` 属 `orm.Repository`（见 §5） | 已定 |
 | 限制 | `Limit(n)` / `NoLimit()` | 见 §4.2（ADR-005） | 已定 |
 | 逃生口 | `AllowFullTable()` | 解除写操作空条件 panic | 已定 |
@@ -248,6 +248,7 @@ users, err := db.Table("user").
 | 读查询未声明 `Limit`/`Page`/`NoLimit` | **默认严格**（ADR-086）：构建期 `invalid_argument`（提示严格范围模式），不执行 SQL；仅显式兼容逃生口（`database.WithoutRequireQueryLimit()` / `(*QueryBuilder).WithoutRequireQueryLimit()` / `orm.WithoutRequireQueryLimit[T]()`）恢复 1.x `LIMIT 0` 安全空集 | `First`/`Value`/`Count`/`Paginate`/`CursorPaginate`/`Chunk` 与显式 `NoLimit()` 放行；逃生口不生成无 LIMIT 查询，嵌入子查询/CTE/UNION 分支不放宽；`WithRequireQueryLimit`/`RequireQueryLimit` 保留为显式要求严格（覆盖逃生口）；Starter 模板直接使用默认严格（ADR-058/064/086） |
 | `Value`/`Get`/`QueryRaw` 返回类型（CORE-003） | 文本类列（VARCHAR/CHAR/TEXT 等）返回 `string`（pgx 原生），JSON/JSONB 与数值类型按 pgx 驱动值返回；ORM UUID 主键列映射为字符串 | BINARY/BYTEA 保持 `[]byte`；NULL → `nil`；未命中记录返回错误 |
 | `Update/Delete` 无条件 | panic（防全表误操作；与 TP5.1 抛异常同构，TP 需显式传 `true`）；仅 `ScopeWhere` 条件视为有 WHERE | 逃生口 `AllowFullTable()` |
+| 标识符段数 / 写入列键 | 表名与 Join 表最多两段（`schema.table`），列路径最多三段（`schema.table.column`）；INSERT/UPDATE SET/Upsert 冲突与更新列/Increment 列名仅允许单段（`"a.b"` 构建期 `invalid_argument`，不执行 SQL） | 与 ORM `validTableIdent`/`validColumnIdent` 对齐；避免执行期 PG 语法错误被记为 500（ADR-100） |
 | 写操作携带读修饰 | `Update/Delete/Increment/Decrement/Upsert` 检测到 `Limit/Page/NoLimit/OrderBy/Join/GroupBy/Having/Distinct/Field`/行锁 → `invalid_argument` | 不再静默生成全量写 SQL；先用子查询/CTE 选出主键再写（文档 04 §4.2 fail-closed） |
 | 子查询/CTE/UNION 分支未显式声明行数 | 构建期 `invalid_argument`（避免默认 `LIMIT 0` 静默空集；逃生口不放宽） | 调用 `Limit`/`Page`/`NoLimit`；顶层默认同样要求显式范围（仅显式逃生口恢复 `LIMIT 0`）（ADR-045/086） |
 | 匿名/子查询行锁 | 子查询/CTE/UNION 分支含 `ForUpdate`/`ForShare` → `invalid_argument` | PostgreSQL UNION 不支持行锁；行锁仅顶层 |
@@ -301,7 +302,7 @@ err = repo.Delete(ctx, 100)
 | `After*` | SQL 执行后 | 原样返回错误，**不会自动回滚**已执行的写入 | 非事务调用下写入已持久化；MUST NOT 当作“未写入”直接重试；需回滚 MUST 在 `DB.Transaction` 内调用并透传错误 |
 
 - 同一类钩子中首个返回 error 的钩子即中止后续同类钩子；钩子 panic 不做 recover，向上传播。
-- 触发矩阵（v1.7.15 / ADR-039）：`Create`、`Save`（主键零值走 Create；否则走 BeforeUpdate/AfterUpdate）、`Delete`、`Restore` 触发；`CreateAll` 逐项触发 BeforeCreate/AfterCreate；`UpdateByID`/`UpdateByIDs` 仅对存在行逐行触发 BeforeUpdate/AfterUpdate（`UpdateByID` 不存在仍返回 `ErrNotFound`；BeforeUpdate 对 data 涉及列的修改回写 UPDATE，未修改的列含 nil 保留原值）；`DeleteByIDs` 仅对存在行逐行触发 BeforeDelete/AfterDelete；`Builder.Upsert` **不触发**（保持 ADR-037 契约）；Builder 批量 Update/Delete **不触发**。
+- 触发矩阵（v1.7.15 / ADR-039）：`Create`、`Save`（主键零值走 Create；否则走 BeforeUpdate/AfterUpdate）、`Delete`、`Restore` 触发；`CreateAll` 逐项触发 BeforeCreate/AfterCreate；`UpdateByID`/`UpdateByIDs` 仅对存在行逐行触发 BeforeUpdate/AfterUpdate（`UpdateByID` 不存在仍返回 `ErrNotFound`；BeforeUpdate 对 data 涉及列的修改回写 UPDATE，未修改的列含 nil 保留原值）；`DeleteByIDs` 仅对存在行逐行触发 BeforeDelete/AfterDelete；`Builder.Upsert`/`UpsertWithOptions` **不触发**（保持 ADR-037 契约）；Builder 批量 Update/Delete **不触发**。`UpdateByIDs`/`DeleteByIDs` 的钩子路径先按主键 `IN` 批量预取存在行再逐行写（避免 2N 次 SELECT+写往返），非事务部分写入语义不变（ADR-100）。
 - 未注册任何钩子时，`CreateAll`/`UpdateByID`/`UpdateByIDs`/`DeleteByIDs` 保持原单条批量 SQL 路径（不改变性能与部分命中语义）。
 - 自动回滚语义仍 MUST 由调用方显式事务 + 错误传播实现，框架不在非事务路径自动补偿。
 
@@ -504,7 +505,7 @@ func QueryWithTenantAndLimit(ctx context.Context, repo *orm.Repository[Parent]) 
 | 按列 map 动态更新单 ID | `UpdateByID(ctx,id,data)` | 有钩子时逐行 Before/AfterUpdate；无钩子走 raw | 必须 `data["version"]` 作为期望版本且不入 SET | 0 行返回 `ErrNotFound`；禁止更新租户列 |
 | 按 ID 集合批量更新 | `UpdateByIDs(ctx,ids,data)` | 有钩子时仅存在行逐行触发 | 拒绝（`invalid_argument`） | 部分命中不报错返回行数；批量部分成功语义；禁止租户列 |
 | 原子增减整型列 | `Builder.Increment/Decrement(ctx,col,amount)` | 不触发 | 拒绝（`invalid_argument`） | `amount>0`；空条件 panic；禁止租户列；金额用 decimal 计算后走 Update |
-| 插入或冲突更新 | `Builder.Upsert(ctx,data,conflictCols,updateCols)` | 不触发 | 拒绝（`invalid_argument`） | 租户仓储要求 `conflictCols` 含租户列、`updateCols` 不含租户列、数据租户一致/自动填充；`ScopeWhere` 列须同时进入 `data` 与 `conflictCols` 且值匹配，否则 `invalid_argument` |
+| 插入或冲突更新 | `Builder.Upsert(ctx,data,conflictCols,updateCols)` / `Builder.UpsertWithOptions(..., database.WithConflictWhere(...))` | 不触发 | 拒绝（`invalid_argument`） | 租户仓储要求 `conflictCols` 含租户列、`updateCols` 不含租户列、数据租户一致/自动填充；`ScopeWhere` 列须同时进入 `data` 与 `conflictCols` 且值匹配，否则 `invalid_argument`；软删除部分唯一索引需 `WithConflictWhere("deleted_at IS NULL")`（ADR-100） |
 | 删除/批量删除/恢复 | `Delete` / `DeleteByIDs` / `Restore` | Delete/Restore 触发；DeleteByIDs 仅存在行逐行触发 | 不参与版本校验 | 追加租户条件；DeleteByIDs 部分命中返回行数 |
 | 批量/性能/跨表写逃生口 | `database.QueryBuilder` | 不触发 ORM 钩子 | 不感知版本列 | 不自动注入租户；多租户须显式 `ScopeWhere`（仅带 WHERE 路径；Insert/InsertAll/Upsert 携带 ScopeWhere 返回 `invalid_argument`） |
 
@@ -655,7 +656,7 @@ t.String("username", 32)
 t.UniqueIndex("username").Where("deleted_at IS NULL")
 ```
 
-  这样软删除记录不占用唯一值，活跃行仍受唯一约束；已有项目需重新生成 CRUD/迁移或手工应用该配方（ADR-056）。
+  这样软删除记录不占用唯一值，活跃行仍受唯一约束；已有项目需重新生成 CRUD/迁移或手工应用该配方（ADR-056）。该部分唯一索引上的冲突更新 MUST 使用 `UpsertWithOptions` 显式传入匹配谓词（`database.WithConflictWhere("deleted_at IS NULL")`，ORM `Builder.UpsertWithOptions` 透传）；普通 `Upsert` 在唯一匹配的部分唯一索引存在时仅在非事务执行器（`*DB`）下自动推断该谓词重试一次（兼容回退），事务执行器（`*Tx`）内遇到 42P10 时当前事务已中止，不做目录查询推断，直接返回 `conflict`（HTTP 409，`Meta.sqlstate=42P10`）并提示改用显式谓词（ADR-100/101）。
 - 模板按字段需要引入 `github.com/shopspring/decimal` / `time` import；未使用新类型/外键/关联时生成物保持原有代码形态。
 
 ---
@@ -668,7 +669,7 @@ t.UniqueIndex("username").Where("deleted_at IS NULL")
 | --- | --- |
 | `Builder.Value(ctx, col) (any, error)` | 单行单列读取（内部等价 `Limit(1)`，默认严格下放行）；未命中 `errs.ErrNotFound`；不能与显式 `Field` 混用（`invalid_argument`）；返回驱动值（`any`），需要类型断言 |
 | `Builder.Column(ctx, col) ([]any, error)` | 多行单列读取；默认严格下必须显式 `Limit/Page/NoLimit`（缺失 `invalid_argument` 且 0 SQL），仅显式逃生口恢复 `LIMIT 0` 安全空集；空结果返回非 nil 空切片；不能与 `Field` 混用；不执行行映射/预加载 |
-| `Builder.Chunk(ctx, size int, fn func([]T) error) error` | 按主键 keyset 分块（自身提供范围，默认严格下放行；`size>0`/`fn!=nil`）；不得与 `Limit/Page/NoLimit` 混用；默认主键升序，显式排序初版仅允许主键单列 `Asc/Desc`（其他/多列 `invalid_argument`）；keyset 条件经 `ScopeWhereCompare` 放入受保护 scopes，`WhereOr` 无法绕过；每块执行现有映射与预加载计划；`fn` 错误立即停止；不承诺跨块事务快照一致；显式 `Field` 必须包含主键列 |
+| `Builder.Chunk(ctx, size int, fn func([]T) error) error` | 按主键 keyset 分块（自身提供范围，默认严格下放行；`size>0`/`fn!=nil`）；不得与 `Limit/Page/NoLimit` 混用；默认主键升序，显式排序初版仅允许主键单列 `Asc/Desc`（其他/多列 `invalid_argument`）；keyset 条件经 `ScopeWhereCompare` 放入受保护 scopes，`WhereOr` 无法绕过；Join 下必须显式 `Field` 指定主表列（否则 `invalid_argument`，避免 `SELECT *` 同名列覆盖主键与游标，ADR-101）；每块执行现有映射与预加载计划；`fn` 错误立即停止；不承诺跨块事务快照一致；显式 `Field` 必须包含主键列 |
 | `Builder.OnlyTrashed() *Builder[T]` | 仅启用软删除的模型可用（否则延迟 `invalid_argument`）；将默认 `deleted_at IS NULL` 替换为受保护 `deleted_at IS NOT NULL`（不能同时出现两条件）；仍叠加租户 scopes；与 `Unscoped` 双向互斥（`invalid_argument`）；重复调用幂等 |
 | `Builder.Scope(scopes ...Scope[T]) *Builder[T]`、`type Scope[T] func(*Builder[T])` | 普通 Go 函数按传入顺序应用，无反射/标签扫描/包级状态；nil scope 忽略；不绕过租户/软删除约束；可复用模型包范围函数 |
 | `Repository.ForceDelete(ctx, id) error` | 按主键物理 `DELETE`（不附加 `deleted_at` 条件、可清理已软删行）；租户 fail-closed（缺租户 `unauthorized`，SQL 带租户条件）；影响 0 行 `errs.ErrNotFound`；触发 `BeforeDelete/AfterDelete`（Hook 目标经 `Unscoped().Where(pk,id).First` 加载；Before 错误不删除，After 错误传播）；不改变普通 `Delete` 的软删除行为 |
@@ -686,9 +687,9 @@ page, err := repo.Query(ctx).Where("status", 1).Paginate(ctx, page, 15)
 
 - `Paginate` 执行 count + data 两条 SQL，不保证同一快照强一致，文档声明。
 - `Paginate` 的 `perPage` 与 `CursorPaginate` 的 `limit` 限定 1..100（v1.7.9），超限返回 `invalid_argument`；脚手架生成 Controller 将 HTTP `per_page` clamp 到 1..100。
-- `CursorPaginate` 与 `Paginate` 均执行统一预加载/关系加载计划（ADR-046）：`CursorPaginate` 先裁剪到 `limit` 并编码 `NextCursor`，再对最终返回项执行关系与命名预加载器（探测行不参与加载，加载器修改不回写游标）；空结果/无行同样先校验名称。
+- `CursorPaginate` 与 `Paginate` 均执行统一预加载/关系加载计划（ADR-046）：`CursorPaginate` 先裁剪到 `limit` 并编码 `NextCursor`，再对最终返回项执行关系与命名预加载器（探测行不参与加载，加载器修改不回写游标）；空结果/无行同样先校验名称。keyset 条件位于受保护 scopes（`WhereOr` 不吞游标；int64 用 `ScopeWhereCompare`，UUID composite 用 `ScopeWhereRaw`），keyset 排序与比较列使用主表限定名（`table.pk`），Join 下不产生列歧义；Join 下 `CursorPaginate` 必须显式 `Field` 指定主表列（否则 `invalid_argument`，避免 `SELECT *` 同名列覆盖模型主键与游标，ADR-100/101）。
 - `Total > 10000` 文档推荐 keyset；`Cursor` P1。
-- `Builder.Chunk`（V2.0/ADR-077）以主键 keyset 分块（每块 `LIMIT size` + 受保护主键比较 scope），不承诺跨块快照一致；不能与 `Limit/Page/NoLimit` 混用，显式排序仅允许主键单列 `Asc/Desc`；`size<=0`/`fn==nil`/非法排序/混用返回 `invalid_argument`。
+- `Builder.Chunk`（V2.0/ADR-077）以主键 keyset 分块（每块 `LIMIT size` + 受保护主键比较 scope，主键同样使用主表限定名避免 Join 歧义，ADR-100），不承诺跨块快照一致；不能与 `Limit/Page/NoLimit` 混用，显式排序仅允许主键单列 `Asc/Desc`；`size<=0`/`fn==nil`/Join 未显式 `Field`/非法排序/混用返回 `invalid_argument`（ADR-101）。
 - HTML 分页输出（V2.0/ADR-076）：`(*paginate.Result[T]).PageInfo(baseURL)` 返回 `PageInfo{Page,PerPage,Total,BaseURL,Query}`；`paginate.Links(PageInfo, opts...)` 只生成受控 `<ul class="pagination">`（页码参数默认 `page`，`WithPageParam`/`WithPrevNextLabels` 可调，默认当前页左右各 2 页并以首尾页/省略号折叠其余页码，`WithWindow` 可调窗口），保留非页码查询参数并排除原页码参数，URL/参数/文案全部转义，`BaseURL` 仅允许站内本地路径/查询（含 scheme/host、反斜杠、控制字符或编码斜杠混淆为 `//` 开头的值回退为仅查询参数链接 `?page=N`，ADR-094），`Page` 越界钳制到 `[1,LastPage]`；`Total<=0`/`PerPage<=0`/单页返回空 HTML。Web/Admin Starter 经 `WithViewFuncs` 显式注册 `pagination`（应用层组合 `paginate.Links`），`view` 不依赖 `paginate`；仅该受信函数返回 `template.HTML`，普通变量保持自动转义。
 
 ---
@@ -705,7 +706,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 ```
 
 1. 事务显式传参；MUST NOT 经 ctx 隐式携带。
-2. 事务内误用 `db`：Debug 构建 `WithTxGuard` 检测并 panic；检测在 SQL 构建/范围校验之前执行，不会被严格范围错误掩盖（ADR-088）。
+2. 事务内误用 `db`：Debug 构建 `WithTxGuard` 检测并 panic（覆盖 `Query/Exec/Raw/QueryRaw/QueryObserved/ExecObserved` 与 `Table` 路径）；检测在 SQL 构建/范围校验之前执行，不会被严格范围错误掩盖（ADR-088/100）。
 3. 闭包 error → 回滚；panic → 回滚后重抛（Recover 转 500）。
 4. 提交失败 MUST 返回调用者。
 5. 嵌套：`tx.Transaction` 用 `SAVEPOINT`，默认两层，超过三层（创建第 4 层）Warn 告警。错误传播契约（v1.3.3 CORE-005 明确，v1.7.x ADR-037 加固）：
@@ -743,18 +744,19 @@ Schema Builder 扩展（v1.7.18，ADR-044）：
 - 外键：`t.ForeignKey(col, refTable, refCol)` / `t.ForeignKeys(cols, refTable, refCols)` 链式 `.Name()`、`.OnDelete("CASCADE")`、`.OnUpdate(...)`；动作白名单 `CASCADE/RESTRICT/SET NULL/SET DEFAULT/NO ACTION`。
 - CHECK：`t.Check(expr)`、`t.CheckNamed(name, expr)`。
 - 注释：`t.Comment(text)`、`column.Comment(text)` 生成 `COMMENT ON TABLE/COLUMN` 并于建表后追加。
-- 表达式拒绝 `;`、`--`、`/* */` 与控制字符；注释/Default 字符串单引号转义（Default 允许连字符与单引号，仅拒绝 NUL）；标识符走 `database.QuoteIdent`。
+- 表达式拒绝 `;`、`--`、`/* */` 与控制字符；注释/Default 字符串单引号转义（Default 允许连字符与单引号，仅拒绝 NUL）；标识符走 `database.QuoteIdent`；表名 MUST 单段或 `schema.table`（三段表名构造期 panic），列名 MUST 单段（ADR-099/100）。
+- `Column.Default` 数字字面量识别：字符串仅匹配 `^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d+)?|\.\d+)$` 时裸输出（保留 `"1.25"`/`"0.00"` 数值语义），`"-"`/`"+"`/`"-."` 等按字符串字面量安全加引号，`"007"` 保留前导零按字符串输出（ADR-100）；需要函数默认值用 `TimestampTZNow`/`TimestampsTZ`/`Raw`。
 - `Column` 修饰链（`Nullable/Unique/Default/Comment/Index`）绑定列索引、与调用顺序无关（`.Nullable().Unique()` 与 `.Unique().Nullable()` 等价）；列级 `Index()` 复用表级 `Index` 的安全命名（63 字节截断+哈希、去 schema 前缀）；列名参数必须为单段标识符（表名才允许 `schema.table`）；`String` 长度 >0、`Decimal` 精度 1..1000 且标度 0..精度在构造期校验；`AddColumn` 片段拒绝分号/注释/换行（ADR-099）。
 - `Index`/`ForeignKey` 链式方法须在 `Create` 回调内调用，构建在回调返回后统一完成。
 
 命令：`app migrate / migrate:status / migrate:rollback / migrate:fresh（生产拒绝，--force）`、`rise make:migration`；`migrate` 与 `migrate:fresh` 的 `_destructive` 迁移需 `--allow-destructive`，旧 checksum 回滚需 `--allow-legacy-checksum`。
 
-1. 版本表 `rise_migrations(version, name, batch, applied_at, checksum)`（v1.7.9 增加 checksum，老表自动补列并扩为 `VARCHAR(128)` 以容纳 v2 双向哈希）。
+1. 版本表 `rise_migrations(version, name, batch, applied_at, checksum)`（v1.7.9 增加 checksum，老表自动补列并扩为 `VARCHAR(128)` 以容纳 v2 双向哈希）。版本表限定名在首次解析时固定：`search_path` 中已有可见 `rise_migrations` 时沿用其 schema，否则落到 `current_schema()`；多段 `search_path`（如 `tenant_x,public`）下不会在首段新建空版本表遮蔽已有历史；`Status` 为纯只读（不持 advisory 锁、不执行 DDL、缺表返回全部未应用，`StatusRow.AppliedAt` 为 UTC RFC3339Nano）（ADR-100）。
 2. 执行前互斥：PostgreSQL `pg_try_advisory_lock`（多实例测试覆盖，可取消/带等待超时）。
 3. 每个迁移必须有 Up + Down；迁移整体包事务（PostgreSQL DDL 可事务化，失败整体回滚）。v1.7.9 起执行前先构建并校验全部迁移（含 checksum/破坏性门禁），任一构建失败不会执行前序 DDL。
 4. checksum v2 对 Up 与 Down 做域分离与长度前缀哈希（`v2:<sha256>`）；已应用迁移再次构建任一分支不一致返回 `conflict`。旧 Up-only 记录在 `Migrate` 校验 Up 后升级，Down 无法构建时保留旧值并告警；`Rollback/Fresh` 默认拒绝旧格式并要求先升级，或显式 `AllowLegacyChecksum()` 仅校验 Up（ADR-099）。
 5. 迁移锁等待超时可用 `(*Runner).WithLockTimeout(d)` 配置（不截断迁移执行阶段）：advisory lock 等待超时返回 `timeout`。
-5.1 迁移名称必须非空且唯一；版本表存在已应用但不在当前迁移清单的记录时返回 `conflict`；`Rollback/Fresh` 在执行任何 Down 前一次性预检全部目标批次（存在性、不可逆、双向 checksum、Down/Up 构建与 `_destructive` 门禁），预检失败不产生业务 DDL；`Fresh` 视已应用的 `_destructive` 为此前已批准，仅待应用破坏性迁移需显式允许（ADR-099）。
+5.1 迁移名称必须非空且唯一；版本表存在已应用但不在当前迁移清单的记录时返回 `conflict`；`Rollback/Fresh` 在执行任何 Down 前一次性预检全部目标批次（存在性、不可逆、双向 checksum、Down/Up 构建与 `_destructive` 门禁），预检失败不产生业务 DDL；`Fresh` 视已应用的 `_destructive` 为此前已批准，仅待应用破坏性迁移需显式允许（ADR-099）。等待迁移锁超时为 `timeout`(504)，被父 ctx 取消为 `client_closed`(499)（ADR-100）。
 6. 破坏性操作文件名标 `_destructive`，执行需 `--allow-destructive`。
 7. 不可逆迁移文件头 `// irreversible: true`，rollback 拒绝并提示。
 8. 迁移文件仅 DDL 与必要回填；业务数据迁移走 `db:seed` 或独立脚本。
@@ -769,22 +771,26 @@ Schema Builder 扩展（v1.7.18，ADR-044）：
 | MinConns | 2 | `Options.MinConns` 优先；为零值时若 DSN 显式配置 `pool_min_conns` 则尊重 DSN；默认 2 且不超过 MaxConns |
 | ConnMaxLifetime | 30m | `Options.ConnMaxLifetime` 优先；为零值时若 DSN 显式配置 `pool_max_conn_lifetime` 则尊重 DSN，否则 30m（兼容 PGBouncer） |
 | 查询超时 | 默认不强制 | 调用方 ctx 或显式 `database.WithQueryTimeout(d)`（默认 0 关闭；Rows 在 Close 或迭代耗尽时释放派生 ctx） |
-| 慢 SQL 阈值 | 200ms | Warn 结构化日志（table/op/duration_ms/占位 SQL）+ 指标；`database.WithSlowQueryThreshold` 可调；ORM 读写经 `ObservedExecutor` 统一观测；查询耗时与错误覆盖行迭代阶段（EOF/`Err`/`Close` 收尾），调用方 MUST 关闭返回的 `Rows`（ADR-099） |
+| 慢 SQL 阈值 | 200ms | Warn 结构化日志（table/op/duration_ms/占位 SQL）+ 指标；`database.WithSlowQueryThreshold` 可调；ORM 读写经 `ObservedExecutor` 统一观测；queue/cache/session/rbac 经 `QueryObserved/ExecObserved` 传固定表名标签；`sqlOp` 解析 `WITH` 主语句与写 CTE（写操作不再记为 `select`）；查询耗时与错误覆盖行迭代阶段（EOF/`Err`/`Close` 收尾），`Err()` 在 Scan 失败后立即返回标准错误；调用方 MUST 关闭返回的 `Rows`（ADR-099/100） |
 | SQL 日志 | 仅 Debug | 参数脱敏（S18） |
 | 启动重试 | 默认 0（不重试） | 显式 `Options.ConnectRetries` + `Options.ConnectRetryBackoff` 开启；运行期不静默重试 |
 
 所有 SQL MUST 携带 ctx；MUST NOT 用 `context.Background()` 执行查询。
 
 - 连接池统计：`database.DB.PoolStats()` 返回 used/idle/max。
-- 错误映射：唯一冲突（23505）→ `db.unique_violation`，序列化冲突/死锁（40001/40P01）→ `db.deadlock`；`WithRetry` 识别规范错误与 40001/40P01。
-- 健康检查与关闭：`DB.Ping` 走 pgx 连接池 Ping；`DB.Close` 关闭连接池并等待 OnCommit 有界队列排空。
+- 错误映射：唯一冲突（23505）→ `db.unique_violation`，序列化冲突/死锁（40001/40P01）→ `db.deadlock`，`statement_timeout`（57014）→ `timeout`(504)，`ON CONFLICT` 冲突目标无法匹配（42P10）→ `conflict`(409, `Meta.sqlstate=42P10`)；`WithRetry` 识别规范错误与 40001/40P01，ctx 取消/超时分别映射 `client_closed`(499)/`timeout`(504)。
+- 健康检查与关闭：`DB.Ping` 走 pgx 连接池 Ping 并返回标准 `*errs.Error`；`DB.Close` 关闭连接池并等待 OnCommit 有界队列排空。
+- 组件错误保留：上层组件（cache/session/migrate/auth/pgrecorder/Redis 驱动）补充上下文时 MUST 保留已标准化 `*errs.Error` 的 Code/Status（不被二次包装为 `internal_error`），ctx 取消/超时统一映射 499/504（ADR-100）。
 
 ---
 
 ### 9.1 数据层错误与批量写入补充（v1.7.7）
 
 - `InsertAll` 在执行前校验首行列非空与全部行列键集合一致，避免除零 panic 与写到中途失败产生部分批次；
-  分批写入跨批非原子，需整体原子请置于事务内。
+  分批写入跨批非原子（非事务 Executor 下前块提交不回滚），需整体原子请置于事务内（GoDoc 已注明，ADR-100）。
+- 热路径 `session/database.LoadVersion`、`cache/database.Get/Exists/Incr` 与 `auth/rbac` 权限查询改用 `QueryObserved` + 行扫描（避免 `QueryRaw` 的 map 物化分配并携带表名观测标签，ADR-100）。
+- 分布式锁 `AcquireLock`/`ExtendLock` 跨 redis/memory/database 驱动统一最小 TTL 为 1ms（子毫秒返回 `invalid_argument`）；`ReleaseLock` 冲突返回 `conflict`(409)（ADR-100）。
+- `database.Scan` 与 ORM `Get/First/CursorPaginate/Chunk` 对 `Rows.Values()`/`Rows.Err()` 错误统一走 `wrapDB` 返回 `*errs.Error`；`observedRows.Err()` 在 Close 前即可反映 Scan/Values 错误（ADR-100）。
 - `QueryBuilder.First/Value`、`DB/Tx.Query/Exec` 统一返回 `*errs.Error`；`wrapDB` 透传所有已标准化错误。
 - `QueryBuilder.InsertGetID` 纳入 TxGuard 与慢查询/指标观测。
 - 队列 `RetryFailed` 在单事务内恢复 `max_attempts/priority/trace_id`（`FailedJob.TraceID` 可读取）。

@@ -199,7 +199,7 @@ func RenderLinks(items []Row, total int64, page, perPage int) string {
 
 ### 15.5 上传
 
-请求体由 BodyLimit 中间件的 `MaxBytesReader` 限制，超限映射为 413 `payload_too_large`。multipart 表单由 `Context.parseForm` 有界解析（`ParseMultipartForm(32<<20)`），临时文件在请求结束清理。`storage.Store` 提供 `Put/Get/Delete/URL/Exists`；`ValidateKey` 拒绝绝对路径、`..` 与非法字符，`WithMaxBytes` 在拷贝时超限即拒绝并清理半成品。
+请求体由 BodyLimit 中间件限制，超限映射为 413 `payload_too_large`；上限经 `Context.SetBodyLimit` 记录最严值并按已读字节校验（即使 CSRF/表单预解析在前也生效，ADR-102）。multipart 表单由 `Context.parseForm` 有界解析（`ParseMultipartForm(32<<20)`），临时文件在请求结束清理。`storage.Store` 提供 `Put/Get/Delete/URL/Exists`；`ValidateKey` 拒绝绝对路径、`..` 与非法字符，`WithMaxBytes` 在拷贝时超限即拒绝并清理半成品。
 
 ```go
 package miscdoc

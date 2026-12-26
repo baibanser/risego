@@ -55,9 +55,10 @@ type Discovery struct {
 
 // Provider OIDC 客户端。
 type Provider struct {
-	cfg  Config
-	http *http.Client
-	disc Discovery
+	cfg       Config
+	http      *http.Client
+	tokenHTTP *http.Client // 令牌交换专用：禁止重定向（SEC-01）
+	disc      Discovery
 
 	mu         sync.Mutex
 	keys       []jwk
@@ -101,7 +102,13 @@ func New(ctx context.Context, cfg Config) (*Provider, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	p := &Provider{cfg: cfg, http: cfg.HTTPClient}
+	// 令牌端点请求携带 client_secret/code/code_verifier：禁止跟随任何重定向，
+	// 防止 307/308 将 POST 表单重发到跨源或非预期目标（SEC-01，ADR-103）。
+	tokenClient := *cfg.HTTPClient
+	tokenClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	p := &Provider{cfg: cfg, http: cfg.HTTPClient, tokenHTTP: &tokenClient}
 	disc, err := p.fetchDiscovery(ctx)
 	if err != nil {
 		return nil, err
@@ -131,13 +138,39 @@ func validateEndpointURL(raw string, allowInsecure bool) error {
 	return nil
 }
 
-// safeRedirectPolicy 限制重定向次数并禁止每次跳转降级到不允许的 scheme。
+// safeRedirectPolicy 限制重定向次数、禁止降级 scheme，并严格限制目标与初始请求
+// 同源（scheme+host+port，SEC-01）。
 func safeRedirectPolicy(allowInsecure bool) func(req *http.Request, via []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
 			return fmt.Errorf("重定向次数过多")
 		}
+		if len(via) > 0 && !sameOriginURL(via[0].URL, req.URL) {
+			return fmt.Errorf("禁止跨源重定向: %s -> %s", via[0].URL.Redacted(), req.URL.Redacted())
+		}
 		return validateEndpointURL(req.URL.String(), allowInsecure)
+	}
+}
+
+// sameOriginURL 判断两个 URL 是否同源（scheme/host/port，端口按 scheme 默认值归一）。
+func sameOriginURL(a, b *url.URL) bool {
+	if a == nil || b == nil || !strings.EqualFold(a.Scheme, b.Scheme) || !strings.EqualFold(a.Hostname(), b.Hostname()) {
+		return false
+	}
+	return originPort(a) == originPort(b)
+}
+
+func originPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return ""
 	}
 }
 
@@ -262,7 +295,7 @@ func (p *Provider) Exchange(ctx context.Context, code, codeVerifier string) (*To
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := p.http.Do(req)
+	resp, err := p.tokenHTTP.Do(req)
 	if err != nil {
 		return nil, errs.Wrap(err, "internal_error", "oidc: token 请求失败")
 	}
@@ -662,7 +695,15 @@ func matchKey(keys []jwk, kid, alg string) (crypto.PublicKey, bool) {
 		}
 	}
 	if kid == "" && len(keys) == 1 {
-		if pub, err := keys[0].publicKey(); err == nil {
+		k := keys[0]
+		// 兜底分支复用同一 Use/Alg 过滤，避免跳过非 sig 或算法不匹配的密钥（SEC P3）。
+		if k.Use != "" && k.Use != "sig" {
+			return nil, false
+		}
+		if k.Alg != "" && k.Alg != alg {
+			return nil, false
+		}
+		if pub, err := k.publicKey(); err == nil {
 			return pub, true
 		}
 	}
@@ -759,6 +800,15 @@ func verifySignature(alg string, key crypto.PublicKey, signingInput, sig []byte)
 		pub, ok := key.(*ecdsa.PublicKey)
 		if !ok {
 			return fmt.Errorf("alg %s 需要 EC 公钥", alg)
+		}
+		// RFC 7518：ES256/ES384/ES512 必须分别搭配 P-256/P-384/P-521。
+		wantCurve := map[string]elliptic.Curve{
+			"ES256": elliptic.P256(),
+			"ES384": elliptic.P384(),
+			"ES512": elliptic.P521(),
+		}[alg]
+		if wantCurve == nil || pub.Curve != wantCurve {
+			return fmt.Errorf("alg %s 与公钥曲线不匹配", alg)
 		}
 		size := (pub.Curve.Params().BitSize + 7) / 8
 		if len(sig) != 2*size {

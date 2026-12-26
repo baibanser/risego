@@ -26,7 +26,7 @@ func Locale() risego.Middleware {
 				locale = lang.ParseAcceptLanguage(c.Request().Header.Get("Accept-Language"))
 			}
 			c.SetLocale(locale)
-			c.Context = lang.WithLocale(c.Context, locale)
+			c.SetContext(lang.WithLocale(c.Context, locale))
 			return next(c)
 		}
 	}

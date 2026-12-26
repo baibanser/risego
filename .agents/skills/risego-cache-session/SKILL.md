@@ -34,7 +34,7 @@ c.ClearCookie("pref")
 
 ## 关键约定
 - TTL 必须显式（cache.Forever 表示永久）；WithJitter 仅抖动正 TTL，返回 Store 不包含锁能力，锁请用原始 Store。
-- 分布式锁使用内部保留命名空间 `__risego:lock:`（`cache/database` 为独立 `rise_cache_locks` 表）；普通缓存数据方法拒绝 `__risego:` 开头的 key，旧 `lock:*` 业务缓存键不再与锁冲突（ADR-099）。
+- 分布式锁最小 TTL 统一为 1ms（三驱动与 cache.Lock 一致，子毫秒 invalid_argument）、ReleaseLock 冲突为 409；分布式锁使用内部保留命名空间 `__risego:lock:`（`cache/database` 为独立 `rise_cache_locks` 表）；普通缓存数据方法拒绝 `__risego:` 开头的 key，旧 `lock:*` 业务缓存键不再与锁冲突（ADR-099）。
 - cache.Remember 单飞仅进程内生效，多实例防击穿需配合分布式锁。
 - Flash 在下一请求可见一次，Save 后失效；保留键由 session 包管理，业务不得复用。
 - `Delete/Pull` 仅存在键标脏；`Clear` 清空用户/Flash 数据并保留会话 ID/CSRF 令牌（销毁用 `Destroy`）；CAS 冲突合并时删除键不复活、并发新增键保留。

@@ -53,7 +53,7 @@ func LoginExample(ctx *risego.Context, sessID string) error {
 }
 ```
 
-- 分布式锁使用内部保留命名空间 `__risego:lock:`；普通缓存 key 不得以 `__risego:` 开头，旧 `lock:*` 业务键不再与锁冲突（ADR-099）。
+- 分布式锁最小 TTL 统一为 1ms（三驱动与 cache.Lock 一致，子毫秒 invalid_argument）、ReleaseLock 冲突为 409；分布式锁使用内部保留命名空间 `__risego:lock:`；普通缓存 key 不得以 `__risego:` 开头，旧 `lock:*` 业务键不再与锁冲突（ADR-099）。
 
 ## 常见反例
 - 登录后未调用 `Session.Regenerate()` 就直接写 `user_id`。

@@ -20,12 +20,14 @@ u, err := repo.Find(ctx, 100) // 未命中 → errs.ErrNotFound
 
 ## 查询/软删除/Scope 辅助（V2.0/ADR-077）
 - `Builder.Value(ctx, col)` / `Builder.Column(ctx, col)`：单列提取（`Field` 是选列 SQL，不可混用）；`Value` 未命中 `errs.ErrNotFound`；`Column` 默认严格需显式 `Limit/Page/NoLimit`（缺失 `invalid_argument` 且 0 SQL；仅显式逃生口恢复 `LIMIT 0`），空结果返回非 nil 空切片。
-- `Builder.Chunk(ctx, size, fn)`：主键 keyset 分块，默认严格下自身放行；不得与 `Limit/Page/NoLimit` 混用；显式排序仅允许主键单列 `Asc/Desc`；`fn` 错误立即停止；不承诺跨块快照一致。
+- `Builder.Chunk(ctx, size, fn)`：主键 keyset 分块，默认严格下自身放行；不得与 `Limit/Page/NoLimit` 混用；显式排序仅允许主键单列 `Asc/Desc`；Join 下必须显式 `Field` 主表列（否则 `invalid_argument`）；`fn` 错误立即停止；不承诺跨块快照一致。
 - `Builder.OnlyTrashed()`：仅软删除模型；替换 `deleted_at IS NULL` 为受保护 `IS NOT NULL`；与 `Unscoped` 互斥；`unscoped`/租户隔离仍生效。
 - `Builder.Scope(scopes ...orm.Scope[T])`：普通 `func(*Builder[T])` 按序应用，nil 忽略，无反射/全局注册表。
 - `Repository.ForceDelete(ctx, id)`：物理 `DELETE`（无 `deleted_at` 条件），租户 fail-closed；有 Hooks 时经 `Query(ctx).Unscoped().Where(pk,id).First` 加载目标；BeforeDelete 失败不删除、0 行 `errs.ErrNotFound`；普通 `Delete` 仍软删除。
 - `database.QueryBuilder.ScopeWhereCompare(col, op, val)`：受保护 scope 比较（`=, <>, >, >=, <, <=`；nil 仅 `=`/`<>`），`WhereOr` 不能绕过。
 - 软删除/写路径（ADR-099）：默认软删除位于受保护 scope，`WhereOr`/`WhereOrGroup`/`Scope` 无法绕过；`Unscoped()` 只移除软删除并保留租户；更新带本质读修饰写出时 `invalid_argument`；`Create` 仅补零值时间戳，`UpdateByID`/`UpdateByIDs` 的 `AfterUpdate` 读到与库一致的 `updated_at`。
+- v2.1.3 数据层治理（ADR-100）：模型 `*float32`/`*float64` 同样按 D18 构造期拒绝；`CursorPaginate`/`Chunk` keyset 条件受保护且主键带表限定名（Join 无歧义）；软删除/恢复同步刷新 `updated_at`；软删除部分唯一索引的 Upsert 使用 Builder.UpsertWithOptions 显式冲突谓词（docs/04 §5.8）。
+- v2.1.3 复审残余（ADR-101）：Join 下 `CursorPaginate`/`Chunk` 必须显式 `Field` 指定主表列（未显式选列 `invalid_argument`，避免 `SELECT *` 同名列覆盖主键与游标）；带钩子 `UpdateByIDs`/`DeleteByIDs` 对 UUID 大小写变体与 `[]byte` 主键入参按 SQL 语义归一匹配。
 
 ## 常见反例
 金额字段 float（D18 直接报错）；Save 期望 upsert（零主键=插入否则全量更新）；忽略软删除过滤再自写 deleted_at 条件。复用同一个 `Builder` 做多分支（`Builder` 原地可变且绑定构造时 `ctx`，分支需重新 `repo.Query(ctx)` 或用 `orm.Scope[T]`）。

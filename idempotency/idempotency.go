@@ -81,6 +81,9 @@ func resolveConfig(opts ...Option) (config, error) {
 	if cfg.table == "" {
 		return config{}, errs.NewError("invalid_argument", "idempotency: 表名不能为空")
 	}
+	if strings.Count(cfg.table, ".") > 1 {
+		return config{}, errs.NewError("invalid_argument", "idempotency: 表名非法: "+cfg.table)
+	}
 	q, err := database.QuoteIdent(cfg.table)
 	if err != nil {
 		return config{}, errs.NewError("invalid_argument", "idempotency: 表名非法: "+cfg.table)

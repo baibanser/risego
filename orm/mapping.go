@@ -23,7 +23,7 @@ func mapRows[T any](rows database.Rows, m *metaData) ([]T, error) {
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
-			return nil, err
+			return nil, wrapDB(err)
 		}
 		if len(vals) < len(cols) {
 			return nil, errs.NewError("internal_error",
@@ -46,7 +46,10 @@ func mapRows[T any](rows database.Rows, m *metaData) ([]T, error) {
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, wrapDB(err)
+	}
+	return out, nil
 }
 
 func setValue(fv reflect.Value, v any) error {

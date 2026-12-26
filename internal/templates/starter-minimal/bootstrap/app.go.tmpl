@@ -56,8 +56,9 @@ func New() (*risego.App, *database.DB, error) {
 		opts = append(opts, risego.WithDB(db))
 	}
 	app := risego.New(opts...)
-	// 基础中间件：观测/恢复/安全头/请求体上限/CORS。生产限流、认证、Session/CSRF 见 --template api。
-	app.Use(
+	// 基础中间件（基础设施全局链，ADR-102）：观测/恢复/安全头/请求体上限/CORS。
+	// 生产限流、认证、Session/CSRF 见 --template api（放业务全局链 app.Use）。
+	app.UseInfrastructure(
 		middleware.RequestID(),
 		middleware.AccessLog(slog.Default()),
 		// Recover 位于观测中间件内侧：panic 请求仍写入 AccessLog。

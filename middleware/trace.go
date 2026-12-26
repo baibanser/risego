@@ -22,7 +22,8 @@ func Trace() risego.Middleware {
 			// v1.7.7：提取 W3C traceparent 接入上游链路（跨服务传播）；无效/缺失时新建根 span。
 			parent := propagation.TraceContext{}.Extract(c.Context, propagation.HeaderCarrier(c.Request().Header))
 			ctx, span := tracer.Start(parent, name, trace.WithSpanKind(trace.SpanKindServer))
-			c.Context = ctx
+			restore := c.SetContext(ctx)
+			defer restore()
 			defer span.End()
 
 			// span 创建即可取到 trace_id：handler 期间注入日志上下文与响应头（总纲 §11.3）

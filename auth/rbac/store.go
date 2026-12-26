@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/baibanser/risego/v2/database"
-	"github.com/baibanser/risego/v2/errs"
 	"github.com/baibanser/risego/v2/orm"
 )
 
@@ -35,6 +34,8 @@ func NewStore(db *database.DB) *Store {
 // 缓存为进程内 map，授权/收权/角色变更只会清空本 Store 的缓存；多实例部署或
 // 创建多个 Store 实例会造成权限撤销在 TTL 内延迟生效（安全风险）。
 // 多实例/多进程必须使用实时查库的 NewStore（或由应用自行实现共享失效机制）。
+// 该兼容缓存另有容量上限（最多 4096 条目，超限清理过期条目并淘汰）且返回切片副本，
+// 避免内存单调增长与调用方污染共享切片（PERF-02，ADR-103）。
 func NewStoreWithCache(db *database.DB, ttl time.Duration) *Store {
 	s := NewStore(db)
 	s.cache = &permCache{ttl: ttl, entries: map[int64]cacheEntry{}}
@@ -68,6 +69,14 @@ func (s *Store) ph(n int) string {
 	return "$" + string(b[i:])
 }
 
+func (s *Store) execObserved(ctx context.Context, table, sqlStr string, args ...any) (int64, error) {
+	tag, err := s.db.ExecObserved(ctx, table, sqlStr, args...)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // ignoreConflict 幂等插入后缀。
 func (s *Store) ignoreConflict() string {
 	return " ON CONFLICT DO NOTHING"
@@ -93,7 +102,7 @@ func (s *Store) PermissionsForUser(ctx context.Context, userID int64) ([]string,
 
 // queryPermissions 实时查库（4 表 JOIN）。
 func (s *Store) queryPermissions(ctx context.Context, userID int64) ([]string, error) {
-	rows, err := s.db.QueryRaw(ctx,
+	rows, err := s.db.QueryObserved(ctx, "permissions",
 		"SELECT DISTINCT p."+s.q("name")+" AS perm FROM "+s.q("permissions")+" p"+
 			" JOIN "+s.q("role_permissions")+" rp ON rp."+s.q("permission_id")+" = p."+s.q("id")+
 			" JOIN "+s.q("roles")+" r ON r."+s.q("id")+" = rp."+s.q("role_id")+
@@ -101,32 +110,44 @@ func (s *Store) queryPermissions(ctx context.Context, userID int64) ([]string, e
 			" WHERE ur."+s.q("user_id")+" = "+s.ph(1)+
 			" AND r."+s.q("deleted_at")+" IS NULL AND p."+s.q("deleted_at")+" IS NULL", userID)
 	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "rbac: 权限查询失败")
+		return nil, wrapKeep(err, "rbac: 权限查询失败")
 	}
-	out := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if name, ok := row["perm"].(string); ok {
-			out = append(out, name)
+	defer rows.Close()
+	out := make([]string, 0, 8)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, wrapKeep(err, "rbac: 权限查询失败")
 		}
+		out = append(out, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, wrapKeep(err, "rbac: 权限查询失败")
 	}
 	return out, nil
 }
 
 // RoleNamesForUser 查用户全部角色名（观测/审计用）。
 func (s *Store) RoleNamesForUser(ctx context.Context, userID int64) ([]string, error) {
-	rows, err := s.db.QueryRaw(ctx,
+	rows, err := s.db.QueryObserved(ctx, "roles",
 		"SELECT r."+s.q("name")+" AS role FROM "+s.q("roles")+" r"+
 			" JOIN "+s.q("user_roles")+" ur ON ur."+s.q("role_id")+" = r."+s.q("id")+
 			" WHERE ur."+s.q("user_id")+" = "+s.ph(1)+
 			" AND r."+s.q("deleted_at")+" IS NULL", userID)
 	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "rbac: 角色查询失败")
+		return nil, wrapKeep(err, "rbac: 角色查询失败")
 	}
-	out := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if name, ok := row["role"].(string); ok {
-			out = append(out, name)
+	defer rows.Close()
+	out := make([]string, 0, 4)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, wrapKeep(err, "rbac: 角色查询失败")
 		}
+		out = append(out, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, wrapKeep(err, "rbac: 角色查询失败")
 	}
 	return out, nil
 }
@@ -143,11 +164,11 @@ func (s *Store) GrantPermission(ctx context.Context, roleName string, permNames 
 		if err != nil {
 			return err
 		}
-		_, err = s.db.Raw(ctx, "INSERT INTO "+s.q("role_permissions")+
+		_, err = s.execObserved(ctx, "role_permissions", "INSERT INTO "+s.q("role_permissions")+
 			" ("+s.q("role_id")+", "+s.q("permission_id")+") VALUES ("+s.ph(1)+", "+s.ph(2)+")"+
 			s.ignoreConflict(), roleID, permID)
 		if err != nil {
-			return errs.Wrap(err, "internal_error", "rbac: 授权失败")
+			return wrapKeep(err, "rbac: 授权失败")
 		}
 	}
 	return nil
@@ -156,13 +177,13 @@ func (s *Store) GrantPermission(ctx context.Context, roleName string, permNames 
 // RevokePermission 收回角色的权限。
 func (s *Store) RevokePermission(ctx context.Context, roleName, permName string) error {
 	defer s.invalidate()
-	_, err := s.db.Raw(ctx, "DELETE FROM "+s.q("role_permissions")+
+	_, err := s.execObserved(ctx, "role_permissions", "DELETE FROM "+s.q("role_permissions")+
 		" WHERE "+s.q("role_id")+" = (SELECT "+s.q("id")+" FROM "+s.q("roles")+
 		" WHERE "+s.q("name")+" = "+s.ph(1)+") AND "+s.q("permission_id")+
 		" = (SELECT "+s.q("id")+" FROM "+s.q("permissions")+" WHERE "+s.q("name")+" = "+s.ph(2)+")",
 		roleName, permName)
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "rbac: 收权失败")
+		return wrapKeep(err, "rbac: 收权失败")
 	}
 	return nil
 }
@@ -174,11 +195,11 @@ func (s *Store) AssignRole(ctx context.Context, userID int64, roleName string) e
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Raw(ctx, "INSERT INTO "+s.q("user_roles")+
+	_, err = s.execObserved(ctx, "user_roles", "INSERT INTO "+s.q("user_roles")+
 		" ("+s.q("user_id")+", "+s.q("role_id")+") VALUES ("+s.ph(1)+", "+s.ph(2)+")"+
 		s.ignoreConflict(), userID, roleID)
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "rbac: 分配角色失败")
+		return wrapKeep(err, "rbac: 分配角色失败")
 	}
 	return nil
 }
@@ -186,12 +207,12 @@ func (s *Store) AssignRole(ctx context.Context, userID int64, roleName string) e
 // RevokeRole 收回用户角色。
 func (s *Store) RevokeRole(ctx context.Context, userID int64, roleName string) error {
 	defer s.invalidate()
-	_, err := s.db.Raw(ctx, "DELETE FROM "+s.q("user_roles")+
+	_, err := s.execObserved(ctx, "user_roles", "DELETE FROM "+s.q("user_roles")+
 		" WHERE "+s.q("user_id")+" = "+s.ph(1)+" AND "+s.q("role_id")+
 		" = (SELECT "+s.q("id")+" FROM "+s.q("roles")+" WHERE "+s.q("name")+" = "+s.ph(2)+")",
 		userID, roleName)
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "rbac: 收回角色失败")
+		return wrapKeep(err, "rbac: 收回角色失败")
 	}
 	return nil
 }
@@ -205,63 +226,62 @@ func (s *Store) invalidate() {
 
 // ensureRole 幂等取角色 ID（存在取 ID；不存在建行）。
 func (s *Store) ensureRole(ctx context.Context, name string) (int64, error) {
-	rows, err := s.db.QueryRaw(ctx, "SELECT "+s.q("id")+" FROM "+s.q("roles")+
+	rows, err := s.db.QueryObserved(ctx, "roles", "SELECT "+s.q("id")+" FROM "+s.q("roles")+
 		" WHERE "+s.q("name")+" = "+s.ph(1), name)
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "rbac: 角色查询失败")
+		return 0, wrapKeep(err, "rbac: 角色查询失败")
 	}
-	if len(rows) > 0 {
-		return toInt64(rows[0]["id"]), nil
+	ok := rows.Next()
+	var id int64
+	var scanErr error
+	if ok {
+		scanErr = rows.Scan(&id)
 	}
-	_, err = s.db.Raw(ctx, "INSERT INTO "+s.q("roles")+" ("+s.q("name")+") VALUES ("+s.ph(1)+")"+
+	if !ok {
+		scanErr = rows.Err()
+	}
+	rows.Close()
+	if scanErr != nil {
+		return 0, wrapKeep(scanErr, "rbac: 角色查询失败")
+	}
+	if ok {
+		return id, nil
+	}
+	_, err = s.execObserved(ctx, "roles", "INSERT INTO "+s.q("roles")+" ("+s.q("name")+") VALUES ("+s.ph(1)+")"+
 		s.ignoreConflict(), name)
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "rbac: 建角色失败")
+		return 0, wrapKeep(err, "rbac: 建角色失败")
 	}
 	return s.ensureRole(ctx, name)
 }
 
 // ensurePermission 幂等取权限 ID。
 func (s *Store) ensurePermission(ctx context.Context, name string) (int64, error) {
-	rows, err := s.db.QueryRaw(ctx, "SELECT "+s.q("id")+" FROM "+s.q("permissions")+
+	rows, err := s.db.QueryObserved(ctx, "permissions", "SELECT "+s.q("id")+" FROM "+s.q("permissions")+
 		" WHERE "+s.q("name")+" = "+s.ph(1), name)
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "rbac: 权限查询失败")
+		return 0, wrapKeep(err, "rbac: 权限查询失败")
 	}
-	if len(rows) > 0 {
-		return toInt64(rows[0]["id"]), nil
+	ok := rows.Next()
+	var id int64
+	var scanErr error
+	if ok {
+		scanErr = rows.Scan(&id)
 	}
-	_, err = s.db.Raw(ctx, "INSERT INTO "+s.q("permissions")+" ("+s.q("name")+") VALUES ("+s.ph(1)+")"+
+	if !ok {
+		scanErr = rows.Err()
+	}
+	rows.Close()
+	if scanErr != nil {
+		return 0, wrapKeep(scanErr, "rbac: 权限查询失败")
+	}
+	if ok {
+		return id, nil
+	}
+	_, err = s.execObserved(ctx, "permissions", "INSERT INTO "+s.q("permissions")+" ("+s.q("name")+") VALUES ("+s.ph(1)+")"+
 		s.ignoreConflict(), name)
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "rbac: 建权限失败")
+		return 0, wrapKeep(err, "rbac: 建权限失败")
 	}
 	return s.ensurePermission(ctx, name)
-}
-
-func toInt64(v any) int64 {
-	switch x := v.(type) {
-	case int64:
-		return x
-	case int32:
-		return int64(x)
-	case float64:
-		return int64(x)
-	case []byte:
-		return parseInt(string(x))
-	case string:
-		return parseInt(x)
-	}
-	return 0
-}
-
-func parseInt(s string) int64 {
-	var n int64
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return 0
-		}
-		n = n*10 + int64(r-'0')
-	}
-	return n
 }

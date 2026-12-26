@@ -86,7 +86,7 @@ func TestInvalidStatusAndRedirectCode(t *testing.T) {
 	app := risego.New()
 	app.Routes(func(r *risego.Router) {
 		r.Get("/bad-status", func(c *risego.Context) error {
-			return errs.NewError("invalid_argument", "bad", errs.WithStatus(0))
+			return errs.NewError("x.invalid", "bad", errs.WithStatus(0))
 		})
 		r.Get("/bad-redirect", func(c *risego.Context) error {
 			return c.Redirect("/ok", 0)

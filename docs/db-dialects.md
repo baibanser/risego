@@ -14,7 +14,7 @@
 | WhereRaw | 无占位符的纯静态片段允许空 args（不推荐业务动态值）；含 `?` 时必须绑定且数量一致；引号/注释/dollar-quoted 内 `?` 视为字面量（v1.7.2/ADR-099 统一口径） |
 | JSON 路径（WhereJSONPath） | path 段参数化；数值类型/数字形态字符串按 guarded numeric（`jsonb_typeof = 'number'` + `CASE`）比较，bool 按 guarded boolean，其他字符串比较 `#>>` 文本；`WhereJSONTextPath` 始终文本（ADR-099） |
 | JSON Contains / KeyExists | `@>` / `jsonb_exists(col, $n)`（v1.7.2 起） |
-| Upsert | `ON CONFLICT (...) DO UPDATE/NOTHING` |
+| Upsert | `ON CONFLICT (conflictCols) [WHERE 冲突谓词] DO UPDATE/NOTHING`；部分唯一索引需 `UpsertWithOptions(..., WithConflictWhere(...))`（谓词支持 `?` 绑定）；未提供谓词时仅在非事务执行器（`*DB`）下于唯一匹配部分唯一索引存在时自动推断重试一次；事务内（`*Tx`）42P10 不查询目录直接映射 conflict/409 并提示显式谓词（ADR-100/101） |
 | Increment/Decrement | `col = col + $n` / `col = col - $n` |
 | InsertAll | 单语句最多 65535 参数，按列数动态分块（单块 ≤500 行） |
 

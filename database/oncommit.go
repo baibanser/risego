@@ -4,8 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"sync"
-
-	"github.com/baibanser/risego/v2/errs"
 )
 
 // OnCommitConfig 有界 OnCommit 回调执行器配置（v1.7.0，ADR-025；v1.7.9 起默认启用）。
@@ -211,7 +209,7 @@ func (e *onCommitExecutor) wait(ctx context.Context) error {
 	case <-ch:
 		return nil
 	case <-ctx.Done():
-		return errs.Wrap(ctx.Err(), "internal_error", "database: 等待 OnCommit 回调超时/取消")
+		return wrapDB(ctx.Err())
 	}
 }
 

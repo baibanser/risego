@@ -22,7 +22,7 @@ import (
 
 // Version CLI 版本（唯一版本来源；模板版本与之绑定，发布可用
 // `-ldflags "-X main.Version=vX.Y.Z"` 注入，见 .goreleaser.yaml）。
-var Version = "v2.1.3"
+var Version = "v2.1.4"
 
 func main() {
 	root := &cobra.Command{

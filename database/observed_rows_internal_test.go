@@ -19,7 +19,8 @@ func (s *scanErrRows) Values() ([]any, error) { return nil, s.err }
 
 func TestObservedRowsRecordsScanErrorInObservation(t *testing.T) {
 	_, obs := startQueryObservation(context.Background(), "query", "t", "SELECT 1", nil, nil, 0)
-	rows := wrapObservedRows(&scanErrRows{err: errors.New("scan boom")}, obs).(*observedRows)
+	scanBoom := errors.New("scan boom")
+	rows := wrapObservedRows(&scanErrRows{err: scanBoom}, obs).(*observedRows)
 	if !rows.Next() {
 		t.Fatal("Next 应返回 true")
 	}
@@ -31,8 +32,8 @@ func TestObservedRowsRecordsScanErrorInObservation(t *testing.T) {
 		t.Fatal("Values 应返回错误")
 	}
 	rows.Close()
-	if rows.Err() != nil {
-		t.Fatalf("行迭代无错误时 Err 应为 nil，实际: %v", rows.Err())
+	if rows.Err() == nil || !errors.Is(rows.Err(), scanBoom) {
+		t.Fatalf("Scan 错误后 Err 应返回标准化错误并保留 cause 链，实际: %v", rows.Err())
 	}
 	if obs.finalErr == nil {
 		t.Fatal("Scan/Values 错误应记入查询观测")

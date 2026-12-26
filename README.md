@@ -8,7 +8,7 @@
 - 最低 Go 版本：**1.27**（坚持 1.27，不承诺更低版本；CI 以 `GOTOOLCHAIN=local` 固定验证 1.27.x，版本调整仅在 minor 评审显式决策）· PostgreSQL 18 验证矩阵（pgx/v5；v2.0.1 起支持范围收窄为 PostgreSQL 18）· Redis（可选）
 - 许可证：MIT
 - 采用与验证：真实用户测试/项目采用记录见 [docs/adopters.md](docs/adopters.md)（当前 0 条，待验证；不将目标表述为已达成）
-- 当前版本：**v2.1.3（基于 v2.1.1 的复审治理与数据层专项治理：ADR-098/099，`.env` 运行时显式加载、应用 AI 资产与 CLI `--json` 门禁对齐、迁移双向 checksum 与先规划后执行、写路径 fail-closed、JSONPath 类型化、缓存锁命名空间隔离与观测/Schema 收口；详见 `CHANGELOG.md` 升级说明）**：`minimal` 默认模板/多模块闭环/Quick Start 完整 CRUD+分页；路由选项/资源 PATCH/验证 `tp` 兼容层与实例验证器；ORM 关联推荐路径/查询辅助/严格范围默认；Session/Cookie 安全与便利 API；模板 L2/分页；CLI `make:resource/command/middleware`；AI 任务集 T01–T15 与受控盲测首轮 15/20=75%、r3 受控盲测 19/20=95% 达 ≥90% 目标（受控盲测口径，非独立容器/OS 账户强隔离）；公开导出 API 相对 v1.8.2 为 major BREAKING（0 移除/17 签名变更，ADR-092 放行）；
+- 当前版本：**v2.1.4（综合评审治理：ADR-100/101 数据层专项与复审残余、ADR-102 架构/性能/统一性与基础设施双链、ADR-103 四维安全/正确性/性能/可维护性整改；公开 API 纯增量新增，行为收紧项详见 `CHANGELOG.md` 升级说明）**：`minimal` 默认模板/多模块闭环/Quick Start 完整 CRUD+分页；路由选项/资源 PATCH/验证 `tp` 兼容层与实例验证器；ORM 关联推荐路径/查询辅助/严格范围默认；Session/Cookie 安全与便利 API；模板 L2/分页；CLI `make:resource/command/middleware`；AI 任务集 T01–T15 与受控盲测首轮 15/20=75%、r3 受控盲测 19/20=95% 达 ≥90% 目标（受控盲测口径，非独立容器/OS 账户强隔离）；公开导出 API 相对 v1.8.2 为 major BREAKING（0 移除/17 签名变更，ADR-092 放行）；
   v1.7.23（替代发布 v1.7.22：第二轮复审整改与 CRUD 生成器增强 + CI lint/mkdocs/测试稳定性/覆盖率门禁/服务镜像源修复，ADR-053–057）：复核/复审整改涵盖行锁与分页顺序、Count 子查询、游标选列校验、调度优雅排空、热路径与性能治理、多租户/ORM 写路径边界、Schema 索引默认命名与 63 字节截断、`ScopeWhere` 写路径守卫、空分组报错、Queue OTel 快路径与 4xx 默认错误日志 Info；`make:crud --field` 扩展 decimal/uuid/time/jsonb、软删除部分唯一索引、外键 `ref=table.col` 与 `belongs=Struct`（BelongsTo）生成；`api-surface.json` 相对 v1.7.19 新增 8 个符号、0 移除/0 签名变更；
   v1.7.22（未完成发布，标签保留不移动）：CI 服务容器拉取 `public.ecr.aws` postgres/redis 镜像触发 `Data limit exceeded`，已由 v1.7.23 替代；
   v1.7.21（未完成发布，标签保留不移动）：CI `--short` 查询超时测试偶发失败与分项覆盖率门禁（crypt/orm/migrate/idempotency 低于基线）失败，已由 v1.7.22 替代；
@@ -40,7 +40,7 @@
 
 ```bash
 # 1. 安装脚手架 CLI
-go install github.com/baibanser/risego/v2/cmd/rise@v2.1.3
+go install github.com/baibanser/risego/v2/cmd/rise@v2.1.4
 
 # 2. 生成项目（默认 minimal 核心层；--template api 为生产设施，web|admin 含页面）
 rise new myapp --module github.com/you/myapp
@@ -533,7 +533,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 | — | [快速开始（分层入门）](docs/quickstart.md) | 基础 minimal / 进阶 api|web|admin / 专业 opt-in |
 | — | [按任务指南](docs/guides/README.md) · [参考手册](docs/reference/README.md) · [迁移与弃用](docs/migration/README.md) | 按任务选入口 / 规范条款索引 / TP5.1→RiseGo 与 v1.x→v2.0 迁移、集中弃用表 |
 | — | [架构边界与包层级](docs/architecture-boundaries.md) / [机器清单](docs/package-layers.json) | core/optional/professional 三层、符号例外与新增抽象准入 |
-| — | [ADR 索引](docs/adr/README.md) | ADR-001…099 |
+| — | [ADR 索引](docs/adr/README.md) | ADR-001…103 |
 | — | [性能基线](docs/performance.md) / [安全清单](docs/security-checklist.md) / [发布清单](docs/release-checklist.md) | 门禁记录与历史版本 |
 | — | [队列契约](docs/queue-contract.md)（Outbox 标准） / [幂等处理规范](docs/idempotency.md) | 异步可靠性与幂等示例（`examples/blog-api`、`examples/idempotency`） |
 | — | [PostgreSQL 高级能力配方](docs/pg-advanced.md) / [采用与验证台账](docs/adopters.md) | COPY/LISTEN/NOTIFY/全文检索/pgvector 边界；真实采用记录（当前 0 条待验证） |
@@ -544,7 +544,7 @@ pip install -r requirements-docs.txt && mkdocs serve
 
 M0 设计冻结 → M1 垂直切片 → M2 HTTP 完备 → M3 数据层 I → M4 泛型 ORM →
 M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质量与文档 →
-**M10 v1.0.0** → v1.1–v2.0 已交付（**当前 v2.1.3**；见 ADR-062–099 与 CHANGELOG）。完整路线图见文档 01 §4。
+**M10 v1.0.0** → v1.1–v2.0 已交付（**当前 v2.1.4**；见 ADR-062–103 与 CHANGELOG）。完整路线图见文档 01 §4。
 
 ## v1.7.15 增量（历史，ADR-038/ADR-039）
 
@@ -557,7 +557,7 @@ M5 认证会话 → M6 设施 → M7 CLI 生成器 → M8 生产化 → M9 质�
 - storage 新增 `WithMaxBytes`，local 文件 0600/子目录 0700，S3 真实端点联调测试（env gated）；mail 新增 `RetryPolicy`/`smtp.NewWithPolicy`。
 - AI Skills 扩至 16 个；详见 `docs/audit-2026-12-18.md` 与 `CHANGELOG.md` Unreleased。
 
-## 已知限制（累计至 v2.1.3）
+## 已知限制（累计至 v2.1.4）
 
 - **PostgreSQL 支持范围（v2.0.1）**：仅支持 PostgreSQL 18；PostgreSQL 16 自 v2.0.1 起不再属于支持矩阵，`rise doctor` 拒绝低于 18 的服务端版本。
 

@@ -333,7 +333,11 @@ func prepareManyToMany[T, C any](repo *Repository[T], field, parentKey, joinTabl
 	if child.meta.pkCol == "" {
 		return nil, relationErr(field, "子模型缺少主键列")
 	}
-	for _, ident := range []string{joinTable, joinParentCol, joinChildCol} {
+	if !validTableIdent(joinTable) {
+		return nil, errs.NewError("invalid_argument",
+			fmt.Sprintf("orm: 多对多中间表 %q 非法（须为单段或 schema.table）", joinTable))
+	}
+	for _, ident := range []string{joinParentCol, joinChildCol} {
 		if ident == "" {
 			return nil, relationErr(field, "中间表/列名不能为空")
 		}

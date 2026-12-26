@@ -35,7 +35,7 @@ func TokenAuthWithEnrich(issuer *auth.TokenIssuer, enrich func(c *risego.Context
 				}
 			}
 			applyUser(c, p)
-			c.Context = context.WithValue(c.Context, tokenAuthVerifiedKey{}, true)
+			c.SetContext(context.WithValue(c.Context, tokenAuthVerifiedKey{}, true))
 			return next(c)
 		}
 	}
@@ -95,7 +95,6 @@ func TenantFromClaim(claim string) risego.Middleware {
 				return errs.NewError("unauthorized", "tenant: 租户声明非法", errs.WithStatus(401))
 			}
 			c.SetTenantID(id)
-			c.Context = tenant.WithID(c.Context, id)
 			return next(c)
 		}
 	}
@@ -119,13 +118,15 @@ func RequireTenant() risego.Middleware {
 // RequirePermission 授权中间件（总纲 §10 授权 v1 只有 Policy）：
 // auth.Can(ctx, action) 不过 → 403 forbidden。
 // ctx 取 c.Context（TokenAuth 已将主体装配于此），非 Request().Context()。
-// Deprecated: 使用 RequirePermissionWithPolicy 显式注入实例级策略（v1.7.0，ADR-025）。
+// Deprecated: 使用 RequirePermissionWithPolicy 显式注入实例级策略（v1.7.0，ADR-025）；
+// 本函数回退全局 auth.Can，多 App 共进程存在策略串扰（ADR-103）。
 func RequirePermission(action string) risego.Middleware {
 	return RequirePermissionWithPolicy(nil, action)
 }
 
 // RequirePermissionWithPolicy 授权中间件（v1.7.0，ADR-025）：显式注入实例级
-// auth.Policy，多 App/多测试环境互不共享策略状态；policy 为 nil 时回退全局 auth.Can。
+// auth.Policy，多 App/多测试环境互不共享策略状态；policy 为 nil 时回退全局 auth.Can
+// （仅兼容旧调用，多 App 共进程 MUST 显式传入 Policy，ADR-103）。
 func RequirePermissionWithPolicy(policy auth.Policy, action string) risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
@@ -182,8 +183,7 @@ func LoginRateLimitDual(perAccount, perIP int, window time.Duration, usernameKey
 
 // applyUser 装配主体：同时挂接 ctx.User() 与 context.Context（auth.Can 查找源）。
 func applyUser(c *risego.Context, p *auth.Principal) {
-	c.SetUser(p)
-	c.Context = auth.WithUser(c.Context, p)
+	c.SetUser(p) // 同步写入 c.Context（auth.WithUser）
 }
 
 // tokenAuthVerifiedKey 私有 context key：只有 TokenAuthWithEnrich 解析并验证

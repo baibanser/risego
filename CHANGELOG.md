@@ -2,6 +2,114 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.1.4] — 2026-12-26 综合评审治理（ADR-100/101/102/103）
+
+> 本版汇总三轮审查治理：数据层专项与复审残余（ADR-100/101）、架构/性能/统一性（ADR-102）、四维正确性/安全/性能/可维护性（ADR-103）。公开 API 仅纯增量新增，无移除/签名变更；行为收紧与迁移说明见各节。
+
+### 四维评审治理（正确性/安全/性能/可维护性，ADR-103，基于 review-2026-12-26-correctness-security-perf-maint.md）
+
+> 公开 API 仅纯增量新增 `(*auth.Principal).ClearContext(context.Context) context.Context` 与 `auth/mfa` 的 `AttemptLimiter`（`NewAttemptLimiter`/`Validate`/`Allow`/`Reset`）；无移除/签名变更。行为收紧与迁移说明见下方。
+
+#### Added
+
+- **主体上下文清除（SEC-02，ADR-103）**：新增 `(*auth.Principal).ClearContext(ctx) context.Context`（写入匿名主体）；`Context.SetUser(nil)` 或切换到非 `WithContext` 自定义主体时清除旧 `Principal`，`auth.CurrentUser`/`auth.Can` 不再残留旧权限。
+- **MFA 内置失败限流器（SEC P3 注记，ADR-103）**：新增 `mfa.NewAttemptLimiter(maxFailures int, window, lockout time.Duration) (*AttemptLimiter, error)` 与 `(*AttemptLimiter).Validate/Allow/Reset`，提供按 key 的滑动窗口失败计数、达阈值锁定、成功清零与 4096 条目上限（内存单实例；多实例配合共享限流/`LoginRateLimitDual`）。
+- **回归测试**：`review_csp_maint_test.go`、`auth/oidc/review_csp_maint_test.go`、`auth/oidc/review_csp_maint_internal_test.go`、`auth/mfa/review_csp_maint_test.go`、`schedule/review_csp_maint_test.go`、`session/review_csp_maint_test.go`、`auth/rbac/review_csp_maint_internal_test.go`、`middleware/review_csp_maint_test.go` 覆盖本轮全部缺陷。
+
+#### Changed
+
+- **OIDC 重定向与签名校验（SEC-01 + P3，ADR-103）**：`Exchange` 使用不跟随重定向的专用客户端（令牌端点 3xx 视为失败，不再向跨源目标重发 `client_secret`/`code`/`code_verifier`）；通用重定向策略限制目标与初始请求同源（scheme+host+port）；`verifySignature` 校验 ES256/384/512 与 P-256/P-384/P-521 曲线匹配；`matchKey` 单密钥兜底分支复用 `Use`/`Alg` 过滤。
+- **Context 身份统一与恢复语义（SEC-02/COR-01/PERF-01，ADR-103）**：`SetUser`/`SetTenantID` 经统一 helper 更新内嵌 Context 并标记请求上下文待同步；`Request().Context()` 改为惰性物化（`Request()` 时每请求至多一次 `req.WithContext`），合并 Trace/RequestTimeout/身份/TokenAuth 多层写入；`SetContext.restore` 只撤销临时 deadline/span 并保留内层身份与租户且不触发请求拷贝。业务代码改写 context 应使用 `SetContext`/`SetUser`/`SetTenantID`。
+- **MFA 重放防护（SEC-03/SEC-04，ADR-103）**：ReplayGuard key 改为域分离 SHA-256 hex 摘要（不含明文 TOTP secret）；重放 TTL 按命中 counter 的最后可接受时刻 `(counter+Skew+1)*Period` 计算（最小 1s），覆盖完整 Skew 窗口；`mfa.Validate` 保持无状态，同时新增 `mfa.NewAttemptLimiter` 内置失败计数/锁定校验器（内存单实例，多实例配合共享限流）。
+- **调度停机/取消契约（COR-02/COR-03，ADR-103）**：`waitTasks` 在宽限期满取消任务后再做同长度硬等待，仍超时返回 `timeout` 错误（不退出任务 goroutine 仍在后台运行）；`RunOnce` 任务 ctx 继承调用方取消（`Run` 保持排空解耦）；`examples/snippets/lifecycle` 的 `AttachScheduler` 与 `docs/02` 展示 StageScheduler hook 返回 `runner.Run(ctx)` error 进入 App shutdown 错误汇总。
+- **兼容缓存与压缩（PERF-02/MAIN-04，ADR-103）**：`rbac.NewStoreWithCache` 内部缓存增加 4096 条目上限与过期清理，get/put 均返回/存储切片副本；`Compress` 不再压缩 `206 Partial Content`，已存在 `Vary: Accept-Encoding`（或 `*`）时不重复追加。
+- **门禁脚本（MAIN-01/MAIN-02，ADR-103）**：`coverage-check.sh` 临时文件改用 `mktemp` + `trap`；`bench-check.sh` 去掉 `|| true`/`2>/dev/null` 吞错，`go test` 失败直接终止且不回退静态基线，配对基线缺新增基准时打印 `SKIP` 而非跨机静态比对，本地默认优先同机 `HEAD` 配对（`--static` 强制静态基线），顶部注释补齐 `allocs/op`。
+- **文档与状态口径（MAIN-04，ADR-103）**：修正 `CHANGELOG` 中 `SetBodyLimit` 的 `412/413` 笔误为 `413`；同步 `docs/02`、`docs/03`、`docs/performance.md`、`docs/manual/17`、`docs/security-checklist.md`、`docs/adr/README.md` 与 `api-surface.json`；`.golangci.yml` 启用 `funlen`/`gocyclo` 存量基线天花板（600 行/250 语句/复杂度 100）；`auth.Can`/`SetCanFunc`/`RequirePermission` 弃用注释补充跨 App 策略串扰警告。
+
+#### Fixed
+
+- 修复 OIDC `Exchange` 遇跨源 307/308 将 `client_secret`、`code`、`code_verifier` 重发至第三方 origin 的凭证泄露。
+- 修复 `SetUser(nil)` 后 `c.User()==nil` 但 `auth.Can(c, ...)` 仍按旧 Principal 放行旧权限。
+- 修复 `SetUser`/`SetTenantID` 未同步 `Request().Context()` 导致 handler 内标准 ctx 丢失用户/租户，以及 `RequestTimeout`/`Trace` 的 `restore` 抹掉内层身份/租户。
+- 修复 MFA ReplayGuard 明文 secret 入键、重放 TTL 短于 Skew 接受窗口导致可重放、亚秒 `Period` 除零 panic。
+- 修复 `schedule.Runner` 任务忽略取消时 `shutdownTimeout` 失效永久阻塞、`RunOnce` 不响应调用方 ctx 取消。
+- 修复 `SetBodyLimit` 对恰好等于上限的已读请求体误报 413、`Session.Set` 对外部 Store 的 nil `Values` 赋值 panic。
+- 修复基础设施端点（`/healthz`、`/readyz`、`/metrics`）405 兜底误走业务全局链（如全局 `TokenAuth` 将 `POST /metrics` 变成 401 而非 405）。
+
+#### 升级说明
+
+- 行为收紧：OIDC 令牌端点不再跟随重定向，discovery/JWKS 仅允许同源重定向；`mfa.Config.Period` 必须为 ≥1s 整秒值（`TOTP` 返回 `invalid_argument`，`Validate` 返回 `false`）；ReplayGuard key 格式变为 64 位 hex 摘要（旧共享存储中的明文 key 不兼容，升级后可自然过期）。
+- 行为变化：`SetContext.restore` 保留内层写入的身份/租户；`schedule.RunOnce` 任务 ctx 随调用方取消；任务忽略取消且超过「宽限+硬等待」后 `Run`/`RunOnce` 返回 `timeout` 错误；`Compress` 跳过 206；基础设施端点 405 不再经业务链。
+- 兼容性：`rbac.NewStoreWithCache` 仍为弃用兼容接口（现并发安全有界，返回副本），新代码请使用 `rbac.NewStore` 实时查库或自管共享失效。
+
+### 架构/性能/统一性综合审查治理（ADR-102，基于 review-2026-12-26-arch-perf-consistency.md）
+
+> 公开 API 仅纯增量新增：`(*App).UseInfrastructure`、`(*Context).SetBodyLimit`、`(*Context).SetContext`、`(*auth.Principal).WithContext`；既有签名不变。行为收紧与迁移说明见下方。
+
+#### Added
+
+- **中间件双链（P1-1/P2-1，ADR-102）**：新增 `(*App).UseInfrastructure` 装配基础设施全局链（RequestID/AccessLog/Metrics/Trace/Recover/SecurityHeaders/CORS/BodyLimit 等），与 `App.Use` 业务全局链分离；保留端点 `/healthz`、`/readyz` 与自鉴权 `/metrics` 仅应用基础设施链，不再被全局 `TokenAuth`/`RateLimit`/`Session`/`CSRF` 拦截。Starter `api/web/admin` 与 `minimal` 模板同步按双链装配。
+- **请求级 Context 控制（P2-4/P2-6）**：新增 `(*Context).SetContext(ctx) func()`（同步替换内嵌 Context 与 `Request().Context()` 并恢复）与 `(*Context).SetBodyLimit(n int64) error`（记录最严请求体上限、统计已读字节，预解析后仍返回 413 口径）。`RequestTimeout`/`Trace` 使用 `SetContext` 并在返回时恢复；`BodyLimit` 统一经 `SetBodyLimit`，不再依赖中间件顺序。
+- **路由隔离基准（P3-6）**：新增 `BenchmarkRouteMatchContext` 隔离测量路由匹配 + Context 构造/缓冲写出（约 0.78µs、5 allocs/op）。
+- **回归测试**：根包 `review_arch_perf_test.go`、`middleware/review_arch_perf_test.go`、`middleware/review_trace_test.go` 与 config 用例覆盖本轮全部缺陷。
+
+#### Changed
+
+- **响应缓冲与错误契约（P2-2/P2-7）**：`Response.Abandon` 与错误包络写出清理实体头（`Content-Length`/`Content-Encoding`/`Transfer-Encoding`/`ETag`/`Content-Range`/`Content-MD5`/`Digest`），保留 `Set-Cookie`/`Retry-After`/CORS/安全头；`Compress` 不再因 `err != nil` 跳过，覆盖已映射 JSON 错误包络并保持 `Vary: Accept-Encoding`，跳过已有 `Content-Encoding` 的响应。
+- **SSE 协议安全（P2-3）**：`SSEWriter.Event` 将 `data` 中 CRLF/裸 CR 归一为 LF 后逐行写 `data:`；`event` 名称中的 CR/LF 替换为空格，防止字段/事件注入。
+- **统一性小契约（P3-1~P3-4）**：`SetUser`/`SetTenantID` 原子同步 `auth.WithUser`/`tenant.WithID`；内存限流 `Retry-After` 按令牌缺口计算（与 Redis 版一致）；405 `Allow` 头按 `Where` 过滤候选并包含自动承接的 `HEAD`；`LoadDotenv` 支持引号值后行尾注释并校验非法尾随内容，`config.Check` 拒绝空/含路径分隔符配置名。
+- **插件路由组合（P2-8）**：按 ADR-102 修订 ADR-021/手册 16/示例/Skills：插件 MUST NOT 在 `Register` 内调用 `app.Routes`，路由通过导出函数在 bootstrap 唯一一次 `app.Routes` 中组合；`Plugin.Version()` 明确为展示/诊断字段（不校验 SemVer）。
+- **资源与文档门禁（P3-5/P3-6）**：`Router.Static`/`Group.Static` 在 StageClose 关闭 `os.Root`；`WithMaxUpload(<=0)` 构造期 panic；`scripts/bench-check.sh` 覆盖数据层/根包 HTTP·路由/view 模板共 15 项并同时校验 `ns/op` 与 `allocs/op`，修正 15%/count 注释；`perf.yml` 周任务以最新 release tag 为配对基线；`coverage-check.sh` 支持公开子包聚合并新增 `auth/oidc`/`auth/rbac`/`auth/mfa` 单列基线；同步 docs/02、docs/03、performance、coverage、manual 14/16/17 与 Skills。
+
+#### Fixed
+
+- 修复开启全局 JWT 后 `/healthz`/`/readyz` 探针 401，以及 Starter `/metrics` 合法 `METRICS_TOKEN` 被全局 JWT 拦截。
+- 修复错误覆盖成功响应时 `Content-Length` 截断错误包络、`ETag` 残留与 `Content-Encoding` 错配。
+- 修复 SSE 裸 CR/换行导致事件类型被覆写或注入额外事件。
+- 修复 `RequestTimeout`/`Trace` 在 `next` 返回后残留已取消/span Context，且 `Request().Context()` 无法感知 deadline。
+- 修复 CSRF/表单预解析早于 `BodyLimit` 时绕过上限、`Compress` 漏压错误体、405 索引忽略 `Where` 且 `Allow` 漏 `HEAD`、`.env` 引号值行尾注释误报，以及静态目录句柄仅依赖 GC 回收。
+
+#### 升级说明
+
+- 行为收紧：`/healthz`、`/readyz`、`/metrics` 不再经过 `App.Use` 业务全局链；若依赖全局鉴权保护 `/metrics`，请在处理器内自行鉴权或改用其他路径；基础设施中间件请迁至 `App.UseInfrastructure`。
+- 行为收紧：`WithMaxUpload(n <= 0)` 由静默回退默认改为构造期 panic；405 `Allow` 头在支持 `GET` 时同时列出 `HEAD`；`Where` 约束不匹配的路径对任意方法均返回 404（不再误报 405）。
+- 行为变化：SSE `event` 换行清洗与 `data` CR 归一；错误响应清理旧实体头；`Compress` 压缩映射后的 JSON 错误包络；内存限流 `Retry-After` 由整窗口改为按令牌缺口计算；静态目录在 `App.Shutdown` 后不可访问。
+- 插件：`Register` 内调用 `app.Routes` 的写法须迁移为导出路由函数并在 bootstrap 唯一 `app.Routes` 中组合。
+
+### 数据层专项审查治理（ADR-100/101，基于 review-2026-12-26-v2.1.3-db.md 与 db-rereview.md）
+
+> 公开 API 仅纯增量新增（`database.UpsertOption` / `database.WithConflictWhere` / `(*database.QueryBuilder).UpsertWithOptions` / `(*database.QueryBuilder).ScopeWhereRaw` / `(*orm.Builder).UpsertWithOptions`）；行为收紧项见升级说明。
+
+#### Added
+
+- **Upsert 冲突目标谓词（U-02）**：`database.UpsertOption`、`database.WithConflictWhere(where, args...)`、`(*database.QueryBuilder).UpsertWithOptions` 与 `(*orm.Builder).UpsertWithOptions`，谓词支持 `?` 参数绑定，适配官方 CRUD 软删除部分唯一索引（`deleted_at IS NULL`）。未显式传谓词遇 42P10 且目录中存在唯一匹配 `conflictCols` 的部分唯一索引时（仅非事务执行器 `*DB`）自动推断谓词重试一次；仍无法匹配或事务执行器（`*Tx`，PG 中 42P10 已中止当前事务）返回 `conflict`(409) + `Meta.sqlstate=42P10` 并提示显式使用 `WithConflictWhere`（ADR-100/101）。
+- **受保护原生 scope 原语（O-01）**：`(*database.QueryBuilder).ScopeWhereRaw(raw, args...)`（`?` 绑定、空片段拒绝），用于 ORM UUID composite keyset 游标等受保护条件。
+- **队列并发安全（Q-01）**：`PostgresBackend.RequeueExpired` 使用 `FOR UPDATE` 行锁 + `DELETE ... RETURNING` 驱动的数据修改 CTE（批上限 500），多实例并发不再重复归档毒任务或多次累加 `attempts`。
+- **覆盖率回归测试**：为 ADR-100 新增的 9 个 `wrapKeep` 组件补充确定性用例，并补齐 `migrate` 校验/关闭连接池错误分支用例，消除 `schedule`/`session`/`migrate` 分项覆盖率棘轮回归。
+
+#### Changed
+
+- **事务与 ORM 分页（S-01/O-01）**：`DB.Raw`/`DB.QueryRaw` 纳入 `WithTxGuard`；`CursorPaginate`/`Chunk` 的 keyset 条件进入受保护 scopes（`WhereOr` 无法绕过），keyset 排序/比较列使用主表限定名（Join 下无主键歧义）；Join 下 `CursorPaginate`/`Chunk` 必须显式 `Field` 主表列，未显式选列返回 `invalid_argument`（避免默认 `SELECT *` 同名列覆盖模型主键与游标静默错页，ADR-101）。
+- **错误模型统一（U-01/S-03）**：`errs.NewError` 对已知框架通用/组件码未显式 `WithStatus` 时使用统一默认状态（`invalid_argument` 422 / `not_found` 404 / `unauthorized` 401 / `forbidden` 403 / `conflict` 409 / `rate_limited` 429 / `timeout` 504 / `client_closed` 499 / `payload_too_large` 413 / `cache.miss` 404 / `db.*` 409），未知码仍默认 500；`database` 映射 `57014`→`timeout`(504)、`42P10`→`conflict`(409)；`DB.Ping`/`WithRetry`/`Acquire` 返回标准 `*errs.Error`；cache/session/migrate/auth/rbac/pgrecorder/Redis 驱动补充上下文时保留已标准化 `*errs.Error` 的 Code/Status（取消/超时 499/504）。
+- **迁移健壮性（M-01/M-02/P3-B）**：只读 `migrate.Status` 不再持排他 advisory 锁、不执行建表 DDL、缺表返回全部未应用；首次解析并固定唯一版本表 schema（多段 `search_path` 复用已有可见 `rise_migrations` 所在 schema），消除双版本表遮蔽；`StatusRow.AppliedAt` 改为 UTC RFC3339Nano；迁移锁等待取消/超时分别映射 `client_closed`(499)/`timeout`(504)。
+- **标识符与 Schema（P3-A）**：`database` 表名/Join 表名最多两段（`schema.table`）、写路径列键强制单段（`a.b` 构建期 `invalid_argument`）；`schema` 表名（`Create/DropTable/AddColumn/ForeignKeys`）最多两段；`Column.Default` 数字字面量要求至少一个数字位且拒绝前导零裸数字（`"-"`/`"+"`/`"-."` 安全加引号，`"007"` 保留前导零）。
+- **观测与性能（P3-B/P3-C）**：`sqlOp` 解析 `WITH` 主语句与写 CTE（写 CTE 不再记 `select`）；queue/postgres、cache/database、session/database、auth/rbac 改经 `QueryObserved/ExecObserved` 携带固定表名标签；session `LoadVersion`、cache `Get/Exists/Incr`、rbac 查询改 `Rows.Scan` 避免 map 物化分配；`UpdateByIDs/DeleteByIDs` 钩子路径按主键 `IN` 批量预取存在行（消除 2N 次 SELECT+写往返，非事务部分写入语义不变）；`database` 使用 `slices.Sort` 与内建 `min`；`InsertAll` 文档注明非事务分块不保证原子性。
+- **跨驱动一致性（P3-D）**：`AcquireLock`/`ExtendLock` 在 redis/memory/database 与 `cache.Lock` 统一最小锁 TTL 为 1ms（子毫秒 `invalid_argument`）；`ReleaseLock` 冲突状态随默认码映射为 409；ORM 软删除/恢复在存在时间戳列时同步刷新 `updated_at`（TP5.1 为 `update_time`）。
+- **文档与 Skills**：`docs/04`、`docs/06`、`docs/observability.md`、`docs/db-dialects.md`、`README.md`、`llms.txt`、`.agents/skills/` 与 `internal/templates/appskills/` 同步 ADR-100/101 契约；`api-surface.json` 重新生成。
+
+#### Fixed
+
+- 修复 `WithDebugTxGuard` 被 `db.Raw`/`db.QueryRaw` 绕过导致事务回滚后写入仍落库；修复 `observedRows.Err()` 在 `Close` 前吞掉 `Scan` 错误、`database.Scan`/`orm.Get` 外泄裸错误；修复 D18 仅检查非指针 float 导致 `*float32`/`*float64` 绕过校验；修复迁移多段 `search_path` 产生双份版本表与 `migrate:status` 被迁移锁卡死；修复热路径观测表标签为空与写 CTE 操作类型误报。
+- 复审残余项（ADR-101）：修复事务内普通 `Upsert` 遇 42P10 仍尝试同事务目录查询（必然 25P02）并掩盖真实原因，改为直接返回带显式 `WithConflictWhere` 提示的冲突错误；修复 Join 未显式 `Field` 时 `CursorPaginate`/`Chunk` 因 `SELECT *` 同名列覆盖主键导致静默错页，改为 `invalid_argument`；修复带钩子 `UpdateByIDs`/`DeleteByIDs` 预取 map 键未按主键类型归一导致 SQL 相等的 UUID 大小写变体/`[]byte` 入参被静默跳过（同时统一批处理去重键归一）。
+
+#### 升级说明
+
+- 行为收紧：ORM 模型 `*float32`/`*float64` 字段构造期拒绝；`database` 写操作列键含点号或表名超过两段改报 `invalid_argument`；`schema` 三段表名构造期 panic；`Column.Default("007")` 输出字符串默认值 `'007'`；软删除/恢复刷新 `updated_at`。
+- 行为收紧（ADR-101）：Join 下 `CursorPaginate`/`Chunk` 未显式 `Field` 主表列由默认 `SELECT *` 改为 `invalid_argument`，请补 `Field("主表.id", ...)`；事务内普通 `Upsert` 配部分唯一索引（42P10）不做自动谓词推断，请改用 `UpsertWithOptions(..., database.WithConflictWhere(...))`。
+- 错误契约：已知通用码未显式 `WithStatus` 默认 HTTP 状态不再一律 500（如需特殊状态请显式传入）；上层组件不再把 `client_closed`/`timeout`/`conflict` 降级为 `internal_error`；42P10 由 500 改为 `conflict`(409)。
+- 迁移：`StatusRow.AppliedAt` 格式改为 UTC RFC3339Nano；已存在双版本表的库需人工确认/合并版本表；`RequeueExpired` 单批最多处理 500 条过期任务。
+- 缓存锁：memory/database 驱动 `ttl < 1ms` 由成功改为 `invalid_argument`（与 Redis 对齐）。
+
 ## [v2.1.3] — 2026-12-26 替代发布：补齐 v2.1.2 覆盖率棘轮回归测试
 
 > `v2.1.2` tag 已推送但远端 CI `quality` 作业因分项覆盖率棘轮回归失败（`config 82.16% < 83.4%`、`cli 77.96% < 79.3%`、`migrate 84.49% < 85.0%`）。按“标签只增不改”政策不移动 `v2.1.2`，由 `v2.1.3` 替代发布；功能、公开 API 与 `v2.1.2` 相同，仅补齐上述三包的确定性回归测试。

@@ -23,7 +23,7 @@ func TestRouterMethodNotAllowedUnionSorted(t *testing.T) {
 	if !ok {
 		t.Fatal("应匹配 /a/b")
 	}
-	want := []string{"DELETE", "GET", "POST"}
+	want := []string{"DELETE", "GET", "HEAD", "POST"}
 	if len(methods) != len(want) {
 		t.Fatalf("方法并集=%v want=%v", methods, want)
 	}
@@ -41,7 +41,7 @@ func TestRouterMethodNotAllowedUnionSorted(t *testing.T) {
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("PATCH /a/b 应 405: %d", rec.Code)
 	}
-	if got := rec.Header().Get("Allow"); got != "DELETE, GET, POST" {
+	if got := rec.Header().Get("Allow"); got != "DELETE, GET, HEAD, POST" {
 		t.Fatalf("Allow=%q", got)
 	}
 	// 连续两次 405 互不串扰（预编译 entry 每次注入 allowedMethods）

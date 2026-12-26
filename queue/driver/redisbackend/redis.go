@@ -465,7 +465,7 @@ func (b *RedisBackend) Enqueue(ctx context.Context, spec queue.EnqueueSpec) erro
 	_, err = b.client.Eval(ctx, enqueueLua, b.scriptKeys(),
 		spec.UniqueKey, string(raw), spec.MaxAttempts, spec.Priority, spec.TraceID, delayed, runAtScore).Result()
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "queue: Redis 投递失败")
+		return wrapKeep(err, "queue: Redis 投递失败")
 	}
 	return nil
 }
@@ -479,7 +479,7 @@ func (b *RedisBackend) promote(ctx context.Context, now time.Time, batch int64) 
 	res, err := b.client.Eval(ctx, promoteLua, b.scriptKeys(),
 		now.Unix(), now.UTC().Format(time.RFC3339Nano), "租约过期且达到最大尝试次数", batch).Result()
 	if err != nil {
-		return 0, 0, 0, errs.Wrap(err, "internal_error", "queue: Redis promote 失败")
+		return 0, 0, 0, wrapKeep(err, "queue: Redis promote 失败")
 	}
 	arr, ok := res.([]interface{})
 	if !ok || len(arr) != 3 {
@@ -498,7 +498,7 @@ func (b *RedisBackend) ClaimBatch(ctx context.Context, lease time.Duration, limi
 	}
 	tokenPrefix, err := newClaimToken()
 	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "queue: Claim token 生成失败")
+		return nil, wrapKeep(err, "queue: Claim token 生成失败")
 	}
 	now := time.Now()
 	leaseUntil := now.Add(lease).Unix()
@@ -506,7 +506,7 @@ func (b *RedisBackend) ClaimBatch(ctx context.Context, lease time.Duration, limi
 		now.Unix(), now.UTC().Format(time.RFC3339Nano), "租约过期且达到最大尝试次数",
 		int64(200), tokenPrefix, leaseUntil, limit).Result()
 	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "queue: Claim 失败")
+		return nil, wrapKeep(err, "queue: Claim 失败")
 	}
 	arr, ok := res.([]interface{})
 	if !ok || len(arr) == 0 {
@@ -520,11 +520,11 @@ func (b *RedisBackend) ClaimBatch(ctx context.Context, lease time.Duration, limi
 		}
 		attempts, err := strconv.Atoi(fmt.Sprint(fields[3]))
 		if err != nil {
-			return nil, errs.Wrap(err, "internal_error", "queue: attempts 解析失败")
+			return nil, wrapKeep(err, "queue: attempts 解析失败")
 		}
 		maxAttempts, err := strconv.Atoi(fmt.Sprint(fields[4]))
 		if err != nil {
-			return nil, errs.Wrap(err, "internal_error", "queue: max_attempts 解析失败")
+			return nil, wrapKeep(err, "queue: max_attempts 解析失败")
 		}
 		out = append(out, queue.Claimed{
 			ID:          fmt.Sprint(fields[0]),
@@ -564,7 +564,7 @@ func (b *RedisBackend) RenewLease(ctx context.Context, c queue.Claimed, lease ti
 	leaseUntil := time.Now().Add(lease).Unix()
 	res, err := b.client.Eval(ctx, renewLua, b.scriptKeys(), c.ID, c.ClaimToken, leaseUntil).Int()
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "queue: RenewLease 失败")
+		return wrapKeep(err, "queue: RenewLease 失败")
 	}
 	if res == 0 {
 		return errLeaseLost()
@@ -579,7 +579,7 @@ func (b *RedisBackend) complete(ctx context.Context, id, token string, check boo
 	}
 	res, err := b.client.Eval(ctx, completeLua, b.scriptKeys(), id, token, checkArg).Int()
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "queue: Complete 失败")
+		return wrapKeep(err, "queue: Complete 失败")
 	}
 	if check && res == 0 {
 		return errLeaseLost()
@@ -617,7 +617,7 @@ func (b *RedisBackend) fail(ctx context.Context, c queue.Claimed, nextAttempt in
 			TraceID:     c.TraceID,
 		})
 		if err != nil {
-			return errs.Wrap(err, "internal_error", "queue: 失败任务序列化失败")
+			return wrapKeep(err, "queue: 失败任务序列化失败")
 		}
 		failedJSON = string(raw)
 	}
@@ -628,7 +628,7 @@ func (b *RedisBackend) fail(ctx context.Context, c queue.Claimed, nextAttempt in
 	res, err := b.client.Eval(ctx, failLua, b.scriptKeys(),
 		c.ID, c.ClaimToken, checkArg, nextAttempt, runAt.Unix(), c.MaxAttempts, failedJSON).Int()
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "queue: Fail 失败")
+		return wrapKeep(err, "queue: Fail 失败")
 	}
 	if check && res == 0 {
 		return errLeaseLost()
@@ -661,7 +661,7 @@ func (b *RedisBackend) Failed(ctx context.Context, limit int) ([]queue.FailedJob
 	}
 	raws, err := b.client.LRange(ctx, b.key("failed"), 0, int64(limit-1)).Result()
 	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "queue: 读取失败任务失败")
+		return nil, wrapKeep(err, "queue: 读取失败任务失败")
 	}
 	out := make([]queue.FailedJob, 0, len(raws))
 	for _, raw := range raws {
@@ -683,7 +683,7 @@ func (b *RedisBackend) RetryFailed(ctx context.Context, ids []string) (int64, er
 	}
 	n, err := b.client.Eval(ctx, retryFailedLua, b.scriptKeys(), args...).Int64()
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "queue: 失败任务重投失败")
+		return 0, wrapKeep(err, "queue: 失败任务重投失败")
 	}
 	return n, nil
 }
@@ -691,7 +691,7 @@ func (b *RedisBackend) RetryFailed(ctx context.Context, ids []string) (int64, er
 func (b *RedisBackend) Lag(ctx context.Context) (float64, error) {
 	n, err := b.client.ZCard(ctx, b.key("ready")).Result()
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "queue: Lag 失败")
+		return 0, wrapKeep(err, "queue: Lag 失败")
 	}
 	return float64(n), nil
 }

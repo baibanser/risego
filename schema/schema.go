@@ -26,6 +26,26 @@ func (b *Builder) q(name string) (string, error) {
 
 var columnIdentRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
+// numericLiteralRe 合法数字字面量（至少含一个数字位，拒绝 "-"、"+"、"-." 等；
+// 拒绝前导零纯数字如 "007" 以保留字符串默认值语义）。
+var numericLiteralRe = regexp.MustCompile(`^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d+)?|\.\d+)$`)
+
+// validateTableIdent 校验表名：单段或 schema.table（最多两段），与列名单段规则区分。
+func validateTableIdent(name string) {
+	if name == "" {
+		panic(errs.NewError("invalid_argument", "schema: 表名不能为空"))
+	}
+	segs := strings.Split(name, ".")
+	if len(segs) > 2 {
+		panic(errs.NewError("invalid_argument", fmt.Sprintf("schema: 表名 %q 非法（最多 schema.table 两段）", name)))
+	}
+	for _, seg := range segs {
+		if !columnIdentRe.MatchString(seg) {
+			panic(errs.NewError("invalid_argument", fmt.Sprintf("schema: 表名 %q 非法（须为字母/下划线开头，仅字母数字下划线）", name)))
+		}
+	}
+}
+
 // validateColumnIdent 校验列名：列必须是单段标识符，schema 限定仅适用于表名。
 func validateColumnIdent(name string) {
 	if !columnIdentRe.MatchString(name) {
@@ -48,6 +68,7 @@ func (b *Builder) Raw(sql string) { b.stmts = append(b.stmts, sql) }
 
 // Create 建表。
 func (b *Builder) Create(table string, fn func(t *Table)) {
+	validateTableIdent(table)
 	t := &Table{name: table, bq: b}
 	fn(t)
 	sql, err := t.build()
@@ -67,6 +88,7 @@ func (b *Builder) Create(table string, fn func(t *Table)) {
 
 // DropTable 删表（破坏性：调用方迁移文件名须标注 _destructive）。
 func (b *Builder) DropTable(table string) {
+	validateTableIdent(table)
 	q, err := b.q(table)
 	if err != nil {
 		panic(err)
@@ -76,6 +98,7 @@ func (b *Builder) DropTable(table string) {
 
 // HasColumn 增加/修改列（简单子集：ADD COLUMN）。
 func (b *Builder) AddColumn(table, colDDL string) {
+	validateTableIdent(table)
 	q, err := b.q(table)
 	if err != nil {
 		panic(err)
@@ -229,6 +252,7 @@ func (t *Table) ForeignKey(col, refTable, refCol string) *ForeignKey {
 
 // ForeignKeys 添加复合列外键约束（cols 与 refCols 长度必须一致）。
 func (t *Table) ForeignKeys(cols []string, refTable string, refCols []string) *ForeignKey {
+	validateTableIdent(refTable)
 	if len(cols) == 0 || len(cols) != len(refCols) {
 		panic(errs.NewError("invalid_argument", "schema: ForeignKeys 列与引用列必须非空且长度一致"))
 	}
@@ -536,18 +560,7 @@ func (c *Column) Default(v any) *Column {
 }
 
 func isNumericLiteral(s string) bool {
-	dots := 0
-	for i, r := range s {
-		switch {
-		case r >= '0' && r <= '9':
-		case r == '.' && i > 0 && dots == 0:
-			dots++
-		case (r == '-' || r == '+') && i == 0:
-		default:
-			return false
-		}
-	}
-	return len(s) > 0
+	return numericLiteralRe.MatchString(s)
 }
 
 // TimestampsTZ created_at/updated_at（ADR-004 默认列名）。

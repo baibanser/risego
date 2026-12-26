@@ -41,6 +41,23 @@ func WithUser(ctx context.Context, p *Principal) context.Context {
 	return context.WithValue(ctx, policyKey{}, p)
 }
 
+// WithContext 将主体写入标准 context（等价 WithUser(ctx, p)）。
+// 供根包 Context.SetUser 通过结构化接口同步主体上下文而不反向导入 auth 包（ADR-102）。
+// p 为 nil 时等价 ClearContext（写入匿名主体）。
+func (p *Principal) WithContext(ctx context.Context) context.Context {
+	if p == nil {
+		return WithUser(ctx, nil)
+	}
+	return WithUser(ctx, p)
+}
+
+// ClearContext 返回清除当前主体后的 context（写入 nil 主体，auth.CurrentUser 返回 nil、
+// auth.Can 拒绝）：供根包 Context.SetUser(nil) 与切换到非 Principal 主体时清除旧权限
+// （SEC-02，ADR-103）。
+func (p *Principal) ClearContext(ctx context.Context) context.Context {
+	return WithUser(ctx, nil)
+}
+
 // CurrentUser 取当前主体（可能为 nil）。
 func CurrentUser(ctx context.Context) *Principal {
 	p, _ := ctx.Value(policyKey{}).(*Principal)
@@ -78,7 +95,8 @@ var (
 
 // SetCanFunc 注入全局自定义策略（兼容旧 API，bootstrap 启动期调用一次）。
 // Deprecated: 使用 middleware.RequirePermissionWithPolicy(policy, action) 显式注入实例级
-// auth.Policy（v1.7.0，ADR-025）；本函数保留至主版本移除，内部以读写锁保证并发安全。
+// auth.Policy（v1.7.0，ADR-025）；本函数保留至主版本移除（v2.x 不删除公开 API），内部以读写锁
+// 保证并发安全。注意：它是进程级全局状态，多 App 共进程时存在跨 App 策略串扰，禁止新代码使用。
 func SetCanFunc(fn func(ctx context.Context, action string) bool) {
 	canPolicyMu.Lock()
 	defer canPolicyMu.Unlock()
@@ -91,7 +109,9 @@ func SetCanFunc(fn func(ctx context.Context, action string) bool) {
 
 // Can 授权判定（总纲 §10）：默认按 Permissions 集合（含 "*" 通配）；
 // 兼容路径经 SetCanFunc 自定义全局策略（并发安全）。
-// Deprecated: 新代码优先使用 middleware.RequirePermissionWithPolicy 注入实例级策略。
+// Deprecated: 新代码优先使用 middleware.RequirePermissionWithPolicy 注入实例级策略（ADR-025/ADR-103）；
+// 默认全局策略在多 App 共进程场景会跨 App 共享，RequirePermissionWithPolicy(nil, ...) 仅保留兼容，
+// 多 App 应用 MUST 显式传入 Policy。
 func Can(ctx context.Context, action string) bool {
 	canPolicyMu.RLock()
 	p := canPolicy

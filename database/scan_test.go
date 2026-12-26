@@ -152,8 +152,9 @@ func TestScanErrorsAndEmbeddedSnakeCase(t *testing.T) {
 	if _, err := database.Scan[scanSmall](&scanFakeRows{cols: []string{"a", "b"}, vals: [][]any{{1}}}); err == nil || !strings.Contains(err.Error(), "列数") {
 		t.Fatalf("列数不一致应报错: %v", err)
 	}
-	if _, err := database.Scan[scanSmall](&scanFakeRows{err: errors.New("rows err")}); err == nil || !strings.Contains(err.Error(), "rows err") {
-		t.Fatalf("Rows.Err 应传播: %v", err)
+	rowsErr := errors.New("rows err")
+	if _, err := database.Scan[scanSmall](&scanFakeRows{err: rowsErr}); err == nil || !errors.Is(err, rowsErr) {
+		t.Fatalf("Rows.Err 应传播（保留 cause 链）: %v", err)
 	}
 	if _, err := database.QueryAs[scanSmall](context.Background(), scanErrExec{err: errors.New("query err")}, "select 1"); err == nil {
 		t.Fatal("QueryAs 查询错误应传播")

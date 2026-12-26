@@ -152,7 +152,8 @@ type App struct {
 	logger                *slog.Logger
 	addr                  string
 	db                    DatabasePinger // WithDB：/readyz 数据库 Ping 检查（ADR-024）
-	global                []Middleware
+	infra                 []Middleware   // 基础设施全局中间件（含内置健康检查与 /metrics；UseInfrastructure）
+	global                []Middleware   // 业务全局中间件（Use；默认业务路由，隔离端点不应用）
 	router                *Router
 	encoder               Encoder
 	errorHandler          ErrorHandler
@@ -362,7 +363,9 @@ func panicViewInit(err error) {
 	panic("risego: 模板初始化失败: " + err.Error())
 }
 
-// Use 注册全局中间件（执行顺序 = 全局 → 分组 → 路由）。
+// Use 注册业务全局中间件（执行顺序 = 基础设施全局 → 业务全局 → 分组 → 路由）。
+// 鉴权/限流/Session/CSRF 等业务中间件放这里；内置健康检查（/healthz、/readyz）
+// 与自鉴权的 /metrics 属于基础设施端点，MUST NOT 受业务全局链影响。
 // 已构建路由后调用按既有契约 panic。
 func (a *App) Use(mw ...Middleware) {
 	a.mu.Lock()
@@ -371,6 +374,21 @@ func (a *App) Use(mw ...Middleware) {
 		panic("app: 路由已构建后不得再注册全局中间件")
 	}
 	a.global = append(a.global, mw...)
+	a.mu.Unlock()
+}
+
+// UseInfrastructure 注册基础设施全局中间件（ADR-102）：作用于全部请求，
+// 包括内置健康检查（/healthz、/readyz）与自鉴权的 /metrics。
+// 用于 RequestID/AccessLog/Metrics/Trace/Recover/SecurityHeaders/CORS/BodyLimit
+// 等与业务鉴权无关的设施；执行顺序 = 基础设施全局 → 业务全局 → 分组 → 路由。
+// 已构建路由后调用 panic（与 Use 一致）。
+func (a *App) UseInfrastructure(mw ...Middleware) {
+	a.mu.Lock()
+	if a.built {
+		a.mu.Unlock()
+		panic("app: 路由已构建后不得再注册基础设施中间件")
+	}
+	a.infra = append(a.infra, mw...)
 	a.mu.Unlock()
 }
 
@@ -395,8 +413,10 @@ func (a *App) Routes(fn func(r *Router)) {
 	// P-02：构建期预编译全局+路由中间件链与 405 匹配索引（请求期不再重建链）。
 	a.mu.Lock()
 	globalSnapshot := append([]Middleware(nil), a.global...)
+	infraSnapshot := append([]Middleware(nil), a.infra...)
 	a.mu.Unlock()
-	a.router.compile(globalSnapshot)
+	a.router.compile(infraSnapshot, globalSnapshot)
+	allGlobal := concatMiddleware(infraSnapshot, globalSnapshot)
 	notFoundEntry := &routeEntry{pattern: unmatchedRoutePattern, handler: a.notFoundHandler()}
 	fallbackHandler := notFoundEntry.handler
 	var fallbackMws []Middleware
@@ -404,10 +424,13 @@ func (a *App) Routes(fn func(r *Router)) {
 		fallbackHandler = a.router.fallback
 		fallbackMws = a.router.fallbackMws
 	}
-	notFoundEntry.compiled = a.compileChain(globalSnapshot, fallbackMws, fallbackHandler)
+	notFoundEntry.compiled = a.compileChain(allGlobal, fallbackMws, fallbackHandler)
 	// P-06：405 中间件链构建期预编译一次，请求期只设置本次 Allow 方法集合。
 	methodNotAllowedEntry := &routeEntry{pattern: methodNotAllowedRoutePattern, handler: a.methodNotAllowedHandler()}
-	methodNotAllowedEntry.compiled = a.compileChain(globalSnapshot, nil, methodNotAllowedEntry.handler)
+	methodNotAllowedEntry.compiled = a.compileChain(allGlobal, nil, methodNotAllowedEntry.handler)
+	// 基础设施端点的 405 兜底只应用 infra 链，与端点本身一致（MAIN-03，ADR-103）。
+	methodNotAllowedInfraEntry := &routeEntry{pattern: methodNotAllowedRoutePattern, handler: a.methodNotAllowedHandler()}
+	methodNotAllowedInfraEntry.compiled = a.compileChain(infraSnapshot, nil, methodNotAllowedInfraEntry.handler)
 	// 未匹配路由兜底（v1.4.0 A2）：可选尾斜杠 301 → 405 包络（路径命中
 	// pattern 但方法不符，Allow 头）→ 404 包络。ServeMux 原生 405 被
 	// "/" 兜底屏蔽，故在兜底内自研段匹配。
@@ -433,8 +456,12 @@ func (a *App) Routes(fn func(r *Router)) {
 				}
 			}
 		}
-		if methods, ok := a.router.matchMethods(req.URL.Path); ok && !slices.Contains(methods, req.Method) {
-			a.runRouteWith(w, req, methodNotAllowedEntry, func(c *Context) { c.allowedMethods = methods })
+		if methods, infraOnly, ok := a.router.matchMethodsInfo(req.URL.Path); ok && !slices.Contains(methods, req.Method) {
+			entry := methodNotAllowedEntry
+			if infraOnly {
+				entry = methodNotAllowedInfraEntry
+			}
+			a.runRouteWith(w, req, entry, func(c *Context) { c.allowedMethods = methods })
 			return
 		}
 		a.runRoute(w, req, notFoundEntry)
@@ -755,6 +782,19 @@ func (a *App) wrapMapped(h Handler) Handler {
 // 任一中间件提前返回错误（RateLimit/CSRF/Session 等）时，在返回给其外层观测
 // 中间件之前已完成缓冲响应映射，AccessLog/Metrics/Trace 读取到最终状态码；
 // 已映射的错误经 wrapMapped 透传，不重复写出。
+func concatMiddleware(a, b []Middleware) []Middleware {
+	if len(a) == 0 {
+		return append([]Middleware(nil), b...)
+	}
+	if len(b) == 0 {
+		return append([]Middleware(nil), a...)
+	}
+	out := make([]Middleware, 0, len(a)+len(b))
+	out = append(out, a...)
+	out = append(out, b...)
+	return out
+}
+
 func (a *App) compileChain(global, route []Middleware, h Handler) Handler {
 	h = a.wrapMapped(h)
 	for i := len(route) - 1; i >= 0; i-- {
@@ -783,11 +823,15 @@ func (a *App) runRoute(w http.ResponseWriter, req *http.Request, entry *routeEnt
 // runRouteWith runRoute 内部扩展：可选 init 在 Context 就绪后、中间件链执行前初始化
 // （如 405 注入本次可用方法集合），不改变公开 API。
 func (a *App) runRouteWith(w http.ResponseWriter, req *http.Request, entry *routeEntry, init func(*Context)) {
-	if req.Body != nil && req.Body != http.NoBody {
-		// 统一限制请求体总量（JSON/表单/multipart 共享 WithMaxUpload 上限，默认 8MB）。
-		req.Body = http.MaxBytesReader(w, req.Body, a.maxUploadLimit())
-	}
 	c := &Context{resp: &Response{}}
+	if req.Body != nil && req.Body != http.NoBody {
+		// 统一限制请求体总量（JSON/表单/multipart 共享 WithMaxUpload 上限，默认 8MB），
+		// 并统计已读取字节数供后置 BodyLimit 校验（ADR-102）。
+		req.Body = &bodyCountingReadCloser{
+			r: http.MaxBytesReader(w, req.Body, a.maxUploadLimit()),
+			n: &c.bodyConsumed,
+		}
+	}
 	rid := a.requestID()
 	c.reset(a, w, req, rid)
 	c.SetRoutePattern(entry.pattern)

@@ -101,7 +101,7 @@ func (c *Context) ServeHTTP(h http.Handler) {
 		return
 	}
 	c.flushHeaders()
-	h.ServeHTTP(&directResponseWriter{c: c, head: c.req.Method == http.MethodHead}, c.req)
+	h.ServeHTTP(&directResponseWriter{c: c, head: c.req.Method == http.MethodHead}, c.Request())
 }
 
 // Stream 流式输出：立即 commit，之后 error 只能记录日志（D09 例外）。
@@ -122,13 +122,23 @@ type SSEWriter struct {
 }
 
 // Event 写一条事件；data 支持多行（逐行 data: 前缀）。
+// 协议安全（ADR-102）：data 中的 CRLF/裸 CR 统一归一为 LF 后逐行加 data: 前缀；
+// event 名称中的 CR/LF 替换为空格，防止字段/事件注入（WHATWG SSE 以 CR/LF/CRLF 分行）。
 func (ev *SSEWriter) Event(event, data string) error {
 	var sb strings.Builder
 	if event != "" {
-		fmt.Fprintf(&sb, "event: %s\n", event)
+		event = sanitizeSSEEventName(event)
+		sb.WriteString("event: ")
+		sb.WriteString(event)
+		sb.WriteByte('\n')
+	}
+	if strings.ContainsRune(data, '\r') {
+		data = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(data)
 	}
 	for _, line := range strings.Split(data, "\n") {
-		sb.WriteString("data: " + line + "\n")
+		sb.WriteString("data: ")
+		sb.WriteString(line)
+		sb.WriteByte('\n')
 	}
 	sb.WriteString("\n")
 	if _, err := io.WriteString(ev.w, sb.String()); err != nil {
@@ -136,6 +146,13 @@ func (ev *SSEWriter) Event(event, data string) error {
 	}
 	ev.flusher.Flush()
 	return nil
+}
+
+func sanitizeSSEEventName(event string) string {
+	if !strings.ContainsAny(event, "\r\n") {
+		return event
+	}
+	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(event)
 }
 
 // Retry 告知客户端重连间隔（毫秒）。
@@ -377,7 +394,13 @@ func WithViewFuncs(fm template.FuncMap) Option {
 // WithMaxUpload 请求体/上传总大小上限（字节），默认 8MB。
 // v1.7.2（F-05）起作用于全部带 body 请求（JSON/表单/multipart，经 runRoute
 // MaxBytesReader 统一限制），超限映射为 413 payload_too_large。
-func WithMaxUpload(n int64) Option { return func(a *App) { a.maxUpload = n } }
+// 非法值（<=0）在构造期 panic 快速失败（ADR-102）。
+func WithMaxUpload(n int64) Option {
+	if n <= 0 {
+		panic("risego: WithMaxUpload 上限必须 > 0")
+	}
+	return func(a *App) { a.maxUpload = n }
+}
 
 // WithTranslator 消息翻译器（文档 06 §8 i18n，v1.1.x）：
 // DefaultErrorHandler 写出错误前按 ctx.Locale 翻译 e.Message；默认 NullTranslator。

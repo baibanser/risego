@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"math"
 	"sync"
 	"time"
 
@@ -20,7 +21,7 @@ type rateLimiter struct {
 	next     *rateLimiter
 }
 
-func (l *rateLimiter) allow(now time.Time) bool {
+func (l *rateLimiter) allow(now time.Time) (bool, int) {
 	elapsed := now.Sub(l.last).Seconds()
 	l.tokens += elapsed * l.rate
 	if l.tokens > l.burst {
@@ -28,10 +29,15 @@ func (l *rateLimiter) allow(now time.Time) bool {
 	}
 	l.last = now
 	if l.tokens < 1 {
-		return false
+		// 与 RedisRateLimit Lua 同一口径：按当前令牌缺口计算补足时间（秒，向上取整，最小 1）
+		retry := int(math.Ceil((1 - l.tokens) / l.rate))
+		if retry < 1 {
+			retry = 1
+		}
+		return false, retry
 	}
 	l.tokens--
-	return true
+	return true, 0
 }
 
 // SEC-003 内存淘汰策略 + v1.7.4 P-04 分片 + P-08 O(1) LRU：
@@ -124,7 +130,7 @@ func (sh *limiterShard) evictTailLocked() {
 	}
 }
 
-func (s *ipLimiter) allow(key string) bool {
+func (s *ipLimiter) allow(key string) (bool, int) {
 	now := time.Now()
 	sh := &s.shards[hashShard(key)]
 	sh.mu.Lock()
@@ -192,8 +198,8 @@ func RateLimitKey(n int, window time.Duration, key func(c *risego.Context) strin
 	}
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
-			if !store.allow(key(c)) {
-				c.Response().Header().Set("Retry-After", itoa(max(1, int(window.Seconds()))))
+			if ok, retry := store.allow(key(c)); !ok {
+				c.Response().Header().Set("Retry-After", itoa(max(1, retry)))
 				return errs.ErrRateLimited
 			}
 			return next(c)

@@ -48,13 +48,15 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 
 	// 构建 keyset 查询：复用 Builder 已累积的过滤/Join/选列条件（F-03），
 	// 仅重置排序并以 keyset 条件与主键排序接管；不修改原 Builder。
-	pkQ := b.repo.qIdent(b.repo.meta.pkCol)
+	// keyset 条件放入受保护 scopes 层（WhereOr 无法绕过用户条件的 AND 语义），
+	// 主键与排序列带主表限定名（Join 下避免列歧义；ADR-100）。
+	pkRef := b.repo.qualifiedColumn(b.repo.meta.pkCol)
 	qb := b.qb.Clone()
 	qb.ResetOrderBy()
 	if lastID > 0 {
-		qb.WhereRaw(pkQ+" > ?", lastID)
+		qb.ScopeWhereCompare(pkRef, ">", lastID)
 	}
-	qb.OrderBy(b.repo.meta.pkCol, database.Asc)
+	qb.OrderBy(pkRef, database.Asc)
 
 	return b.cursorQuery(ctx, qb, func(items []T) string {
 		last := items[len(items)-1]
@@ -73,7 +75,12 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 
 // validateCursorFieldSelection 校验自定义选列（Field）包含游标编码所需的键列：
 // int64 主键需主键列；UUID 主键需 created_at 与主键列。否则游标会编码出零值并反复返回第一页。
+// Join 下必须显式 Field 主表列（ADR-101），避免默认 SELECT * 的同名列覆盖主键与游标。
 func (b *Builder[T]) validateCursorFieldSelection() error {
+	if b.hasJoin && len(b.fieldCols) == 0 {
+		return errs.NewError("invalid_argument",
+			"orm: Join 下 CursorPaginate 必须显式 Field 主表列（避免 SELECT * 同名列覆盖主键与游标）")
+	}
 	if len(b.fieldCols) == 0 {
 		return nil
 	}
@@ -127,17 +134,19 @@ func (b *Builder[T]) cursorPaginateUUID(ctx context.Context, cursor string, limi
 		lastID = parts[1]
 	}
 
-	createdQ := b.repo.qIdent(b.repo.meta.created)
-	idQ := b.repo.qIdent(b.repo.meta.pkCol)
+	createdRef := b.repo.qualifiedColumn(b.repo.meta.created)
+	idRef := b.repo.qualifiedColumn(b.repo.meta.pkCol)
+	createdQ := b.repo.qIdent(createdRef)
+	idQ := b.repo.qIdent(idRef)
 	qb := b.qb.Clone()
 	qb.ResetOrderBy()
 	if !lastCreated.IsZero() {
-		// 展开形式（跨方言一致，不用 tuple 比较）
-		qb.WhereRaw("("+createdQ+" > ? OR ("+createdQ+" = ? AND "+idQ+" > ?))",
+		// 展开形式（跨方言一致，不用 tuple 比较）；置于受保护 scopes 层
+		qb.ScopeWhereRaw("("+createdQ+" > ? OR ("+createdQ+" = ? AND "+idQ+" > ?))",
 			lastCreated, lastCreated, lastID)
 	}
-	qb.OrderBy(b.repo.meta.created, database.Asc)
-	qb.OrderBy(b.repo.meta.pkCol, database.Asc)
+	qb.OrderBy(createdRef, database.Asc)
+	qb.OrderBy(idRef, database.Asc)
 
 	return b.cursorQuery(ctx, qb, func(items []T) string {
 		last := items[len(items)-1]

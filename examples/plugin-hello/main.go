@@ -28,12 +28,18 @@ func newApp() (*risego.App, error) {
 		return nil, err
 	}
 
+	// 路由由插件导出的参数化路由函数暴露，在应用唯一一次 app.Routes 中组合调用（ADR-102）。
 	app.Routes(func(r *risego.Router) {
-		r.Get("/plugin/hello", func(c *risego.Context) error {
-			return c.JSON(map[string]string{"plugin": "hello"})
-		})
+		helloRoutes(r)
 	})
 	return app, nil
+}
+
+// helloRoutes 插件路由扩展点：接收 *risego.Router，由 bootstrap 显式组合调用。
+func helloRoutes(r *risego.Router) {
+	r.Get("/plugin/hello", func(c *risego.Context) error {
+		return c.JSON(map[string]string{"plugin": "hello"})
+	})
 }
 
 func main() {

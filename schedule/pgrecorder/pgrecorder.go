@@ -38,12 +38,12 @@ func EnsureTable(ctx context.Context, exec Execer) error {
   error TEXT,
   skipped BOOLEAN NOT NULL DEFAULT FALSE)`)
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "schedule/pgrecorder: 建表失败")
+		return wrapKeep(err, "schedule/pgrecorder: 建表失败")
 	}
 	_, err = exec.Exec(ctx, `CREATE INDEX IF NOT EXISTS "rise_schedule_runs_task_started_idx"
 ON "rise_schedule_runs" (task, started_at DESC)`)
 	if err != nil {
-		return errs.Wrap(err, "internal_error", "schedule/pgrecorder: 建索引失败")
+		return wrapKeep(err, "schedule/pgrecorder: 建索引失败")
 	}
 	return nil
 }
@@ -55,7 +55,7 @@ func PruneBefore(ctx context.Context, exec Execer, before time.Time) (int64, err
 	}
 	tag, err := exec.Exec(ctx, `DELETE FROM "rise_schedule_runs" WHERE started_at < $1`, before)
 	if err != nil {
-		return 0, errs.Wrap(err, "internal_error", "schedule/pgrecorder: 清理记录失败")
+		return 0, wrapKeep(err, "schedule/pgrecorder: 清理记录失败")
 	}
 	return tag.RowsAffected(), nil
 }

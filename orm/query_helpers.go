@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 
@@ -153,6 +154,7 @@ func (b *Builder[T]) Column(ctx context.Context, col string) ([]any, error) {
 
 // Chunk 按主键 keyset 分块读取（显式起始查询提供范围，严格模式可用；不得与 Limit/Page/NoLimit
 // 混用）。默认主键升序，显式排序初版仅允许主键单列 Asc/Desc；fn 返回错误立即停止并传播。
+// Join 下必须显式 Field 指定主表列（避免 SELECT * 同名列覆盖主键与游标），否则 invalid_argument；
 // 不承诺跨块事务快照一致；每块执行既有映射与预加载计划。
 func (b *Builder[T]) Chunk(ctx context.Context, size int, fn func([]T) error) error {
 	if err := b.verifyTenant(ctx); err != nil {
@@ -166,6 +168,10 @@ func (b *Builder[T]) Chunk(ctx context.Context, size int, fn func([]T) error) er
 	}
 	if b.qb.HasExplicitLimit() {
 		return errs.NewError("invalid_argument", "orm: Chunk 不能与 Limit/Page/NoLimit 混用")
+	}
+	if b.hasJoin && len(b.fieldCols) == 0 {
+		return errs.NewError("invalid_argument",
+			"orm: Join 下 Chunk 必须显式 Field 主表列（避免 SELECT * 同名列覆盖主键与游标）")
 	}
 	pkCol := b.repo.meta.pkCol
 	if len(b.fieldCols) > 0 && !b.fieldIncludes(pkCol) {
@@ -189,18 +195,19 @@ func (b *Builder[T]) Chunk(ctx context.Context, size int, fn func([]T) error) er
 	if err != nil {
 		return err
 	}
+	pkRef := b.repo.qualifiedColumn(pkCol)
 	var lastPK any
 	haveLast := false
 	for {
 		qb := b.qb.Clone()
 		qb.ResetOrderBy()
-		qb.OrderBy(pkCol, dir)
+		qb.OrderBy(pkRef, dir)
 		if haveLast {
 			op := ">"
 			if dir == database.Desc {
 				op = "<"
 			}
-			qb.ScopeWhereCompare(pkCol, op, lastPK)
+			qb.ScopeWhereCompare(pkRef, op, lastPK)
 		}
 		qb.NoLimit()
 		qb.Limit(size)
@@ -237,6 +244,46 @@ func (b *Builder[T]) Chunk(ctx context.Context, size int, fn func([]T) error) er
 		}
 		haveLast = true
 	}
+}
+
+// idLookupKey 将主键值/查询参数归一为 map 键（与 SQL 值比较一致的常见标量形态）：
+// []byte 转字符串；UUID 主键统一小写（PostgreSQL uuid 比较大小写无关；ADR-101）。
+func (r *Repository[T]) idLookupKey(v any) string {
+	if v == nil {
+		return "<nil>"
+	}
+	if b, ok := v.([]byte); ok {
+		v = string(b)
+	}
+	key := fmt.Sprint(v)
+	if r != nil && r.meta.uuidPK {
+		key = strings.ToLower(key)
+	}
+	return key
+}
+
+// prefetchByIDs 批量加载存在的主键行（WhereIn 分块），用于钩子批量更新/删除
+// 将 N 次逐行 SELECT 合并为按主键批量读取（保留非事务部分写入语义）。
+func (r *Repository[T]) prefetchByIDs(ctx context.Context, ids []any) (map[string]*T, error) {
+	out := make(map[string]*T, len(ids))
+	const chunkSize = maxBatchIDs
+	for start := 0; start < len(ids); start += chunkSize {
+		end := min(start+chunkSize, len(ids))
+		chunk := ids[start:end]
+		items, err := r.Query(ctx).WhereIn(r.meta.pkCol, chunk...).NoLimit().Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i := range items {
+			lv := deref(reflect.ValueOf(&items[i]))
+			f := fieldByIndex(lv, r.meta.pkIndex)
+			if !f.IsValid() {
+				continue
+			}
+			out[r.idLookupKey(f.Interface())] = &items[i]
+		}
+	}
+	return out, nil
 }
 
 func (b *Builder[T]) fieldIncludes(col string) bool {

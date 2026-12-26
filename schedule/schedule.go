@@ -266,8 +266,11 @@ func (r *Runner) Run(ctx context.Context) error { return r.run(ctx, false) }
 // RunOnce 执行一轮 tick 调度（触发到期任务并等待本轮任务完成）后返回。
 func (r *Runner) RunOnce(ctx context.Context) error { return r.run(ctx, true) }
 
-// waitTasks 等待在跑任务完成；超过停机宽限期则取消任务 ctx 并等待退出。
-func (r *Runner) waitTasks(wg *sync.WaitGroup, cancel context.CancelFunc) {
+// waitTasks 等待在跑任务完成；超过停机宽限期则取消任务 ctx。
+// 取消后再做一次有界的硬等待（同等于 shutdownTimeout），若任务仍不响应取消则
+// 返回 timeout 错误而非永久阻塞调用方（COR-02，ADR-103）。此时未退出任务的
+// goroutine 仍在后台运行，调用方需自行兜底资源清理。
+func (r *Runner) waitTasks(wg *sync.WaitGroup, cancel context.CancelFunc) error {
 	timeout := r.shutdownTimeoutValue()
 	done := make(chan struct{})
 	go func() {
@@ -278,10 +281,20 @@ func (r *Runner) waitTasks(wg *sync.WaitGroup, cancel context.CancelFunc) {
 	defer timer.Stop()
 	select {
 	case <-done:
+		return nil
 	case <-timer.C:
 		slog.Warn("schedule: 停机等待在跑任务超时，取消在跑任务", "timeout", timeout)
 		cancel()
-		<-done
+	}
+	hard := time.NewTimer(timeout)
+	defer hard.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-hard.C:
+		slog.Error("schedule: 取消后任务仍未在硬宽限内退出", "grace", timeout)
+		return errs.NewError("timeout",
+			"schedule: 停机宽限期与取消宽限均超时，仍有任务未响应取消；其 goroutine 仍在后台运行")
 	}
 }
 
@@ -307,8 +320,12 @@ func (r *Runner) run(ctx context.Context, once bool) error {
 		r.running = false
 		r.runMu.Unlock()
 	}()
-	// 任务执行 ctx 与停机信号解耦：保留 ctx 值，但停机时先等待排空，超时才取消。
+	// Run 常驻循环的任务执行 ctx 与停机信号解耦：保留 ctx 值，停机时先等待排空，
+	// 超时才取消；RunOnce 为显式单次执行，任务 ctx 直接继承调用方取消（COR-03）。
 	taskBase := context.WithoutCancel(ctx)
+	if once {
+		taskBase = ctx
+	}
 	taskCtxAll, cancelTasks := context.WithCancel(taskBase)
 	defer cancelTasks()
 	last := map[string]time.Time{}
@@ -322,16 +339,14 @@ func (r *Runner) run(ctx context.Context, once bool) error {
 		default:
 		}
 		r.dispatch(taskCtxAll, &wg, last, r.currentTime(time.Now()))
-		r.waitTasks(&wg, cancelTasks)
-		return nil
+		return r.waitTasks(&wg, cancelTasks)
 	}
 	ticker := time.NewTicker(r.tick)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			r.waitTasks(&wg, cancelTasks) // 优雅排空：等待在跑任务（宽限期内）
-			return nil
+			return r.waitTasks(&wg, cancelTasks) // 优雅排空：等待在跑任务（宽限期内）
 		case now := <-ticker.C:
 			r.dispatch(taskCtxAll, &wg, last, r.currentTime(now))
 		}

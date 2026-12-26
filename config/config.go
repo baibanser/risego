@@ -128,6 +128,10 @@ func MustLoad[T any](name string, opts ...Option) T {
 func Check(dir string, names ...string) []string {
 	var problems []string
 	for _, name := range names {
+		if name == "" || strings.ContainsAny(name, "/\\") {
+			problems = append(problems, fmt.Sprintf("非法配置名 %q", name))
+			continue
+		}
 		path := filepath.Join(dir, name+".yaml")
 		raw, err := os.ReadFile(path) //nolint:gosec // path 由受控配置目录 + 配置名校验后拼接
 		if err != nil {

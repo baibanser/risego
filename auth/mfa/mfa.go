@@ -1,14 +1,22 @@
 // Package mfa 提供 RFC 6238 TOTP 多因素认证基础组件（v1.7.7 阶段2）：
 // 密钥生成、otpauth URI、时间窗校验与重放防护。
+//
+// 安全提示（ADR-103）：Validate 本身不包含速率限制/账户锁定；默认 Skew=1 时同一时刻
+// 有 3 个验证码有效（盲猜命中率约 3/10^6）。业务 SHOULD 使用带内置失败计数的
+// AttemptLimiter（配合 middleware.LoginRateLimit/LoginRateLimitDual），或在登录/二次
+// 验证入口自建等价限流与失败锁定，否则不应对公网暴露无限次 TOTP 尝试。
+// ReplayGuard 传给 Allow 的 key 为不可逆摘要（不含明文密钥）。
 package mfa
 
 import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // RFC 6238 TOTP 标准默认使用 HMAC-SHA1，兼容标准认证器
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"strings"
@@ -95,12 +103,16 @@ func GenerateSecret() (string, error) {
 func ProvisioningURI(issuer, account, secret string, cfg Config) string {
 	cfg = cfg.withDefaults()
 	label := url.PathEscape(issuer + ":" + account)
+	periodSec := int(cfg.Period / time.Second)
+	if cfg.Period < time.Second || cfg.Period%time.Second != 0 {
+		periodSec = 30 // 非法 Period 不参与计算，回退默认 30s
+	}
 	q := url.Values{}
 	q.Set("secret", secret)
 	q.Set("issuer", issuer)
 	q.Set("algorithm", "SHA1")
 	q.Set("digits", fmt.Sprintf("%d", cfg.Digits))
-	q.Set("period", fmt.Sprintf("%d", int(cfg.Period.Seconds())))
+	q.Set("period", fmt.Sprintf("%d", periodSec))
 	return "otpauth://totp/" + label + "?" + q.Encode()
 }
 
@@ -134,9 +146,13 @@ func HOTP(secret string, counter uint64, digits int) (string, error) {
 }
 
 // TOTP 按时间生成 RFC 6238 一次性验证码。
+// Period 必须为 >=1s 的整秒值，否则返回 invalid_argument（COR-04，ADR-103）。
 func TOTP(secret string, at time.Time, cfg Config) (string, error) {
 	cfg = cfg.withDefaults()
-	sec := at.Unix() / int64(cfg.Period.Seconds())
+	if err := validateConfig(cfg); err != nil {
+		return "", err
+	}
+	sec := at.Unix() / int64(cfg.Period/time.Second)
 	if sec < 0 {
 		return "", errs.NewError("invalid_argument", "mfa: 时间早于 Unix epoch")
 	}
@@ -145,13 +161,20 @@ func TOTP(secret string, at time.Time, cfg Config) (string, error) {
 }
 
 // Validate 校验验证码（恒定时间比较，默认允许 ±Skew 时间步）；可选 guard 防重放。
+// 配置非法（Period 非 >=1s 整秒）时返回 false。重放防护 TTL 按命中 counter 的最后
+// 可接受时刻动态计算（覆盖完整 Skew 窗口，SEC-04）；guard key 为 SHA-256 摘要而非
+// 明文密钥（SEC-03）。
 func Validate(secret, code string, at time.Time, cfg Config, guard ...ReplayGuard) bool {
 	cfg = cfg.withDefaults()
+	if err := validateConfig(cfg); err != nil {
+		return false
+	}
 	code = strings.TrimSpace(code)
 	if len(code) != cfg.Digits {
 		return false
 	}
-	step := at.Unix() / int64(cfg.Period.Seconds())
+	periodSec := int64(cfg.Period / time.Second)
+	step := at.Unix() / periodSec
 	for off := -cfg.Skew; off <= cfg.Skew; off++ {
 		counter := step + int64(off)
 		if counter < 0 {
@@ -165,14 +188,36 @@ func Validate(secret, code string, at time.Time, cfg Config, guard ...ReplayGuar
 			continue
 		}
 		if len(guard) > 0 && guard[0] != nil {
-			key := fmt.Sprintf("%s:%d", secret, counter)
-			if !guard[0].Allow(key, 2*cfg.Period) {
+			key := replayKey(secret, counter)
+			// counter 的合法验证窗口截止到 (counter+Skew+1)*Period，重放记录需覆盖
+			// 整个剩余窗口（SEC-04），最小 1s 吸收时钟边界误差。
+			deadline := time.Unix((counter+int64(cfg.Skew)+1)*periodSec, 0)
+			ttl := deadline.Sub(at)
+			if ttl < time.Second {
+				ttl = time.Second
+			}
+			if !guard[0].Allow(key, ttl) {
 				return false
 			}
 		}
 		return true
 	}
 	return false
+}
+
+func validateConfig(cfg Config) error {
+	if cfg.Period < time.Second || cfg.Period%time.Second != 0 {
+		return errs.NewError("invalid_argument",
+			fmt.Sprintf("mfa: Period 必须为 >=1s 的整秒值，得到 %s", cfg.Period))
+	}
+	return nil
+}
+
+// replayKey 生成重放防护键：域分离 SHA-256 摘要，避免把 TOTP 主密钥写入共享存储
+// 键名（SEC-03，ADR-103）。
+func replayKey(secret string, counter int64) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("risego/mfa/replay/v1\x00%s:%d", secret, counter)))
+	return hex.EncodeToString(sum[:])
 }
 
 func decodeSecret(secret string) ([]byte, error) {
@@ -188,4 +233,156 @@ func decodeSecret(secret string) ([]byte, error) {
 		return nil, errs.NewError("invalid_argument", "mfa: 密钥不能为空")
 	}
 	return key, nil
+}
+
+// AttemptLimiter 内置失败计数与锁定的 TOTP 校验限流器（ADR-103）。
+// 用于在 mfa.Validate 之上提供按 key（如账号/IP/账号+IP）维度的失败锁定，防止
+// 公网入口无限制尝试验证码；内存实现仅单实例有效，多实例需由业务使用共享存储的
+// middleware 限流或在入口统一限流。
+type AttemptLimiter struct {
+	mu          sync.Mutex
+	maxFailures int
+	window      time.Duration
+	lockout     time.Duration
+	entries     map[string]*attemptEntry
+	now         func() time.Time
+}
+
+type attemptEntry struct {
+	failures    []time.Time
+	lockedUntil time.Time
+	lastSeen    time.Time
+}
+
+const maxAttemptLimiterEntries = 4096
+
+// NewAttemptLimiter 构造失败锁定限流器：window 内失败达到 maxFailures 次后锁定
+// lockout；参数必须 > 0，否则返回 invalid_argument。
+func NewAttemptLimiter(maxFailures int, window, lockout time.Duration) (*AttemptLimiter, error) {
+	if maxFailures <= 0 || window <= 0 || lockout <= 0 {
+		return nil, errs.NewError("invalid_argument",
+			"mfa: NewAttemptLimiter 需要 maxFailures/window/lockout 均 > 0")
+	}
+	return &AttemptLimiter{
+		maxFailures: maxFailures,
+		window:      window,
+		lockout:     lockout,
+		entries:     map[string]*attemptEntry{},
+		now:         time.Now,
+	}, nil
+}
+
+func (l *AttemptLimiter) currentTime() time.Time {
+	if l != nil && l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
+
+// Allow 报告 key 当前是否未处于锁定状态（不记录尝试）。
+func (l *AttemptLimiter) Allow(key string) bool {
+	if l == nil {
+		return true
+	}
+	now := l.currentTime()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.entries[key]
+	if !ok {
+		return true
+	}
+	if now.Before(e.lockedUntil) {
+		return false
+	}
+	if !e.lockedUntil.IsZero() {
+		e.lockedUntil = time.Time{}
+		e.failures = nil
+	}
+	e.prune(now, l.window)
+	return true
+}
+
+// Reset 清除 key 的失败记录与锁定（验证成功后调用）。
+func (l *AttemptLimiter) Reset(key string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	delete(l.entries, key)
+	l.mu.Unlock()
+}
+
+// Validate 在 Validate 基础上按 key 做失败计数与锁定：锁定期内直接返回 false；
+// 验证成功清零；失败记录一次，window 内达到 maxFailures 后锁定 lockout。
+func (l *AttemptLimiter) Validate(key, secret, code string, at time.Time, cfg Config, guard ...ReplayGuard) bool {
+	if l == nil {
+		return Validate(secret, code, at, cfg, guard...)
+	}
+	if !l.Allow(key) {
+		return false
+	}
+	if Validate(secret, code, at, cfg, guard...) {
+		l.Reset(key)
+		return true
+	}
+	now := l.currentTime()
+	l.mu.Lock()
+	l.recordFailureLocked(key, now)
+	l.mu.Unlock()
+	return false
+}
+
+func (e *attemptEntry) prune(now time.Time, window time.Duration) {
+	keep := 0
+	for _, t := range e.failures {
+		if now.Sub(t) <= window {
+			e.failures[keep] = t
+			keep++
+		}
+	}
+	e.failures = e.failures[:keep]
+}
+
+func (l *AttemptLimiter) recordFailureLocked(key string, now time.Time) {
+	if e, ok := l.entries[key]; ok {
+		if now.Before(e.lockedUntil) {
+			e.lastSeen = now
+			return
+		}
+		if !e.lockedUntil.IsZero() {
+			e.lockedUntil = time.Time{}
+			e.failures = nil
+		}
+		e.prune(now, l.window)
+		e.failures = append(e.failures, now)
+		e.lastSeen = now
+		if len(e.failures) >= l.maxFailures {
+			e.lockedUntil = now.Add(l.lockout)
+			e.failures = nil
+		}
+		return
+	}
+	if len(l.entries) >= maxAttemptLimiterEntries {
+		keep := l.window
+		if l.lockout > keep {
+			keep = l.lockout
+		}
+		for k, old := range l.entries {
+			if now.Sub(old.lastSeen) > keep {
+				delete(l.entries, k)
+			}
+		}
+		if len(l.entries) >= maxAttemptLimiterEntries {
+			for k := range l.entries {
+				delete(l.entries, k)
+				break
+			}
+		}
+	}
+	e := &attemptEntry{failures: []time.Time{now}, lastSeen: now}
+	if l.maxFailures <= 1 {
+		e.lockedUntil = now.Add(l.lockout)
+		e.failures = nil
+	}
+	l.entries[key] = e
 }

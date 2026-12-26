@@ -73,13 +73,36 @@ func WithStatus(status int) Option {
 }
 func WithCause(err error) Option { return func(e *Error) { e.cause = err } }
 
+// defaultStatusByCode 框架通用码与已知组件码的默认 HTTP 状态映射：
+// 未显式传 WithStatus 时使用，避免同一业务码在 500 与其他状态间漂移。
+var defaultStatusByCode = map[string]int{
+	"invalid_argument":    422,
+	"not_found":           404,
+	"unauthorized":        401,
+	"forbidden":           403,
+	"conflict":            409,
+	"rate_limited":        429,
+	"timeout":             504,
+	"internal_error":      500,
+	"client_closed":       499,
+	"payload_too_large":   413,
+	"cache.miss":          404,
+	"db.unique_violation": 409,
+	"db.deadlock":         409,
+}
+
 // NewError 构造错误。Code 非法（大写、空格、无双段点分隔）时 panic——
-// 这是程序员错误，必须在注册期暴露。
+// 这是程序员错误，必须在注册期暴露。已知框架码未显式 WithStatus 时使用
+// defaultStatusByCode 的默认状态（显式 WithStatus 可覆盖），未知码默认 500。
 func NewError(code, message string, opts ...Option) *Error {
 	if !codeRe.MatchString(code) {
 		panic(fmt.Sprintf("errs: 非法业务码 %q：必须小写、点分隔，如 user.not_found", code))
 	}
-	e := &Error{Code: code, Message: message, Status: 500}
+	status := 500
+	if s, ok := defaultStatusByCode[code]; ok {
+		status = s
+	}
+	e := &Error{Code: code, Message: message, Status: status}
 	for _, opt := range opts {
 		opt(e)
 	}

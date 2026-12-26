@@ -25,20 +25,24 @@ func (z *zeroExec) Exec(ctx context.Context, sql string, args ...any) (database.
 	return fakeORRes(0), nil
 }
 
-// queryByID 仅在主键为 1 时返回一行（其余返回空集）。
+// queryByID 仅在查询主键集合包含 1 时返回 id=1 一行（其余返回空集）；
+// 同时适配单行 Find 与批量 prefetchByIDs 的 WhereIn 查询。
 func queryByID(_ string, args []any) (database.Rows, error) {
-	if len(args) > 0 {
-		last := args[len(args)-1]
-		switch v := last.(type) {
+	hasOne := len(args) == 0
+	for _, a := range args {
+		switch v := a.(type) {
 		case int:
-			if v != 1 {
-				return rowsOf([]string{"id"}, nil), nil
+			if v == 1 {
+				hasOne = true
 			}
 		case int64:
-			if v != 1 {
-				return rowsOf([]string{"id"}, nil), nil
+			if v == 1 {
+				hasOne = true
 			}
 		}
+	}
+	if !hasOne {
+		return rowsOf([]string{"id"}, nil), nil
 	}
 	return rowsOf([]string{"id", "username", "email", "status"},
 		[][]any{{int64(1), "a", "a@x", int64(1)}}), nil

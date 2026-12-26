@@ -44,7 +44,20 @@ type routeEntry struct {
 	group     string // 分组名（v1.4.0：GroupOption.Name → route:list 展示）
 	routeName string // RouteName/Named 路由名（route:list 展示）
 	wheres    []routeWhere
+	infraOnly bool    // 基础设施端点（/healthz、/readyz、/metrics）：只应用基础设施全局链（ADR-102）
 	compiled  Handler // Routes 构建期预编译的 全局+路由 中间件链（P-02）
+}
+
+// isInfrastructureEndpoint 保留的基础设施端点路径（ADR-102）：
+// 内置健康检查与自鉴权的 /metrics 独立于业务全局链（鉴权/限流/Session/CSRF）。
+// /metrics 的处理器 MUST 自行完成鉴权（Starter 以 METRICS_TOKEN 常量时间校验）。
+func isInfrastructureEndpoint(pattern string) bool {
+	switch pattern {
+	case "/healthz", "/readyz", "/metrics":
+		return true
+	default:
+		return false
+	}
 }
 
 // Group 路由分组（文档 03 §7.1）。
@@ -151,7 +164,7 @@ func (r *Router) register(method, pattern string, h Handler, mws []Middleware, g
 	}
 	p := normalizePattern(pattern)
 	key := method + " " + p
-	entry := &routeEntry{pattern: p, handler: h, mws: mws, group: group}
+	entry := &routeEntry{pattern: p, handler: h, mws: mws, group: group, infraOnly: isInfrastructureEndpoint(p)}
 	if r.named[p] == nil {
 		r.named[p] = map[string]*routeEntry{}
 	}
@@ -565,16 +578,24 @@ func (r *Router) Resource(prefix string, ctrl any, opts ...RouteOption) {
 // routeSegment 预编译的 pattern 路径段。
 type routeSegment struct {
 	literal  string
-	param    bool // {name} 单段非空参数
-	wildcard bool // {name...} 多段通配
+	name     string // 参数名（{name} / {name...}）
+	param    bool   // {name} 单段非空参数
+	wildcard bool   // {name...} 多段通配
+}
+
+// indexedMethod 方法及其 Where 约束（405 判定需按 Where 过滤候选）。
+type indexedMethod struct {
+	method string
+	wheres []routeWhere
 }
 
 // indexedPattern 构建期一次解析的 pattern（P-06）：复用段结构与预排序方法集合，
 // 请求期不再重复 strings.Split pattern / 查 r.named map / 构造 map+排序。
 type indexedPattern struct {
-	pattern string
-	segs    []routeSegment
-	methods []string // 已排序
+	pattern   string
+	segs      []routeSegment
+	entries   []indexedMethod // 已按 method 排序
+	infraOnly bool            // 基础设施端点（405 兜底沿用基础设施链，MAIN-03/ADR-103）
 }
 
 func compilePattern(pattern string) indexedPattern {
@@ -586,9 +607,11 @@ func compilePattern(pattern string) indexedPattern {
 			name := ps[1 : len(ps)-1]
 			if strings.HasSuffix(name, "...") {
 				seg.wildcard = true
+				seg.name = strings.TrimSuffix(name, "...")
 				seg.literal = ""
 			} else {
 				seg.param = true
+				seg.name = name
 				seg.literal = ""
 			}
 		}
@@ -621,47 +644,56 @@ func (ip *indexedPattern) matches(rSegs []string) bool {
 }
 
 // matchMethods 返回与 path 匹配的 pattern 的方法集合（405 判定）。
-// 与 ServeMux 语义一致：保留尾部空段（/a 与 /a/ 严格区分）、{name} 单段非空通配、
-// {name...} 多段通配；索引按段数/首段字面量缩小候选，多段通配单独列表。
 func (r *Router) matchMethods(path string) ([]string, bool) {
+	methods, _, ok := r.matchMethodsInfo(path)
+	return methods, ok
+}
+
+// matchMethodsInfo 同 matchMethods，并返回命中的 pattern 是否为基础设施端点
+// （/healthz、/readyz、/metrics），供 405 兜底选择基础设施链（MAIN-03）。
+func (r *Router) matchMethodsInfo(path string) (methods []string, infraOnly bool, ok bool) {
 	if path == "" {
 		path = "/"
 	}
 	if !strings.HasPrefix(path, "/") {
-		return nil, false
+		return nil, false, false
 	}
 	if r.methodIndex == nil {
 		r.buildMethodIndex()
 	}
+	reqSegs := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	var allowed []string
-	add := func(methods []string) {
-		for _, m := range methods {
-			found := false
-			for _, ex := range allowed {
-				if ex == m {
-					found = true
-					break
-				}
+	addMethod := func(m string) {
+		for _, ex := range allowed {
+			if ex == m {
+				return
 			}
-			if !found {
-				allowed = append(allowed, m)
+		}
+		allowed = append(allowed, m)
+	}
+	addPattern := func(ip *indexedPattern) {
+		for _, em := range ip.entries {
+			if ip.entryMatches(reqSegs, em) {
+				addMethod(em.method)
+				if ip.infraOnly {
+					infraOnly = true
+				}
 			}
 		}
 	}
-	reqSegs := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	if byFirst := r.methodIndex[len(reqSegs)]; byFirst != nil {
 		first := reqSegs[0]
 		for i := range byFirst[first] {
 			ip := &byFirst[first][i]
 			if ip.matches(reqSegs) {
-				add(ip.methods)
+				addPattern(ip)
 			}
 		}
 		if first != "" {
 			for i := range byFirst[""] {
 				ip := &byFirst[""][i]
 				if ip.matches(reqSegs) {
-					add(ip.methods)
+					addPattern(ip)
 				}
 			}
 		}
@@ -671,15 +703,58 @@ func (r *Router) matchMethods(path string) ([]string, bool) {
 		for i := range wild["*"] {
 			ip := &wild["*"][i]
 			if ip.matches(reqSegs) {
-				add(ip.methods)
+				addPattern(ip)
 			}
 		}
 	}
 	if len(allowed) == 0 {
-		return nil, false
+		return nil, false, false
+	}
+	// GET 自动承接 HEAD：405 Allow 头按 RFC 9110 列出当前支持的方法
+	if slicesContains(allowed, http.MethodGet) && !slicesContains(allowed, http.MethodHead) {
+		allowed = append(allowed, http.MethodHead)
 	}
 	sort.Strings(allowed)
-	return allowed, true
+	return allowed, infraOnly, true
+}
+
+func slicesContains(ss []string, target string) bool {
+	for _, s := range ss {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
+// entryMatches 校验命中 pattern 的方法级 Where 参数约束（与 whereGuard 同语义）。
+func (ip *indexedPattern) entryMatches(rSegs []string, em indexedMethod) bool {
+	for _, w := range em.wheres {
+		val, ok := ip.paramValue(rSegs, w.param)
+		if !ok || !w.re.MatchString(val) {
+			return false
+		}
+	}
+	return true
+}
+
+func (ip *indexedPattern) paramValue(rSegs []string, name string) (string, bool) {
+	for i, seg := range ip.segs {
+		if seg.name != name {
+			continue
+		}
+		if seg.wildcard {
+			if i >= len(rSegs) {
+				return "", false
+			}
+			return strings.Join(rSegs[i:], "/"), true
+		}
+		if i >= len(rSegs) {
+			return "", false
+		}
+		return rSegs[i], true
+	}
+	return "", false
 }
 
 // buildMethodIndex 构建 405 判定索引（P-06：构建期一次解析 pattern 段并预排序方法集合）。
@@ -687,10 +762,19 @@ func (r *Router) buildMethodIndex() {
 	idx := make(map[int]map[string][]indexedPattern)
 	for pattern, methods := range r.named {
 		ip := compilePattern(pattern)
-		for m := range methods {
-			ip.methods = append(ip.methods, m)
+		for m, entry := range methods {
+			em := indexedMethod{method: m}
+			if entry != nil {
+				if entry.infraOnly {
+					ip.infraOnly = true
+				}
+				if len(entry.wheres) > 0 {
+					em.wheres = entry.wheres
+				}
+			}
+			ip.entries = append(ip.entries, em)
 		}
-		sort.Strings(ip.methods)
+		sort.Slice(ip.entries, func(i, j int) bool { return ip.entries[i].method < ip.entries[j].method })
 		hasRest := false
 		for _, seg := range ip.segs {
 			if seg.wildcard {
@@ -722,15 +806,21 @@ func (r *Router) buildMethodIndex() {
 }
 
 // compile 构建期预编译全部路由的中间件链（含 Where 参数约束）并建立 405 索引（ADR-074）。
-func (r *Router) compile(global []Middleware) {
+// 基础设施端点只应用 infra 链；业务路由应用 infra → global 链（ADR-102）。
+func (r *Router) compile(infra, global []Middleware) {
 	r.buildMethodIndex()
+	allGlobal := concatMiddleware(infra, global)
 	for _, methods := range r.named {
 		for _, entry := range methods {
 			h := entry.handler
 			if len(entry.wheres) > 0 {
 				h = r.app.whereGuard(entry.wheres, h)
 			}
-			entry.compiled = r.app.compileChain(global, entry.mws, h)
+			chain := allGlobal
+			if entry.infraOnly {
+				chain = infra
+			}
+			entry.compiled = r.app.compileChain(chain, entry.mws, h)
 		}
 	}
 }

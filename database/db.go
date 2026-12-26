@@ -337,12 +337,15 @@ func (db *DB) Close() {
 	}
 }
 
-// Ping 健康检查用。
+// Ping 健康检查用（错误统一标准化为 *errs.Error）。
 func (db *DB) Ping(ctx context.Context) error {
 	if db.pool == nil {
 		return errs.NewError("internal_error", "database: 无可用连接池")
 	}
-	return db.pool.Ping(ctx)
+	if err := db.pool.Ping(ctx); err != nil {
+		return wrapDBMessage(err, "database: 健康检查失败")
+	}
+	return nil
 }
 
 // Pool 返回底层连接池（migrate/healthz 框架内部使用）。
@@ -353,6 +356,7 @@ func (db *DB) Logger() *slog.Logger { return db.logger }
 
 // QueryRaw 原生查询（返回行集）；MUST 参数化，仅限 Repository 内部使用。
 func (db *DB) QueryRaw(ctx context.Context, sql string, args ...any) ([]map[string]any, error) {
+	CheckGuard(ctx, db)
 	rows, err := db.queryRowsObserved(ctx, "", sql, args...)
 	if err != nil {
 		return nil, err
@@ -383,7 +387,7 @@ func (c *Conn) Release() { c.c.Release() }
 func (db *DB) Acquire(ctx context.Context) (*Conn, error) {
 	c, err := db.pool.Acquire(ctx)
 	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "database: 获取连接失败")
+		return nil, wrapDBMessage(err, "database: 获取连接失败")
 	}
 	return &Conn{c: c}, nil
 }
@@ -391,6 +395,7 @@ func (db *DB) Acquire(ctx context.Context) (*Conn, error) {
 // Raw 执行原生 SQL（Exec 语义，返回受影响行数）；
 // MUST 参数化，仅限 Repository/migrate 内部使用（文档 04 §4.1）。
 func (db *DB) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
+	CheckGuard(ctx, db)
 	tag, err := db.execObserved(ctx, "", sql, args...)
 	if err != nil {
 		return 0, err

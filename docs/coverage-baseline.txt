@@ -30,3 +30,7 @@ audit	88.2
 openapi	87.8
 idempotency	87.9
 tenant	97.0
+# professional 子包单列基线（ADR-102；实测-0.5 余量）
+auth/oidc	80.3
+auth/rbac	80.3
+auth/mfa	86.0

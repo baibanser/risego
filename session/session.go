@@ -355,6 +355,12 @@ func (s *Session) ensure() {
 		s.dirty = true
 		s.dataChanged = true
 	}
+	if s.data.Values == nil {
+		// 外部 Store 可能返回 Values==nil（如 JSON "values":null），避免赋值 nil map panic（COR-06）。
+		s.data.Values = make(map[string]any)
+		s.dirty = true
+		s.dataChanged = true
+	}
 }
 
 func newID() string {
@@ -389,7 +395,7 @@ func loadAndBuild(ctx context.Context, store Store, cfg Config, cookieID string,
 		d, ok, err = store.Load(ctx, cookieID)
 	}
 	if err != nil {
-		return nil, errs.Wrap(err, "internal_error", "session: 读取失败")
+		return nil, wrapKeep(err, "session: 读取失败")
 	}
 	if !ok {
 		return s, nil // 过期/不存在：新会话
@@ -401,6 +407,9 @@ func loadAndBuild(ctx context.Context, store Store, cfg Config, cookieID string,
 	}
 	s.id = cookieID
 	s.data = d
+	if s.data.Values == nil {
+		s.data.Values = make(map[string]any)
+	}
 	s.loaded = true
 	s.version = ver
 	s.ageFlashOnLoad()
@@ -501,12 +510,12 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 	if s.destroyed {
 		if s.id != "" {
 			if err := s.store.Destroy(ctx, s.id); err != nil {
-				return errs.Wrap(err, "internal_error", "session: 销毁失败")
+				return wrapKeep(err, "session: 销毁失败")
 			}
 		}
 		if s.oldID != "" && s.oldID != s.id {
 			if err := s.store.Destroy(ctx, s.oldID); err != nil {
-				return errs.Wrap(err, "internal_error", "session: 旧会话销毁失败")
+				return wrapKeep(err, "session: 旧会话销毁失败")
 			}
 			s.oldID = ""
 		}
@@ -535,13 +544,13 @@ func (s *Session) save(ctx context.Context, w http.ResponseWriter) error {
 	} else {
 		s.data.LastSeen = now
 		if err := s.store.Save(ctx, s.id, s.data); err != nil {
-			return errs.Wrap(err, "internal_error", "session: 保存失败")
+			return wrapKeep(err, "session: 保存失败")
 		}
 	}
 	// Regenerate 旧 ID 在新会话保存成功后才销毁：保存失败时旧会话仍可用（S05）。
 	if s.oldID != "" {
 		if err := s.store.Destroy(ctx, s.oldID); err != nil {
-			return errs.Wrap(err, "internal_error", "session: 旧会话销毁失败")
+			return wrapKeep(err, "session: 旧会话销毁失败")
 		}
 		s.oldID = ""
 	}
@@ -578,7 +587,7 @@ func (s *Session) saveVersioned(ctx context.Context, vs VersionedStore, now time
 			return nil
 		}
 		if !errors.Is(err, errs.ErrConflict) {
-			return errs.Wrap(err, "internal_error", "session: 保存失败")
+			return wrapKeep(err, "session: 保存失败")
 		}
 		if !s.dataChanged && agedFlash == nil {
 			// 仅续期 LastSeen 且无 Flash 清理的写：并发版本变化不影响业务数据，忽略冲突。
@@ -589,7 +598,7 @@ func (s *Session) saveVersioned(ctx context.Context, vs VersionedStore, now time
 		}
 		latest, ver, ok, lerr := vs.LoadVersion(ctx, s.id)
 		if lerr != nil {
-			return errs.Wrap(lerr, "internal_error", "session: 冲突重读失败")
+			return wrapKeep(lerr, "session: 冲突重读失败")
 		}
 		if !ok {
 			return err

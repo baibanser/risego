@@ -95,8 +95,8 @@ func EnsureTables(ctx context.Context, db *database.DB) error {
 		`ALTER TABLE "rise_failed_jobs" ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE "rise_failed_jobs" ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64)`,
 	} {
-		if _, err := db.Raw(ctx, ddl); err != nil {
-			return errs.Wrap(err, "internal_error", "queue: 建表失败")
+		if _, err := db.ExecObserved(ctx, jobsTable, ddl); err != nil {
+			return wrapDB(err)
 		}
 	}
 	return nil

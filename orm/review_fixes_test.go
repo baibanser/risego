@@ -157,23 +157,27 @@ func TestPatchTypedNilOptionalRejected(t *testing.T) {
 	_ = fmt.Sprintf
 }
 
-// queryByIDsHooks 按最后一个参数的主键值返回行；1、2 命中，其余空集（模拟部分命中）。
+// queryByIDsHooks 按查询主键集合返回行；1、2 命中，其余空集（模拟部分命中）。
 func queryByIDsHooks(_ string, args []any) (database.Rows, error) {
-	if len(args) == 0 {
+	var rows [][]any
+	for _, a := range args {
+		var id int64
+		switch v := a.(type) {
+		case int:
+			id = int64(v)
+		case int64:
+			id = v
+		default:
+			continue
+		}
+		if id == 1 || id == 2 {
+			rows = append(rows, []any{id, "a", "a@x", int64(1)})
+		}
+	}
+	if len(rows) == 0 {
 		return rowsOf([]string{"id"}, nil), nil
 	}
-	var id int64
-	switch v := args[len(args)-1].(type) {
-	case int:
-		id = int64(v)
-	case int64:
-		id = v
-	}
-	if id == 1 || id == 2 {
-		return rowsOf([]string{"id", "username", "email", "status"},
-			[][]any{{id, "a", "a@x", int64(1)}}), nil
-	}
-	return rowsOf([]string{"id"}, nil), nil
+	return rowsOf([]string{"id", "username", "email", "status"}, rows), nil
 }
 
 // 回归 ORM-003：Hooks 路径与 raw 路径 ID 去重语义一致。

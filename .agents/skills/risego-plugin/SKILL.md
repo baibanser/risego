@@ -11,16 +11,22 @@
 app := risego.New()
 hello := plugin.Func("hello", "v0.1.0", func(app *risego.App, deps plugin.Deps) error {
 	deps.Logger.Info("plugin registered", "name", "hello")
+	// Register 只做中间件/关闭钩子/驱动装配；禁止调用 app.Routes
 	return nil
 })
 if err := plugin.Register(app, plugin.Deps{}, hello); err != nil {
 	return err
 }
+// 插件路由由导出的路由函数在唯一一次 app.Routes 中组合
+app.Routes(func(r *risego.Router) {
+	// helloRoutes(r)
+})
 ```
 
 ## 常见反例
 用 init() 或全局注册表自动注册（违反 D03 显式装配）；在 Register 内发起网络请求
-（连接探测交给 `rise doctor` 或启动检查）；插件依赖核心 internal 包。
+（连接探测交给 `rise doctor` 或启动检查）；在 Register 内调用 `app.Routes`
+（App.Routes 只能单次调用，路由应由导出函数在 bootstrap 中组合，ADR-102）；插件依赖核心 internal 包。
 
 ## 代码规范
 - 强制约束遵循 docs/01–06 与 ADR；插件 API 见 ADR-021（实验性：v2.x 内同样受 SemVer 门禁冻结，仅可能在下一 major 调整）。

@@ -187,7 +187,7 @@ func TestMethodNotAllowedEnvelope(t *testing.T) {
 	if rec.Code != 405 {
 		t.Fatalf("DELETE /users/5 应 405（修复前 404）: %d body=%s", rec.Code, rec.Body.String())
 	}
-	if allow := rec.Header().Get("Allow"); allow != "GET" {
+	if allow := rec.Header().Get("Allow"); allow != "GET, HEAD" {
 		t.Fatalf("Allow 头不符: %q", allow)
 	}
 	if !strings.Contains(rec.Body.String(), "method_not_allowed") {

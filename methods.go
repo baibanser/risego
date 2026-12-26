@@ -91,6 +91,9 @@ func (c *Context) writeEnvelope(status int, code, message string, data any) erro
 // i18n（文档 06 §8）：在写出前经 translator 按 ctx.Locale 翻译 e.Message。
 func (c *Context) writeErrorEnvelope(e *errs.Error) {
 	enc := c.app.encoder
+	// 兜底清理旧响应实体头（Content-Length/Content-Encoding/ETag 等），
+	// 防止 error 覆盖缓冲响应后客户端按旧长度截断或误判编码（ADR-102）。
+	clearEntityHeaders(c.resp.header)
 	// i18n：翻译 message（不改 Code/Status/Meta）
 	if c.app.translator != nil {
 		translated := c.app.translator.T(c, e.Code, e.Message)
@@ -138,6 +141,7 @@ func (DefaultErrorHandler) Handle(c *Context, err error) {
 	}
 	if errors.Is(err, context.Canceled) {
 		// 文档 06：client_closed → 499 空响应（v1.7.4：显式写入状态，避免观测记为 200）
+		clearEntityHeaders(c.resp.header)
 		c.resp.status = 499
 		c.resp.body = nil
 		c.logClosed(err)

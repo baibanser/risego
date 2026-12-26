@@ -40,12 +40,31 @@ func (r *Response) reset() {
 	r.committed = false
 }
 
-// Abandon 丢弃已缓冲的响应体与状态，保留 Header
-// （中间件设置的 Retry-After/CORS/安全头必须在错误路径存活）。
+// entityHeaders 旧响应的实体头：Abandon/错误包络写出前必须清理，
+// 避免成功响应的 Content-Length/ETag/Content-Encoding 等污染错误响应（ADR-102）。
+var entityHeaders = []string{
+	"Content-Length",
+	"Content-Encoding",
+	"Transfer-Encoding",
+	"ETag",
+	"Content-Range",
+	"Content-MD5",
+	"Digest",
+}
+
+func clearEntityHeaders(h http.Header) {
+	for _, k := range entityHeaders {
+		h.Del(k)
+	}
+}
+
+// Abandon 丢弃已缓冲的响应体、状态与实体头（Content-Length/ETag/Content-Encoding 等），
+// 保留 Header 中的非实体头（中间件设置的 Retry-After/CORS/安全头/Set-Cookie 必须在错误路径存活）。
 func (r *Response) Abandon() {
 	r.status = http.StatusOK
 	r.body = r.body[:0]
 	r.committed = false
+	clearEntityHeaders(r.header)
 }
 
 // Encoder 包络编码接口（文档 03 §5.2）：包络结构可配置。

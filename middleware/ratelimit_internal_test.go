@@ -33,7 +33,7 @@ func keysForShard(shard uint32, n int) []string {
 func TestRateLimitKeyCap(t *testing.T) {
 	s := newTestIP(1000, 4, time.Hour)
 	for i := 0; i < 2000; i++ {
-		s.allow(fmt.Sprintf("key-%d", i))
+		_, _ = s.allow(fmt.Sprintf("key-%d", i))
 	}
 	if got := s.keyCount(); got > rateShardCount*4 {
 		t.Fatalf("key 数应被限制在 %d 以内, got %d", rateShardCount*4, got)
@@ -41,7 +41,7 @@ func TestRateLimitKeyCap(t *testing.T) {
 	// 单分片内容量上限
 	keys := keysForShard(0, 100)
 	for _, k := range keys {
-		s.allow(k)
+		_, _ = s.allow(k)
 	}
 	s.shards[0].mu.Lock()
 	n := len(s.shards[0].store)
@@ -56,7 +56,7 @@ func TestRateLimitIdleExpiry(t *testing.T) {
 	s := newTestIP(1000, 100, 200*time.Millisecond)
 	keys := keysForShard(0, 64)
 	for i := 0; i < 40; i++ {
-		if !s.allow(keys[i]) {
+		if ok, _ := s.allow(keys[i]); !ok {
 			t.Fatal("突发期内应允许")
 		}
 	}
@@ -66,7 +66,7 @@ func TestRateLimitIdleExpiry(t *testing.T) {
 	time.Sleep(250 * time.Millisecond)
 	more := keysForShard(0, 100)
 	for i := 40; i < 80; i++ { // 触发本片清扫，旧 key 过期删除
-		_ = s.allow(more[i])
+		_, _ = s.allow(more[i])
 	}
 	for i := 0; i < 40; i++ {
 		if _, ok := s.shards[0].store[keys[i]]; ok {
@@ -80,10 +80,10 @@ func TestRateLimitEvictPrefersExpired(t *testing.T) {
 	s := newTestIP(1000, 2, 100*time.Millisecond)
 	keys := keysForShard(0, 3)
 	a, b, c := keys[0], keys[1], keys[2]
-	_ = s.allow(a)
+	_, _ = s.allow(a)
 	time.Sleep(150 * time.Millisecond) // a 已过期
-	_ = s.allow(b)
-	_ = s.allow(c) // 超分片容量：先清扫过期的 a，不应驱逐 b/c
+	_, _ = s.allow(b)
+	_, _ = s.allow(c) // 超分片容量：先清扫过期的 a，不应驱逐 b/c
 	s.shards[0].mu.Lock()
 	defer s.shards[0].mu.Unlock()
 	if len(s.shards[0].store) != 2 {
@@ -106,7 +106,7 @@ func TestRateLimitConcurrent(t *testing.T) {
 		go func(w int) {
 			defer wg.Done()
 			for i := 0; i < 200; i++ {
-				_ = s.allow(fmt.Sprintf("k-%d-%d", w, i))
+				_, _ = s.allow(fmt.Sprintf("k-%d-%d", w, i))
 			}
 		}(w)
 	}
@@ -155,7 +155,7 @@ func TestHashShardZeroAllocAndLRUConsistency(t *testing.T) {
 	s := newTestIP(1000, 8, time.Minute)
 	keys := keysForShard(0, 40)
 	for _, k := range keys {
-		_ = s.allow(k)
+		_, _ = s.allow(k)
 	}
 	sh := &s.shards[0]
 	sh.mu.Lock()

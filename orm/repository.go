@@ -250,6 +250,15 @@ func (r *Repository[T]) ph(n int) string {
 	return "$" + itoa(n)
 }
 
+// qualifiedColumn 返回主表限定列名（table.column；schema.table 时为 schema.table.column），
+// 用于 Join 场景下消除主键列歧义（与租户 scope 的限定方式一致）。
+func (r *Repository[T]) qualifiedColumn(col string) string {
+	if r.meta.table == "" {
+		return col
+	}
+	return r.meta.table + "." + col
+}
+
 // queryRows / execSQL 统一执行入口（v1.7.5）：对实现 database.ObservedExecutor
 // 的 *database.DB/*database.Tx 走观测路径（DB 指标 + 慢 SQL 日志），否则回退通用 Executor。
 func (r *Repository[T]) queryRows(ctx context.Context, sqlStr string, args ...any) (database.Rows, error) {

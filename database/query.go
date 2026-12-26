@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -232,6 +233,27 @@ func quoteQualified(name string) (string, error) {
 	return strings.Join(q, "."), nil
 }
 
+// quoteTableQualified 表名限定标识符：单段或 schema.table（最多两段），
+// 与列路径（alias.column / schema.table.column，最多三段）区分，避免三段表名放行到执行期。
+func quoteTableQualified(name string) (string, error) {
+	if !strings.Contains(name, ".") {
+		return quote(name)
+	}
+	parts := strings.Split(name, ".")
+	if len(parts) != 2 {
+		return "", errIdentifier(name)
+	}
+	var q [2]string
+	for i, p := range parts {
+		pq, err := quote(p)
+		if err != nil {
+			return "", err
+		}
+		q[i] = pq
+	}
+	return q[0] + "." + q[1], nil
+}
+
 func (b *QueryBuilder) fail(err error) *QueryBuilder {
 	if b.err == nil {
 		b.err = err
@@ -248,9 +270,30 @@ func (b *QueryBuilder) checkIdent(kind, name string) string {
 	return q
 }
 
-// quoteTable 表名引号包裹（支持 schema.table 限定名）。
+// checkWriteIdent 写路径列名（INSERT 列清单 / UPDATE SET / Upsert 冲突与更新列 /
+// 自增列）强制单段标识符（不允许 table.col 限定），构建期即返回 invalid_argument。
+func (b *QueryBuilder) checkWriteIdent(kind, name string) string {
+	q, err := quote(name)
+	if err != nil {
+		b.fail(err)
+		return name
+	}
+	return q
+}
+
+// checkTableIdent 表名（含 Join 表）最多两段（schema.table），构建期校验。
+func (b *QueryBuilder) checkTableIdent(name string) string {
+	q, err := quoteTableQualified(name)
+	if err != nil {
+		b.fail(err)
+		return name
+	}
+	return q
+}
+
+// quoteTable 表名引号包裹（支持 schema.table 限定名，最多两段）。
 func (b *QueryBuilder) quoteTable() (string, error) {
-	return quoteQualified(b.table)
+	return quoteTableQualified(b.table)
 }
 
 // ---- 条件 ----
@@ -309,6 +352,18 @@ func (b *QueryBuilder) ScopeWhereCompare(col, op string, val any) *QueryBuilder 
 		return b
 	}
 	b.scopes = append(b.scopes, cond{conn: "AND", kind: condCmp, col: c, op: op, val: val})
+	return b
+}
+
+// ScopeWhereRaw 添加受保护的原生片段条件（AND 组合，位于全部用户条件括号之外，
+// 因此 WhereOr/WhereOrGroup 无法绕过）。占位符使用 ? 并按参数序号绑定 args
+// （与 WhereRaw 相同渲染规则）；仅用于 ScopeWhere/ScopeWhereCompare 无法表达的
+// 受保护条件（如复合 keyset 游标）。不接受空片段。
+func (b *QueryBuilder) ScopeWhereRaw(raw string, args ...any) *QueryBuilder {
+	if strings.TrimSpace(raw) == "" {
+		return b.fail(errs.NewError("invalid_argument", "ScopeWhereRaw 条件不能为空"))
+	}
+	b.scopes = append(b.scopes, cond{conn: "AND", kind: condRaw, raw: raw, vals: args})
 	return b
 }
 
@@ -878,7 +933,7 @@ func sortedMapKeys(data map[string]any) []string {
 	for k := range data {
 		keys = append(keys, k)
 	}
-	sortStrings(keys)
+	slices.Sort(keys)
 	return keys
 }
 
@@ -961,18 +1016,115 @@ func observeDB(metrics MetricsHook, logger *slog.Logger, threshold time.Duration
 
 func sqlOp(sql string) string {
 	s := strings.TrimSpace(sql)
-	switch {
-	case strings.HasPrefix(s, "SELECT"), strings.HasPrefix(s, "WITH"), strings.HasPrefix(s, "("):
+	if s == "" {
+		return "other"
+	}
+	if hasSQLPrefixKeyword(s, "WITH") {
+		main, cteWrite := scanWithOps(s)
+		if main != "" {
+			if main == "select" && cteWrite != "" {
+				return cteWrite
+			}
+			return main
+		}
+		if cteWrite != "" {
+			return cteWrite
+		}
 		return "select"
-	case strings.HasPrefix(s, "INSERT"):
+	}
+	upper := strings.ToUpper(s)
+	switch {
+	case strings.HasPrefix(upper, "SELECT"), strings.HasPrefix(s, "("):
+		return "select"
+	case strings.HasPrefix(upper, "INSERT"):
 		return "insert"
-	case strings.HasPrefix(s, "UPDATE"):
+	case strings.HasPrefix(upper, "UPDATE"):
 		return "update"
-	case strings.HasPrefix(s, "DELETE"):
+	case strings.HasPrefix(upper, "DELETE"):
 		return "delete"
 	default:
 		return "other"
 	}
+}
+
+func hasSQLPrefixKeyword(s, kw string) bool {
+	if len(s) < len(kw) || !strings.EqualFold(s[:len(kw)], kw) {
+		return false
+	}
+	if len(s) == len(kw) {
+		return true
+	}
+	c := s[len(kw)]
+	return (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_'
+}
+
+// scanWithOps 扫描 WITH 语句：返回顶层主语句动词与 CTE 体内首个写动词
+// （insert/update/delete；SELECT 不记为写）。跳过字符串、引号标识符与注释。
+func scanWithOps(s string) (mainVerb, cteWrite string) {
+	depth := 0
+	i := 0
+	n := len(s)
+	for i < n {
+		c := s[i]
+		switch {
+		case c == '\'' || c == '"' || c == '`':
+			q := c
+			i++
+			for i < n {
+				if s[i] == q {
+					if i+1 < n && s[i+1] == q {
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+		case c == '-' && i+1 < n && s[i+1] == '-':
+			for i < n && s[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < n && s[i+1] == '*':
+			i += 2
+			for i+1 < n && (s[i] != '*' || s[i+1] != '/') {
+				i++
+			}
+			if i+1 < n {
+				i += 2
+			} else {
+				i = n
+			}
+		case c == '(':
+			depth++
+			i++
+		case c == ')':
+			if depth > 0 {
+				depth--
+			}
+			i++
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_':
+			j := i + 1
+			for j < n && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z') || (s[j] >= '0' && s[j] <= '9') || s[j] == '_') {
+				j++
+			}
+			tok := strings.ToLower(s[i:j])
+			isDML := tok == "insert" || tok == "update" || tok == "delete"
+			if depth == 0 {
+				if isDML || tok == "select" {
+					if mainVerb == "" {
+						mainVerb = tok
+					}
+				}
+			} else if depth == 1 && isDML && cteWrite == "" {
+				cteWrite = tok
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	return mainVerb, cteWrite
 }
 
 // Get 取多行（TP select() 心智的对应物，ADR-002）。
@@ -1164,7 +1316,7 @@ func (b *QueryBuilder) Insert(ctx context.Context, data map[string]any) (int64, 
 	args := make([]any, 0, len(data))
 	phs := b.newPH(false)
 	for _, k := range keys {
-		cols = append(cols, b.checkIdent("列", k))
+		cols = append(cols, b.checkWriteIdent("列", k))
 		ph = append(ph, phs.next())
 		args = append(args, data[k])
 	}
@@ -1207,7 +1359,7 @@ func (b *QueryBuilder) InsertGetID(ctx context.Context, data map[string]any) (in
 	args := make([]any, 0, len(data))
 	phs := b.newPH(false)
 	for _, k := range keys {
-		cols = append(cols, b.checkIdent("列", k))
+		cols = append(cols, b.checkWriteIdent("列", k))
 		ph = append(ph, phs.next())
 		args = append(args, data[k])
 	}
@@ -1257,7 +1409,7 @@ func (b *QueryBuilder) Update(ctx context.Context, data map[string]any) (int64, 
 		return 0, errs.NewError("invalid_argument", "Update 数据不能为空")
 	}
 	for _, k := range sortedMapKeys(data) {
-		sets = append(sets, b.checkIdent("列", k)+" = "+phs.next())
+		sets = append(sets, b.checkWriteIdent("列", k)+" = "+phs.next())
 		args = append(args, data[k])
 	}
 	if b.err != nil {
@@ -1460,6 +1612,12 @@ func wrapDBMessage(err error, message string) error {
 			return errs.ErrUniqueViolation.WithCause(err)
 		case "40001", "40P01":
 			return errs.ErrDeadlock.WithCause(err)
+		case "57014":
+			return errs.ErrTimeout.WithCause(err)
+		case "42P10":
+			return errs.NewError("conflict",
+				"database: ON CONFLICT 冲突目标与唯一索引/约束不匹配（部分唯一索引需匹配 WHERE 谓词；可使用 UpsertWithOptions + WithConflictWhere）",
+				errs.WithCause(err)).WithMeta("sqlstate", "42P10")
 		}
 	}
 	return errs.Wrap(err, "internal_error", message)

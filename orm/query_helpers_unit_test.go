@@ -294,14 +294,14 @@ func TestChunkKeysetAndErrors(t *testing.T) {
 	if len(fe.queries) != 2 {
 		t.Fatalf("Chunk 查询次数=%d", len(fe.queries))
 	}
-	if sql := fe.queries[0].sql; !strings.Contains(sql, `ORDER BY "id" ASC LIMIT 2`) || strings.Contains(sql, `("id" >`) {
+	if sql := fe.queries[0].sql; !strings.Contains(sql, `ORDER BY "qh_user"."id" ASC LIMIT 2`) || strings.Contains(sql, `("id" >`) {
 		t.Fatalf("首块 SQL 不符: %s", sql)
 	}
 	sql2 := fe.queries[1].sql
-	if !strings.Contains(sql2, `("id" > $1)`) || len(fe.queries[1].args) != 1 || fe.queries[1].args[0] != int64(2) {
+	if !strings.Contains(sql2, `("qh_user"."id" > $1)`) || len(fe.queries[1].args) != 1 || fe.queries[1].args[0] != int64(2) {
 		t.Fatalf("第二块 keyset SQL/args 不符: %s args=%#v", sql2, fe.queries[1].args)
 	}
-	if !strings.Contains(sql2, `AND ("id" > $1)`) {
+	if !strings.Contains(sql2, `AND ("qh_user"."id" > $1)`) {
 		t.Fatalf("keyset 应为受保护范围条件: %s", sql2)
 	}
 
@@ -319,8 +319,8 @@ func TestChunkKeysetAndErrors(t *testing.T) {
 	if err := repoDesc.Query(ctx).OrderBy("id", orm.Desc).Chunk(ctx, 1, func([]qhUser) error { return nil }); err != nil {
 		t.Fatalf("Desc Chunk: %v", err)
 	}
-	if len(feDesc.queries) != 2 || !strings.Contains(feDesc.queries[0].sql, `ORDER BY "id" DESC LIMIT 1`) ||
-		!strings.Contains(feDesc.queries[1].sql, `("id" < $1)`) || feDesc.queries[1].args[0] != int64(9) {
+	if len(feDesc.queries) != 2 || !strings.Contains(feDesc.queries[0].sql, `ORDER BY "qh_user"."id" DESC LIMIT 1`) ||
+		!strings.Contains(feDesc.queries[1].sql, `("qh_user"."id" < $1)`) || feDesc.queries[1].args[0] != int64(9) {
 		t.Fatalf("Desc keyset 不符: %#v", feDesc.queries)
 	}
 
@@ -337,7 +337,7 @@ func TestChunkKeysetAndErrors(t *testing.T) {
 	if err := orm.New[qhUser](feOr).Query(ctx).Where("status", 1).WhereOr("status", 2).Chunk(ctx, 1, func([]qhUser) error { return nil }); err != nil {
 		t.Fatalf("WhereOr Chunk: %v", err)
 	}
-	if len(feOr.queries) != 2 || !strings.Contains(feOr.queries[1].sql, `AND ("id" > $3)`) || len(feOr.queries[1].args) != 3 || feOr.queries[1].args[2] != int64(1) {
+	if len(feOr.queries) != 2 || !strings.Contains(feOr.queries[1].sql, `AND ("qh_user"."id" > $3)`) || len(feOr.queries[1].args) != 3 || feOr.queries[1].args[2] != int64(1) {
 		t.Fatalf("WhereOr keyset 未受保护: sql=%s args=%#v", feOr.queries[1].sql, feOr.queries[1].args)
 	}
 

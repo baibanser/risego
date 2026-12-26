@@ -19,7 +19,10 @@ func RequestTimeout(d time.Duration) risego.Middleware {
 		return func(c *risego.Context) error {
 			ctx, cancel := context.WithTimeout(c.Context, d)
 			defer cancel()
-			c.Context = ctx // Context 内嵌字段可直接替换（文档 03 §4.1）
+			// 同步替换 c.Context 与 Request().Context()，并在 next 返回后恢复，
+			// 避免外层中间件/正常完成后的请求看到已取消的临时 context（ADR-102）。
+			restore := c.SetContext(ctx)
+			defer restore()
 			return next(c)
 		}
 	}
@@ -33,7 +36,11 @@ func BodyLimit(n int64) risego.Middleware {
 	}
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
-			c.Request().Body = http.MaxBytesReader(c.Writer(), c.Request().Body, n)
+			// 统一经 Context.SetBodyLimit：即使表单预解析发生在本中间件之前，
+			// 也按最严上限拒绝超限请求（ADR-102）。
+			if err := c.SetBodyLimit(n); err != nil {
+				return err
+			}
 			return next(c)
 		}
 	}

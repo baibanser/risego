@@ -28,29 +28,44 @@ import (
 type Context struct {
 	context.Context
 
-	app        *App
-	req        *http.Request
-	w          http.ResponseWriter
-	resp       *Response
-	requestID  string
-	pattern    string
-	traceID    string
-	locale     string
-	tenantID   tenant.ID
-	logger     atomic.Pointer[slog.Logger] // P-05：惰性装配缓存（并发安全）
-	formParsed bool
-	formErr    error
-	jsonBody   map[string]any
-	jsonErr    error
-	jsonParsed bool
-	bodyRead   bool
-	bodyBytes  []byte
-	bodyErr    error
-	queryVals  url.Values
-	queryLoad  bool
-	errHandled bool
-	sess       *session.Session
-	user       any
+	app          *App
+	req          *http.Request
+	w            http.ResponseWriter
+	resp         *Response
+	requestID    string
+	pattern      string
+	traceID      string
+	locale       string
+	tenantID     tenant.ID
+	logger       atomic.Pointer[slog.Logger] // P-05：惰性装配缓存（并发安全）
+	bodyLimit    int64                       // 已声明的最严请求体上限（BodyLimit；0 = 仅全局 WithMaxUpload 上限）
+	bodyConsumed int64                       // 请求体已读取字节数（含表单预解析；供后置 BodyLimit 校验）
+	formParsed   bool
+	formErr      error
+	jsonBody     map[string]any
+	jsonErr      error
+	jsonParsed   bool
+	bodyRead     bool
+	bodyBytes    []byte
+	bodyErr      error
+	queryVals    url.Values
+	queryLoad    bool
+	errHandled   bool
+	sess         *session.Session
+	user         any
+	// userClearer 缓存最近一次主体的“清除上下文”能力（*auth.Principal 实现），
+	// 用于 SetUser(nil)/切换到无 WithContext 的自定义主体时清除旧 Principal（SEC-02）。
+	userClearer interface {
+		ClearContext(context.Context) context.Context
+	}
+	// identityGen 每次 SetUser/SetTenantID 变化递增，供 SetContext.restore 判断内层是否
+	// 改写身份并保留身份上下文（COR-01），无身份变化时恢复零分配（PERF-01）。
+	identityGen uint64
+	// ctxGen/reqCtxGen 惰性物化 Request().Context()（PERF-01）：replaceContext 只递增
+	// ctxGen，Request() 在二者不一致时才执行一次 req.WithContext，从而合并同请求内
+	// Trace/RequestTimeout/SetUser/SetTenantID 的多层 context 写入为至多一次堆拷贝。
+	ctxGen    uint64
+	reqCtxGen uint64
 	// uploadClosers 请求内 Context.File 打开的文件句柄，请求结束统一关闭。
 	uploadClosers  []io.Closer
 	allowedMethods []string // 405 包络可用方法（P-06：预编译 handler 从 Context 读取）
@@ -67,6 +82,8 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 	c.Context = r.Context()
 	c.resp.reset()
 	c.requestID = requestID
+	c.bodyLimit = 0
+	c.bodyConsumed = 0
 	c.formParsed = false
 	c.formErr = nil
 	c.jsonBody = nil
@@ -80,6 +97,10 @@ func (c *Context) reset(app *App, w http.ResponseWriter, r *http.Request, reques
 	c.errHandled = false
 	c.sess = nil
 	c.user = nil
+	c.userClearer = nil
+	c.identityGen = 0
+	c.ctxGen = 1
+	c.reqCtxGen = 1
 	c.uploadClosers = nil
 	c.allowedMethods = nil
 	c.pattern = ""
@@ -100,7 +121,90 @@ func (c *Context) query() url.Values {
 	return c.queryVals
 }
 
-func (c *Context) Request() *http.Request { return c.req }
+// Request 返回当前请求；若内嵌 context.Context 已变化且尚未物化，则先同步到
+// Request().Context()（PERF-01 惰性物化，通常每请求至多一次 http.Request 浅拷贝）。
+func (c *Context) Request() *http.Request {
+	if c.req != nil && c.reqCtxGen != c.ctxGen {
+		c.req = c.req.WithContext(c.Context)
+		c.reqCtxGen = c.ctxGen
+	}
+	return c.req
+}
+
+// SetContext 同时替换内嵌 context.Context 与 Request().Context()，并返回恢复函数。
+// 请求级 context 中间件（RequestTimeout/Trace 等）应 defer restore()。
+// 恢复时只撤销本次临时 context（deadline/span 等），保留内层通过 SetUser/SetTenantID
+// 写入的身份与租户，使外层观测读取 c.Context / Request().Context() / c.User() 一致
+// （COR-01/PERF-01）；任何对 context 的改写都应经本方法（或 SetUser/SetTenantID），
+// 不要直接赋值 c.Context 字段（否则 Request().Context() 不会同步）。
+func (c *Context) SetContext(ctx context.Context) (restore func()) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	prev := c.Context
+	prevReq := c.req
+	prevGen := c.ctxGen
+	prevReqGen := c.reqCtxGen
+	prevIdentity := c.identityGen
+	c.replaceContext(ctx)
+	return func() {
+		restored := prev
+		identityChanged := c.identityGen != prevIdentity
+		if identityChanged {
+			restored = c.contextWithIdentity(prev)
+		}
+		c.Context = restored
+		cur := c.req
+		if prevReq != nil && cur != nil && prevReq != cur {
+			// 内层物化过 Request()：回写 Body/Form 等可变字段并复用进入前指针。
+			prevReq.Body = cur.Body
+			prevReq.GetBody = cur.GetBody
+			prevReq.Form = cur.Form
+			prevReq.PostForm = cur.PostForm
+			prevReq.MultipartForm = cur.MultipartForm
+			c.req = prevReq
+		}
+		if !identityChanged {
+			// 精确恢复进入前的物化状态：prevReq 已携带 prev 时不标脏（零拷贝）；
+			// 若进入前本就有未物化写入则保持 dirty，稍后 Request() 再同步。
+			c.ctxGen = prevGen
+			c.reqCtxGen = prevReqGen
+			return
+		}
+		// 身份有变化：restored 为重建后的 context，标脏以便 Request() 惰性物化。
+		c.ctxGen++
+		c.reqCtxGen = 0
+	}
+}
+
+// replaceContext 内部唯一 context 写入入口：更新内嵌 Context 并标脏请求上下文；
+// Request().Context() 在下次 Request() 时按需物化（PERF-01 惰性物化）。
+func (c *Context) replaceContext(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.Context = ctx
+	c.ctxGen++
+}
+
+// contextWithIdentity 在 base 上重建当前请求身份（主体/租户），供 SetContext 恢复外层
+// 观测时保留内层写入的身份（COR-01）。
+func (c *Context) contextWithIdentity(base context.Context) context.Context {
+	ctx := base
+	if c.user != nil {
+		if binder, ok := c.user.(interface {
+			WithContext(context.Context) context.Context
+		}); ok {
+			ctx = binder.WithContext(ctx)
+		}
+	} else if c.userClearer != nil {
+		ctx = c.userClearer.ClearContext(ctx)
+	}
+	if c.tenantID != "" {
+		ctx = tenant.WithID(ctx, c.tenantID)
+	}
+	return ctx
+}
 
 // Writer 返回底层原始 http.ResponseWriter，仅供 http.MaxBytesReader 包装请求体或 WrapHTTP
 // 桥接外部 handler 等适配场景作参数传入；切勿直接向它写响应体/Header（会绕过 D09 缓冲模型，
@@ -202,14 +306,94 @@ func (c *Context) SetLocale(l string) { c.locale = l }
 func (c *Context) Session() *session.Session { return c.sess }
 
 // SetUser 由框架中间件装配认证用户（文档 03 §4.2）。
-func (c *Context) SetUser(u any) { c.user = u }
+// 当 u 实现 WithContext(context.Context) context.Context（如 *auth.Principal）时
+// 同步内嵌 context.Context 与 Request().Context()，保证 c.User() 与 auth.CurrentUser
+// 单一数据源一致；SetUser(nil) 或切换到自定义主体时会显式清除旧 Principal，避免
+// 残留旧权限（ADR-102/SEC-02/COR-01）。
+func (c *Context) SetUser(u any) {
+	old := c.user
+	ctx := c.Context
+	clearOld := func() {
+		if old != nil {
+			if clearer, ok := old.(interface {
+				ClearContext(context.Context) context.Context
+			}); ok {
+				ctx = clearer.ClearContext(ctx)
+				c.userClearer = clearer
+				return
+			}
+		}
+		if c.userClearer != nil {
+			ctx = c.userClearer.ClearContext(ctx)
+		}
+	}
+	if u != nil {
+		if binder, ok := u.(interface {
+			WithContext(context.Context) context.Context
+		}); ok {
+			clearOld()
+			ctx = binder.WithContext(ctx)
+		} else {
+			clearOld()
+		}
+		c.user = u
+	} else {
+		clearOld()
+		c.user = nil
+	}
+	c.identityGen++
+	c.replaceContext(ctx)
+}
 
 // TenantID 当前请求租户（middleware.TenantFromClaim/RequireTenant 装配；未设置为空）。
 // 跨层授权/数据隔离必须以标准 context.Context 的 tenant.FromContext/Require 为准。
 func (c *Context) TenantID() tenant.ID { return c.tenantID }
 
-// SetTenantID 由框架中间件装配租户（同时应写入 tenant.WithID(c.Context, id)）。
-func (c *Context) SetTenantID(id tenant.ID) { c.tenantID = id }
+// SetTenantID 由框架中间件装配租户；同步 tenant.WithID(c.Context, id) 与
+// Request().Context()，保证 c.TenantID() 与 tenant.FromContext(c)/tenant.Require(c)
+// 单一数据源一致（ADR-102/COR-01）。
+func (c *Context) SetTenantID(id tenant.ID) {
+	c.tenantID = id
+	c.identityGen++
+	c.replaceContext(tenant.WithID(c.Context, id))
+}
+
+// SetBodyLimit 收紧当前请求体的最严上限（由 middleware.BodyLimit 调用；业务层优先直接
+// 使用该中间件）。无论调用顺序在表单预解析之前或之后均生效：上限只收紧不放松；
+// 若请求体已被提前读取且超过 n，返回 *http.MaxBytesError（映射 413 payload_too_large）。
+func (c *Context) SetBodyLimit(n int64) error {
+	if n <= 0 {
+		return errInvalid("请求体上限必须 > 0")
+	}
+	if c.bodyLimit > 0 && n >= c.bodyLimit {
+		return nil
+	}
+	c.bodyLimit = n
+	if c.bodyConsumed > n {
+		return &http.MaxBytesError{Limit: n}
+	}
+	if c.req != nil && c.req.Body != nil && c.req.Body != http.NoBody && !c.bodyRead && !c.formParsed {
+		remaining := n - c.bodyConsumed
+		// remaining == 0 表示已恰好读满上限：不立即报错，继续包一层 limit=0 的
+		// MaxBytesReader，仅在后续再次读出字节时才返回 MaxBytesError（COR-05）。
+		c.req.Body = http.MaxBytesReader(c.w, c.req.Body, remaining)
+	}
+	return nil
+}
+
+// bodyCountingReadCloser 统计请求体已读取字节（含 CSRF 等提前表单解析）。
+type bodyCountingReadCloser struct {
+	r io.ReadCloser
+	n *int64
+}
+
+func (b *bodyCountingReadCloser) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	*b.n += int64(n)
+	return n, err
+}
+
+func (b *bodyCountingReadCloser) Close() error { return b.r.Close() }
 
 // RoutePattern 命中的路由模板（如 /users/{id}）；未命中为 ""。
 // 指标标签使用模板防高基数（总纲 §11.2）。

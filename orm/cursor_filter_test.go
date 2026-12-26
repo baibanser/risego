@@ -169,6 +169,7 @@ func TestBuilderCursorPaginateSQLClonesBuilder(t *testing.T) {
 	fe := &fakeExec{}
 	repo := orm.New[CursorItem](fe)
 	b := repo.Query(context.Background()).
+		Field("orm_cursor_item.id", "orm_cursor_item.name").
 		Join("other", database.On("orm_cursor_item.id", "=", "other.item_id")).
 		Where("tenant_id", 7).
 		OrderBy("name", database.Desc).
@@ -178,7 +179,7 @@ func TestBuilderCursorPaginateSQLClonesBuilder(t *testing.T) {
 	}
 	sql := fe.querySQL[0]
 	for _, want := range []string{
-		`JOIN "other"`, `"tenant_id"`, `ORDER BY "id" ASC`, `LIMIT 6`,
+		`JOIN "other"`, `"tenant_id"`, `ORDER BY "orm_cursor_item"."id" ASC`, `LIMIT 6`,
 	} {
 		if !strings.Contains(sql, want) {
 			t.Fatalf("cursor SQL 缺少 %q: %s", want, sql)
@@ -287,7 +288,7 @@ func TestCursorPaginateFieldSelectionValidation(t *testing.T) {
 		t.Fatalf("UUID 完整选列应成功: %v", err)
 	}
 	usql := ufe.querySQL[0]
-	if !strings.Contains(usql, `ORDER BY "created_at" ASC, "id" ASC`) || !strings.Contains(usql, `LIMIT 6`) {
+	if !strings.Contains(usql, `ORDER BY "orm_uuid_cursor_item"."created_at" ASC, "orm_uuid_cursor_item"."id" ASC`) || !strings.Contains(usql, `LIMIT 6`) {
 		t.Fatalf("UUID 游标 SQL 异常: %s", usql)
 	}
 }

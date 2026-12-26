@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"compress/gzip"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,31 +21,40 @@ func Compress() risego.Middleware {
 	return func(next risego.Handler) risego.Handler {
 		return func(c *risego.Context) error {
 			err := next(c)
-			if err != nil {
-				return err
-			}
 			resp := c.Response()
 			if resp.Committed() {
-				return nil
+				return err
+			}
+			// 内层 wrapMapped 已把 handler 返回的 error 映射为缓冲响应（JSON 错误包络）；
+			// Compress 按最终缓冲响应属性决定是否压缩，而非因 err != nil 跳过（ADR-102）。
+			status := resp.Status()
+			if status == http.StatusNoContent || status == http.StatusNotModified ||
+				status == http.StatusPartialContent ||
+				(status >= 100 && status < 200) {
+				return err
 			}
 			ct := resp.Header().Get("Content-Type")
 			if !compressible(ct) {
-				return nil
+				return err
 			}
-			// Vary 对可压缩响应始终设置（无论最终是否压缩）
-			resp.Header().Add("Vary", "Accept-Encoding")
+			// Vary 对可压缩响应始终设置（无论最终是否压缩）；已有同名令牌时不重复追加。
+			addVaryAcceptEncoding(resp.Header())
+			// 已由 handler/其他中间件设置编码的响应不得二次压缩
+			if resp.Header().Get("Content-Encoding") != "" {
+				return err
+			}
 			enc := parseAcceptEncoding(c.Request().Header.Get("Accept-Encoding"))
 			if enc == "" || len(resp.Body()) < 256 {
-				return nil
+				return err
 			}
 			compressed, ok := compressBody(enc, resp.Body())
 			if !ok {
-				return nil // 压缩失败降级为原文
+				return err // 压缩失败降级为原文
 			}
 			resp.SetBody(compressed)
 			resp.Header().Set("Content-Encoding", enc)
 			resp.Header().Del("Content-Length") // 长度变化，交由底层重算
-			return nil
+			return err
 		}
 	}
 }
@@ -146,4 +156,17 @@ func acceptedEncoding(params string) bool {
 
 func compressible(ct string) bool {
 	return strings.HasPrefix(ct, "application/json") || strings.HasPrefix(ct, "text/")
+}
+
+// addVaryAcceptEncoding 仅在 Vary 中尚无 Accept-Encoding 令牌时追加，避免重复头值。
+func addVaryAcceptEncoding(h http.Header) {
+	for _, v := range h.Values("Vary") {
+		for _, part := range strings.Split(v, ",") {
+			part = strings.TrimSpace(part)
+			if part == "*" || strings.EqualFold(part, "Accept-Encoding") {
+				return
+			}
+		}
+	}
+	h.Add("Vary", "Accept-Encoding")
 }

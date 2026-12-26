@@ -36,6 +36,11 @@ func StartScheduler(ctx context.Context) error {
 
 生产独立进程推荐用 CLI `schedule:run`（支持 `--once` 单次触发，便于 cron/k8s CronJob 调度）而非在每个 Web 实例内同时跑调度循环。
 
+## 停机与错误汇总
+- `Runner.Run` 在 `WithShutdownTimeout` 宽限期满后取消任务 ctx 并做同长度硬等待，任务仍不退出会返回 `timeout` 错误（未退出 goroutine 仍在后台运行，业务应确保任务响应 ctx）。
+- 进程内挂 `App.OnShutdown(StageScheduler)` 时，hook 应取消 Run 的 ctx 并返回 `runner.Run(ctx)` 的 error，使其纳入 App shutdown 错误汇总；`WithShutdownTimeout` 必须严格小于 App `StageScheduler` 预算。
+- `Runner.RunOnce(ctx)` 的任务 ctx 继承调用方取消，适合 `--once`/脚本限时巡检。
+
 ## 常见反例
 - 多实例 Web 内嵌调度却不开互斥锁（导致任务被并发执行 N 次）。
 - 把秒级 6 段 Cron 当 5 段 Cron 传入（使用标准 5 段 `分 时 日 月 周`）。

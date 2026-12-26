@@ -516,7 +516,7 @@ func main() {
 	skills := flag.String("skills", ".agents/skills", "Skill 目录")
 	surfacePath := flag.String("surface", "api-surface.json", "API 面清单（支持逗号分隔多个）")
 	version := flag.String("version", "", "当前发布版本（如 v1.4.0；空则跳过版本下限校验）")
-	releaseTag := flag.String("release-tag", "", "当前发布 tag（如 v2.1.3）：启用按每个 Skill 声明版本解析对应 tag 发布面的符号可达性校验")
+	releaseTag := flag.String("release-tag", "", "当前发布 tag（如 v2.1.4）：启用按每个 Skill 声明版本解析对应 tag 发布面的符号可达性校验")
 	flag.Parse()
 
 	var release *releaseCheck
