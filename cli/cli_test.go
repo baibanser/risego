@@ -1,7 +1,9 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -385,5 +387,72 @@ func TestOptionsCommandsPanics(t *testing.T) {
 			}()
 			_ = cli.NewRootCommand(cli.Options{Commands: tc.opts})
 		})
+	}
+}
+
+// ADR-098：CheckEnv 与 config:check --json 问题信封覆盖缺失/弱密钥与配置目录异常分支。
+func TestCheckEnvAndConfigCheckJSONProblems(t *testing.T) {
+	t.Setenv("RISEGO_TEST_REQUIRED", "")
+	t.Setenv("RISEGO_TEST_SECRET_A", "")
+	t.Setenv("RISEGO_TEST_SECRET_B", "short")
+	problems := cli.CheckEnv(
+		[]string{"RISEGO_TEST_REQUIRED"},
+		map[string]int{"RISEGO_TEST_SECRET_A": 32, "RISEGO_TEST_SECRET_B": 32},
+	)
+	if len(problems) != 3 {
+		t.Fatalf("CheckEnv problems=%v, want 3", problems)
+	}
+	if !strings.Contains(problems[0], "缺少环境变量") || !strings.Contains(strings.Join(problems, ";"), "强度不足") {
+		t.Fatalf("CheckEnv 问题文案不符: %v", problems)
+	}
+
+	root := cli.NewRootCommand(cli.Options{
+		RequiredEnv: []string{"RISEGO_TEST_REQUIRED"},
+		SecretEnv:   map[string]int{"RISEGO_TEST_SECRET_B": 32},
+		ConfigDir:   filepath.Join(t.TempDir(), "missing-config"),
+	})
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"config:check", "--json"})
+	err := root.Execute()
+	if err == nil {
+		t.Fatal("config:check --json 在缺环境变量与配置目录时应返回错误")
+	}
+	var payload struct {
+		OK        bool     `json:"ok"`
+		Code      string   `json:"code"`
+		Status    int      `json:"status"`
+		Problems  []string `json:"problems"`
+		YAMLFiles []string `json:"yaml_files"`
+	}
+	if uerr := json.Unmarshal(out.Bytes(), &payload); uerr != nil {
+		t.Fatalf("错误 JSON 信封解析失败: %v\n%s", uerr, out.String())
+	}
+	if payload.OK || payload.Code != "invalid_argument" || payload.Status == 0 || len(payload.Problems) < 2 {
+		t.Fatalf("错误 JSON 信封字段不符: %+v", payload)
+	}
+}
+
+// ADR-098：view:list --json 在未启用模板系统时返回 ok:true 空列表信封。
+func TestViewListJSONWhenDisabled(t *testing.T) {
+	root := cli.NewRootCommand(cli.Options{App: testApp()})
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"view:list", "--json"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("view:list --json: %v", err)
+	}
+	var payload struct {
+		OK      bool `json:"ok"`
+		Enabled bool `json:"enabled"`
+		Count   int  `json:"count"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatalf("输出不是合法 JSON: %v\n%s", err, out.String())
+	}
+	if !payload.OK || payload.Enabled || payload.Count != 0 {
+		t.Fatalf("未启用模板系统的 view:list --json 信封不符: %+v", payload)
 	}
 }

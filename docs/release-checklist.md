@@ -152,7 +152,8 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
 | v1.7.24 | 2026-12-19 | 多模块与 ORM 开发体验专项整改（阶段一至三，ADR-058–061）：模块路由/`--dir`/原子生成/`make:module`/多模块示例；CRUD PUT/PATCH 三态与 `:nullable`；查询严格范围模式 opt-in、租户关系 fail-closed、ORM 文档示例 doctest 校验 | 无移除/0 签名变更，新增 8 个导出符号（1.x 兼容）；`release-check`、全量/race/集成/doctest/mkdocs strict/API 门禁通过 |
 | v2.0.1 | 2026-12-21 | 生产级质量收尾整改（安全扫描 fail-open、ADR/文档校准、版本工程、验证矩阵）；PostgreSQL 支持范围收窄为 18 | 无公开 API 移除/签名变更；本地验证矩阵与 `v1.8.2 → v2.0.1` 升级样例通过，见 `docs/audit/v2.0.1-verification.md` |
 | v2.0.2 | 2026-12-21 | ORM 与 PostgreSQL 18 深度专项审计整改：无符号整型主键 Save panic、CreateAll 部分失败影响行数、批量 ID 去重、深层嵌入字段构造期报错；新增开发手册 | 无公开 API 移除/签名变更；行为变更见 CHANGELOG 升级说明与 `docs/migration/v1-to-v2.md` §7；门禁与验证证据见 `docs/audit/v2.0.2-verification.md` |
-| v2.1.2 | 2026-12-26 | 复审治理（ADR-098）与数据层专项审查治理（ADR-099）：`.env` 加载/AI 资产与 CLI JSON 门禁对齐；迁移双向 checksum 与先规划后执行、写路径 fail-closed、JSONPath 类型化、缓存锁命名空间隔离、观测与 Schema 收口 | 无移除/0 签名变更（纯增量新增）；行为收紧见 CHANGELOG v2.1.2 升级说明；验证记录见 `docs/audit/v2.1.1-remediation.md` |
+| v2.1.2（未完成发布） | 2026-12-26 | 复审治理（ADR-098）与数据层专项审查治理（ADR-099）：`.env` 加载/AI 资产与 CLI JSON 门禁对齐；迁移双向 checksum 与先规划后执行、写路径 fail-closed、JSONPath 类型化、缓存锁命名空间隔离、观测与 Schema 收口 | CI quality 分项覆盖率棘轮回归（config/cli/migrate），标签保留不移动；替代版本 v2.1.3 |
+| v2.1.3 | 2026-12-26 | 替代发布：同 v2.1.2 治理内容 + 补齐 config/cli/migrate 覆盖率回归测试 | 无移除/0 签名变更（纯增量新增）；行为收紧见 CHANGELOG v2.1.2 升级说明；验证记录见 `docs/audit/v2.1.1-remediation.md` |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

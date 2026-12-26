@@ -121,3 +121,54 @@ func mustUnsetenv(t *testing.T, key string) {
 		t.Fatalf("unset %s: %v", key, err)
 	}
 }
+
+// TestParseDotenvLineBranches：纯函数覆盖注释/BOM/export/引号/转义/行尾注释与非法行分支。
+func TestParseDotenvLineBranches(t *testing.T) {
+	cases := []struct {
+		line string
+		key  string
+		val  string
+		ok   bool
+		bad  bool
+	}{
+		{"\ufeff# comment", "", "", false, false},
+		{"   ", "", "", false, false},
+		{"NO_EQUALS", "", "", false, false},
+		{"=val", "", "", false, false},
+		{"1BAD=val", "", "", false, true},
+		{"a-b=val", "", "", false, true},
+		{"export RISEGO_A=", "RISEGO_A", "", true, false},
+		{"RISEGO_B='single # keep'", "RISEGO_B", "single # keep", true, false},
+		{"RISEGO_C='unclosed", "", "", false, true},
+		{`RISEGO_D="a\nb\tc\r\\\"\q"`, "RISEGO_D", "a\nb\tc\r\\\"\\q", true, false},
+		{`RISEGO_E="unclosed`, "", "", false, true},
+		{"RISEGO_F=postgres://u:p#w@localhost:5432/db # comment", "RISEGO_F", "postgres://u:p#w@localhost:5432/db", true, false},
+		{"RISEGO_G=value\t# tab comment", "RISEGO_G", "value", true, false},
+		{"RISEGO_H=value\tno-hash", "RISEGO_H", "value\tno-hash", true, false},
+	}
+	for _, tc := range cases {
+		key, val, ok, err := parseDotenvLine(tc.line)
+		if (err != nil) != tc.bad {
+			t.Fatalf("parseDotenvLine(%q) err=%v, want bad=%v", tc.line, err, tc.bad)
+		}
+		if tc.bad {
+			continue
+		}
+		if key != tc.key || val != tc.val || ok != tc.ok {
+			t.Fatalf("parseDotenvLine(%q) = (%q,%q,%v), want (%q,%q,%v)", tc.line, key, val, ok, tc.key, tc.val, tc.ok)
+		}
+	}
+}
+
+// TestUnescapeDotenvQuotedBranches：覆盖无反斜杠、尾随反斜杠与全部转义字符。
+func TestUnescapeDotenvQuotedBranches(t *testing.T) {
+	if got := unescapeDotenvQuoted("plain"); got != "plain" {
+		t.Fatalf("plain: %q", got)
+	}
+	if got := unescapeDotenvQuoted(`trailing\`); got != `trailing\` {
+		t.Fatalf("trailing backslash: %q", got)
+	}
+	if got := unescapeDotenvQuoted(`a\nb\rc\td\\e\"f\z`); got != "a\nb\rc\td\\e\"f\\z" {
+		t.Fatalf("escapes: %q", got)
+	}
+}

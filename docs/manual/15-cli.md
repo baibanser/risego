@@ -46,7 +46,7 @@ class SyncUsers extends Command {
 ### 16.1 两套入口与安装
 
 ```bash
-go install github.com/baibanser/risego/v2/cmd/rise@v2.1.2
+go install github.com/baibanser/risego/v2/cmd/rise@v2.1.3
 rise version                       # 显示 CLI 版本（也是模板版本基准）
 rise new myapp --module github.com/you/myapp
 rise new myapi --template api      # minimal（默认）/ api / web / admin

@@ -134,7 +134,7 @@ func writeTempModule(tmp, root string) error {
 		}
 	}
 	// 临时模块使用唯一的 module 名，并通过 replace 指向仓库根；引用版本号仅占位。
-	gomod := fmt.Sprintf("module risegodocs\n\ngo %s\n\nrequire github.com/baibanser/risego/v2 v2.1.2\n\nreplace github.com/baibanser/risego/v2 => %s\n",
+	gomod := fmt.Sprintf("module risegodocs\n\ngo %s\n\nrequire github.com/baibanser/risego/v2 v2.1.3\n\nreplace github.com/baibanser/risego/v2 => %s\n",
 		goVersion, root)
 	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(gomod), 0o600); err != nil { //nolint:gosec // tmp 来自 os.MkdirTemp 私有目录，文件名为固定常量
 		return err

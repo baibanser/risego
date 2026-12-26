@@ -28,7 +28,7 @@ Starter 模板：`rise new myapp --template minimal|api|web|admin`（`minimal` �
 
 ## 版本
 
-当前：v2.1.2（基于 v2.1.1 的复审治理与数据层专项治理：ADR-098/099，`.env` 运行时显式加载、应用 AI 资产与 CLI JSON 门禁对齐、迁移双向 checksum 与先规划后执行、写路径 fail-closed、JSONPath 类型化、缓存锁命名空间隔离与观测/Schema 收口；公开导出 API 纯增量新增，行为收紧项见 CHANGELOG 升级说明；强隔离 AI 复跑与外部采用仍待完成）。
+当前：v2.1.3（基于 v2.1.1 的复审治理与数据层专项治理：ADR-098/099，`.env` 运行时显式加载、应用 AI 资产与 CLI JSON 门禁对齐、迁移双向 checksum 与先规划后执行、写路径 fail-closed、JSONPath 类型化、缓存锁命名空间隔离与观测/Schema 收口；公开导出 API 纯增量新增，行为收紧项见 CHANGELOG 升级说明；强隔离 AI 复跑与外部采用仍待完成）。
 
 历史：v1.7.16（CI MinIO 下载源修复、公开只读 API 与 OpenAPI 安全声明）。
 
