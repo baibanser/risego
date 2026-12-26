@@ -154,7 +154,8 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
 | v2.0.2 | 2026-12-21 | ORM 与 PostgreSQL 18 深度专项审计整改：无符号整型主键 Save panic、CreateAll 部分失败影响行数、批量 ID 去重、深层嵌入字段构造期报错；新增开发手册 | 无公开 API 移除/签名变更；行为变更见 CHANGELOG 升级说明与 `docs/migration/v1-to-v2.md` §7；门禁与验证证据见 `docs/audit/v2.0.2-verification.md` |
 | v2.1.2（未完成发布） | 2026-12-26 | 复审治理（ADR-098）与数据层专项审查治理（ADR-099）：`.env` 加载/AI 资产与 CLI JSON 门禁对齐；迁移双向 checksum 与先规划后执行、写路径 fail-closed、JSONPath 类型化、缓存锁命名空间隔离、观测与 Schema 收口 | CI quality 分项覆盖率棘轮回归（config/cli/migrate），标签保留不移动；替代版本 v2.1.3 |
 | v2.1.3 | 2026-12-26 | 替代发布：同 v2.1.2 治理内容 + 补齐 config/cli/migrate 覆盖率回归测试 | 无移除/0 签名变更（纯增量新增）；行为收紧见 CHANGELOG v2.1.2 升级说明；验证记录见 `docs/audit/v2.1.1-remediation.md` |
-| v2.1.4 | 2026-12-26 | 综合评审治理（ADR-100/101/102/103）：数据层专项与复审残余、架构/性能/统一性与基础设施双链、四维正确性/安全/性能/可维护性整改 | 无移除/0 签名变更（纯增量新增）；行为收紧见 CHANGELOG v2.1.4 升级说明 |
+| v2.1.4（未完成发布） | 2026-12-26 | 综合评审治理（ADR-100/101/102/103）：数据层专项与复审残余、架构/性能/统一性与基础设施双链、四维正确性/安全/性能/可维护性整改 | CI quality 与 cross-platform (macOS) 的 `migrate/review_v213_test.go` 两用例失败（catalog 查询未隔离 schema、未遵循 `-short`）；标签保留不移动；替代版本 v2.1.5 |
+| v2.1.5 | 2026-12-26 | 替代发布：同 v2.1.4 治理内容 + 修复 `migrate/review_v213_test.go` 测试隔离与 `-short` 门禁 | 无移除/0 签名变更（纯增量新增）；行为收紧见 CHANGELOG v2.1.4 升级说明 |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

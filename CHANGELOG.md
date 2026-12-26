@@ -2,6 +2,15 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.1.5] — 2026-12-26 替代发布：修复 v2.1.4 的 CI 门禁
+
+> `v2.1.4` tag 已推送但远端 Actions `quality` 与 `cross-platform (macOS)` 的 `Unit tests` 失败（新增用例 `migrate/review_v213_test.go`）。按“标签只增不改”政策不移动 `v2.1.4`，由 `v2.1.5` 替代发布；功能、公开 API 与 `v2.1.4` 相同，仅修复测试隔离与 `-short` 门禁。
+
+### Fixed
+
+- 修复 `TestReviewV213StatusMissingTableReadOnly` 的 `information_schema.tables` 查询未按 `current_schema()` 过滤，导致 `go test ./...` 并发执行多包 PostgreSQL 测试时误统计其他 schema 的 `rise_migrations` 表。
+- 修复 `TestReviewV213MultiSearchPathSingleVersionTable` 的目录查询未限定被测 `schemaA`/`schemaB`、且未遵循 `-short` 跳过语义，导致 macOS `-short` 作业连接本地 PostgreSQL 失败、Linux CI 误统计其他并发测试 schema 的版本表。
+
 ## [v2.1.4] — 2026-12-26 综合评审治理（ADR-100/101/102/103）
 
 > 本版汇总三轮审查治理：数据层专项与复审残余（ADR-100/101）、架构/性能/统一性（ADR-102）、四维正确性/安全/性能/可维护性（ADR-103）。公开 API 仅纯增量新增，无移除/签名变更；行为收紧与迁移说明见各节。

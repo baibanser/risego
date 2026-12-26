@@ -60,7 +60,7 @@ func TestReviewV213StatusMissingTableReadOnly(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Applied {
 		t.Fatalf("缺表 Status 应全部未应用: %+v %v", rows, err)
 	}
-	tables, err := db.QueryRaw(ctx, `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_name = 'rise_migrations'`)
+	tables, err := db.QueryRaw(ctx, `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'rise_migrations'`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +77,9 @@ func v213RandHex(n int) string {
 
 // M-02：多段 search_path 下已有版本表所在 schema 不再被首段新建空表遮蔽。
 func TestReviewV213MultiSearchPathSingleVersionTable(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过需要 PostgreSQL 的测试")
+	}
 	base := os.Getenv("RISEGO_TEST_PG_DSN")
 	if base == "" {
 		base = testpg.DefaultDSN
@@ -133,11 +136,11 @@ func TestReviewV213MultiSearchPathSingleVersionTable(t *testing.T) {
 	}
 	r := migrate.NewRunner(db, nil)
 	_ = r.Migrate(ctx, nil) // 未知已应用记录返回 conflict，但 ensureTable 不得在 A 另建空表
-	rows, err := db.QueryRaw(ctx, `SELECT table_schema AS s FROM information_schema.tables WHERE table_name = 'rise_migrations' ORDER BY table_schema`)
+	rows, err := db.QueryRaw(ctx, `SELECT table_schema AS s FROM information_schema.tables WHERE table_name = 'rise_migrations' AND table_schema IN ($1, $2) ORDER BY table_schema`, schemaA, schemaB)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || rows[0]["s"] != schemaB {
-		t.Fatalf("应仅保留 B 的版本表，实际: %v", rows)
+		t.Fatalf("A/B 中应仅保留 B 的版本表，实际: %v", rows)
 	}
 }
