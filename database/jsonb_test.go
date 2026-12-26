@@ -13,7 +13,7 @@ func TestWhereJSONPath(t *testing.T) {
 	sql, args := build(t, database.NewQueryBuilder("doc").
 		WhereJSONPath("meta", "$.status", "=", "active"))
 	// SEC-001：path 参数化，段数组作为绑定参数，SQL 中不出现 path 字面量。
-	if !strings.Contains(sql, `"meta" #>> $1 = $2`) {
+	if !strings.Contains(sql, `("meta" #>> $1) = $2`) {
 		t.Fatalf("JSONPath SQL 不符: %s", sql)
 	}
 	if len(args) != 2 {
@@ -26,15 +26,18 @@ func TestWhereJSONPath(t *testing.T) {
 	if args[1] != "active" {
 		t.Fatalf("args[1]=%v", args[1])
 	}
-	// 多段路径：$.a.b[0] → 段数组绑定。
+	// 多段路径 + 数值：$.a.b[0] → 段数组绑定两次 + 数值参数，按数值比较。
 	sql, args = build(t, database.NewQueryBuilder("doc").
 		WhereJSONPath("meta", "$.a.b[0]", "=", 1))
-	if !strings.Contains(sql, `"meta" #>> $1 = $2`) {
+	if !strings.Contains(sql, `jsonb_typeof("meta" #> $1) = 'number'`) || !strings.Contains(sql, `END = $3::numeric`) {
 		t.Fatalf("多段 JSONPath SQL 不符: %s", sql)
 	}
 	segs, ok = args[0].([]string)
 	if !ok || len(segs) != 3 || segs[0] != "a" || segs[1] != "b" || segs[2] != "0" {
 		t.Fatalf("多段 path 参数不符: %v", args[0])
+	}
+	if len(args) != 3 || args[2] != 1 {
+		t.Fatalf("数值参数不符: %#v", args)
 	}
 	_, _, err := database.NewQueryBuilder("doc").WhereJSONPath("meta", "$.x", "OR", 1).Build()
 	if !errors.Is(err, errs.ErrInvalid) {
@@ -54,8 +57,8 @@ func TestWhereJSONPathOpWhitelist(t *testing.T) {
 	}
 	for _, tc := range valid {
 		sql, _ := build(t, database.NewQueryBuilder("doc").
-			WhereJSONPath("meta", "$.v", tc.op, 1))
-		if !strings.Contains(sql, `"meta" #>> $1 `+tc.want) {
+			WhereJSONPath("meta", "$.v", tc.op, "x"))
+		if !strings.Contains(sql, `("meta" #>> $1) `+tc.want) {
 			t.Fatalf("op %q SQL 不符: %s", tc.op, sql)
 		}
 	}
@@ -126,7 +129,7 @@ func TestOrJSONPath(t *testing.T) {
 	sql, args := build(t, database.NewQueryBuilder("doc").
 		Where("status", 1).
 		OrJSONPath("meta", "$.type", "=", "admin"))
-	if !strings.Contains(sql, `OR ("meta" #>> $2 = $3)`) {
+	if !strings.Contains(sql, `OR (("meta" #>> $2) = $3)`) {
 		t.Fatalf("OrJSONPath 不符: %s", sql)
 	}
 	if len(args) != 3 {

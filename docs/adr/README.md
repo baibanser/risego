@@ -100,6 +100,8 @@
 | ADR-095 | API 兼容性门禁重构（go/types 全深度扫描、x/exp/apidiff 语义比对、模块主版本真实递增放行，废止仓库常驻放行变量） | 已采纳 | 2026-12-25 | ci.yml、internal/compatgate、internal/apisurface、internal/apicheck、api-surface.json、docs/package-layers.json、release-checklist |
 | ADR-096 | ORM WithExecutor 事务重绑与 Preload 时间戳列继承、WithoutRequireQueryLimit 正式弃用 | 已采纳 | 2026-12-25 | orm、database、api-surface.json、docs/04、migration/README、CHANGELOG |
 | ADR-097 | 应用侧 AI 资产交付（AGENTS.md/CLAUDE.md/16 编译验证 Skills）、rise ai:sync 与 CLI --json / rise docs | 已采纳 | 2026-12-25 | internal/templates、scaffold、cmd/rise、cli、ci.yml、docs/ai-context、CHANGELOG |
+| ADR-098 | v2.1.1 复审治理：.env 运行时显式加载、skillcheck/ai:sync 版本与签名门禁对齐、发布先验证后打 tag 与 .release-baseline、AGENTS/config:check/--json 补齐、minimal CRUD 前置校验与分层元数据 | 已采纳 | 2026-12-25 | config/dotenv.go、templates、cli、cmd/rise、internal/{skillcheck,scaffold,apisurface,archcheck}、scripts、release.yml、docs、AGENTS/llms、CHANGELOG |
+| ADR-099 | 数据层专项审查治理：迁移双向 checksum 与预检、软删除受保护层、写路径 fail-closed、JSONPath 类型化、缓存锁独立命名空间、观测行生命周期与 Schema 结构化列 | 已采纳 | 2026-12-25 | migrate、database、orm、schema、cache、cli、docs/04、db-dialects、manual、Skills、api-surface、CHANGELOG |
 
 来源：2026-12-11 对《RiseGo Framework 建设方案》v1.0 的对照 TP5.1 源码审查（P0-1、P1-2、P1-3、P1-4、P2-5、P2-6、P2-8）。总纲 §2.2 的 6 处草稿矛盾裁决（D 系列决策）不重复立 ADR，以总纲为准。
 

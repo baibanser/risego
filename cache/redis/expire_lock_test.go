@@ -78,7 +78,7 @@ func TestRedisLockInvalidTTL(t *testing.T) {
 		if _, ok, err := s.AcquireLock(ctx, "k", ttl); ok || !errors.Is(err, errs.ErrInvalid) {
 			t.Fatalf("AcquireLock(ttl=%v) 应 invalid_argument, ok=%v err=%v", ttl, ok, err)
 		}
-		if mr.Exists("lock:k") {
+		if mr.Exists("__risego:lock:k") {
 			t.Fatalf("非法 TTL 不得创建锁: %v", ttl)
 		}
 	}
@@ -91,7 +91,7 @@ func TestRedisLockInvalidTTL(t *testing.T) {
 		if got || !errors.Is(err, errs.ErrInvalid) {
 			t.Fatalf("ExtendLock(ttl=%v) 应 invalid_argument, got=%v err=%v", ttl, got, err)
 		}
-		if !mr.Exists("lock:k") {
+		if !mr.Exists("__risego:lock:k") {
 			t.Fatalf("非法续期不得删除锁: %v", ttl)
 		}
 	}

@@ -40,10 +40,10 @@ func (r *Repository[T]) Create(ctx context.Context, m *T) error {
 	}
 	now := time.Now().UTC() // D19：统一 UTC，同一操作复用单一时间戳
 	if r.meta.created != "" {
-		setTime(rv, r.meta.createdI, now)
+		setTimeIfZero(rv, r.meta.createdI, now)
 	}
 	if r.meta.updated != "" {
-		setTime(rv, r.meta.updatedI, now)
+		setTimeIfZero(rv, r.meta.updatedI, now)
 	}
 	cols, args, omittedDefaults := r.meta.insertValuesForInsert(rv)
 	for i, c := range cols {

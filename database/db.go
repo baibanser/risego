@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/baibanser/risego/v2/errs"
@@ -45,23 +47,32 @@ func (db *DB) PoolStats() (used, idle, max int) {
 // QueryObserved 带指标/慢日志的原始查询（v1.7.5）。
 func (db *DB) QueryObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error) {
 	CheckGuard(ctx, db)
-	ctx, span := startDBSpan(ctx, "query", table, sqlStr)
-	start := time.Now()
-	r, err := db.query(ctx, sqlStr, args...)
-	observeDB(db.metrics, db.logger, db.slowQueryThreshold, table, sqlStr, time.Since(start))
-	endDBSpan(span, err)
-	return r, err
+	return db.queryRowsObserved(ctx, table, sqlStr, args...)
 }
 
 // ExecObserved 带指标/慢日志的原始执行（v1.7.5）。
 func (db *DB) ExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error) {
 	CheckGuard(ctx, db)
-	ctx, span := startDBSpan(ctx, "exec", table, sqlStr)
-	start := time.Now()
+	return db.execObserved(ctx, table, sqlStr, args...)
+}
+
+func (db *DB) queryRowsObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error) {
+	ctx, obs := startQueryObservation(ctx, "query", table, sqlStr, db.metrics, db.logger, db.slowQueryThreshold)
+	r, err := db.query(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, obs.finish(err)
+	}
+	return wrapObservedRows(r, obs), nil
+}
+
+func (db *DB) execObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error) {
+	ctx, obs := startQueryObservation(ctx, "exec", table, sqlStr, db.metrics, db.logger, db.slowQueryThreshold)
 	tag, err := db.execRaw(ctx, sqlStr, args...)
-	observeDB(db.metrics, db.logger, db.slowQueryThreshold, table, sqlStr, time.Since(start))
-	endDBSpan(span, err)
-	return tag, err
+	if err != nil {
+		return nil, obs.finish(err)
+	}
+	_ = obs.finish(nil)
+	return tag, nil
 }
 
 // querier 是 DB 与 Tx 共同的最小查询能力。
@@ -144,6 +155,24 @@ func WithoutRequireQueryLimit() DBOption {
 	return func(db *DB) { db.allowMissingRange = true }
 }
 
+// dsnHasPoolParam 判断 DSN 是否显式包含 pgxpool 连接池参数（URL query 或 keyword=value）。
+func dsnHasPoolParam(dsn, key string) bool {
+	if strings.Contains(dsn, "://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return false
+		}
+		return u.Query().Has(key)
+	}
+	for _, field := range strings.Fields(dsn) {
+		k, _, ok := strings.Cut(field, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), key) {
+			return true
+		}
+	}
+	return false
+}
+
 // buildPoolConfig 解析 DSN 并应用文档约定的连接池默认值（20/2/30m）。
 // 显式参数优先；显式 MinConns 大于 MaxConns 返回错误；默认 MinConns 收敛到 MaxConns。
 func buildPoolConfig(dsn string, opts Options) (*pgxpool.Config, error) {
@@ -156,21 +185,34 @@ func buildPoolConfig(dsn string, opts Options) (*pgxpool.Config, error) {
 	}
 	maxConns := opts.MaxConns
 	if maxConns <= 0 {
-		maxConns = 20
+		if dsnHasPoolParam(dsn, "pool_max_conns") {
+			maxConns = cfg.MaxConns
+		} else {
+			maxConns = 20
+		}
 	}
 	minConns := opts.MinConns
 	if minConns <= 0 {
-		minConns = 2
-		if minConns > maxConns {
-			minConns = maxConns
+		if dsnHasPoolParam(dsn, "pool_min_conns") {
+			minConns = cfg.MinConns
+		} else {
+			minConns = 2
+			if minConns > maxConns {
+				minConns = maxConns
+			}
 		}
-	} else if minConns > maxConns {
+	}
+	if minConns > maxConns {
 		return nil, errs.NewError("invalid_argument",
 			fmt.Sprintf("database: MinConns(%d) 不能大于 MaxConns(%d)", minConns, maxConns))
 	}
 	lifetime := opts.ConnMaxLifetime
 	if lifetime <= 0 {
-		lifetime = 30 * time.Minute
+		if dsnHasPoolParam(dsn, "pool_max_conn_lifetime") {
+			lifetime = cfg.MaxConnLifetime
+		} else {
+			lifetime = 30 * time.Minute
+		}
 	}
 	cfg.MaxConns = maxConns
 	cfg.MinConns = minConns
@@ -288,6 +330,7 @@ func (db *DB) Close() {
 			logger.Warn("database close: OnCommit 回调未在宽限期内排空", "msg", err.Error())
 		}
 		cancel()
+		db.onCommitExec.close()
 	}
 	if db.pool != nil {
 		db.pool.Close()
@@ -310,17 +353,16 @@ func (db *DB) Logger() *slog.Logger { return db.logger }
 
 // QueryRaw 原生查询（返回行集）；MUST 参数化，仅限 Repository 内部使用。
 func (db *DB) QueryRaw(ctx context.Context, sql string, args ...any) ([]map[string]any, error) {
-	ctx, span := startDBSpan(ctx, "query", "", sql)
-	rows, err := db.query(ctx, sql, args...)
+	rows, err := db.queryRowsObserved(ctx, "", sql, args...)
 	if err != nil {
-		err = wrapDB(err)
-		endDBSpan(span, err)
 		return nil, err
 	}
 	defer rows.Close()
 	out, err := collectRows(rows)
-	endDBSpan(span, err)
-	return out, err
+	if err != nil {
+		return nil, wrapDB(err)
+	}
+	return out, nil
 }
 
 // Acquire 取一条专用连接（迁移 advisory lock 等场景需要持有连接）。
@@ -349,44 +391,23 @@ func (db *DB) Acquire(ctx context.Context) (*Conn, error) {
 // Raw 执行原生 SQL（Exec 语义，返回受影响行数）；
 // MUST 参数化，仅限 Repository/migrate 内部使用（文档 04 §4.1）。
 func (db *DB) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
-	ctx, span := startDBSpan(ctx, "exec", "", sql)
-	tag, err := db.execRaw(ctx, sql, args...)
+	tag, err := db.execObserved(ctx, "", sql, args...)
 	if err != nil {
-		err = wrapDB(err)
-		endDBSpan(span, err)
 		return 0, err
 	}
-	n := tag.RowsAffected()
-	endDBSpan(span, nil)
-	return n, nil
+	return tag.RowsAffected(), nil
 }
 
 // Query 原生查询（Rows）；供 orm 等上层使用，MUST 参数化。
 func (db *DB) Query(ctx context.Context, sql string, args ...any) (Rows, error) {
 	CheckGuard(ctx, db)
-	ctx, span := startDBSpan(ctx, "query", "", sql)
-	r, err := db.query(ctx, sql, args...)
-	if err != nil {
-		err = wrapDB(err)
-		endDBSpan(span, err)
-		return nil, err
-	}
-	endDBSpan(span, nil)
-	return r, nil
+	return db.queryRowsObserved(ctx, "", sql, args...)
 }
 
 // Exec 原生执行（Result）；供 orm 等上层使用，MUST 参数化。
 func (db *DB) Exec(ctx context.Context, sql string, args ...any) (Result, error) {
 	CheckGuard(ctx, db)
-	ctx, span := startDBSpan(ctx, "exec", "", sql)
-	r, err := db.execRaw(ctx, sql, args...)
-	if err != nil {
-		err = wrapDB(err)
-		endDBSpan(span, err)
-		return nil, err
-	}
-	endDBSpan(span, nil)
-	return r, nil
+	return db.execObserved(ctx, "", sql, args...)
 }
 
 // query/execRaw 统一经 pgx 连接池执行（经 pgxSessionAdapter 适配为 Rows/Result）。

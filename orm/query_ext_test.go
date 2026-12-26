@@ -45,7 +45,7 @@ func TestBuilderExtendedClausePassthrough(t *testing.T) {
 		NoLimit().
 		Get(context.Background())
 	sql2 := fe2.querySQL[0]
-	for _, want := range []string{`OR (("id" = $1))`, `HAVING ("status" = $2)`, `FOR SHARE`} {
+	for _, want := range []string{`("id" = $1)`, `HAVING ("status" = $2)`, `FOR SHARE`} {
 		if !strings.Contains(sql2, want) {
 			t.Fatalf("第二组 SQL 缺少 %q: %s", want, sql2)
 		}

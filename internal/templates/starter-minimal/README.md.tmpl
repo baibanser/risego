@@ -13,17 +13,17 @@ curl http://localhost:8080/api/v1/healthz
 
 ## 配置
 
-- 仅生成 `config/database.yaml`（可选 `max_conns`/`min_conns`，默认 20/2）与最小 `.env.example`；`.env` 中设置 `RISEGO_DATABASE_DSN` 即可启用数据库、`/readyz` 与迁移，其余变量（`RISEGO_APP_ADDR` 默认 `:8080`）均可选。
+- 仅生成 `config/database.yaml`（可选 `max_conns`/`min_conns`，默认 20/2）与最小 `.env.example`；应用启动最早阶段自动加载项目根 `.env`（进程 OS 环境变量优先，`RISEGO_NO_DOTENV=1` 可关闭），`.env` 中设置 `RISEGO_DATABASE_DSN` 即可启用数据库、`/readyz` 与迁移，其余变量（`RISEGO_APP_ADDR` 默认 `:8080`）均可选。
 - 不生成/不加载 `auth`/`cache`/`log`/`queue`/`session`/`app` 配置模板，也不初始化租户、认证、Redis、OTEL 等生产/专业设施；需要 Session/Redis/TokenAuth/CSRF/限流/Metrics/日志配置/页面时改用 `--template api|web|admin`（见 RiseGo `docs/quickstart.md`）。
 
 ## 生成 CRUD 与接线
 
 ```bash
 rise make:module billing
-rise make:resource User --dir api
-rise make:resource Invoice --dir billing --field "title:string:64,price:decimal:12:2:default=0.00"
-rise make:resource Prototype --dir api --auth=none --field "title:string:64"  # 仅本地原型；默认 required
-rise make:resource LegacyInvoice --dir billing --timestamps=tp51 --field "title:string:64"
+rise make:resource User --dir api --auth=none
+rise make:resource Invoice --dir billing --auth=none --field "title:string:64,price:decimal:12:2:default=0.00"
+rise make:resource Prototype --dir api --auth=none --field "title:string:64"  # 仅本地原型；minimal 未传 --auth 会前置拒绝
+rise make:resource LegacyInvoice --dir billing --auth=none --timestamps=tp51 --field "title:string:64"
 rise make:command sync        # app/command/sync.go + app/command/commands.go 的 commands.All()
 rise make:middleware Audit    # app/http/middleware/audit.go（func(next risego.Handler) risego.Handler）
 ```
@@ -31,7 +31,7 @@ rise make:middleware Audit    # app/http/middleware/audit.go（func(next risego.
 `make:resource` 是资源生成主入口；`make:crud` 保留为兼容别名（共享实现）。单项 `make:model/service/controller/validate` 生成独立可编译的最小骨架，完整 CRUD 请使用 `make:resource`。
 生成的 CRUD 路由位于 `app/<module>/routes/<table>.go`，导出 `Register<Name>Routes(g, ctrl, auth)`；
 生成器会自动创建/维护 `app/<module>/module.go`（资源注册）与 `bootstrap/modules_gen.go`（模块注册表），无需手工修改 `bootstrap/app.go` 或根 `routes/`（生成器不会修改这两个文件）。
-默认路由（`--auth=required`）通过根 `routes.RequireAuth` 要求已认证主体；`minimal` 未装配 TokenAuth/Session，未配置认证中间件时未认证请求返回 401。
+默认路由（`--auth=required`）通过根 `routes.RequireAuth` 要求已认证主体；`minimal` 未装配 TokenAuth/Session，未配置认证中间件时未认证请求返回 401。为避免静默生成全 401 路由，`minimal` 项目中未显式传 `--auth` 时 `make:resource` 会在写入前拒绝并提示两条显式路径（`--auth=none` 本地原型 / `--template api` 或显式 `--auth=required` + 自行装配认证中间件）。
 本地原型可显式使用 `--auth=none`（生成路由不接收认证包装，文件头带 `//rise:auth=none` 标记，`rise doctor --security` 会扫描告警；仅限本地学习/原型，禁止生产使用），或改用 `--template api` 配置 TokenAuth。
 `--timestamps=laravel|tp51` 默认 `laravel`（`created_at/updated_at/deleted_at`）；`tp51` 生成匹配的 `create_time/update_time/delete_time` 模型仓储选项（`orm.WithTP51Timestamps`）与迁移列（`schema.TP51TimestampsTZ`）；默认列名不变。
 自定义命令经 `app/command/commands.go` 的 `commands.All()` 显式返回，Starter 的 `bootstrap.Execute` 通过 `cli.Options.Commands` 注册（无 init/全局自动注册）；生成器不修改 `bootstrap/app.go`。

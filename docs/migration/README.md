@@ -28,7 +28,7 @@
 | `middleware.RequirePermissionWithPolicy(nil)` | 禁用（nil 回退旧策略） | 传入显式策略（如 `auth.DefaultPolicy()`） |
 | `rbac.NewStoreWithCache` | Deprecated/受限（单实例，共用同一 Store） | 多实例用 `rbac.NewStore` 实时查库 |
 | `queue.Backend.Complete` / `Fail` | Deprecated/受限底层接口 | 使用 `queue.Worker` + 驱动标准实现 |
-| `plugin` 包 | 实验性（v2 内允许经 ADR 评审调整并在 CHANGELOG 显著提示） | 生产谨慎；保持独立边界 |
+| `plugin` 包 | 实验性（v2.x 内同样受 SemVer/`apicheck` 门禁冻结；`experimental` 仅表示接口设计可能在未来 major 调整） | 生产谨慎；保持独立边界 |
 | `WithTemplates` 清退计划 | Deprecated 维持；后续 major 评审清退计划 | v2.x 内保持兼容不删除；当前只允许迁移说明/旧代码引用，不进入新示例 |
 
 > `docs/adr/ADR-072`（WithTemplates 清退定位）、`ADR-062`（默认入口/准入）、`ADR-081`（文档能力证据门禁）、`ADR-089`（AI 上下文）为上述边界的裁决来源；与 ADR 冲突处以 ADR 为准并回修本页。

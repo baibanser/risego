@@ -279,7 +279,7 @@ func (r *Repository[T]) updateByIDVersionedHooks(ctx context.Context, id any, da
 }
 
 func (r *Repository[T]) updateByIDRaw(ctx context.Context, id any, data map[string]any, tid string) error {
-	n, err := r.updateByIDRows(ctx, id, data, tid)
+	n, err := r.updateByIDRows(ctx, id, data, tid, time.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -290,8 +290,8 @@ func (r *Repository[T]) updateByIDRaw(ctx context.Context, id any, data map[stri
 }
 
 // updateByIDRows 执行单行 UPDATE，返回受影响行数（0 = 不存在/已软删/跨租户）。
-func (r *Repository[T]) updateByIDRows(ctx context.Context, id any, data map[string]any, tid string) (int64, error) {
-	sets, args, n, err := r.updateSetClause(data)
+func (r *Repository[T]) updateByIDRows(ctx context.Context, id any, data map[string]any, tid string, now time.Time) (int64, error) {
+	sets, args, n, err := r.updateSetClause(data, now)
 	if err != nil {
 		return 0, err
 	}
@@ -327,12 +327,16 @@ func (r *Repository[T]) updateByIDHooks(ctx context.Context, id any, data map[st
 		}
 	}
 	eff = r.collectHookData(m, eff, baseline)
-	n, err := r.updateByIDRows(ctx, id, eff, tid)
+	now := time.Now().UTC()
+	n, err := r.updateByIDRows(ctx, id, eff, tid, now)
 	if err != nil {
 		return err
 	}
 	if n == 0 {
 		return errs.ErrNotFound
+	}
+	if r.meta.updated != "" {
+		setTime(deref(reflect.ValueOf(m)), r.meta.updatedI, now)
 	}
 	if r.hooks.has(hookAfterUpdate) {
 		return r.hooks.run(ctx, m, hookAfterUpdate)
@@ -438,7 +442,7 @@ func (r *Repository[T]) UpdateByIDs(ctx context.Context, ids []any, data map[str
 		if len(data) == 0 {
 			return 0, errs.NewError("invalid_argument", "UpdateByIDs 数据不能为空")
 		}
-		if _, _, _, err := r.updateSetClause(data); err != nil {
+		if _, _, _, err := r.updateSetClause(data, time.Now().UTC()); err != nil {
 			return 0, err
 		}
 		return r.updateByIDsWithHooks(ctx, ids, data, tid)
@@ -485,7 +489,7 @@ func dedupeIDs(ids []any) []any {
 }
 
 func (r *Repository[T]) updateByIDsRaw(ctx context.Context, ids []any, data map[string]any, tid string) (int64, error) {
-	sets, baseArgs, n, err := r.updateSetsByIDs(data)
+	sets, baseArgs, n, err := r.updateSetsByIDs(data, time.Now().UTC())
 	if err != nil {
 		return 0, err
 	}
@@ -546,12 +550,16 @@ func (r *Repository[T]) updateByIDsWithHooks(ctx context.Context, ids []any, dat
 			}
 		}
 		eff = r.collectHookData(m, eff, baseline)
-		n, err := r.updateByIDRows(ctx, id, eff, tid)
+		now := time.Now().UTC()
+		n, err := r.updateByIDRows(ctx, id, eff, tid, now)
 		if err != nil {
 			return affected, err
 		}
 		if n == 0 {
 			continue
+		}
+		if r.meta.updated != "" {
+			setTime(deref(reflect.ValueOf(m)), r.meta.updatedI, now)
 		}
 		affected += n
 		if r.hooks.has(hookAfterUpdate) {
@@ -582,7 +590,7 @@ func (r *Repository[T]) validateWriteColumns(data map[string]any) ([]string, []a
 
 // updateSetClause 构造 UPDATE 的 SET 子句与参数（列排序确定性；拒绝主键/
 // 软删除/自动维护时间戳列，避免重复 SET 与不确定 SQL——P2-01）。
-func (r *Repository[T]) updateSetClause(data map[string]any) (sets []string, args []any, n int, err error) {
+func (r *Repository[T]) updateSetClause(data map[string]any, now time.Time) (sets []string, args []any, n int, err error) {
 	if len(data) == 0 {
 		return nil, nil, 0, errs.NewError("invalid_argument", "orm: 更新数据不能为空")
 	}
@@ -600,16 +608,16 @@ func (r *Repository[T]) updateSetClause(data map[string]any) (sets []string, arg
 	if r.meta.updated != "" {
 		n++
 		sets = append(sets, r.qIdent(r.meta.updated)+" = "+r.ph(n))
-		args = append(args, time.Now().UTC())
+		args = append(args, now)
 	}
 	return sets, args, n, nil
 }
 
 // updateSetsByIDs 构造批量 UPDATE 的 SET 子句与参数（updated_at 自动
 // 维护，docs/04 §2.6）；列白名单/禁改列校验与 UpdateByID 同款。
-func (r *Repository[T]) updateSetsByIDs(data map[string]any) (sets []string, args []any, n int, err error) {
+func (r *Repository[T]) updateSetsByIDs(data map[string]any, now time.Time) (sets []string, args []any, n int, err error) {
 	if len(data) == 0 {
 		return nil, nil, 0, errs.NewError("invalid_argument", "UpdateByIDs 数据不能为空")
 	}
-	return r.updateSetClause(data)
+	return r.updateSetClause(data, now)
 }

@@ -53,19 +53,26 @@ func (r *Runner) WithLockTimeout(d time.Duration) *Runner {
 }
 
 const (
-	migrationsTable = "rise_migrations"
-	advisoryKey     = int64(0x72697365) // 'rise' 的固定键：多实例迁移互斥
+	migrationsTable     = "rise_migrations"
+	advisoryKey         = int64(0x72697365) // 'rise' 的固定键：多实例迁移互斥
+	checksumColumnWidth = 128               // v2:<hex> 需要大于 64
+	checksumV2Prefix    = "v2:"
 )
 
 // Option 执行选项。
 type Option func(*runnerOpts)
 
 type runnerOpts struct {
-	allowDestructive bool
+	allowDestructive    bool
+	allowLegacyChecksum bool
 }
 
 // AllowDestructive 允许执行文件名含 _destructive 的迁移（文档 04 §8.4）。
 func AllowDestructive() Option { return func(o *runnerOpts) { o.allowDestructive = true } }
+
+// AllowLegacyChecksum 允许 Rollback/Fresh 接受仅覆盖 Up 的旧格式 checksum
+// （64 位十六进制）。默认拒绝旧格式并要求先执行一次 Migrate 升级为 v2 双向校验。
+func AllowLegacyChecksum() Option { return func(o *runnerOpts) { o.allowLegacyChecksum = true } }
 
 // StatusRow migrate:status 行。
 type StatusRow struct {
@@ -86,15 +93,13 @@ func ensureTable(ctx context.Context, db *database.DB) error {
 	return ensureChecksumColumn(ctx, db)
 }
 
-// ensureChecksumColumn 为 v1.7.8 及更早的版本表补 checksum 列（幂等）。
+// ensureChecksumColumn 为 v1.7.8 及更早的版本表补 checksum 列，并把旧 VARCHAR(64)
+// 扩到可容纳 v2 双向校验值（幂等）。
 func ensureChecksumColumn(ctx context.Context, db *database.DB) error {
-	existsRows, err := db.QueryRaw(ctx, `SELECT 1 AS found FROM information_schema.columns
+	rows, err := db.QueryRaw(ctx, `SELECT character_maximum_length::bigint AS len FROM information_schema.columns
 WHERE table_schema = current_schema() AND table_name = 'rise_migrations' AND column_name = 'checksum'`)
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "migrate: 检查版本表 checksum 列失败")
-	}
-	if len(existsRows) > 0 {
-		return nil
 	}
 	tbl, qerr := database.QuoteIdent(migrationsTable)
 	if qerr != nil {
@@ -104,8 +109,25 @@ WHERE table_schema = current_schema() AND table_name = 'rise_migrations' AND col
 	if qerr != nil {
 		return qerr
 	}
-	if _, err := db.Raw(ctx, "ALTER TABLE "+tbl+" ADD COLUMN "+col+" VARCHAR(64)"); err != nil {
-		return errs.Wrap(err, "internal_error", "migrate: 版本表增加 checksum 列失败")
+	if len(rows) == 0 {
+		if _, err := db.Raw(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s VARCHAR(%d)", tbl, col, checksumColumnWidth)); err != nil {
+			return errs.Wrap(err, "internal_error", "migrate: 版本表增加 checksum 列失败")
+		}
+		return nil
+	}
+	width := int64(0)
+	switch v := rows[0]["len"].(type) {
+	case int64:
+		width = v
+	case int32:
+		width = int64(v)
+	}
+	// 只扩不缩：width==0 表示无长度限制（如 TEXT），>= 目标宽度不改；仅窄列扩展一次。
+	if width <= 0 || width >= checksumColumnWidth {
+		return nil
+	}
+	if _, err := db.Raw(ctx, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE VARCHAR(%d)", tbl, col, checksumColumnWidth)); err != nil {
+		return errs.Wrap(err, "internal_error", "migrate: 扩展版本表 checksum 列失败")
 	}
 	return nil
 }
@@ -118,7 +140,7 @@ func migrationsTableDDL() []string {
 		t.String("name", 255).Unique()
 		t.BigInteger("batch")
 		t.TimestampTZNow("applied_at")
-		t.String("checksum", 64).Nullable()
+		t.String("checksum", checksumColumnWidth).Nullable()
 	})
 	return b.Statements()
 }
@@ -211,30 +233,68 @@ func waitLockCanceledErr(ctx context.Context, start time.Time) error {
 		fmt.Sprintf("migrate: 等待迁移锁被取消（已等待 %s）", time.Since(start).Round(time.Millisecond)))
 }
 
-// Acquire/Exec 适配 database.DB 的原始执行（migrate 内部使用）。
 // Migrate 执行全部未应用迁移：整体按迁移逐个包事务（PG DDL 可事务化，文档 04 §8.3）。
 func (r *Runner) Migrate(ctx context.Context, ms []Migration, opts ...Option) error {
 	if err := validateMigrationList(ms); err != nil {
 		return err
 	}
-	o := runnerOpts{}
-	for _, f := range opts {
-		f(&o)
-	}
+	o := applyRunnerOptions(opts)
 	return r.withLock(ctx, func() error {
-		return r.migrateLocked(ctx, ms, o)
+		if err := ensureTable(ctx, r.db); err != nil {
+			return err
+		}
+		batch, applies, upgrades, err := r.planMigrate(ctx, ms, o)
+		if err != nil {
+			return err
+		}
+		if err := r.applyChecksumUpgrades(ctx, upgrades); err != nil {
+			return err
+		}
+		return r.executeApply(ctx, batch+1, applies)
 	})
 }
 
-// migrateLocked 在已持有迁移锁的前提下执行未应用迁移；
-// 供 Migrate 与 Fresh（单次加锁后复用）调用，避免 Fresh 重入 withLock。
-func (r *Runner) migrateLocked(ctx context.Context, ms []Migration, o runnerOpts) error {
-	if err := ensureTable(ctx, r.db); err != nil {
-		return err
+func applyRunnerOptions(opts []Option) runnerOpts {
+	o := runnerOpts{}
+	for _, f := range opts {
+		if f != nil {
+			f(&o)
+		}
 	}
+	return o
+}
+
+type applyPlan struct {
+	m        Migration
+	stmts    []string
+	checksum string
+}
+
+type checksumUpgrade struct {
+	name string
+	from string
+	to   string
+}
+
+func (r *Runner) executeApply(ctx context.Context, batch int64, applies []applyPlan) error {
+	for _, p := range applies {
+		if err := r.runStatements(ctx, p.m, batch, true, p.stmts, p.checksum); err != nil {
+			return err
+		}
+		shown := p.checksum
+		if len(shown) > 12 {
+			shown = shown[:12]
+		}
+		r.logger.Info("migrated", "name", p.m.Name(), "batch", batch, "checksum", shown)
+	}
+	return nil
+}
+
+// planMigrate 在已持有迁移锁的前提下完成全部构建与校验，不执行任何业务 DDL。
+func (r *Runner) planMigrate(ctx context.Context, ms []Migration, o runnerOpts) (int64, []applyPlan, []checksumUpgrade, error) {
 	applied, err := r.appliedDetail(ctx)
 	if err != nil {
-		return err
+		return 0, nil, nil, err
 	}
 	known := make(map[string]struct{}, len(ms))
 	for _, m := range ms {
@@ -242,97 +302,180 @@ func (r *Runner) migrateLocked(ctx context.Context, ms []Migration, o runnerOpts
 	}
 	for name := range applied {
 		if _, ok := known[name]; !ok {
-			return errs.NewError("conflict",
+			return 0, nil, nil, errs.NewError("conflict",
 				"迁移 "+name+" 已应用但不在当前迁移清单中：禁止静默忽略版本表残留记录")
 		}
 	}
 	batch, err := r.currentBatch(ctx)
 	if err != nil {
-		return err
+		return 0, nil, nil, err
 	}
-	type pendingPlan struct {
-		m        Migration
-		stmts    []string
-		checksum string
-	}
-	type backfillPlan struct {
-		name     string
-		checksum string
-	}
-	var pending []pendingPlan
-	var backfills []backfillPlan
-	// 先构建并校验全部迁移（包括已应用 checksum 与待执行 DDL），任何构建/校验错误都发生在
-	// 执行第一条 DDL 之前，避免后续迁移定义错误导致前序迁移半交付。
+	var pending []applyPlan
+	var upgrades []checksumUpgrade
 	for _, m := range ms {
 		if info, ok := applied[m.Name()]; ok {
-			_, sum, berr := buildMigrationStatements(m, true)
-			if berr != nil {
-				return berr
+			upgrade, verr := r.checkAppliedForMigrate(m, info)
+			if verr != nil {
+				return 0, nil, nil, verr
 			}
-			if info.checksum == "" {
-				backfills = append(backfills, backfillPlan{name: m.Name(), checksum: sum})
-				continue
-			}
-			if info.checksum != sum {
-				return errs.NewError("conflict",
-					"迁移 "+m.Name()+" 内容已变化（checksum 与已应用记录不一致）；禁止修改已应用迁移")
+			if upgrade != nil {
+				upgrades = append(upgrades, *upgrade)
 			}
 			continue
 		}
 		if strings.Contains(m.Name(), "_destructive") && !o.allowDestructive {
-			return errs.NewError("conflict",
+			return 0, nil, nil, errs.NewError("conflict",
 				"迁移 "+m.Name()+" 含破坏性操作：需显式 AllowDestructive()（文档 04 §8.4）")
 		}
-		stmts, sum, berr := buildMigrationStatements(m, true)
+		b, berr := buildMigrationBranches(m)
 		if berr != nil {
-			return berr
+			return 0, nil, nil, berr
 		}
-		pending = append(pending, pendingPlan{m: m, stmts: stmts, checksum: sum})
+		pending = append(pending, applyPlan{m: m, stmts: b.up, checksum: b.checksum})
 	}
-	// 全部迁移定义校验通过后才写入版本表回填与执行待应用 DDL。
-	for _, bf := range backfills {
-		if _, uerr := r.db.Table(migrationsTable).
-			Where("name", bf.name).WhereNull("checksum").
-			Update(ctx, map[string]any{"checksum": bf.checksum}); uerr != nil {
-			return errs.Wrap(uerr, "internal_error", "migrate: 回填迁移 checksum 失败 "+bf.name)
+	return batch, pending, upgrades, nil
+}
+
+// checkAppliedForMigrate 校验已应用迁移并返回需要升级的 checksum（无升级时为 nil）。
+// 旧格式/空 checksum 在 Up 校验通过后升级为 v2；若 Down 无法构建则保留旧值并告警，
+// 后续回滚需显式 AllowLegacyChecksum。
+func (r *Runner) checkAppliedForMigrate(m Migration, info appliedInfo) (*checksumUpgrade, error) {
+	switch {
+	case info.checksum == "":
+		b, berr := buildMigrationBranches(m)
+		if berr != nil {
+			r.logger.Warn("migrate: 旧迁移 checksum 无法升级（Down 构建失败），保留空值", "name", m.Name(), "err", berr.Error())
+			return nil, nil
 		}
+		return &checksumUpgrade{name: m.Name(), to: b.checksum}, nil
+	case isV2Checksum(info.checksum):
+		b, berr := buildMigrationBranches(m)
+		if berr != nil {
+			return nil, berr
+		}
+		if b.checksum != info.checksum {
+			return nil, checksumMismatchErr(m.Name())
+		}
+		return nil, nil
+	case isLegacyChecksum(info.checksum):
+		up, uerr := buildMigrationBranch(m, true)
+		if uerr != nil {
+			return nil, uerr
+		}
+		if legacyChecksum(up) != info.checksum {
+			return nil, checksumMismatchErr(m.Name())
+		}
+		down, derr := buildMigrationBranch(m, false)
+		if derr != nil {
+			r.logger.Warn("migrate: 旧迁移 checksum 无法升级为 v2（Down 构建失败），保留旧值", "name", m.Name(), "err", derr.Error())
+			return nil, nil
+		}
+		return &checksumUpgrade{name: m.Name(), from: info.checksum, to: newMigrationChecksum(up, down)}, nil
+	default:
+		return nil, errs.NewError("conflict",
+			"迁移 "+m.Name()+" 的 checksum 格式无法识别：拒绝执行，请核对版本表")
 	}
-	for _, p := range pending {
-		if err := r.runStatements(ctx, p.m, batch+1, true, p.stmts, p.checksum); err != nil {
-			return err
+}
+
+func (r *Runner) applyChecksumUpgrades(ctx context.Context, ups []checksumUpgrade) error {
+	for _, u := range ups {
+		// COALESCE 同时匹配 NULL 与空字符串旧值；影响行数必须恰为 1，避免静默跳过升级。
+		n, uerr := r.db.Table(migrationsTable).
+			Where("name", u.name).
+			WhereRaw("COALESCE(checksum, '') = ?", u.from).
+			Update(ctx, map[string]any{"checksum": u.to})
+		if uerr != nil {
+			return errs.Wrap(uerr, "internal_error", "migrate: 升级迁移 checksum 失败 "+u.name)
 		}
-		r.logger.Info("migrated", "name", p.m.Name(), "batch", batch+1, "checksum", p.checksum[:12])
+		if n != 1 {
+			return errs.NewError("conflict",
+				fmt.Sprintf("migrate: 升级迁移 %s 的 checksum 失败（记录未被更新，影响行数=%d）", u.name, n))
+		}
 	}
 	return nil
 }
 
-// buildMigrationStatements 生成迁移 DDL 语句与 SHA-256 checksum（Up/Down 均适用）。
-func buildMigrationStatements(m Migration, up bool) ([]string, string, error) {
+func checksumMismatchErr(name string) error {
+	return errs.NewError("conflict",
+		"迁移 "+name+" 内容已变化（checksum 与已应用记录不一致）；禁止修改已应用迁移")
+}
+
+type builtMigration struct {
+	up       []string
+	down     []string
+	checksum string
+}
+
+func buildMigrationBranch(m Migration, up bool) ([]string, error) {
 	b := &schema.Builder{}
 	var err error
 	if up {
 		if err = m.Up(b); err != nil {
-			return nil, "", errs.Wrap(err, "internal_error", "migrate: 生成 Up 失败 "+m.Name())
+			return nil, errs.Wrap(err, "internal_error", "migrate: 生成 Up 失败 "+m.Name())
 		}
 	} else if err = m.Down(b); err != nil {
-		return nil, "", errs.Wrap(err, "internal_error", "migrate: 生成 Down 失败 "+m.Name())
+		return nil, errs.Wrap(err, "internal_error", "migrate: 生成 Down 失败 "+m.Name())
 	}
-	stmts := append([]string(nil), b.Statements()...)
+	return append([]string(nil), b.Statements()...), nil
+}
+
+func buildMigrationBranches(m Migration) (builtMigration, error) {
+	up, err := buildMigrationBranch(m, true)
+	if err != nil {
+		return builtMigration{}, err
+	}
+	down, err := buildMigrationBranch(m, false)
+	if err != nil {
+		return builtMigration{}, err
+	}
+	return builtMigration{up: up, down: down, checksum: newMigrationChecksum(up, down)}, nil
+}
+
+// legacyChecksum 是 v2 之前的 Up-only checksum，仅用于校验/升级历史记录。
+func legacyChecksum(stmts []string) string {
 	h := sha256.New()
 	for _, stmt := range stmts {
 		_, _ = h.Write([]byte(stmt))
 		_, _ = h.Write([]byte{0})
 	}
-	return stmts, hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil))
 }
 
-// runOne 在事务内执行 Up/Down 并维护版本表。
-func (r *Runner) runOne(ctx context.Context, m Migration, batch int64, up bool) error {
-	stmts, sum, err := buildMigrationStatements(m, up)
-	if err != nil {
-		return err
+// newMigrationChecksum 对 Up/Down 做域分离与长度前缀后计算 SHA-256，格式 v2:<hex>。
+func newMigrationChecksum(up, down []string) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte("risego-migration-v2\x00"))
+	writeBranch := func(tag string, stmts []string) {
+		_, _ = h.Write([]byte(tag))
+		_, _ = h.Write([]byte{0})
+		for _, stmt := range stmts {
+			_, _ = fmt.Fprintf(h, "%d:", len(stmt))
+			_, _ = h.Write([]byte(stmt))
+			_, _ = h.Write([]byte{0})
+		}
 	}
-	return r.runStatements(ctx, m, batch, up, stmts, sum)
+	writeBranch("up", up)
+	writeBranch("down", down)
+	return checksumV2Prefix + hex.EncodeToString(h.Sum(nil))
+}
+
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func isLegacyChecksum(s string) bool { return isHex64(s) }
+
+func isV2Checksum(s string) bool {
+	return strings.HasPrefix(s, checksumV2Prefix) && isHex64(strings.TrimPrefix(s, checksumV2Prefix))
 }
 
 func (r *Runner) runStatements(ctx context.Context, m Migration, batch int64, up bool, stmts []string, checksum string) error {
@@ -471,71 +614,173 @@ func (r *Runner) currentBatch(ctx context.Context) (int64, error) {
 	return 0, nil
 }
 
+type appliedRow struct {
+	name  string
+	batch int64
+}
+
+func (r *Runner) appliedRowsDesc(ctx context.Context) ([]appliedRow, error) {
+	rows, err := r.db.Table(migrationsTable).
+		Field("name", "batch").
+		OrderBy("version", database.Desc).
+		NoLimit().Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]appliedRow, 0, len(rows))
+	for _, row := range rows {
+		name, _ := row["name"].(string)
+		batch, _ := row["batch"].(int64)
+		out = append(out, appliedRow{name: name, batch: batch})
+	}
+	return out, nil
+}
+
+type rollbackPlan struct {
+	m        Migration
+	name     string
+	batch    int64
+	down     []string
+	checksum string
+}
+
 // Rollback 回滚最近 batch 的 step 批迁移（倒序执行 Down，文档 04 §8.3）。
 func (r *Runner) Rollback(ctx context.Context, ms []Migration, step int) error {
+	return r.RollbackWithOptions(ctx, ms, step)
+}
+
+// RollbackWithOptions 与 Rollback 相同，允许通过 AllowLegacyChecksum 接受旧格式记录。
+func (r *Runner) RollbackWithOptions(ctx context.Context, ms []Migration, step int, opts ...Option) error {
 	if step <= 0 {
 		return errs.NewError("invalid_argument", "rollback step 必须 > 0")
 	}
 	if err := validateMigrationList(ms); err != nil {
 		return err
 	}
+	o := applyRunnerOptions(opts)
 	return r.withLock(ctx, func() error {
 		if err := ensureTable(ctx, r.db); err != nil {
 			return err
 		}
-		detail, err := r.appliedDetail(ctx)
+		plans, err := r.planRollback(ctx, ms, step, o)
 		if err != nil {
 			return err
 		}
-		for i := 0; i < step; i++ {
-			batch, err := r.currentBatch(ctx)
-			if err != nil {
-				return err
-			}
-			if batch == 0 {
-				r.logger.Info("rollback: 无可回滚迁移")
-				return nil
-			}
-			// 找该 batch 已应用的迁移（倒序）
-			rows, err := r.db.Table(migrationsTable).
-				Where("batch", batch).
-				Field("name").
-				OrderBy("version", database.Desc).
-				NoLimit().Get(ctx)
-			if err != nil {
-				return err
-			}
-			byName := migrationByName(ms)
-			for _, row := range rows {
-				name, _ := row["name"].(string)
-				m, ok := byName[name]
-				if !ok {
-					return errs.NewError("conflict",
-						"迁移 "+name+" 已应用但不在当前迁移清单中：禁止回滚未知迁移")
-				}
-				if ir, ok := m.(Irreversible); ok && ir.Irreversible() {
-					return errs.NewError("conflict",
-						"迁移 "+name+" 标记为 irreversible：拒绝回滚（文档 04 §8.5）")
-				}
-				if verr := verifyAppliedChecksum(m, detail[name]); verr != nil {
-					return verr
-				}
-				if err := r.runOne(ctx, m, batch, false); err != nil {
-					return err
-				}
-				r.logger.Info("rolled back", "name", name, "batch", batch)
-			}
+		if len(plans) == 0 {
+			r.logger.Info("rollback: 无可回滚迁移")
+			return nil
 		}
-		return nil
+		return r.executeRollback(ctx, plans)
 	})
+}
+
+func (r *Runner) planRollback(ctx context.Context, ms []Migration, step int, o runnerOpts) ([]rollbackPlan, error) {
+	detail, err := r.appliedDetail(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.appliedRowsDesc(ctx)
+	if err != nil {
+		return nil, err
+	}
+	targets := make([]appliedRow, 0)
+	seen := make(map[int64]struct{})
+	batches := 0
+	for _, row := range rows {
+		if _, ok := seen[row.batch]; !ok {
+			if batches >= step {
+				break
+			}
+			seen[row.batch] = struct{}{}
+			batches++
+		}
+		targets = append(targets, row)
+	}
+	return r.validateRollbackRows(targets, detail, migrationByName(ms), o)
+}
+
+// validateRollbackRows 在执行任何 Down 前校验全部目标迁移并预构建 Down。
+func (r *Runner) validateRollbackRows(rows []appliedRow, detail map[string]appliedInfo, byName map[string]Migration, o runnerOpts) ([]rollbackPlan, error) {
+	plans := make([]rollbackPlan, 0, len(rows))
+	for _, row := range rows {
+		m, ok := byName[row.name]
+		if !ok {
+			return nil, errs.NewError("conflict",
+				"迁移 "+row.name+" 已应用但不在当前迁移清单中：禁止回滚未知迁移")
+		}
+		if ir, ok := m.(Irreversible); ok && ir.Irreversible() {
+			return nil, errs.NewError("conflict",
+				"迁移 "+row.name+" 标记为 irreversible：拒绝回滚（文档 04 §8.5）")
+		}
+		b, err := r.verifyForRollback(m, detail[row.name], o)
+		if err != nil {
+			return nil, err
+		}
+		plans = append(plans, rollbackPlan{
+			m: m, name: row.name, batch: row.batch, down: b.down, checksum: b.checksum,
+		})
+	}
+	return plans, nil
+}
+
+// verifyForRollback 复核已应用迁移并构建 Down；v2 同时校验 Up+Down，
+// 旧 64 位 checksum 默认拒绝，仅在 AllowLegacyChecksum 下按旧算法校验 Up。
+func (r *Runner) verifyForRollback(m Migration, info appliedInfo, o runnerOpts) (builtMigration, error) {
+	name := m.Name()
+	isV2 := isV2Checksum(info.checksum)
+	isLegacy := info.checksum == "" || isLegacyChecksum(info.checksum)
+	if !isV2 && !isLegacy {
+		return builtMigration{}, errs.NewError("conflict",
+			"迁移 "+name+" 的 checksum 格式无法识别：拒绝回滚/重置，请核对版本表")
+	}
+	if isLegacy && !o.allowLegacyChecksum {
+		return builtMigration{}, errs.NewError("conflict",
+			"迁移 "+name+" 使用旧版 checksum（仅覆盖 Up），无法校验 Down；请先执行一次 migrate 升级为 v2，或显式 AllowLegacyChecksum()")
+	}
+	up, err := buildMigrationBranch(m, true)
+	if err != nil {
+		return builtMigration{}, err
+	}
+	if isLegacy && info.checksum != "" && legacyChecksum(up) != info.checksum {
+		return builtMigration{}, checksumMismatchErr(name)
+	}
+	down, err := buildMigrationBranch(m, false)
+	if err != nil {
+		return builtMigration{}, err
+	}
+	b := builtMigration{up: up, down: down, checksum: newMigrationChecksum(up, down)}
+	if isV2 && b.checksum != info.checksum {
+		return builtMigration{}, checksumMismatchErr(name)
+	}
+	if isLegacy {
+		r.logger.Warn("migrate: 使用 AllowLegacyChecksum 回滚旧格式记录（仅校验 Up）", "name", name)
+	}
+	return b, nil
+}
+
+func (r *Runner) executeRollback(ctx context.Context, plans []rollbackPlan) error {
+	for _, p := range plans {
+		if err := r.runStatements(ctx, p.m, p.batch, false, p.down, p.checksum); err != nil {
+			return err
+		}
+		r.logger.Info("rolled back", "name", p.name, "batch", p.batch)
+	}
+	return nil
 }
 
 // Fresh 回滚全部已应用迁移（逐批倒序）后重新执行全部迁移。
 // 无法无损还原的迁移会直接失败——Fresh 的破坏性由 Down 的可逆性决定。
 func (r *Runner) Fresh(ctx context.Context, ms []Migration) error {
+	return r.FreshWithOptions(ctx, ms)
+}
+
+// FreshWithOptions 与 Fresh 相同；AllowDestructive 允许执行待应用（尚未批准过）的
+// _destructive 迁移，AllowLegacyChecksum 允许回滚旧格式 checksum 记录。
+func (r *Runner) FreshWithOptions(ctx context.Context, ms []Migration, opts ...Option) error {
 	if err := validateMigrationList(ms); err != nil {
 		return err
 	}
+	o := applyRunnerOptions(opts)
 	return r.withLock(ctx, func() error {
 		if err := ensureTable(ctx, r.db); err != nil {
 			return err
@@ -544,42 +789,35 @@ func (r *Runner) Fresh(ctx context.Context, ms []Migration) error {
 		if err != nil {
 			return err
 		}
-		for {
-			batch, err := r.currentBatch(ctx)
-			if err != nil {
-				return err
-			}
-			if batch == 0 {
-				break
-			}
-			rows, err := r.db.Table(migrationsTable).
-				Where("batch", batch).
-				Field("name").
-				OrderBy("version", database.Desc).
-				NoLimit().Get(ctx)
-			if err != nil {
-				return err
-			}
-			byName := migrationByName(ms)
-			for _, row := range rows {
-				name, _ := row["name"].(string)
-				m, ok := byName[name]
-				if !ok {
-					return errs.NewError("conflict", "迁移 "+name+" 不在当前清单中，Fresh 终止")
-				}
-				if ir, ok := m.(Irreversible); ok && ir.Irreversible() {
-					return errs.NewError("conflict", "迁移 "+name+" irreversible：Fresh 终止")
-				}
-				if verr := verifyAppliedChecksum(m, detail[name]); verr != nil {
-					return verr
-				}
-				if err := r.runOne(ctx, m, batch, false); err != nil {
-					return err
-				}
-			}
+		rows, err := r.appliedRowsDesc(ctx)
+		if err != nil {
+			return err
 		}
-		// 复用已持锁的内部实现：不能再调用公开 Migrate（会再次 withLock 导致等待超时）。
-		return r.migrateLocked(ctx, ms, runnerOpts{})
+		rollbackPlans, err := r.validateRollbackRows(rows, detail, migrationByName(ms), o)
+		if err != nil {
+			return err
+		}
+		appliedSet := make(map[string]struct{}, len(detail))
+		for name := range detail {
+			appliedSet[name] = struct{}{}
+		}
+		applies := make([]applyPlan, 0, len(ms))
+		for _, m := range ms {
+			_, wasApplied := appliedSet[m.Name()]
+			if strings.Contains(m.Name(), "_destructive") && !o.allowDestructive && !wasApplied {
+				return errs.NewError("conflict",
+					"迁移 "+m.Name()+" 含破坏性操作：需显式 AllowDestructive()（文档 04 §8.4）")
+			}
+			b, berr := buildMigrationBranches(m)
+			if berr != nil {
+				return berr
+			}
+			applies = append(applies, applyPlan{m: m, stmts: b.up, checksum: b.checksum})
+		}
+		if err := r.executeRollback(ctx, rollbackPlans); err != nil {
+			return err
+		}
+		return r.executeApply(ctx, 1, applies)
 	})
 }
 
@@ -598,22 +836,6 @@ func validateMigrationList(ms []Migration) error {
 			return errs.NewError("conflict", "migrate: 迁移名称重复: "+name)
 		}
 		seen[name] = struct{}{}
-	}
-	return nil
-}
-
-// verifyAppliedChecksum 回滚前复核已应用迁移内容未被修改；旧记录 checksum 为空时兼容放行。
-func verifyAppliedChecksum(m Migration, info appliedInfo) error {
-	if info.checksum == "" {
-		return nil
-	}
-	_, sum, err := buildMigrationStatements(m, true)
-	if err != nil {
-		return err
-	}
-	if sum != info.checksum {
-		return errs.NewError("conflict",
-			"迁移 "+m.Name()+" 内容已变化（checksum 与已应用记录不一致）；禁止回滚/重置")
 	}
 	return nil
 }

@@ -1,6 +1,6 @@
 # 缓存与会话（应用开发）
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 缓存默认用高层 helper `cache.Remember`（自动防击穿回源 + TTL 抖动选项 `cache.WithJitter`），仅在使用锁/CAS 等接口能力时才直接操作 `cache.Store`。Web 请求会话默认用中间件挂载后的 `ctx.Session()`；Cookie 读写用 `ctx.SetCookie`/`ctx.ClearCookie`（内置安全属性选项）。
@@ -52,6 +52,8 @@ func LoginExample(ctx *risego.Context, sessID string) error {
 	return ctx.JSON(map[string]bool{"ok": true})
 }
 ```
+
+- 分布式锁使用内部保留命名空间 `__risego:lock:`；普通缓存 key 不得以 `__risego:` 开头，旧 `lock:*` 业务键不再与锁冲突（ADR-099）。
 
 ## 常见反例
 - 登录后未调用 `Session.Regenerate()` 就直接写 `user_id`。

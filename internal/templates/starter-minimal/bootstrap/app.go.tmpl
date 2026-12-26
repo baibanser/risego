@@ -27,7 +27,11 @@ type DatabaseConfig struct {
 }
 
 // New 构造应用：仅核心层装配；DSN 非空时连接数据库并开启严格读取范围模式（ADR-064）。
+// 启动最早阶段显式加载 .env（进程环境变量优先；RISEGO_NO_DOTENV=1 可关闭）。
 func New() (*risego.App, *database.DB, error) {
+	if _, err := config.LoadDotenv(".env"); err != nil {
+		return nil, nil, err
+	}
 	dbCfg, err := config.Load[DatabaseConfig]("database")
 	if err != nil {
 		return nil, nil, err
@@ -74,6 +78,14 @@ func New() (*risego.App, *database.DB, error) {
 	return app, db, nil
 }
 
+// validateDatabaseConfig 供 config:check 做类型化校验（与 New 共用同一配置类型）。
+func validateDatabaseConfig(dir string) []string {
+	if _, err := config.Load[DatabaseConfig]("database", config.WithDir(dir)); err != nil {
+		return []string{err.Error()}
+	}
+	return nil
+}
+
 // Execute 应用二进制内置子命令入口（D14）：serve / migrate / route:list 等。
 func Execute() {
 	app, db, err := New()
@@ -81,7 +93,14 @@ func Execute() {
 		slog.Error("应用装配失败", "msg", err.Error())
 		os.Exit(1)
 	}
-	if err := cli.Execute(cli.Options{App: app, DB: db, Migrations: migrations.All(), Commands: commands.All()}); err != nil {
+	opts := cli.Options{
+		App: app, DB: db, Migrations: migrations.All(), Commands: commands.All(),
+		ConfigDir: "config",
+		ConfigSchemas: []config.Schema{
+			{Name: "database", Validate: validateDatabaseConfig},
+		},
+	}
+	if err := cli.Execute(opts); err != nil {
 		os.Exit(1)
 	}
 }

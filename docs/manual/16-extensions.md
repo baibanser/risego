@@ -145,7 +145,7 @@ app.Routes(func(r *risego.Router) {
     - 没有 `Hook::add/listen` 全局监听：不要试图建立通用 Behavior 总线；使用框架给定的固定替代点，事务后进程内回调不保证跨实例持久。
     - 注册阶段禁止网络请求：`Register` 只做装配；需要在启动期连通性检查时用 `rise doctor --database/--redis` 或应用自身健康检查。
     - 注册失败没有回滚事务：已装配的插件不撤销，App 必须整体丢弃；不要在 `Register` 里做不可逆的外部写入。
-    - `plugin` 包是实验性（不承诺 1.x 稳定）：不要把核心业务逻辑强绑在插件契约上；依赖方向只能是 plugin → 根包，不得反向。
+    - `plugin` 包是实验性（v2.x 内同样受 SemVer 门禁冻结，`experimental` 仅表示接口设计可能在下一 major 调整）：不要把核心业务逻辑强绑在插件契约上；依赖方向只能是 plugin → 根包，不得反向。
     - 可选包不等于"配置打开就生效"：忘记 import 或注入实例会在运行时报 `internal_error`（如 `queue:work 需要 cli.Options.Worker`），不是静默降级。
 
 ## 常见错误与排查

@@ -52,7 +52,7 @@
 | 模板/分页 | 显式路由用 `ctx.View`；L2 受限子集；分页 HTML 用 `paginate.Links`/`PageInfo`；`WithTemplates` 已 Deprecated，新代码 `WithViewConfig` | `docs/template/`、ADR-076/072；`risego-controller` |
 | Session/Cookie | 安全默认（`__Host-`、Secure/HttpOnly/SameSite、缓冲 Header）；`Context.SetCookie/ClearCookie`；无全局 Facade | `docs/03`、ADR-082；`risego-cache-session` |
 | CLI/生成器 | `rise make:module`/`make:resource`（`make:crud` 兼容别名）/`make:command`/`make:middleware`；`--auth` 默认 `required`，`--auth=none` 仅本地原型 | `docs/02` §8、ADR-079/085/087；`risego-project` |
-| 配置 | `config.Load[T]`（YAML + `RISEGO_*` env 覆盖、未知字段/非法值 fail-fast）；minimal 仅 `config/database.yaml` | `docs/quickstart.md`、`docs/architecture-boundaries.md` §2.1；`risego-project` |
+| 配置 | `config.Load[T]`（YAML + `RISEGO_*` env 覆盖、未知字段/非法值 fail-fast）；启动最早 `config.LoadDotenv(".env")`（OS env 优先、`RISEGO_NO_DOTENV=1` 关闭）；minimal 仅 `config/database.yaml`；`config:check` 扫描实际 yaml 并支持 `--json` | `docs/quickstart.md`、`docs/architecture-boundaries.md` §2.1；`risego-project` |
 
 **禁止/降级项（默认路径之外必须显式说明）**
 
@@ -83,8 +83,8 @@ go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills .
 go run ./internal/apisurface . api-surface.json
 go run ./internal/apisurface storage/s3 storage/s3/api-surface.json
 go test ./internal/compatgate ./internal/apicheck ./internal/apisurface -count=1
-go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.1 -release-tag v2.1.1
-go run ./internal/skillcheck -skills internal/templates/appskills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.1 -release-tag v2.1.1
+go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.2 -release-tag v2.1.1
+go run ./internal/skillcheck -skills internal/templates/appskills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.2 -release-tag v2.1.1
 go run ./internal/apicheck -base <基线归档目录> -current .
 go run ./internal/apicheck -base <基线归档目录>/storage/s3 -current storage/s3
 go test ./cmd/rise -count=1

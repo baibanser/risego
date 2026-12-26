@@ -21,16 +21,26 @@ import (
 // a.b 形式按段校验。
 var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
-func validIdent(name string) bool {
+// validTableIdent 校验表名：单段标识符或 schema.table（最多两段）。
+func validTableIdent(name string) bool {
 	if name == "" {
 		return false
 	}
-	for _, seg := range strings.Split(name, ".") {
+	segs := strings.Split(name, ".")
+	if len(segs) > 2 {
+		return false
+	}
+	for _, seg := range segs {
 		if !identRe.MatchString(seg) {
 			return false
 		}
 	}
 	return true
+}
+
+// validColumnIdent 校验列名：必须是单段标识符，不允许 schema 限定形式。
+func validColumnIdent(name string) bool {
+	return name != "" && !strings.Contains(name, ".") && identRe.MatchString(name)
 }
 
 // Model 推荐嵌入的基础结构（文档 04 §2）：
@@ -191,7 +201,7 @@ type metaOptions struct {
 func parseMeta[T any](o metaOptions) (*metaData, error) {
 	typ := reflect.TypeOf(*new(T))
 	if typ.Kind() != reflect.Struct {
-		return nil, errs.NewError("internal_error",
+		return nil, errs.NewError("invalid_argument",
 			fmt.Sprintf("orm: %s 必须为结构体值类型（请使用 orm.New[T] 而非指针模型类型）", typ))
 	}
 	if v, ok := metaCache.Load(cacheKey(typ, o)); ok {
@@ -204,15 +214,15 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 		m.table = parseName(typ.Name())
 	}
 	// CORE-007：表名合法性在初始化阶段校验，禁止静默生成非法 SQL 标识符
-	if !validIdent(m.table) {
-		return nil, errs.NewError("internal_error",
+	if !validTableIdent(m.table) {
+		return nil, errs.NewError("invalid_argument",
 			fmt.Sprintf("orm: %s 表名 %q 非法（须为字母/下划线开头，仅字母数字下划线，schema 限定用 a.b）", typ, m.table))
 	}
 	// ADR-004：列名覆盖——模型字段名不变，默认列名改写。
 	// Q5：覆盖参数也须为合法标识符（构造期报错，CORE-007 同款）。
 	if o.createdCol != "" {
-		if !validIdent(o.createdCol) {
-			return nil, errs.NewError("internal_error",
+		if !validColumnIdent(o.createdCol) {
+			return nil, errs.NewError("invalid_argument",
 				fmt.Sprintf("orm: created 列覆盖参数 %q 非法（须为字母/下划线开头，仅字母数字下划线）", o.createdCol))
 		}
 		m.created = o.createdCol
@@ -220,8 +230,8 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 		m.created = "created_at"
 	}
 	if o.updatedCol != "" {
-		if !validIdent(o.updatedCol) {
-			return nil, errs.NewError("internal_error",
+		if !validColumnIdent(o.updatedCol) {
+			return nil, errs.NewError("invalid_argument",
 				fmt.Sprintf("orm: updated 列覆盖参数 %q 非法（须为字母/下划线开头，仅字母数字下划线）", o.updatedCol))
 		}
 		m.updated = o.updatedCol
@@ -229,8 +239,8 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 		m.updated = "updated_at"
 	}
 	if o.deletedCol != "" {
-		if !validIdent(o.deletedCol) {
-			return nil, errs.NewError("internal_error",
+		if !validColumnIdent(o.deletedCol) {
+			return nil, errs.NewError("invalid_argument",
 				fmt.Sprintf("orm: deleted 列覆盖参数 %q 非法（须为字母/下划线开头，仅字母数字下划线）", o.deletedCol))
 		}
 		m.deleted = o.deletedCol
@@ -243,15 +253,15 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 	// P2-02：显式覆盖的列必须有对应字段；默认时间戳/软删除列缺失时关闭对应能力，
 	// 避免生成指向不存在列的 SQL 条件。
 	if o.createdCol != "" && m.createdI == nil {
-		return nil, errs.NewError("internal_error",
+		return nil, errs.NewError("invalid_argument",
 			fmt.Sprintf("orm: %s 定义 created 列覆盖 %q 但模型无对应 time.Time 字段", typ, o.createdCol))
 	}
 	if o.updatedCol != "" && m.updatedI == nil {
-		return nil, errs.NewError("internal_error",
+		return nil, errs.NewError("invalid_argument",
 			fmt.Sprintf("orm: %s 定义 updated 列覆盖 %q 但模型无对应 time.Time 字段", typ, o.updatedCol))
 	}
 	if o.deletedCol != "" && m.deletedI == nil {
-		return nil, errs.NewError("internal_error",
+		return nil, errs.NewError("invalid_argument",
 			fmt.Sprintf("orm: %s 定义 deleted 列覆盖 %q 但模型无对应 *time.Time 字段", typ, o.deletedCol))
 	}
 	if m.createdI == nil {
@@ -264,7 +274,7 @@ func parseMeta[T any](o metaOptions) (*metaData, error) {
 		m.deleted = ""
 	}
 	if m.pkCol == "" {
-		return nil, errs.NewError("internal_error",
+		return nil, errs.NewError("invalid_argument",
 			fmt.Sprintf("orm: %s 缺少主键列（默认字段 ID → id）", typ))
 	}
 	metaCache.Store(cacheKey(typ, o), m)
@@ -302,7 +312,7 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 		// D18：float 一律拒绝（金额必须 decimal/pgtype.Numeric）
 		switch f.Type.Kind() {
 		case reflect.Float32, reflect.Float64:
-			return errs.NewError("internal_error",
+			return errs.NewError("invalid_argument",
 				fmt.Sprintf("orm: %s.%s 为 %s——D18 禁止 float（金额用 decimal/pgtype.Numeric）",
 					m.typ, f.Name, f.Type))
 		}
@@ -327,14 +337,14 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 			col = m.deleted
 		}
 		// CORE-007：列名合法性校验（db 标签或字段名推导均适用）
-		if !validIdent(col) {
-			return errs.NewError("internal_error",
+		if !validColumnIdent(col) {
+			return errs.NewError("invalid_argument",
 				fmt.Sprintf("orm: %s.%s 列名 %q 非法（须为字母/下划线开头，仅字母数字下划线）",
 					m.typ, f.Name, col))
 		}
 		// CORE-007/Q5：最终列名重复检查 + 单次写入
 		if _, dup := m.colIndex[col]; dup {
-			return errs.NewError("internal_error",
+			return errs.NewError("invalid_argument",
 				fmt.Sprintf("orm: %s 列名 %q 重复定义（db 标签或嵌入结构体字段冲突）", m.typ, col))
 		}
 		m.colIndex[col] = idx
@@ -348,19 +358,19 @@ func (m *metaData) walk(t reflect.Type, prefix []int, depth int) error {
 		switch col {
 		case m.deleted:
 			if f.Type != deletedT {
-				return errs.NewError("internal_error",
+				return errs.NewError("invalid_argument",
 					fmt.Sprintf("orm: %s.%s 列 %q 为软删除列，字段必须为 *time.Time（实际 %s）", m.typ, f.Name, col, f.Type))
 			}
 			m.deletedI = idx
 		case m.created:
 			if f.Type != createdT {
-				return errs.NewError("internal_error",
+				return errs.NewError("invalid_argument",
 					fmt.Sprintf("orm: %s.%s 列 %q 为创建时间列，字段必须为 time.Time（实际 %s）", m.typ, f.Name, col, f.Type))
 			}
 			m.createdI = idx
 		case m.updated:
 			if f.Type != createdT {
-				return errs.NewError("internal_error",
+				return errs.NewError("invalid_argument",
 					fmt.Sprintf("orm: %s.%s 列 %q 为更新时间列，字段必须为 time.Time（实际 %s）", m.typ, f.Name, col, f.Type))
 			}
 			m.updatedI = idx

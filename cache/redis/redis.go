@@ -8,6 +8,7 @@ import (
 
 	"github.com/baibanser/risego/v2/cache"
 	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/cachekey"
 	goredis "github.com/redis/go-redis/v9"
 )
 
@@ -21,6 +22,9 @@ type Store struct {
 func New(client *goredis.Client) *Store { return &Store{client: client} }
 
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return nil, err
+	}
 	raw, err := s.client.Get(ctx, key).Bytes()
 	if err != nil {
 		if err == goredis.Nil {
@@ -33,6 +37,9 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (s *Store) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return err
+	}
 	var exp time.Duration
 	if ttl != cache.Forever {
 		if ttl <= 0 {
@@ -47,6 +54,9 @@ func (s *Store) Set(ctx context.Context, key string, val []byte, ttl time.Durati
 }
 
 func (s *Store) Delete(ctx context.Context, key string) error {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return err
+	}
 	if err := s.client.Del(ctx, key).Err(); err != nil {
 		return errs.Wrap(err, "internal_error", "cache: Redis 删除失败")
 	}
@@ -54,6 +64,9 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 }
 
 func (s *Store) Exists(ctx context.Context, key string) (bool, error) {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return false, err
+	}
 	n, err := s.client.Exists(ctx, key).Result()
 	if err != nil {
 		return false, errs.Wrap(err, "internal_error", "cache: Redis Exists 失败")
@@ -62,6 +75,9 @@ func (s *Store) Exists(ctx context.Context, key string) (bool, error) {
 }
 
 func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error) {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return 0, err
+	}
 	n, err := s.client.IncrBy(ctx, key, delta).Result()
 	if err != nil {
 		return 0, errs.Wrap(err, "internal_error", "cache: Redis Incr 失败")
@@ -70,6 +86,9 @@ func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error
 }
 
 func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return false, err
+	}
 	if ttl == cache.Forever {
 		// Forever → PERSIST 清除过期 = 永久（三驱动统一语义；原实现把 -1
 		// 传给 go-redis 导致键立即删除，Q3 修复）
@@ -94,8 +113,12 @@ func (s *Store) AcquireLock(ctx context.Context, key string, ttl time.Duration) 
 	if ttl <= 0 || ttl < time.Millisecond {
 		return "", false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数且至少 1ms")
 	}
+	lockKey, kerr := cachekey.LockKey(key)
+	if kerr != nil {
+		return "", false, kerr
+	}
 	token := newToken()
-	ok, err := s.client.SetNX(ctx, "lock:"+key, token, ttl).Result()
+	ok, err := s.client.SetNX(ctx, lockKey, token, ttl).Result()
 	if err != nil {
 		return "", false, errs.Wrap(err, "internal_error", "cache: Redis 加锁失败")
 	}
@@ -104,8 +127,12 @@ func (s *Store) AcquireLock(ctx context.Context, key string, ttl time.Duration) 
 
 // ReleaseLock Lua 校验持有者再释放（防误删他人锁）。
 func (s *Store) ReleaseLock(ctx context.Context, key, token string) error {
+	lockKey, kerr := cachekey.LockKey(key)
+	if kerr != nil {
+		return kerr
+	}
 	const lua = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`
-	res, err := s.client.Eval(ctx, lua, []string{"lock:" + key}, token).Result()
+	res, err := s.client.Eval(ctx, lua, []string{lockKey}, token).Result()
 	if err != nil {
 		return errs.Wrap(err, "internal_error", "cache: Redis 释放锁失败")
 	}
@@ -120,8 +147,12 @@ func (s *Store) ExtendLock(ctx context.Context, key, token string, ttl time.Dura
 	if ttl <= 0 || ttl < time.Millisecond {
 		return false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数且至少 1ms")
 	}
+	lockKey, kerr := cachekey.LockKey(key)
+	if kerr != nil {
+		return false, kerr
+	}
 	const lua = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`
-	res, err := s.client.Eval(ctx, lua, []string{"lock:" + key}, token, ttl.Milliseconds()).Result()
+	res, err := s.client.Eval(ctx, lua, []string{lockKey}, token, ttl.Milliseconds()).Result()
 	if err != nil {
 		return false, errs.Wrap(err, "internal_error", "cache: Redis 续期失败")
 	}

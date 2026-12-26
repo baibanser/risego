@@ -216,7 +216,7 @@ func (r *Repository[T]) walkPatchFields(v reflect.Value, out *[]writeEntry, seen
 		if col == "" {
 			continue
 		}
-		if !validIdent(col) {
+		if !validColumnIdent(col) {
 			return errs.NewError("invalid_argument", fmt.Sprintf("orm: Patch 列名 %q 非法", col))
 		}
 		acc, ok := fv.Interface().(optionalAccessor)
@@ -312,7 +312,7 @@ func (r *Repository[T]) walkMaskFields(v reflect.Value, out *[]string, seen map[
 		if col == "" {
 			continue
 		}
-		if !validIdent(col) {
+		if !validColumnIdent(col) {
 			return errs.NewError("invalid_argument", fmt.Sprintf("orm: FieldSet 列名 %q 非法", col))
 		}
 		if !fv.Bool() {

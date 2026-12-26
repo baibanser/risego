@@ -15,7 +15,7 @@
 # 1) 生成默认 minimal 项目（生产设施用 --template api|web|admin）
 rise new mycrud --module github.com/you/mycrud
 cd mycrud && cp .env.example .env && go mod tidy
-# 编辑 .env：至少配置 RISEGO_DATABASE_DSN=postgres://...
+# 编辑 .env：至少配置 RISEGO_DATABASE_DSN=postgres://...（应用启动时自动加载 .env，OS 环境变量优先）
 
 # 2) 生成资源（自动维护 app/billing/module.go 与 bootstrap/modules_gen.go）
 #    默认 --auth=required；--auth=none 仅本地学习/原型（文件头 //rise:auth=none，doctor --security 告警）
@@ -37,6 +37,7 @@ curl -s -X PATCH http://127.0.0.1:8080/api/v1/invoice/1 -H 'Content-Type: applic
 curl -s -i -X DELETE http://127.0.0.1:8080/api/v1/invoice/1
 ```
 
+- `.env` 由生成的 `bootstrap.New` 在启动最早阶段显式加载（进程 OS 环境变量优先，不覆盖已有变量；`RISEGO_NO_DOTENV=1` 可关闭），`rise doctor` 与 `config:check` 共用同一解析语义。
 - 生成器会自动创建 `config/billing.yaml` 注释占位（不覆盖已有模块配置）；模块配置 `config/<module>.yaml` 与 env `RISEGO_<MODULE大写>_<Go字段名大写>`（嵌套用 `_`）由模块消费方在 bootstrap 显式加载，不与全局配置隐式合并。
 - 默认路径唯一权威：`docs/04-数据库与ORM设计规范.md` §0.1；其他入口如 `Load*`/`WithAutoPreload`、`UpdateByID`/`UpdateByIDs`、`Save`、`FromRules`、`WithTemplates`（Deprecated 手工逃生口）、`Raw`/`QueryAs` 等属于进阶/迁移/逃生口，不进入默认 Quick Start。
 - `--auth=none` 仅本地原型；生产使用默认 `required` 并由 `--template api` 配置 `RISEGO_AUTH_SECRET`（TokenAuth）或按业务装配 Session/RBAC。
@@ -44,7 +45,7 @@ curl -s -i -X DELETE http://127.0.0.1:8080/api/v1/invoice/1
 ### 1.2 基础层模板与生成器
 
 ```bash
-go install github.com/baibanser/risego/v2/cmd/rise@v2.1.1
+go install github.com/baibanser/risego/v2/cmd/rise@v2.1.2
 rise new myapp --module github.com/you/myapp   # 默认模板即 minimal（也可显式 --template minimal）
 cd myapp
 cp .env.example .env
@@ -73,11 +74,10 @@ curl http://localhost:8080/api/v1/healthz
 
 ```bash
 rise make:module billing                                   # 模块骨架与 bootstrap/module_boundary_test.go
-rise make:resource User                                    # 资源 CRUD 主入口（controller/service/model/validate/migration/routes/测试）
-rise make:resource Invoice --dir billing --field "title:string:64,price:decimal:12:2:default=0.00"
-rise make:resource Session --uuid --field "title:string:64" # UUID 主键（ADR-071；默认仍 int64）
-rise make:resource Prototype --dir api --auth=none --field "title:string:64" # 仅本地原型；默认 required
-rise make:resource LegacyInvoice --dir billing --timestamps=tp51 --field "title:string:64" # TP5.1 时间戳列
+rise make:resource User --auth=none                         # minimal 未装配认证：--auth 须显式二选一（本地原型 none；生产改用 --template api 或显式 required 并装配认证中间件）
+rise make:resource Invoice --dir billing --auth=none --field "title:string:64,price:decimal:12:2:default=0.00"
+rise make:resource Session --uuid --auth=none --field "title:string:64" # UUID 主键（ADR-071；默认仍 int64）
+rise make:resource LegacyInvoice --dir billing --auth=none --timestamps=tp51 --field "title:string:64" # TP5.1 时间戳列
 rise make:command sync                                     # app/command/sync.go + commands.All()
 rise make:middleware Audit                                 # app/http/middleware/audit.go
 ```
@@ -87,7 +87,7 @@ rise make:middleware Audit                                 # app/http/middleware
 
 接线由生成器自动维护：资源注册写入 `app/<module>/module.go` 标记区，模块登记写入 `bootstrap/modules_gen.go` 标记区（`bootstrap/app.go` 在 `app.Routes` 中调用 `registerModules`）；生成器不修改 `bootstrap/app.go` 或根 `routes/`。路由文件顶部注释保留完整片段（`rootroutes`/模块 routes 别名与 `rootroutes.RequireAuth`）供手工接线参考。模块配置固定 `config/<module>.yaml`，env 为 `RISEGO_<MODULE大写>_<Go字段名大写>`，与全局配置不隐式合并（ADR-068）。
 
-> **默认 401 的原因与本地原型入口**：`minimal` 不装配 TokenAuth/Session，而生成的默认（`--auth=required`）CRUD 路由通过 `rootroutes.RequireAuth` 要求已认证主体（`c.User() == nil` 时返回 401）。生产/常规开发请改用 `--template api` 并配置 `RISEGO_AUTH_SECRET`（TokenAuth）或按业务装配 Session/RBAC 认证中间件。本地学习/原型可显式执行 `rise make:resource <Name> --dir <module> --auth=none`：生成路由不接收认证包装、文件头带 `//rise:auth=none` 标记，`rise doctor --security` 会扫描并告警；**仅限本地原型，禁止生产使用**，默认路径仍为 `required`。生成器不会自动修改 `bootstrap/app.go` 或根 `routes/`。
+> **minimal 认证前置校验与本地原型入口**：`minimal` 不装配 TokenAuth/Session，默认 `--auth=required` 的 CRUD 路由经 `rootroutes.RequireAuth` 要求已认证主体（`c.User() == nil` 时返回 401）。为避免静默生成全 401 路由，在 `minimal` 项目执行 `make:resource` 时若未显式传入 `--auth`，生成器会在写入前拒绝并给出两条显式路径：① 本地学习/原型显式 `--auth=none`（生成路由不接收认证包装、文件头带 `//rise:auth=none` 标记，`rise doctor --security` 扫描告警；**仅限本地原型，禁止生产使用**）；② 生产路径改用 `--template api` 并配置 `RISEGO_AUTH_SECRET`，或显式 `--auth=required` 自行装配认证中间件。生成器不会自动修改 `bootstrap/app.go` 或根 `routes/`。
 
 生成项目验证命令：
 
@@ -98,7 +98,7 @@ go test ./... -count=1
 go test -race ./... -count=1
 go run . route:list          # 机器/AI 读取可加 --json：go run . route:list --json
 # 生成的项目已自带 AGENTS.md、CLAUDE.md 与 .agents/skills/（16 个应用开发技能）；框架升级后执行 rise ai:sync 同步
-# 环境/配置/安全体检支持 --json：rise doctor --json
+# 环境/配置/安全体检支持 --json：rise doctor --json；应用内建命令 config:check/migrate:status/queue:failed/queue:retry/view:check/view:list 也支持 --json
 go build ./...
 ```
 
@@ -118,10 +118,10 @@ rise new myapp --template admin   # web + /admin 页面骨架
 
 ## 3. 专业层：显式 opt-in
 
-以下能力默认关闭、需要显式 import/配置/注册，不在默认模板中：
+以下能力默认关闭/默认不装配、需要显式 import/配置/注册（包级分层见 `docs/package-layers.json`，装配状态以 `symbol_exceptions` 与模板表为准）：
 
-- 多租户隔离：`tenant`、`orm.WithTenantColumn`/`WithTenantExempt`、`middleware.TenantFromClaim`/`RequireTenant`。
-- 幂等与 Outbox：`idempotency`、`queue.DispatchTx`（关键持久事件 MUST 同事务）。
+- 多租户隔离：`tenant` 底层包归 core 但默认关闭，隔离能力（`orm.WithTenantColumn`/`WithTenantExempt`、`middleware.TenantFromClaim`/`RequireTenant`）属专业层、显式 opt-in。
+- 幂等与 Outbox：`idempotency` 属专业层；`queue.DispatchTx` 是 core 包能力，但队列设施在 `minimal` 中未装配，接入队列后关键持久事件 MUST 同事务。
 - 认证/治理扩展：`auth/rbac`、`auth/mfa`、`auth/oidc`、`audit`、`openapi`、`plugin`。
 - 设施驱动/扩展：`crypt`、`event`、`mail`、`storage`/`storage/local`/`storage/s3`（独立 module）、`database/decimal`、`cache/{memory,redis,database}`、`session/database`、`queue/driver/redisbackend`、`schedule/pgrecorder`、`view/i18n`。
 

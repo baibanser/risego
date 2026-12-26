@@ -1,6 +1,6 @@
 # 验证（应用开发）
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 DTO 结构体优先使用 `validate` 标签 + `ctx.Bind`；需要 TP 风格规则字符串或动态场景时用 `validate.FromRulesE`（显式返回未知规则错误，优于旧 `validate.FromRules` panic 版本）。校验失败返回 `*validate.Errors`（框架映射为 HTTP 422）。

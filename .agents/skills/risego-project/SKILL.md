@@ -1,6 +1,6 @@
 # 项目结构与装配
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 唯一装配点 bootstrap；模块按 docs/02 §8 组织并显式注册路由。包层级与新增抽象准入以 `docs/architecture-boundaries.md` 与 `docs/package-layers.json` 为准（模板只能 import core）；默认 API 路径以 `docs/04-数据库与ORM设计规范.md` §0.1 为准。
@@ -23,7 +23,7 @@ func NewApp() *risego.App {
 ```
 
 ## 模块生成与依赖边界（v1.7.24）
-- `rise make:module <module>` 创建 `app/<module>/{controller,service,model,validate,routes}` 标准骨架；`rise make:resource <Name> --dir <module>`（`make:crud` 兼容别名）将资源文件生成到模块目录，路由写入 `app/<module>/routes/<resource>.go`（`package routes`）。`make:resource` 支持 `--uuid`、`--auth=required|none`（默认 `required`；显式 `--auth=none` 仅本地原型：路由不接收认证包装、文件头 `//rise:auth=none`，`rise doctor --security` 告警，禁止生产默认推荐）与 `--timestamps=laravel|tp51`（默认 laravel；tp51 生成 `create_time/update_time/delete_time` 列与仓储选项）。单项 `make:model/service/controller/validate` 生成不引用同层缺失文件的独立可编译最小骨架。
+- `rise make:module <module>` 创建 `app/<module>/{controller,service,model,validate,routes}` 标准骨架；`rise make:resource <Name> --dir <module>`（`make:crud` 兼容别名）将资源文件生成到模块目录，路由写入 `app/<module>/routes/<resource>.go`（`package routes`）。`make:resource` 支持 `--uuid`、`--auth=required|none`（默认 `required`；`minimal` 模板未装配认证中间件且未显式传 `--auth` 时前置拒绝并提示两条显式路径；显式 `--auth=none` 仅本地原型：路由不接收认证包装、文件头 `//rise:auth=none`，`rise doctor --security` 告警，禁止生产默认推荐）与 `--timestamps=laravel|tp51`（默认 laravel；tp51 生成 `create_time/update_time/delete_time` 列与仓储选项）。单项 `make:model/service/controller/validate` 生成不引用同层缺失文件的独立可编译最小骨架。
 - 依赖方向：`controller` → 本模块 `service`/`validate`/`model` + 框架包；`service` → 本模块 `model` + `app/common` + 框架包；`validate`/`model` → 框架/标准库；`routes` → 本模块 `controller` + 框架路由包。
 - 模块 MUST NOT import 其他模块的 `controller`/`service`/`model`/`validate` 内部包；跨模块协作通过消费方定义的接口（`bootstrap` 注入实现）或 `app/common` 公共契约；事务边界保持在 `service` 层。
 - 模块路由导出 `Register<Name>Routes(g, ctrl, auth)`，由生成器自动登记到 `app/<module>/module.go` 并登记模块到 `bootstrap/modules_gen.go`（`bootstrap/app.go` 调用 `registerModules` 并传入认证包装，starter 为 `rootroutes.RequireAuth`）；生成器不会修改 `bootstrap/app.go` 或根 `routes/*.go`。

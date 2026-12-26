@@ -1,6 +1,6 @@
 # 泛型 ORM
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.1.0+（risego）
 
 ## 模块用途
 列名覆盖 ADR-004；Hooks 显式注册；Find 未命中固定 errs.ErrNotFound。
@@ -25,9 +25,10 @@ u, err := repo.Find(ctx, 100) // 未命中 → errs.ErrNotFound
 - `Builder.Scope(scopes ...orm.Scope[T])`：普通 `func(*Builder[T])` 按序应用，nil 忽略，无反射/全局注册表。
 - `Repository.ForceDelete(ctx, id)`：物理 `DELETE`（无 `deleted_at` 条件），租户 fail-closed；有 Hooks 时经 `Query(ctx).Unscoped().Where(pk,id).First` 加载目标；BeforeDelete 失败不删除、0 行 `errs.ErrNotFound`；普通 `Delete` 仍软删除。
 - `database.QueryBuilder.ScopeWhereCompare(col, op, val)`：受保护 scope 比较（`=, <>, >, >=, <, <=`；nil 仅 `=`/`<>`），`WhereOr` 不能绕过。
+- 软删除/写路径（ADR-099）：默认软删除位于受保护 scope，`WhereOr`/`WhereOrGroup`/`Scope` 无法绕过；`Unscoped()` 只移除软删除并保留租户；更新带本质读修饰写出时 `invalid_argument`；`Create` 仅补零值时间戳，`UpdateByID`/`UpdateByIDs` 的 `AfterUpdate` 读到与库一致的 `updated_at`。
 
 ## 常见反例
-金额字段 float（D18 直接报错）；Save 期望 upsert（零主键=插入否则全量更新）；忽略软删除过滤再自写 deleted_at 条件。
+金额字段 float（D18 直接报错）；Save 期望 upsert（零主键=插入否则全量更新）；忽略软删除过滤再自写 deleted_at 条件。复用同一个 `Builder` 做多分支（`Builder` 原地可变且绑定构造时 `ctx`，分支需重新 `repo.Query(ctx)` 或用 `orm.Scope[T]`）。
 
 ## 代码规范
 - 强制约束遵循 docs/01–06 与 ADR；`MUST/MUST NOT` 以总纲 §2 为准。

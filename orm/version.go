@@ -20,7 +20,7 @@ func resolveVersionColumn(m *metaData, col, tenantCol string) ([]int, error) {
 	if col == "" {
 		return nil, errs.NewError("invalid_argument", "orm: 版本列名不能为空")
 	}
-	if !validIdent(col) {
+	if !validColumnIdent(col) {
 		return nil, errs.NewError("invalid_argument", "orm: 版本列名非法: "+col)
 	}
 	idx, ok := m.colIndex[col]

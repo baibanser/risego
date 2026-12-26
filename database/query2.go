@@ -84,6 +84,37 @@ const (
 
 func (o aggOp) String() string { return string(o) }
 
+// rejectAggregateModifiers 拒绝会被单值聚合静默忽略的读语义修饰。
+func rejectAggregateModifiers(b *QueryBuilder) error {
+	var mods []string
+	if len(b.groups) > 0 {
+		mods = append(mods, "GroupBy")
+	}
+	if len(b.havings) > 0 {
+		mods = append(mods, "Having")
+	}
+	if b.distinct || len(b.distinctOn) > 0 {
+		mods = append(mods, "Distinct")
+	}
+	if b.hasLimit || b.limit > 0 || b.page > 0 {
+		mods = append(mods, "Limit/Page")
+	}
+	if len(b.orders) > 0 {
+		mods = append(mods, "OrderBy")
+	}
+	if len(b.selects) > 0 {
+		mods = append(mods, "Field")
+	}
+	if b.lockClause != "" {
+		mods = append(mods, "行锁")
+	}
+	if len(mods) == 0 {
+		return nil
+	}
+	return errs.NewError("invalid_argument",
+		"database: 单值聚合不支持 "+strings.Join(mods, "、")+"（会对全部匹配行聚合并忽略这些修饰）；请改用原始查询/WITH 或分组查询")
+}
+
 // aggregate 通用聚合：SELECT op("col") FROM ... WHERE ...；NULL → 零值（空集返回 0 语义）。
 func aggregate[T any](ctx context.Context, b *QueryBuilder, op aggOp, col string) (T, error) {
 	var zero T
@@ -91,6 +122,9 @@ func aggregate[T any](ctx context.Context, b *QueryBuilder, op aggOp, col string
 		return zero, b.err
 	}
 	if err := b.rejectAdvancedAggregate("聚合"); err != nil {
+		return zero, err
+	}
+	if err := rejectAggregateModifiers(b); err != nil {
 		return zero, err
 	}
 	c := b.checkIdent("列", col)
@@ -253,6 +287,9 @@ func (b *QueryBuilder) buildUpsert(data map[string]any, conflictCols, updateCols
 	if err := b.rejectCTE("Upsert"); err != nil {
 		return "", nil, err
 	}
+	if err := b.rejectWriteModifiers("Upsert"); err != nil {
+		return "", nil, err
+	}
 	if len(data) == 0 {
 		return "", nil, errs.NewError("invalid_argument", "Upsert 数据不能为空")
 	}
@@ -395,6 +432,9 @@ func (b *QueryBuilder) incr(ctx context.Context, col string, amount int64, sign 
 	if err := b.rejectCTE(sign + "Increment"); err != nil {
 		return 0, err
 	}
+	if err := b.rejectWriteModifiers(sign + "Increment"); err != nil {
+		return 0, err
+	}
 	if amount <= 0 {
 		return 0, errs.NewError("invalid_argument", sign+"Increment 金额必须 > 0")
 	}
@@ -471,7 +511,12 @@ func (b *QueryBuilder) WhereOrBetween(col string, a, b2 any) *QueryBuilder {
 
 // OrJSONPath WhereJSONPath 的 OR 变体；op 白名单同：= != > < >= <=。
 func (b *QueryBuilder) OrJSONPath(col, path, op string, val any) *QueryBuilder {
-	return b.jsonPathCond("OR", col, path, op, val)
+	return b.jsonPathCond("OR", col, path, op, val, false)
+}
+
+// OrJSONTextPath WhereJSONTextPath 的 OR 变体（始终文本比较）。
+func (b *QueryBuilder) OrJSONTextPath(col, path, op, val string) *QueryBuilder {
+	return b.jsonPathCond("OR", col, path, op, val, true)
 }
 
 // OrJSONContains WhereJSONContains 的 OR 变体。

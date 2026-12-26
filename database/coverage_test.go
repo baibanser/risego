@@ -62,7 +62,7 @@ func TestCoverQuoteAndBuilderVariants(t *testing.T) {
 		`"deleted_at" IS NULL`, `"email" IS NOT NULL`, `"name" LIKE ?`, `"age" BETWEEN ? AND ?`,
 		`OR ("id" IN (?,?))`, `OR ("status" NOT IN (?))`, `OR ("phone" IS NULL)`,
 		`OR ("addr" IS NOT NULL)`, `OR ("nick" LIKE ?)`, `OR ("score" BETWEEN ? AND ?)`,
-		`RIGHT JOIN "wallet"`, `#>> ? != ?`, `@> ?`, `jsonb_exists("meta", ?)`,
+		`RIGHT JOIN "wallet"`, `#>> ?) != ?`, `@> ?`, `jsonb_exists("meta", ?)`,
 		`SELECT "id" FROM "user"`, `ORDER BY "id" DESC`, `LIMIT 10 OFFSET 10`,
 	} {
 		if !strings.Contains(sql, want) {

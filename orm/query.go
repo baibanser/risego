@@ -12,6 +12,16 @@ import (
 
 // Builder 类型化查询构造器；软删除过滤在构造时置入（首个 AND 条件），
 // Unscoped() 移除之。
+//
+// 注意：Builder 是原地可变且只应使用一次的（Where/Field/Limit/Page/OrderBy 等
+// 方法直接修改内部 QueryBuilder 并返回自身，且已绑定构造时的 ctx/租户）。
+// 不要在多个分支/协程间复用同一个 Builder，例如：
+//
+//	base := repo.Query(ctx).Where("status", 1)
+//	recent := base.Where("created_at", ">", since).Get() // 会影响后续复用
+//	older := base.Where("created_at", "<=", since).Get()
+//
+// 需要分支条件时，请分别调用 repo.Query(ctx)，或用 orm.Scope[T] 组合可复用条件函数。
 type Builder[T any] struct {
 	repo             *Repository[T]
 	qb               *database.QueryBuilder
@@ -47,7 +57,7 @@ func (r *Repository[T]) Query(ctx context.Context) *Builder[T] {
 		qb.WithoutRequireQueryLimit() //nolint:staticcheck // 仓储选项内部委派到同名 Builder 逃生口，保留以兼容显式配置
 	}
 	if r.meta.deleted != "" {
-		qb.Where(r.meta.deleted, nil) // 首个条件：软删除过滤
+		qb.ScopeWhere(r.meta.deleted, nil) // 受保护作用域：WhereOr/WhereOrGroup 无法绕过
 	}
 	tid, terr := r.bindTenantQuery(ctx, qb)
 	return &Builder[T]{repo: r, qb: qb, tenantID: tid, tenantErr: terr}
@@ -212,7 +222,7 @@ func (b *Builder[T]) RightJoin(table string, ons ...database.JoinOn) *Builder[T]
 	return b
 }
 
-// WhereRaw 原生条件（S01：args 为空报错，强制绑定参数）。
+// WhereRaw 原生条件：无占位符的纯静态片段允许空 args；含 ? 占位符时必须绑定且数量一致。
 func (b *Builder[T]) WhereRaw(sql string, args ...any) *Builder[T] {
 	b.qb.WhereRaw(sql, args...)
 	return b
@@ -224,8 +234,20 @@ func (b *Builder[T]) WhereJSONPath(col, path, op string, val any) *Builder[T] {
 	return b
 }
 
+// WhereJSONTextPath 与 WhereJSONPath 相同，但始终按文本比较（数字形态字符串按字典序）。
+func (b *Builder[T]) WhereJSONTextPath(col, path, op, val string) *Builder[T] {
+	b.qb.WhereJSONTextPath(col, path, op, val)
+	return b
+}
+
 func (b *Builder[T]) OrJSONPath(col, path, op string, val any) *Builder[T] {
 	b.qb.OrJSONPath(col, path, op, val)
+	return b
+}
+
+// OrJSONTextPath WhereJSONTextPath 的 OR 变体。
+func (b *Builder[T]) OrJSONTextPath(col, path, op, val string) *Builder[T] {
+	b.qb.OrJSONTextPath(col, path, op, val)
 	return b
 }
 
@@ -337,7 +359,13 @@ func (b *Builder[T]) Upsert(ctx context.Context, data map[string]any, conflictCo
 		}
 		data = cp
 	}
-	return b.qb.Upsert(ctx, data, conflictCols, updateCols)
+	// Upsert 无 WHERE 子句：移除软删除默认 scope（保持既有 Upsert 语义），
+	// 租户等显式 ScopeWhere 仍由 database 层 validateUpsertScopes 强校验。
+	uq := b.qb.Clone()
+	if b.repo.meta.deleted != "" {
+		uq.DropNullCond(b.repo.meta.deleted)
+	}
+	return uq.Upsert(ctx, data, conflictCols, updateCols)
 }
 
 // Increment/Decrement 原子增减（amount>0；空条件 panic——database 层守卫）。

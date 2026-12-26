@@ -31,7 +31,7 @@ func newIntegrationBackend(t *testing.T) (*redisbackend.RedisBackend, *goredis.C
 	client := goredis.NewClient(&goredis.Options{Addr: addr})
 	if err := client.Ping(ctx).Err(); err != nil {
 		_ = client.Close()
-		t.Skipf("真实 Redis 不可用: %v", err)
+		t.Fatalf("已设置 RISEGO_TEST_REDIS_ADDR 但真实 Redis 不可用: %v", err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])

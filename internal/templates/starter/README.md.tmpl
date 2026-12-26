@@ -77,6 +77,7 @@ app.Routes(func(r *risego.Router) {
 
 - `/metrics`：仅配置 `METRICS_TOKEN` 时注册并要求 `Authorization: Bearer <token>`；未配置时不暴露。
 - Session：配置 `REDIS_ADDR` 时自动使用 Redis Session；未配置时为内存 Session（仅单实例/开发）。
+- 配置加载：`config.Load` 读取 `config/<name>.yaml` + `RISEGO_<NAME>_<FIELD>` 环境变量；应用启动最早阶段自动加载项目根 `.env`（OS 环境变量优先，`RISEGO_NO_DOTENV=1` 可关闭）。`go run . config:check` 扫描 `config/*.yaml` 实际存在文件并对 `log`/`database`/`auth` 执行模板注册的类型化 Schema 校验；`config:check --json` 可机器读取。
 - 日志：`config/log.yaml`（`format: json|text`、`level: debug|info|warn|error`）在 `bootstrap.New` 中装配为 `slog.Logger` 并用于访问日志；env `RISEGO_LOG_FORMAT` / `RISEGO_LOG_LEVEL` 覆盖。
 - Trace：设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 时启用 OTLP/HTTP 导出并在停机 StageFlush 刷新（`OTEL_TRACES_SAMPLER_ARG` 控制采样率 0..1）；未设置则不初始化导出器。当前仅 HTTP 入口产生 span，DB/Queue 通过 trace_id 字符串透传。
 - 认证：配置 `RISEGO_AUTH_SECRET` 后启用 HS256 Bearer JWT（密钥须 ≥32 字节）。

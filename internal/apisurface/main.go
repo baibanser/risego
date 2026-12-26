@@ -35,12 +35,15 @@ type packageSurface struct {
 	Status     string            `json:"status,omitempty"`      // 非 stable 时标注，如 experimental
 	Deprecated []string          `json:"deprecated,omitempty"`  // 带 godoc Deprecated: 的符号
 	NonDefault map[string]string `json:"non_default,omitempty"` // 非默认推荐路径符号 → 类别
-	Types      []string          `json:"types,omitempty"`
-	Funcs      []string          `json:"funcs,omitempty"`
-	Vars       []string          `json:"vars,omitempty"`
-	Consts     []string          `json:"consts,omitempty"`
-	Methods    []string          `json:"methods,omitempty"` // *Type.Method 或 Type.Method
-	Signatures map[string]string `json:"signatures,omitempty"`
+	// NonDefaultLayers 与 NonDefault 键一一对应的符号级有效层（symbol_exceptions 的 layer；
+	// 仅来自迁移表格的条目回退包级 layer），保留分层信息而不压平为单一 advanced。
+	NonDefaultLayers map[string]string `json:"non_default_layers,omitempty"`
+	Types            []string          `json:"types,omitempty"`
+	Funcs            []string          `json:"funcs,omitempty"`
+	Vars             []string          `json:"vars,omitempty"`
+	Consts           []string          `json:"consts,omitempty"`
+	Methods          []string          `json:"methods,omitempty"` // *Type.Method 或 Type.Method
+	Signatures       map[string]string `json:"signatures,omitempty"`
 }
 
 const surfaceSchemaVersion = 2
@@ -342,7 +345,7 @@ func scanAll(root string) []packageSurface {
 		out = append(out, ps)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Package < out[j].Package })
-	applyNonDefaultMetadata(out, rootAbs, modPath, symLayer)
+	applyNonDefaultMetadata(out, rootAbs, modPath, pkgLayer, symLayer)
 	return out
 }
 
@@ -600,7 +603,7 @@ func isSurfaceDeprecated(ps *packageSurface, key string) bool {
 //  2. docs/migration/README.md §2 表格按包/接收者上下文解析为真实符号键。
 //
 // 类别按 deprecated > restricted > migration > advanced 取高优先级。
-func applyNonDefaultMetadata(out []packageSurface, root, modPath string, symLayer map[string]map[string]string) {
+func applyNonDefaultMetadata(out []packageSurface, root, modPath string, pkgLayer map[string]string, symLayer map[string]map[string]string) {
 	for i := range out {
 		if len(out[i].Signatures) == 0 {
 			out[i].Signatures = nil
@@ -608,7 +611,8 @@ func applyNonDefaultMetadata(out []packageSurface, root, modPath string, symLaye
 	}
 	ix := newSurfaceIndex(out, modPath)
 	nonDef := map[string]map[string]string{}
-	merge := func(pkg, key, cat string) {
+	nonDefLayer := map[string]map[string]string{}
+	merge := func(pkg, key, cat, layer string) {
 		if pkg == "" || key == "" || cat == "" {
 			return
 		}
@@ -617,8 +621,16 @@ func applyNonDefaultMetadata(out []packageSurface, root, modPath string, symLaye
 			m = map[string]string{}
 			nonDef[pkg] = m
 		}
+		lm := nonDefLayer[pkg]
+		if lm == nil {
+			lm = map[string]string{}
+			nonDefLayer[pkg] = lm
+		}
 		if nonDefaultRank(cat) > nonDefaultRank(m[key]) {
 			m[key] = cat
+		}
+		if layer != "" && lm[key] == "" {
+			lm[key] = layer
 		}
 	}
 
@@ -643,7 +655,7 @@ func applyNonDefaultMetadata(out []packageSurface, root, modPath string, symLaye
 				if isSurfaceDeprecated(ps, ref.key) {
 					cat = "deprecated"
 				}
-				merge(ref.pkg, ref.key, cat)
+				merge(ref.pkg, ref.key, cat, symLayer[pkg][sym])
 			}
 		}
 	}
@@ -652,7 +664,7 @@ func applyNonDefaultMetadata(out []packageSurface, root, modPath string, symLaye
 		ctx := rowResolveContext{}
 		for _, tok := range row.tokens {
 			for _, ref := range ix.resolveRowToken(tok, &ctx) {
-				merge(ref.pkg, ref.key, row.category)
+				merge(ref.pkg, ref.key, row.category, pkgLayer[ref.pkg])
 			}
 		}
 	}
@@ -660,6 +672,7 @@ func applyNonDefaultMetadata(out []packageSurface, root, modPath string, symLaye
 	for i := range out {
 		if m := nonDef[out[i].Package]; len(m) > 0 {
 			out[i].NonDefault = m
+			out[i].NonDefaultLayers = nonDefLayer[out[i].Package]
 		}
 	}
 }

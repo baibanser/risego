@@ -254,9 +254,19 @@ func TestMakeResourceOptionsAndCommandMiddleware(t *testing.T) {
 		t.Fatalf("模块注册表未登记 billing:\n%s", mg)
 	}
 
-	// make:crud 兼容别名共享实现（默认 required + laravel）。
+	// minimal 模板未显式传 --auth 时前置拒绝（避免静默生成全 401 路由）。
+	reject := find("make:resource")
+	reject.SetArgs([]string{"Rejected", "--dir", "billing"})
+	if err := reject.Execute(); err == nil || !strings.Contains(err.Error(), "--auth=none") || !strings.Contains(err.Error(), "--template api") {
+		t.Fatalf("minimal 默认 auth 应前置拒绝并给出显式路径: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "app", "billing", "routes", "rejected.go")); !os.IsNotExist(err) {
+		t.Fatalf("拒绝时不应生成文件: %v", err)
+	}
+
+	// make:crud 兼容别名共享实现（显式 --auth=required + laravel）。
 	alias := find("make:crud")
-	alias.SetArgs([]string{"Legacy", "--dir", "billing"})
+	alias.SetArgs([]string{"Legacy", "--dir", "billing", "--auth=required"})
 	if err := alias.Execute(); err != nil {
 		t.Fatalf("make:crud 别名: %v", err)
 	}

@@ -60,6 +60,28 @@ if BASE=$(bash scripts/api-baseline.sh); then
   fi
 fi
 bash scripts/ai-task-run.sh selfcheck --static
+# 发布候选必须满足 --release 版本口径（CHANGELOG 第一段即当前 Version）。
+bash scripts/version-check.sh --release
+
+# 与 CI quality 对齐的静态/文档门禁（v2.1.1 评审 P1-3）。
+if command -v golangci-lint >/dev/null 2>&1; then
+  golangci-lint run
+else
+  echo "release-check: 需要 golangci-lint（CI 固定 v2.16.0），请先安装后重试" >&2
+  exit 1
+fi
+go run ./internal/doclinks -root .
+if command -v mkdocs >/dev/null 2>&1; then
+  mkdocs build --strict
+else
+  echo "release-check: 需要 mkdocs（python3 -m pip install -r requirements-docs.txt），请先安装后重试" >&2
+  exit 1
+fi
+if command -v goreleaser >/dev/null 2>&1; then
+  goreleaser release --snapshot --clean
+else
+  echo "release-check: 未安装 goreleaser，跳过 snapshot dry-run（CI Release 仍会校验）" >&2
+fi
 
 if (( FULL == 1 )); then
   go test -coverpkg=./... -coverprofile=/tmp/risego-release-cov.txt ./... >/dev/null

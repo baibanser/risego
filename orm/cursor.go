@@ -41,8 +41,8 @@ func (b *Builder[T]) CursorPaginate(ctx context.Context, cursor string, limit in
 			return nil, errs.NewError("invalid_argument", "cursor: 无效的游标格式")
 		}
 		lastID, err = strconv.ParseInt(string(decoded), 10, 64)
-		if err != nil {
-			return nil, errs.NewError("invalid_argument", "cursor: 无效的主键值")
+		if err != nil || lastID <= 0 {
+			return nil, errs.NewError("invalid_argument", "cursor: 主键游标必须为 > 0 的整数")
 		}
 	}
 

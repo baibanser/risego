@@ -95,13 +95,17 @@ func TestScopeWhereUpdateDeleteCountAndClone(t *testing.T) {
 	if got, _ := buildTestSQL(t, cl); !strings.Contains(got, `("x" = ?)`) || !strings.Contains(got, `("tenant_id" = ?)`) {
 		t.Fatalf("Clone 应保留作用域条件: %s", got)
 	}
-	// 仅作用域条件不满足 requireWhere（写操作仍需显式业务条件）。
-	defer func() {
-		if recover() == nil {
-			t.Fatal("仅 ScopeWhere 的 Update 应触发空条件守卫")
-		}
-	}()
-	_, _ = database.NewQueryBuilder("orders").ScopeWhere("tenant_id", "t1").Update(contextBG(), map[string]any{"status": 1})
+	// 仅作用域条件即可作为受保护的 WHERE（ADR-048 行级隔离批量更新场景）。
+	fq3 := &fakeQuerier{}
+	d3 := database.NewQueryBuilder("orders").ScopeWhere("tenant_id", "t1")
+	d3.SetQuerierForTest(fq3)
+	if _, err := d3.Update(contextBG(), map[string]any{"status": 1}); err != nil {
+		t.Fatalf("仅 ScopeWhere 的 Update 应允许: %v", err)
+	}
+	want = `UPDATE "orders" SET "status" = $1 WHERE ("tenant_id" = $2)`
+	if len(fq3.execSQL) != 1 || fq3.execSQL[0] != want || len(fq3.execArgs[0]) != 2 || fq3.execArgs[0][1] != "t1" {
+		t.Fatalf("ScopeWhere-only Update SQL 错误: %v args=%#v", fq3.execSQL, fq3.execArgs)
+	}
 }
 
 func TestScopeWhereNilAndInvalidColumn(t *testing.T) {

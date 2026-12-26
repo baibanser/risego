@@ -1,6 +1,6 @@
 # QueryBuilder 与事务（应用开发）
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 原生表/跨表 SQL 用 `db.Table(...)` 或参数化 `Query/Exec`；多步写操作用显式 `db.Transaction(ctx, func(ctx, tx *database.Tx) error)`（D10）。**默认严格读取范围**（ADR-086）：顶层查询未显式声明 `Limit`/`Page`/`NoLimit` 时构建期返回 `invalid_argument`，不执行 SQL。框架为 PostgreSQL 单库（D07）。
@@ -45,6 +45,8 @@ func QueryBuilderPatterns(qb *database.QueryBuilder) (*database.QueryBuilder, er
 ```
 
 注意：`Where` 签名为 `Where(column string, value any)`（默认等值 `=`）；不等条件请用参数化 `WhereRaw("age > ?", 18)` 或包内比较方法，不要照抄 TP 三参 `where('age', '>', 18)`（编译期类型报错）。
+
+写路径与 JSONPath（ADR-099）：`Update`/`Delete`/`Increment`/`Decrement` 携带 `Limit`/`Page`/`OrderBy`/`Join`/`GroupBy` 等读修饰会返回 `invalid_argument`；`WhereJSONPath` 对数值/数字形态字符串按数值比较 JSON number、bool 按布尔、其他字符串按文本，需要文本字典序用 `WhereJSONTextPath`/`OrJSONTextPath`。
 
 ## 常见反例
 - 事务闭包里误用外层 `db` 而非传入的 `tx`（写出事务边界，回滚不完整）。

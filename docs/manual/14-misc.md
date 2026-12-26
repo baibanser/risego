@@ -85,7 +85,16 @@ func CacheExample(ctx context.Context) error {
 要点：
 
 - `cache.Remember` 用进程内 singleflight 去重，未命中时调用 `fn` 计算并缓存；`fn` 返回错误则不缓存错误值。去重键隔离 Store 身份、泛型类型与 Codec。
-- `cache.Lock` 要求 Store 实现 `LockStore`，`release` 幂等，TTL 到期自动释放；`WithJitter`/`WithObserver` 只包装数据操作，不实现锁接口。
+- `cache.Lock` 要求 Store 实现 `LockStore`，`release` 幂等，TTL 到期自动释放；`WithJitter`/`WithObserver` 只包装数据操作，不实现锁接口。锁使用内部保留前缀 `__risego:lock:`（`cache/database` 使用独立 `rise_cache_locks` 表）；普通缓存数据方法拒绝以 `__risego:` 开头的 key，旧式 `lock:*` 业务缓存键不再与锁冲突。
+- `cache/database` 升级/部署注意：`AcquireLock/ReleaseLock/ExtendLock` 不会自动建表；使用前调用 `Store.Ensure(ctx)`，或在迁移中执行等价建表：
+  ```sql
+  CREATE TABLE IF NOT EXISTS "rise_cache_locks" (
+    key VARCHAR(512) PRIMARY KEY,
+    value BYTEA NOT NULL,
+    expires_at TIMESTAMPTZ
+  )
+  ```
+  物理锁键为 `__risego:lock:` + 逻辑 key（前缀 14 字节），数据库锁逻辑 key 最长 498 字节。滚动升级前应排空旧 `rise_cache` 中的活动锁。
 - 观测用 `cache.WithObserver` 回调 + `metrics.Metrics.IncCacheOp(driver, op, result)`，对应 `risego_cache_ops_total` 指标。
 
 ### 15.2 Session 与 Cookie

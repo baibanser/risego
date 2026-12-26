@@ -1,6 +1,6 @@
 # 请求绑定与输入（应用开发）
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 新代码输入入口：写请求体用 DTO + `ctx.Bind`（JSON/form 绑定并执行 `validate` 标签校验，白名单外字段不进入 DTO）；URL 查询参数用 `ctx.Query`/`ctx.QueryInt`；路径参数用 `ctx.Param`/`ctx.ParamInt64E`/`ctx.ParamUUID`。

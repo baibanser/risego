@@ -78,15 +78,27 @@ func TestCheckSkipsNonPackagePrefix(t *testing.T) {
 	}
 }
 
-// TestCheckStaleVersion 声明版本低于当前发布 → 报告（skills 未跟随版本）。
-func TestCheckStaleVersion(t *testing.T) {
+// TestCheckLowerVersionAllowed 声明版本低于当前开发版本是合法的（表达真实最低适用版本）。
+func TestCheckLowerVersionAllowed(t *testing.T) {
 	dir, surfacePath := setup(t, "适用版本：v1.4.0+\n")
 	issues, _, _, err := check(dir, surfacePath, "v1.5.0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(issues) != 1 || !strings.Contains(issues[0], "低于当前发布 v1.5") {
-		t.Fatalf("应报告版本过期: %v", issues)
+	if len(issues) != 0 {
+		t.Fatalf("低于当前版本的声明不应报错: %v", issues)
+	}
+}
+
+// TestCheckFutureVersionRejected 声明版本高于当前开发版本 → 报告。
+func TestCheckFutureVersionRejected(t *testing.T) {
+	dir, surfacePath := setup(t, "适用版本：v1.6.0+\n")
+	issues, _, _, err := check(dir, surfacePath, "v1.5.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0], "高于当前开发版本") {
+		t.Fatalf("应报告版本高于开发版本: %v", issues)
 	}
 }
 
@@ -114,19 +126,19 @@ func TestCheckTypeSymbol(t *testing.T) {
 	}
 }
 
-// patch 版本低于当前发布也必须报错（不能只看 major/minor）。
-func TestCheckPatchVersionStale(t *testing.T) {
+// patch 版本比较同样生效：更低 patch 允许，更高 patch 拒绝。
+func TestCheckPatchVersionBounds(t *testing.T) {
 	dir, surfacePath := setup(t, "适用版本：v1.7.1+\n\n`queue.WithTraceID(tid)`\n")
-	issues, _, _, err := check(dir, surfacePath, "v1.7.24")
+	if issues, _, _, err := check(dir, surfacePath, "v1.7.24"); err != nil || len(issues) != 0 {
+		t.Fatalf("更低 patch 声明应通过: issues=%v err=%v", issues, err)
+	}
+	dir2, surfacePath2 := setup(t, "适用版本：v1.7.25+\n\n`queue.WithTraceID(tid)`\n")
+	issues2, _, _, err := check(dir2, surfacePath2, "v1.7.24")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(issues) != 1 || !strings.Contains(issues[0], "v1.7.1") || !strings.Contains(issues[0], "v1.7.24") {
-		t.Fatalf("应报告 patch 版本过期: %v", issues)
-	}
-	dir2, surfacePath2 := setup(t, "适用版本：v1.7.24+\n\n`queue.WithTraceID(tid)`\n")
-	if issues2, _, _, err := check(dir2, surfacePath2, "v1.7.24"); err != nil || len(issues2) != 0 {
-		t.Fatalf("同版本应通过: issues=%v err=%v", issues2, err)
+	if len(issues2) != 1 || !strings.Contains(issues2[0], "v1.7.25") || !strings.Contains(issues2[0], "v1.7.24") {
+		t.Fatalf("更高 patch 应报告: %v", issues2)
 	}
 }
 
@@ -303,10 +315,14 @@ func TestReleaseVersionSymbolAvailability(t *testing.T) {
 		Methods: []string{"*Backend.Enqueue"},
 	})
 
+	lookup := func(ver [3]int) (*surface, string, bool) {
+		if ver == [3]int{1, 4, 0} {
+			return release, "v1.4.0", true
+		}
+		return nil, "", false
+	}
 	dir, surfacePath := setup(t, "适用版本：v1.4.0+\n\n`queue.Dispatch`\n")
-	issues, _, _, err := checkInternal(dir, surfacePath, "v1.4.0", &releaseCheck{
-		surface: release, version: [3]int{1, 4, 0}, tag: "v1.4.0",
-	})
+	issues, _, _, err := checkInternal(dir, surfacePath, "v1.4.0", &releaseCheck{lookup: lookup})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,16 +330,14 @@ func TestReleaseVersionSymbolAvailability(t *testing.T) {
 		t.Fatalf("声明 v1.4.0+ 引用未发布符号应报错: %v", issues)
 	}
 
-	// 声明版本高于已发布 tag 时，允许引用新版本 API。
+	// 声明版本对应 tag 尚不存在（开发期下一版本）时跳过历史发布面校验。
 	dir2, surfacePath2 := setup(t, "适用版本：v1.5.0+\n\n`queue.Dispatch`\n")
-	issues2, _, _, err := checkInternal(dir2, surfacePath2, "v1.4.0", &releaseCheck{
-		surface: release, version: [3]int{1, 4, 0}, tag: "v1.4.0",
-	})
+	issues2, _, _, err := checkInternal(dir2, surfacePath2, "v2.0.0", &releaseCheck{lookup: lookup})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(issues2) != 0 {
-		t.Fatalf("声明版本高于发布 tag 不应误报: %v", issues2)
+		t.Fatalf("tag 尚不存在时不应误报: %v", issues2)
 	}
 }
 
@@ -339,5 +353,29 @@ func TestDecodeSurfaceObjectSchemaV2(t *testing.T) {
 	}
 	if ok, reason := s.checkValueSym("queue", "Dispatch"); !ok {
 		t.Fatalf("对象格式解析后符号应存在: %s", reason)
+	}
+}
+
+// 签名条目按完整方法键（*Type.Method / Type.Method）校验：同包不同类型同名方法不得互相放行。
+func TestCheckSignatureFullMethodKey(t *testing.T) {
+	dir := t.TempDir()
+	skills := filepath.Join(dir, ".agents", "skills")
+	surface := filepath.Join(dir, "api-surface.json")
+	writeFile(t, surface, `[{"package":"queue","types":["A","B"],"methods":["*A.Run","*B.Run"],"signatures":{"method:*A.Run":"(*A) Run() error"}}]`)
+	writeFile(t, filepath.Join(skills, "risego-queue", "SKILL.md"), withSections("适用版本：v2.0.0+\n\nqueue.B.Run()\n"))
+	issues, _, _, err := check(skills, surface, "v2.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0], "缺少签名条目") || !strings.Contains(issues[0], "queue.B.Run") {
+		t.Fatalf("B.Run 缺签名应因完整方法键被检出: %v", issues)
+	}
+	dir2 := t.TempDir()
+	skills2 := filepath.Join(dir2, ".agents", "skills")
+	surface2 := filepath.Join(dir2, "api-surface.json")
+	writeFile(t, surface2, `[{"package":"queue","types":["A","B"],"methods":["*A.Run","*B.Run"],"signatures":{"method:*A.Run":"(*A) Run() error","method:*B.Run":"(*B) Run() error"}}]`)
+	writeFile(t, filepath.Join(skills2, "risego-queue", "SKILL.md"), withSections("适用版本：v2.0.0+\n\nqueue.B.Run()\n"))
+	if issues2, _, _, err := check(skills2, surface2, "v2.0.0"); err != nil || len(issues2) != 0 {
+		t.Fatalf("B.Run 有签名条目应通过: issues=%v err=%v", issues2, err)
 	}
 }

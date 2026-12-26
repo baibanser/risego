@@ -1,6 +1,6 @@
 # 项目结构与装配（应用开发）
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 在 RiseGo 应用内组织模块、路由与显式装配。`bootstrap/app.go` 是唯一装配点；无全局容器、无 `init()` 自动注册。默认数据库时间戳列为 `created_at`/`updated_at`/`deleted_at`（TP5.1 迁移项目才显式选 `create_time` 预设或 `--timestamps=tp51`）。
@@ -42,7 +42,7 @@ rise make:module blog
 rise make:resource post --dir blog --field title:string:120 --auth=required
 go run . route:list --json
 ```
-说明：`make:resource` 默认 `--auth=required` 并生成 `routes.RequireAuth` 包装；`--auth=none` 仅限本地原型（带 `//rise:auth=none` 标记，`rise doctor --security` 会告警），默认输出 Laravel 列名，TP5.1 表用 `--timestamps=tp51`。
+说明：`make:resource` 默认 `--auth=required` 并生成 `routes.RequireAuth` 包装；`minimal` 模板未装配认证中间件，未显式传 `--auth` 时会在写入前拒绝（避免静默生成全 401 路由）——本地原型显式传 `--auth=none`（带 `//rise:auth=none` 标记，`rise doctor --security` 会告警），生产改用 `--template api` 或显式 `--auth=required` 并装配认证中间件。默认输出 Laravel 列名，TP5.1 表用 `--timestamps=tp51`。
 
 ## 常见反例
 - 在 `init()` 里修改全局变量或用全局容器查找 DB；把配置/DB 藏进 `ctx` 任意键。

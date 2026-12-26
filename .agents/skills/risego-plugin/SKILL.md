@@ -1,6 +1,6 @@
 # 插件与云存储
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 插件 = 普通 Go module + 显式注册（编译期链接，无全局注册表）；契约实验性。
@@ -23,7 +23,7 @@ if err := plugin.Register(app, plugin.Deps{}, hello); err != nil {
 （连接探测交给 `rise doctor` 或启动检查）；插件依赖核心 internal 包。
 
 ## 代码规范
-- 强制约束遵循 docs/01–06 与 ADR；插件 API 见 ADR-021（实验性）。
+- 强制约束遵循 docs/01–06 与 ADR；插件 API 见 ADR-021（实验性：v2.x 内同样受 SemVer 门禁冻结，仅可能在下一 major 调整）。
 - 插件模块独立版本与 go.mod；核心 require 不引入云 SDK。
 
 ## 测试要求

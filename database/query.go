@@ -2,9 +2,11 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/baibanser/risego/v2/errs"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // Direction 排序方向枚举：禁止字符串拼接（文档 04 §4.1）。
@@ -510,9 +513,13 @@ func allDigits(s string) bool {
 	return len(s) > 0
 }
 
-// jsonPathCond JSONB 路径条件（SEC-001）：PostgreSQL 下 path 参数化，
-// col #>> text[]（段数组作为绑定参数）。
-func (b *QueryBuilder) jsonPathCond(conn, col, path, op string, val any) *QueryBuilder {
+var jsonNumericLiteralRe = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$`)
+
+func isJSONNumericLiteral(s string) bool { return jsonNumericLiteralRe.MatchString(s) }
+
+// jsonPathCond JSONB 路径条件（SEC-001）：path 参数化。
+// forceText=true 时始终按文本比较；否则按 val 类型选择数值/布尔/文本比较。
+func (b *QueryBuilder) jsonPathCond(conn, col, path, op string, val any, forceText bool) *QueryBuilder {
 	c := b.checkIdent("列", col)
 	if b.err != nil {
 		return b
@@ -524,15 +531,101 @@ func (b *QueryBuilder) jsonPathCond(conn, col, path, op string, val any) *QueryB
 	if err != nil {
 		return b.fail(err)
 	}
-	b.conds = append(b.conds, cond{conn: conn, kind: condRaw,
-		raw: c + ` #>> ? ` + op + ` ?`, vals: []any{segs, val}})
+	raw, vals, err := buildJSONPathComparison(c, segs, op, val, forceText)
+	if err != nil {
+		return b.fail(err)
+	}
+	b.conds = append(b.conds, cond{conn: conn, kind: condRaw, raw: raw, vals: vals})
 	return b
 }
 
-// WhereJSONPath JSONB 路径查询：col #>> ? op ?（path 参数化）。
-// op 白名单：= != > < >= <=。
+func buildJSONPathComparison(c string, segs []string, op string, val any, forceText bool) (string, []any, error) {
+	if forceText {
+		s, ok := val.(string)
+		if !ok {
+			return "", nil, errs.NewError("invalid_argument", "WhereJSONTextPath 值必须为 string")
+		}
+		return "(" + c + ` #>> ?) ` + op + ` ?`, []any{segs, s}, nil
+	}
+	kind, bound, err := classifyJSONPathValue(val)
+	if err != nil {
+		return "", nil, err
+	}
+	switch kind {
+	case jsonCompareNumeric:
+		return "CASE WHEN jsonb_typeof(" + c + " #> ?) = 'number' THEN (" + c + ` #>> ?)::numeric END ` + op + ` ?::numeric`,
+			[]any{segs, segs, bound}, nil
+	case jsonCompareBool:
+		return "CASE WHEN jsonb_typeof(" + c + " #> ?) = 'boolean' THEN (" + c + ` #>> ?)::boolean END ` + op + ` ?::boolean`,
+			[]any{segs, segs, bound}, nil
+	default:
+		return "(" + c + ` #>> ?) ` + op + ` ?`, []any{segs, bound}, nil
+	}
+}
+
+type jsonCompareKind int
+
+const (
+	jsonCompareText jsonCompareKind = iota
+	jsonCompareNumeric
+	jsonCompareBool
+)
+
+func classifyJSONPathValue(val any) (jsonCompareKind, any, error) {
+	switch v := val.(type) {
+	case nil:
+		return jsonCompareText, nil, errs.NewError("invalid_argument", "WhereJSONPath 值不能为 nil")
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return jsonCompareNumeric, v, nil
+	case float32:
+		f := float64(v)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return jsonCompareText, nil, errs.NewError("invalid_argument", "WhereJSONPath 数值不能为 NaN/Inf")
+		}
+		return jsonCompareNumeric, strconv.FormatFloat(f, 'g', -1, 32), nil
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return jsonCompareText, nil, errs.NewError("invalid_argument", "WhereJSONPath 数值不能为 NaN/Inf")
+		}
+		return jsonCompareNumeric, strconv.FormatFloat(v, 'g', -1, 64), nil
+	case json.Number:
+		s := v.String()
+		if !isJSONNumericLiteral(s) {
+			return jsonCompareText, nil, errs.NewError("invalid_argument", "WhereJSONPath 非法数值: "+s)
+		}
+		return jsonCompareNumeric, s, nil
+	case pgtype.Numeric:
+		if !v.Valid {
+			return jsonCompareText, nil, errs.NewError("invalid_argument", "WhereJSONPath 数值无效（Valid=false）")
+		}
+		return jsonCompareNumeric, v, nil
+	case bool:
+		return jsonCompareBool, v, nil
+	case string:
+		if isJSONNumericLiteral(v) {
+			return jsonCompareNumeric, v, nil
+		}
+		return jsonCompareText, v, nil
+	}
+	if s, ok := val.(fmt.Stringer); ok {
+		str := s.String()
+		if isJSONNumericLiteral(str) {
+			return jsonCompareNumeric, str, nil
+		}
+	}
+	return jsonCompareText, nil, errs.NewError("invalid_argument", fmt.Sprintf("WhereJSONPath 不支持的值类型 %T", val))
+}
+
+// WhereJSONPath JSONB 路径查询：op 白名单 = != > < >= <=。
+// 值类型决定比较语义：数值类型/数字形态字符串按数值比较（仅匹配 JSON number），
+// bool 按布尔比较，其他字符串按文本比较；需要强制文本比较请用 WhereJSONTextPath。
 func (b *QueryBuilder) WhereJSONPath(col, path, op string, val any) *QueryBuilder {
-	return b.jsonPathCond("AND", col, path, op, val)
+	return b.jsonPathCond("AND", col, path, op, val, false)
+}
+
+// WhereJSONTextPath 与 WhereJSONPath 相同，但始终按文本比较（含数字形态字符串按字典序）。
+func (b *QueryBuilder) WhereJSONTextPath(col, path, op, val string) *QueryBuilder {
+	return b.jsonPathCond("AND", col, path, op, val, true)
 }
 
 // WhereJSONContains JSONB 包含：col @> ?。
@@ -696,6 +789,9 @@ func (b *QueryBuilder) Page(page, perPage int) *QueryBuilder {
 	if page < 1 || perPage < 1 {
 		return b.fail(errs.ErrInvalid.WithMeta("reason", "Page 参数必须 >= 1"))
 	}
+	if (page - 1) > math.MaxInt/perPage {
+		return b.fail(errs.ErrInvalid.WithMeta("reason", "Page 偏移量过大导致整数溢出"))
+	}
 	b.page, b.perPage = page, perPage
 	b.hasLimit = true
 	b.limit = 0
@@ -754,12 +850,19 @@ func (b *QueryBuilder) buildWhere() (string, []any, bool) {
 	return w, args, ok
 }
 
-// DropNullCond 移除「col IS NULL」形态的条件（orm Unscoped 用：
-// 移除查询构造时置入的软删除过滤）。
+// DropNullCond 移除「col IS NULL」形态的受保护软删除条件（orm Unscoped/OnlyTrashed 用）。
+// 先查 scopes（软删除默认位于受保护层），未命中再查普通 conds；只删除匹配列的第一个
+// IS NULL 条件，不影响租户等其它 scope。
 func (b *QueryBuilder) DropNullCond(col string) {
 	q, err := quoteQualified(col)
 	if err != nil {
 		return
+	}
+	for i, c := range b.scopes {
+		if c.kind == condNull && c.col == q && c.op == "IS NULL" {
+			b.scopes = append(b.scopes[:i], b.scopes[i+1:]...)
+			return
+		}
 	}
 	for i, c := range b.conds {
 		if c.kind == condNull && c.col == q && c.op == "IS NULL" {
@@ -807,12 +910,8 @@ func (b *QueryBuilder) exec(ctx context.Context, sql string, args ...any) (Resul
 	if b.q == nil {
 		return nil, errNoExecutor()
 	}
-	ctx, span := startDBSpan(ctx, "exec", b.table, sql)
-	start := time.Now()
-	tag, err := execWithTimeout(ctx, b.queryTimeout, b.q, sql, args...)
-	b.observe(sql, time.Since(start))
-	endDBSpan(span, err)
-	return tag, err
+	return execWithObservation(ctx, b.q, b.queryTimeout, b.table, sql, args,
+		b.metrics, b.logger, b.slowThreshold)
 }
 
 func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (Rows, error) {
@@ -823,18 +922,8 @@ func (b *QueryBuilder) rows(ctx context.Context, sql string, args []any) (Rows, 
 	if b.q == nil {
 		return nil, errNoExecutor()
 	}
-	ctx, span := startDBSpan(ctx, "query", b.table, sql)
-	start := time.Now()
-	r, err := queryWithTimeout(ctx, b.queryTimeout, b.q, sql, args...)
-	b.observe(sql, time.Since(start))
-	endDBSpan(span, err)
-	return r, err
-}
-
-// observe 上报查询耗时（慢 SQL → 指标 + Warn 日志，总纲 §8.8/§11.2）。
-// v1.7.4 P-05：慢查询输出结构化日志（占位 SQL 文本，不含绑定参数值）。
-func (b *QueryBuilder) observe(sql string, d time.Duration) {
-	observeDB(b.metrics, b.logger, b.slowThreshold, b.table, sql, d)
+	return queryRowsWithObservation(ctx, b.q, b.queryTimeout, b.table, sql, args,
+		b.metrics, b.logger, b.slowThreshold)
 }
 
 // observeDB 统一 DB 观测：指标上报 + 慢查询结构化 Warn 日志（v1.7.5：ORM 与 QueryBuilder 共用）。
@@ -996,6 +1085,13 @@ func (b *QueryBuilder) Count(ctx context.Context) (int64, error) {
 		inner.limit = 0
 		inner.noLimit = true  // 子查询不注入默认 LIMIT 0
 		inner.lockClause = "" // 行锁不可用于计数子查询
+		if len(b.groups) > 0 {
+			// 分组 Count 只统计组数：投影固定为分组键，避免空投影生成 SELECT *
+			inner.selects = make([]selectItem, 0, len(b.groups))
+			for _, g := range b.groups {
+				inner.selects = append(inner.selects, selectItem{text: g})
+			}
+		}
 		var err error
 		sqlStr, args, err = inner.buildSelect(false)
 		if err != nil {
@@ -1143,6 +1239,9 @@ func (b *QueryBuilder) Update(ctx context.Context, data map[string]any) (int64, 
 	if err := b.rejectCTE("Update"); err != nil {
 		return 0, err
 	}
+	if err := b.rejectWriteModifiers("Update"); err != nil {
+		return 0, err
+	}
 	b.requireWhere()
 	if b.err != nil {
 		return 0, b.err
@@ -1187,6 +1286,9 @@ func (b *QueryBuilder) Delete(ctx context.Context) (int64, error) {
 	if err := b.rejectCTE("Delete"); err != nil {
 		return 0, err
 	}
+	if err := b.rejectWriteModifiers("Delete"); err != nil {
+		return 0, err
+	}
 	b.requireWhere()
 	if b.err != nil {
 		return 0, b.err
@@ -1209,11 +1311,48 @@ func (b *QueryBuilder) Delete(ctx context.Context) (int64, error) {
 }
 
 func (b *QueryBuilder) requireWhere() {
-	if len(b.conds) == 0 && !b.fullOK {
+	if len(b.conds) == 0 && len(b.scopes) == 0 && !b.fullOK {
 		// 冻结契约（文档 04 §4.2）：空条件写操作 MUST panic，防全表误操作
 		panic(errs.NewError("internal_error",
 			"Update/Delete 无 WHERE 条件：为防全表误操作已拦截；确需全表请显式 AllowFullTable()"))
 	}
+}
+
+// rejectWriteModifiers 拒绝写路径上会被 SQL 忽略的读语义修饰，避免静默放大写范围。
+func (b *QueryBuilder) rejectWriteModifiers(op string) error {
+	var mods []string
+	if b.hasLimit || b.limit > 0 || b.page > 0 {
+		mods = append(mods, "Limit/Page")
+	}
+	if b.noLimit {
+		mods = append(mods, "NoLimit")
+	}
+	if len(b.orders) > 0 {
+		mods = append(mods, "OrderBy")
+	}
+	if len(b.joins) > 0 {
+		mods = append(mods, "Join")
+	}
+	if len(b.groups) > 0 {
+		mods = append(mods, "GroupBy")
+	}
+	if len(b.havings) > 0 {
+		mods = append(mods, "Having")
+	}
+	if b.distinct || len(b.distinctOn) > 0 {
+		mods = append(mods, "Distinct")
+	}
+	if len(b.selects) > 0 {
+		mods = append(mods, "Field")
+	}
+	if b.lockClause != "" {
+		mods = append(mods, "行锁")
+	}
+	if len(mods) == 0 {
+		return nil
+	}
+	return errs.NewError("invalid_argument",
+		"database: "+op+" 不支持 "+strings.Join(mods, "、")+"（写操作不会应用这些读语义修饰）；请先用子查询/CTE 选出主键再写（例如 WHERE pk IN (...)）")
 }
 
 // rejectScopes 拒绝无 WHERE 子句的写路径携带 ScopeWhere，避免作用域条件被静默忽略

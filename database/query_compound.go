@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"log/slog"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -140,6 +141,10 @@ func (c *CompoundQuery) Page(page, perPage int) *CompoundQuery {
 		c.err = errs.NewError("invalid_argument", "database: Union Page 参数必须 >= 1")
 		return c
 	}
+	if (page - 1) > math.MaxInt/perPage {
+		c.err = errs.NewError("invalid_argument", "database: Union Page 偏移量过大导致整数溢出")
+		return c
+	}
 	c.page, c.perPage = page, perPage
 	c.hasLimit = true
 	c.limit = 0
@@ -231,12 +236,8 @@ func (c *CompoundQuery) Query(ctx context.Context) (Rows, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, span := startDBSpan(ctx, "query", c.table, sql)
-	start := time.Now()
-	rows, err := queryWithTimeout(ctx, c.queryTimeout, c.q, sql, args...)
-	observeDB(c.metrics, c.logger, c.slowThreshold, c.table, sql, time.Since(start))
-	endDBSpan(span, err)
-	return rows, err
+	return queryRowsWithObservation(ctx, c.q, c.queryTimeout, c.table, sql, args,
+		c.metrics, c.logger, c.slowThreshold)
 }
 
 // Get 执行复合查询并收集为 []map[string]any。

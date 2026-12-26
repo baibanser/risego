@@ -2,6 +2,77 @@
 
 本项目遵循 SemVer；v0.x 期间 minor 允许破坏性变更，需在此标注 `BREAKING` 与迁移说明。
 
+## [v2.1.2] — 2026-12-26 数据层专项审查与复审治理（ADR-098/099）
+
+> 基于 `review-2026-12-25-db-orm.md` 的整改；公开 API 仅纯增量新增，行为收紧项在升级说明中列明。
+
+### Added
+
+- **迁移安全入口**：`migrate.FreshWithOptions`、`migrate.RollbackWithOptions`、`migrate.AllowLegacyChecksum()`；CLI `migrate`/`migrate:fresh` 补齐 `--allow-destructive`，`migrate:rollback`/`migrate:fresh` 新增 `--allow-legacy-checksum`。
+- **JSON 路径文本 API**：`WhereJSONTextPath`/`OrJSONTextPath`（database 与 orm 透传），用于显式按文本（字典序）比较数字形态字符串。
+- **迁移 checksum v2**：`v2:<sha256>` 覆盖 Up+Down（域分离、长度前缀）；版本表 `checksum` 扩为 `VARCHAR(128)` 并兼容旧记录升级。
+- **观测行生命周期**：查询返回的 Rows 在 EOF/`Err`/`Close` 时统一收尾 span、耗时指标与慢日志，行迭代阶段的约束错误/死锁/超时不再漏记。
+
+### Changed
+
+- **迁移 `Rollback/Fresh` 先完整预检**：执行任何 Down 前一次性校验目标批次存在性、可逆性、checksum、Up/Down 构建与破坏性门禁；`Fresh` 允许重跑已应用过的 `_destructive` 迁移，仅待应用的破坏性迁移需要显式允许。
+- **软删除进入受保护 scope 层**：`WhereOr`/`WhereOrGroup`/`Scope` 无法再绕过默认软删除；`Unscoped()` 只移除软删除条件并保留租户隔离。
+- **写路径 fail-closed**：`Update/Delete/Increment/Decrement/Upsert` 携带 `Limit/Page/NoLimit/OrderBy/Join/GroupBy/Having/Distinct/Field/行锁` 返回 `invalid_argument`（此前被静默忽略并放大写范围）。
+- **JSONPath 类型语义**：`WhereJSONPath`/`OrJSONPath` 对数值类型与数字形态字符串按数值比较（仅匹配 JSON number），bool 按布尔比较，其他字符串按文本比较；需要文本字典序请改用 `WhereJSONTextPath`/`OrJSONTextPath`。
+- **分组与聚合**：`GroupBy().Count()` 统计分组数（子查询投影固定为分组键）；`Sum/Avg/Max/Min` 遇到分组、HAVING、DISTINCT、Limit/Page、ORDER BY、Field、行锁返回 `invalid_argument`。
+- **缓存锁命名空间隔离**：锁物理键改为 `__risego:lock:<key>`，普通缓存数据方法拒绝 `__risego:` 保留前缀；`cache/database` 锁迁入独立 `rise_cache_locks` 表；旧 `lock:*` 普通缓存键继续合法。
+- **观测与错误契约**：`DB/Tx.QueryObserved/ExecObserved`、`CompoundQuery.Query`、`Raw/QueryRaw` 等公开路径统一返回 `*errs.Error`；查询耗时/错误纳入行迭代阶段。
+- **ORM 时间戳与标识符**：`Create` 仅补零值时间戳；`UpdateByID/UpdateByIDs` 钩子路径的 `AfterUpdate` 可读到与库一致的 `updated_at`；列名不再接受 `a.b` 形式。
+- **Schema 列定义**：`Column` 持有列索引，`Nullable/Unique/Default/Comment` 顺序无关；列级 `Index()` 复用安全索引命名（63 字节截断+哈希、剥离 schema 前缀）；`Default` 对字符串安全转义并允许连字符；列长度/精度与 `AddColumn` 片段前置校验。
+- **一致性收口**：OnCommit worker 随 `DB.Close()` 停止；`Page` 偏移溢出与 `0`/负数游标拒绝；重复 `WithPreloader` 名称报错；`Scan` 嵌入深度 >2 报错；Schema 列名参数拒绝 `a.b` 形式；`Scan`/`Values` 错误计入查询观测；DSN 显式 `pool_*` 参数在 Options 零值时生效；集成测试改用 `testpg` 隔离 schema 并关闭连接池。
+
+### Fixed
+
+- 修复 `Fresh` 丢失 `AllowDestructive`、先删除全部表后报错不重建的数据丢失风险。
+- 修复修改已应用迁移 `Down` 可绕过 checksum 删除无关表的问题。
+- 修复 `ScopeWhere` 单独用于 `Update/Delete` 被误判为无条件写操作 panic 的问题。
+- 修复观测入口返回裸 pgx 错误、行迭代错误与耗时漏记、OnCommit worker 泄漏等契约/资源问题。
+
+### 升级说明（数据层）
+
+- 升级后首次 `Rollback/Fresh` 前请执行一次 `migrate` 将旧 checksum 升级为 v2（或显式传 `--allow-legacy-checksum`/`AllowLegacyChecksum()`，仅校验 Up）；旧记录升级前已被篡改的 Down 无法追溯。
+- 写操作依赖 `Limit/Page/OrderBy` 被忽略的代码会改为 `invalid_argument`，请改用子查询/CTE 选出主键再写。
+- 以数字形态字符串做 JSONPath 数值比较的调用现在按数值语义并只匹配 JSON number；需要字符串字典序请改用 `WhereJSONTextPath`/`OrJSONTextPath`。
+- 缓存 key 不得以 `__risego:` 开头；滚动升级期间旧版本 `lock:*` 锁与新版本 `__risego:lock:*` 互不可见，升级前应排空持锁任务。
+- `cache/database` 升级后首次使用分布式锁前，必须调用一次 `Store.Ensure(ctx)`，或在迁移中创建 `rise_cache_locks(key VARCHAR(512) PRIMARY KEY, value BYTEA NOT NULL, expires_at TIMESTAMPTZ)`（与 `Ensure` 中的 DDL 完全一致）；锁方法本身不会自动建表。数据库锁逻辑 key 因带 14 字节前缀，最长 498 字节。
+
+### v2.1.1 复审治理（ADR-098）
+
+> 基于 `review-2026-12-25-goals-v2.1.1.md` 的治理整改；公开 API 仅纯增量新增 `config.LoadDotenv(string) (bool, error)`，v2.x 兼容。真实预发冒烟/强隔离 AI 盲测/TP5.1 开发者实测仍为未完成的外部验证项（不宣称已交付）。
+
+#### Added
+
+- **`.env` 运行时显式加载（P1-1）**：`config.LoadDotenv(path)`（OS 环境变量优先不覆盖、`RISEGO_NO_DOTENV=1/true` 关闭、缺失文件合法、非法行 `invalid_argument`）；Starter `bootstrap.New` 启动最早阶段自动加载 `.env`，`rise doctor` 与 `cli config:check` 共用同一解析语义；`cli` 的 `requireDB` 错误提示改为覆盖 DSN/`config/database.yaml` 与 `.env` 加载状态。
+- **API surface 符号级分层元数据（P2-3）**：`api-surface.json` 新增并列 `non_default_layers` 保留 `symbol_exceptions` 的 `optional`/`professional` 有效层；`archcheck` 增加完整性守卫。
+- **应用运维子命令 `--json`（P2-2）**：`config:check`、`migrate:status`、`queue:failed`、`queue:retry`、`view:check`、`view:list` 统一输出 `{ok,...}` / 错误信封（`code/status/meta/problems`）。
+- **发布基线指针与候选预检（P1-3）**：`.release-baseline` 指向最近成功 Release tag（PR 与 tag 统一用于 `apicheck`）；`release.yml` 支持 `workflow_dispatch` 输入版本，完整 CI/security + `version-check --release` + goreleaser snapshot dry-run 通过后才在同一 commit 创建 tag；`release-check.sh` 补齐 `version-check.sh --release`、`golangci-lint run`、`internal/doclinks`、`mkdocs build --strict` 与可选 goreleaser snapshot。
+- **ADR-098** 记录上述决策与未完成边界。
+
+#### Changed
+
+- **`skillcheck`（P1-2）**：移除“声明版本必须 ≥ 当前版本”的反向下限，仅拒绝声明版本高于当前开发版本；`-release-tag` 按每个 Skill 声明的最低版本解析对应 `vX.Y.Z` tag 的发布面（缓存 tag→surface，tag 不存在跳过）；签名校验保留完整 `*Type.Method`/`Type.Method` 键；16 个应用 Skills 恢复真实最低适用版本（`risego-orm` 为 `v2.1.0+`，其余 `v2.0.0+`）。
+- **`rise ai:sync`（P1-2）**：CLI 版本与项目依赖版本不一致（含 CLI 更高）时拒绝并提示匹配版本；`AGENTS.md` 框架版本写入受管版本块（`<!-- risego:version:start ... -->`），普通同步仅原子替换该区块；`.risego-template` 记录模板类型，`AGENTS.md` 按 `minimal` 与 `api/web/admin` 渲染实际装配能力，`RequirePermissionWithPolicy` 不再列为默认 MUST。
+- **`config:check` 与 `doctor --config`（P2-2）**：改为扫描 `config/*.yaml` 实际存在文件（不要求七件套齐全）；Starter 模板传入 `ConfigDir: "config"` 并注册自身 `log`/`database`/`auth`（或 `database`）类型化 Schema。
+- **`minimal` + `make:resource`（P2-4）**：未显式传 `--auth` 时前置拒绝并给出 `--auth=none`（本地原型）与 `--template api`/显式 `--auth=required` 两条路径，不再静默生成全 401 路由；文档与 Skills 同步。
+- **分层与插件口径（P2-1/P2-3）**：`plugin` 统一为“v2.x 内同样受 SemVer 门禁冻结，`experimental` 仅表示接口设计可能在未来 major 调整”；`core` 层定义澄清为允许被全部模板 import 的核心包集合而非 minimal 默认装配清单；框架 `AGENTS.md` 修正 TP5.1 时间戳列名与旧 1.x 措辞，`release-checklist.md` 对齐 ADR-095/apicheck 与现行发布流程。
+- **ORM（P2-4/P3）**：`orm.Builder` GoDoc 与 ORM Skills 增加“原地可变、一次构建一次终结、分支用 `repo.Query(ctx)` 或 `Scope`”提示；`orm/meta.go` 模型定义错误码统一 `invalid_argument`。
+
+#### Fixed
+
+- 修复 `.env` 承诺与运行时不一致导致 Quickstart 第 3 步 `migrate` 失败并误导修改 bootstrap 的问题。
+- 修复 `ai:sync` 与 `skillcheck` 版本逻辑自相抵消、`AGENTS.md` 版本随升级永久失真的问题。
+- 修复 `api-surface.json` 压平符号层信息、`config:check` 默认空转与 minimal 硬冲突、`cmd/rise` 目录查找错误缺少错误码的问题。
+
+#### 升级说明（复审治理）
+
+- 新增 `config.LoadDotenv` 纯增量；生成项目 `bootstrap` 自动加载 `.env`（生产可用 `RISEGO_NO_DOTENV=1` 显式关闭）。
+- 行为收紧：`minimal` 项目中 `rise make:resource`/`make:crud` 未显式传 `--auth` 将返回 `invalid_argument`（请显式 `--auth=none` 仅本地原型，或改用 `--template api`/显式 `--auth=required`）；`rise ai:sync` 在 CLI 与项目依赖版本不一致时拒绝（请安装匹配版本 CLI）。
+
 ## [v2.1.1] — 2026-12-25 替代发布：修复 v2.1.0 的 CI 门禁
 
 > `v2.1.0` tag 已推送但远端 Actions 失败（`static analysis`：gosec G703/G602 与未使用函数 `listFilesIn`；`docs`/Release verify：`CHANGELOG.md`、ADR-097 引用了仅存在于生成项目中的 manifest 路径被 doclinks 误判为仓库路径）。按“标签只增不改”政策不移动 `v2.1.0`，由 `v2.1.1` 替代发布；功能、公开 API 与 `v2.1.0` 相同，仅修复门禁与文档引用。

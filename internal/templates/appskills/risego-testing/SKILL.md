@@ -1,6 +1,6 @@
 # 测试（应用开发）
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 应用测试直接对 `app.Handler()`（`http.Handler`）使用标准库 `net/http/httptest` 发起请求，无需监听端口；仓储/服务单测可传 mock `database.Executor` 或连测试 PostgreSQL。涉及框架内部 PG 测试标签约定时，`integration` 构建标签用于框架仓库测试，应用仓库按自身 `go test ./...` 组织。

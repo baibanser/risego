@@ -8,38 +8,25 @@ package orm_test
 import (
 	"context"
 	"errors"
-	"os"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/baibanser/risego/v2/database"
 	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/testpg"
 	"github.com/baibanser/risego/v2/orm"
-)
-
-var (
-	ormOnce sync.Once
-	ormDB   *database.DB
-	ormErr  error
 )
 
 func ormTestDB(t *testing.T) *database.DB {
 	t.Helper()
-	ormOnce.Do(func() {
-		ctx := context.Background()
-		dsn := os.Getenv("RISEGO_TEST_PG_DSN")
-		if dsn == "" {
-			ormErr = errors.New("未设置 RISEGO_TEST_PG_DSN")
-			return
-		}
-		pool, err := database.Open(ctx, database.Options{DSN: dsn})
-		ormDB, ormErr = database.New(pool), err
-	})
-	if ormErr != nil {
-		t.Skipf("PG 集成环境不可用: %v", ormErr)
+	ctx := context.Background()
+	pool, err := database.Open(ctx, database.Options{DSN: testpg.DSN(t)})
+	if err != nil {
+		t.Fatalf("打开隔离 PostgreSQL 测试 schema 失败: %v", err)
 	}
-	return ormDB
+	db := database.New(pool)
+	t.Cleanup(db.Close)
+	return db
 }
 
 // OUser 独立表模型（避免与其他集成测试共享表）。

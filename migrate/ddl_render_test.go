@@ -11,7 +11,7 @@ func TestMigrationsTableDDL(t *testing.T) {
 	if len(pg) != 1 {
 		t.Fatalf("应一条 DDL: %v", pg)
 	}
-	for _, sub := range []string{`"version" BIGSERIAL PRIMARY KEY`, `VARCHAR(255) NOT NULL UNIQUE`, `BIGINT NOT NULL`, `DEFAULT now()`, `"rise_migrations"`, `"checksum" VARCHAR(64)`} {
+	for _, sub := range []string{`"version" BIGSERIAL PRIMARY KEY`, `VARCHAR(255) NOT NULL UNIQUE`, `BIGINT NOT NULL`, `DEFAULT now()`, `"rise_migrations"`, `"checksum" VARCHAR(128)`} {
 		if !strings.Contains(pg[0], sub) {
 			t.Fatalf("DDL 缺失 %q: %s", sub, pg[0])
 		}

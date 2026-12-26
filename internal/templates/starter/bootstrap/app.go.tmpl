@@ -135,6 +135,10 @@ func initTracing(app *risego.App) error {
 // v1.7.5：返回 error 由调用方（Execute/main）决定退出，不在构造期 os.Exit。
 // v1.7.7：配置解析失败向上返回（不再静默降级为无数据库模式）；数据库关闭挂接停机钩子。
 func New() (*risego.App, *database.DB, error) {
+	// 启动最早阶段显式加载 .env（进程环境变量优先；RISEGO_NO_DOTENV=1 可关闭）。
+	if _, err := config.LoadDotenv(".env"); err != nil {
+		return nil, nil, err
+	}
 	logCfg, err := config.Load[LogConfig]("log")
 	if err != nil {
 		return nil, nil, err
@@ -259,6 +263,28 @@ func New() (*risego.App, *database.DB, error) {
 	return app, db, nil
 }
 
+// validateLogConfig / validateDatabaseConfig / validateAuthConfig 供 config:check 做类型化校验。
+func validateLogConfig(dir string) []string {
+	if _, err := config.Load[LogConfig]("log", config.WithDir(dir)); err != nil {
+		return []string{err.Error()}
+	}
+	return nil
+}
+
+func validateDatabaseConfig(dir string) []string {
+	if _, err := config.Load[DatabaseConfig]("database", config.WithDir(dir)); err != nil {
+		return []string{err.Error()}
+	}
+	return nil
+}
+
+func validateAuthConfig(dir string) []string {
+	if _, err := config.Load[AuthConfig]("auth", config.WithDir(dir)); err != nil {
+		return []string{err.Error()}
+	}
+	return nil
+}
+
 // Execute 应用二进制内置子命令入口（D14）：serve / migrate / route:list 等。
 // 接入队列/调度时，经 cli.Options 注入 Worker/Scheduler。
 func Execute() {
@@ -267,7 +293,16 @@ func Execute() {
 		slog.Error("应用装配失败", "msg", err.Error())
 		os.Exit(1)
 	}
-	if err := cli.Execute(cli.Options{App: app, DB: db, Migrations: migrations.All(), Commands: commands.All()}); err != nil {
+	opts := cli.Options{
+		App: app, DB: db, Migrations: migrations.All(), Commands: commands.All(),
+		ConfigDir: "config",
+		ConfigSchemas: []config.Schema{
+			{Name: "log", Validate: validateLogConfig},
+			{Name: "database", Validate: validateDatabaseConfig},
+			{Name: "auth", Validate: validateAuthConfig},
+		},
+	}
+	if err := cli.Execute(opts); err != nil {
 		os.Exit(1)
 	}
 }

@@ -18,6 +18,9 @@ func WithPreloader[T any](name string, fn Preloader[T]) RepositoryOption[T] {
 		if o.preloaders == nil {
 			o.preloaders = map[string]Preloader[T]{}
 		}
+		if _, exists := o.preloaders[name]; exists && o.preloadersDup == "" {
+			o.preloadersDup = name
+		}
 		o.preloaders[name] = fn
 	}
 }

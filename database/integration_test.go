@@ -8,7 +8,6 @@ package database_test
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -16,32 +15,21 @@ import (
 
 	"github.com/baibanser/risego/v2/database"
 	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/testpg"
 	"github.com/baibanser/risego/v2/migrate"
 	"github.com/baibanser/risego/v2/schema"
 )
 
-var (
-	pgOnce sync.Once
-	pgPool *database.DB
-	pgErr  error
-)
-
 func testDB(t *testing.T) *database.DB {
 	t.Helper()
-	pgOnce.Do(func() {
-		ctx := context.Background()
-		dsn := os.Getenv("RISEGO_TEST_PG_DSN")
-		if dsn == "" {
-			pgErr = errors.New("未设置 RISEGO_TEST_PG_DSN")
-			return
-		}
-		pool, err := database.Open(ctx, database.Options{DSN: dsn})
-		pgPool, pgErr = database.New(pool), err
-	})
-	if pgErr != nil {
-		t.Skipf("PG 集成环境不可用（未设 RISEGO_TEST_PG_DSN）: %v", pgErr)
+	ctx := context.Background()
+	pool, err := database.Open(ctx, database.Options{DSN: testpg.DSN(t)})
+	if err != nil {
+		t.Fatalf("打开隔离 PostgreSQL 测试 schema 失败: %v", err)
 	}
-	return pgPool
+	db := database.New(pool)
+	t.Cleanup(db.Close)
+	return db
 }
 
 func intSchema(t *testing.T, db *database.DB) {
@@ -250,12 +238,8 @@ func TestPGTransactionSavepointAndGuard(t *testing.T) {
 // 小连接池下导致后续测试或迁移 advisory lock 永久等待）。
 // 仅 RISEGO_TEST_PG_DSN 模式执行（独立建连接池验证 MaxConns=1）。
 func TestPGTransactionRollbackReleasesConnection(t *testing.T) {
-	dsn := os.Getenv("RISEGO_TEST_PG_DSN")
-	if dsn == "" {
-		t.Skip("需要 RISEGO_TEST_PG_DSN")
-	}
 	ctx := context.Background()
-	pool, err := database.Open(ctx, database.Options{DSN: dsn, MaxConns: 1})
+	pool, err := database.Open(ctx, database.Options{DSN: testpg.DSN(t), MaxConns: 1})
 	if err != nil {
 		t.Fatalf("Open MaxConns=1: %v", err)
 	}

@@ -20,6 +20,7 @@ type modelOpts[T any] struct {
 	meta                  metaOptions
 	hooks                 *Hooks[T]
 	preloaders            map[string]Preloader[T]
+	preloadersDup         string
 	autoPreload           bool
 	relationSpecs         []relationPreparer[T]
 	tenantCol             string
@@ -153,6 +154,9 @@ func New[T any](exec database.Executor, opts ...RepositoryOption[T]) *Repository
 	hooks := o.hooks
 	if hooks == nil {
 		hooks = &Hooks[T]{}
+	}
+	if o.preloadersDup != "" {
+		panic(errs.NewError("invalid_argument", "orm: WithPreloader 名称重复注册: "+o.preloadersDup))
 	}
 	for name, fn := range o.preloaders {
 		if name == "" || fn == nil {

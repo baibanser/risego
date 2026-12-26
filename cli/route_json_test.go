@@ -3,9 +3,12 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/baibanser/risego/v2/cli"
+	"github.com/baibanser/risego/v2/config"
 )
 
 func TestRouteListJSON(t *testing.T) {
@@ -69,5 +72,102 @@ func TestRouteListJSONErrorEnvelope(t *testing.T) {
 	}
 	if bytes.Contains(out.Bytes(), []byte("Error:")) {
 		t.Fatalf("JSON 模式不应再输出 cobra 文本错误: %s", out.String())
+	}
+}
+
+// v2.1.1 评审 P2-2：config:check 扫描实际存在的 *.yaml（minimal 仅 database.yaml 即可通过）。
+func TestConfigCheckScansExistingYAMLAndJSON(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "database.yaml"), []byte("max_conns: 20\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := cli.NewRootCommand(cli.Options{
+		App:       testApp(),
+		ConfigDir: dir,
+		ConfigSchemas: []config.Schema{{
+			Name: "database",
+			Validate: func(d string) []string {
+				if _, err := config.Load[struct {
+					MaxConns int `yaml:"max_conns"`
+				}]("database", config.WithDir(d)); err != nil {
+					return []string{err.Error()}
+				}
+				return nil
+			},
+		}},
+	})
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"config:check", "--json"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("minimal 仅 database.yaml 应通过: %v\n%s", err, out.String())
+	}
+	var payload struct {
+		OK        bool     `json:"ok"`
+		ConfigDir string   `json:"config_dir"`
+		YAMLFiles []string `json:"yaml_files"`
+		Schemas   int      `json:"schemas"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatalf("输出不是合法 JSON: %v\n%s", err, out.String())
+	}
+	if !payload.OK || payload.Schemas != 1 || len(payload.YAMLFiles) != 1 || payload.YAMLFiles[0] != "database" {
+		t.Fatalf("config:check --json 字段异常: %+v raw=%s", payload, out.String())
+	}
+}
+
+// config:check --json 失败输出统一错误信封（含 code 与 problems）。
+func TestConfigCheckJSONErrorEnvelope(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "database.yaml"), []byte("dsn: [broken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := cli.NewRootCommand(cli.Options{App: testApp(), ConfigDir: dir})
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"config:check", "--json"})
+	if err := root.Execute(); err == nil {
+		t.Fatal("坏 yaml 应报错")
+	}
+	var payload struct {
+		OK       bool     `json:"ok"`
+		Code     string   `json:"code"`
+		Error    string   `json:"error"`
+		Problems []string `json:"problems"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatalf("错误输出不是合法 JSON: %v\n%s", err, out.String())
+	}
+	if payload.OK || payload.Code != "invalid_argument" || len(payload.Problems) == 0 {
+		t.Fatalf("错误信封异常: %+v", payload)
+	}
+}
+
+// 应用运维子命令 --json 覆盖：view:check/view:list/queue:failed/queue:retry（无 App/Worker 时也输出 JSON）。
+func TestAppCommandJSONEnvelopes(t *testing.T) {
+	for _, args := range [][]string{
+		{"view:check", "--json"},
+		{"view:list", "--json"},
+		{"queue:failed", "--json"},
+		{"queue:retry", "1", "--json"},
+		{"migrate:status", "--json"},
+	} {
+		root := cli.NewRootCommand(cli.Options{})
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetArgs(args)
+		if err := root.Execute(); err == nil {
+			t.Fatalf("%v 缺少依赖应报错", args)
+		}
+		var payload struct {
+			OK   bool   `json:"ok"`
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("%v 输出不是合法 JSON: %v\n%s", args, err, out.String())
+		}
+		if payload.OK || payload.Code == "" {
+			t.Fatalf("%v 错误信封缺少 code: %s", args, out.String())
+		}
 	}
 }

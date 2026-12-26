@@ -9,7 +9,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 文档编号 | 04 |
-| 版本 | 2.1.1（现行，随框架版本更新） |
+| 版本 | 2.1.2（现行，随框架版本更新） |
 | 状态 | 现行（持续维护，M0 初稿已作废） |
 | 上游依据 | 总纲 §8、附录 B；D05/D07/D10/D18/D19/D20；ADR-002/004/005 |
 | 关联文档 | 03（Executor 与 Service 契约）、06（`errs` 错误哨兵） |
@@ -132,7 +132,7 @@ func (User) TableName() string { return "user" }
 2. 金额仅 `decimal.Decimal`；ORM 模型任意 `float32/float64` 字段构造期报错（D18）；`schema.Column.Default` 同样拒绝 `float32/float64`（schema 仅有 `Decimal` 数值列，无 Float/Double；统一 float 策略见 ADR-065）。
 3. 时间 `time.Time` + `timestamptz` + UTC（D19）；禁止字符串存时间；写入自动时间戳统一 UTC，读映射保持驱动返回值、不做隐式时区转换（ADR-065）。
 4. 主键默认 int64 自增；UUID 需显式 `orm.WithUUIDPK[T]()`。
-5. 软删除：`DeletedAt IS NULL` 自动追加，`Unscoped()` 关闭。
+5. 软删除：`DeletedAt IS NULL` 自动追加到受保护 scope 层（`WhereOr`/`WhereOrGroup`/`Scope` 无法绕过）；`Unscoped()` 只移除软删除条件并保留租户等其它 scope；`OnlyTrashed()` 替换为受保护的 `IS NOT NULL`。
 6. 时间戳在 Create/Update 路径自动维护；批量 Update 也 MUST 更新 `updated_at`。
 7. JSONB 使用 `map[string]any`（与生成器及 §5.x 示例一致）；`.JSONPath()` 查询扩展 P1。
 8. v1.7.7：`UpdateByID`/`UpdateByIDs` 拒绝主键、软删除与自动维护时间戳列并固定 SET 列顺序；模型缺少默认时间戳/软删除字段时关闭对应能力（不生成不存在的列条件），显式列覆盖选项缺少对应字段时构造期报错。
@@ -247,11 +247,14 @@ users, err := db.Table("user").
 | `Limit(n)` | `n <= 0` → `errs.ErrInvalid`（ADR-005：总纲「Limit(0) 不限制」废止——与 SQL `LIMIT 0` 空集语义及 TP 行为冲突，且是防全表检查的漏洞）；设置后清除既有 `Page`/`NoLimit` 状态 | 无限制读查询用显式 `NoLimit()`；`Limit`/`Page`/`NoLimit` 混用为后调用者覆盖（ADR-058） |
 | 读查询未声明 `Limit`/`Page`/`NoLimit` | **默认严格**（ADR-086）：构建期 `invalid_argument`（提示严格范围模式），不执行 SQL；仅显式兼容逃生口（`database.WithoutRequireQueryLimit()` / `(*QueryBuilder).WithoutRequireQueryLimit()` / `orm.WithoutRequireQueryLimit[T]()`）恢复 1.x `LIMIT 0` 安全空集 | `First`/`Value`/`Count`/`Paginate`/`CursorPaginate`/`Chunk` 与显式 `NoLimit()` 放行；逃生口不生成无 LIMIT 查询，嵌入子查询/CTE/UNION 分支不放宽；`WithRequireQueryLimit`/`RequireQueryLimit` 保留为显式要求严格（覆盖逃生口）；Starter 模板直接使用默认严格（ADR-058/064/086） |
 | `Value`/`Get`/`QueryRaw` 返回类型（CORE-003） | 文本类列（VARCHAR/CHAR/TEXT 等）返回 `string`（pgx 原生），JSON/JSONB 与数值类型按 pgx 驱动值返回；ORM UUID 主键列映射为字符串 | BINARY/BYTEA 保持 `[]byte`；NULL → `nil`；未命中记录返回错误 |
-| `Update/Delete` 无条件 | panic（防全表误操作；与 TP5.1 抛异常同构，TP 需显式传 `true`） | 逃生口 `AllowFullTable()` |
+| `Update/Delete` 无条件 | panic（防全表误操作；与 TP5.1 抛异常同构，TP 需显式传 `true`）；仅 `ScopeWhere` 条件视为有 WHERE | 逃生口 `AllowFullTable()` |
+| 写操作携带读修饰 | `Update/Delete/Increment/Decrement/Upsert` 检测到 `Limit/Page/NoLimit/OrderBy/Join/GroupBy/Having/Distinct/Field`/行锁 → `invalid_argument` | 不再静默生成全量写 SQL；先用子查询/CTE 选出主键再写（文档 04 §4.2 fail-closed） |
 | 子查询/CTE/UNION 分支未显式声明行数 | 构建期 `invalid_argument`（避免默认 `LIMIT 0` 静默空集；逃生口不放宽） | 调用 `Limit`/`Page`/`NoLimit`；顶层默认同样要求显式范围（仅显式逃生口恢复 `LIMIT 0`）（ADR-045/086） |
 | 匿名/子查询行锁 | 子查询/CTE/UNION 分支含 `ForUpdate`/`ForShare` → `invalid_argument` | PostgreSQL UNION 不支持行锁；行锁仅顶层 |
 | 非事务 Executor 行锁 | `db.Table(...)` 上 `ForUpdate`/`ForShare` 的 `SQL`/`Build`/`Get`/`First`/`Value`/`Count`（含 ORM 仓储）→ `invalid_argument` | 行锁须在 `Transaction` 闭包 `tx.Table(...)` / `orm.New[T](tx)` 上执行；避免语句结束隐式提交即释放锁（ADR-094） |
 | `Count`/`Sum`/`Avg`/`Max`/`Min` 遇 CTE/窗口 | `invalid_argument`（不静默忽略语义） | 复合/窗口查询通过 `Get`/`QueryAs[T]` 或先落入 CTE 再统计（ADR-045） |
+| 分组 `Count` / 单值聚合 | `GroupBy().Count()` 统计分组数（子查询投影固定为分组键）；`Sum/Avg/Max/Min` 遇 `GroupBy/Having/Distinct/Limit/Page/OrderBy/Field`/行锁 → `invalid_argument` | 聚合只作用于全部匹配行；分组聚合请用原始查询或 `Get/QueryAs` 自行处理（ADR-099） |
+| `WhereJSONPath` 比较 | 数值类型与数字形态字符串按数值比较（仅匹配 JSON number，`jsonb_typeof` 守卫防混合类型转换报错）；bool 按布尔；其他字符串按文本 | `WhereJSONTextPath`/`OrJSONTextPath` 始终文本（字典序）；op 白名单 `= != > < >= <=`（ADR-099） |
 | 写操作遇 CTE | `invalid_argument`（Insert/InsertAll/Update/Delete/Upsert/Increment/Decrement） | CTE 仅支持读查询（ADR-045） |
 
 ### 4.3 SQL 生成硬性规则（已定）
@@ -285,9 +288,9 @@ err = repo.Delete(ctx, 100)
 ```
 
 1. `Find` 未命中返回 `errs.ErrNotFound`，不返回零值 + nil（ADR-001）。
-2. `Create` 回填自增 ID 与时间戳；带 `default:"<literal>"` 标签的字段在 Create 时若为零值则省略该列（由数据库 DEFAULT 生效，并经 `INSERT ... RETURNING` 回填模型；R-05/ADR-042）。`Save` 更新路径仍写全列（可显式清零）；`CreateAll` 仅当某 default 列在全部行均为零值时省略（混合零/非零行保留该列，不逐行回填）。
+2. `Create` 回填自增 ID 与时间戳（`created_at`/`updated_at` 仅在零值时填充，保留显式值与 `BeforeCreate` 修改，与 `CreateAll` 一致）；带 `default:"<literal>"` 标签的字段在 Create 时若为零值则省略该列（由数据库 DEFAULT 生效，并经 `INSERT ... RETURNING` 回填模型；R-05/ADR-042）。`Save` 更新路径仍写全列（可显式清零）；`CreateAll` 仅当某 default 列在全部行均为零值时省略（混合零/非零行保留该列，不逐行回填）。
 3. `Query` 返回 `*orm.Builder[T]`，条件方法与 `database` 同名同义；终结 `Get/First/Paginate`。（v1.4.0 B1：Join/WhereRaw/JSON 系/Or 系/Upsert/Increment/Decrement 透传已落地，见 ADR-017。）
-4. 模型事件（P1）：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/AfterUpdate/BeforeDelete/AfterDelete`；不靠方法名反射。TP 模型事件对照（`before_insert` 等，源码 `ModelEvent.php`）写入迁移对照表；`Restore` 事件对随软删除恢复能力 v1.1 一并补。失败语义与覆盖矩阵见 §5.1（ADR-037）。
+4. 模型事件（P1）：`orm.Hooks[T]` 显式注册 `BeforeCreate/AfterCreate/BeforeUpdate/AfterUpdate/BeforeDelete/AfterDelete`；不靠方法名反射。`UpdateByID/UpdateByIDs` 钩子路径单次更新复用同一 `now` 写入 SQL 并回填模型 `updated_at`，`AfterUpdate` 切换前读到的值与库一致（ADR-099）。TP 模型事件对照（`before_insert` 等，源码 `ModelEvent.php`）写入迁移对照表；`Restore` 事件对随软删除恢复能力 v1.1 一并补。失败语义与覆盖矩阵见 §5.1（ADR-037）。
 5. `Get` 返回 `[]T` 值切片；关联/预加载：显式 `Load*` 批量二次查询、命名预加载 `Preloader[T]`/`WithPreloader`/`Builder.With`（v1.7.15），以及声明式关系 `WithHasMany`/`WithHasOne`/`WithBelongsTo`/`WithManyToMany` + `Preload`/`WithAutoPreload`（默认关闭）与请求级 `TrackNPlusOne` 追踪器（ADR-046；详见 §5.7/§5.8）。
 
 ### 5.1 模型事件失败语义与覆盖矩阵（ADR-037 / v1.7.15 ADR-038）
@@ -712,7 +715,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 6. 隔离级别选项 `database.Isolation(Serializable)`；默认 ReadCommitted。
 7. 序列化冲突（40001）提供 `db.WithRetry(3, fn)` 指数退避，仅幂等操作。
 8. ctx 取消 MUST 回滚并释放连接（测试覆盖）。
-9. 事务后钩子（ADR-003/050/083）：`tx.OnCommit(func())`；事件侧 `bus.DispatchAfterCommit(ctx, tx, event)` 显式传 tx，**删除**「检测 ctx 无事务自动派发」语义。OnCommit 为进程内尽力交付；有界队列满时默认降级执行（不丢弃、不阻塞提交路径），溢出 goroutine 并发上限默认 64（`WithOnCommitOverflowLimit(n)`：n>0 显式上限，n<=0 回退默认 64，达到上限后在当前提交路径内联执行，不存在无界 goroutine 路径，ADR-083）；`database.WithOnCommitOverflow(database.OnCommitOverflowSync)` 可显式同步降级，`WithOnCommitFailureHandler` + `Tx.OnCommitError` 观测失败；事件 `event.WithErrorHandler` 观测异步监听失败；关键持久事件 MUST 使用 `queue.DispatchTx`（ADR-042/050）。
+9. 事务后钩子（ADR-003/050/083）：`tx.OnCommit(func())`（`DB.Close()` 在 `WaitOnCommit` 后停止 worker 并排空队列，ADR-099）；事件侧 `bus.DispatchAfterCommit(ctx, tx, event)` 显式传 tx，**删除**「检测 ctx 无事务自动派发」语义。OnCommit 为进程内尽力交付；有界队列满时默认降级执行（不丢弃、不阻塞提交路径），溢出 goroutine 并发上限默认 64（`WithOnCommitOverflowLimit(n)`：n>0 显式上限，n<=0 回退默认 64，达到上限后在当前提交路径内联执行，不存在无界 goroutine 路径，ADR-083）；`database.WithOnCommitOverflow(database.OnCommitOverflowSync)` 可显式同步降级，`WithOnCommitFailureHandler` + `Tx.OnCommitError` 观测失败；事件 `event.WithErrorHandler` 观测异步监听失败；关键持久事件 MUST 使用 `queue.DispatchTx`（ADR-042/050）。
 10. 队列事务性投递（v1.4.0 D，ADR-018）：`queue.DispatchTx(ctx, tx, job, opts...)` 在业务事务内直插 `rise_jobs`——任务与业务写同事务原子提交（Transactional Outbox，PostgreSQL）；幂等消费责任边界见 `docs/queue-contract.md`。
 
 ---
@@ -740,17 +743,18 @@ Schema Builder 扩展（v1.7.18，ADR-044）：
 - 外键：`t.ForeignKey(col, refTable, refCol)` / `t.ForeignKeys(cols, refTable, refCols)` 链式 `.Name()`、`.OnDelete("CASCADE")`、`.OnUpdate(...)`；动作白名单 `CASCADE/RESTRICT/SET NULL/SET DEFAULT/NO ACTION`。
 - CHECK：`t.Check(expr)`、`t.CheckNamed(name, expr)`。
 - 注释：`t.Comment(text)`、`column.Comment(text)` 生成 `COMMENT ON TABLE/COLUMN` 并于建表后追加。
-- 表达式拒绝 `;`、`--`、`/* */` 与控制字符；注释字符串单引号转义；标识符走 `database.QuoteIdent`。
+- 表达式拒绝 `;`、`--`、`/* */` 与控制字符；注释/Default 字符串单引号转义（Default 允许连字符与单引号，仅拒绝 NUL）；标识符走 `database.QuoteIdent`。
+- `Column` 修饰链（`Nullable/Unique/Default/Comment/Index`）绑定列索引、与调用顺序无关（`.Nullable().Unique()` 与 `.Unique().Nullable()` 等价）；列级 `Index()` 复用表级 `Index` 的安全命名（63 字节截断+哈希、去 schema 前缀）；列名参数必须为单段标识符（表名才允许 `schema.table`）；`String` 长度 >0、`Decimal` 精度 1..1000 且标度 0..精度在构造期校验；`AddColumn` 片段拒绝分号/注释/换行（ADR-099）。
 - `Index`/`ForeignKey` 链式方法须在 `Create` 回调内调用，构建在回调返回后统一完成。
 
-命令：`app migrate / migrate:status / migrate:rollback / migrate:fresh（生产拒绝，--force）`、`rise make:migration`。
+命令：`app migrate / migrate:status / migrate:rollback / migrate:fresh（生产拒绝，--force）`、`rise make:migration`；`migrate` 与 `migrate:fresh` 的 `_destructive` 迁移需 `--allow-destructive`，旧 checksum 回滚需 `--allow-legacy-checksum`。
 
-1. 版本表 `rise_migrations(version, name, batch, applied_at, checksum)`（v1.7.9 增加 checksum，老表自动补列）。
+1. 版本表 `rise_migrations(version, name, batch, applied_at, checksum)`（v1.7.9 增加 checksum，老表自动补列并扩为 `VARCHAR(128)` 以容纳 v2 双向哈希）。
 2. 执行前互斥：PostgreSQL `pg_try_advisory_lock`（多实例测试覆盖，可取消/带等待超时）。
 3. 每个迁移必须有 Up + Down；迁移整体包事务（PostgreSQL DDL 可事务化，失败整体回滚）。v1.7.9 起执行前先构建并校验全部迁移（含 checksum/破坏性门禁），任一构建失败不会执行前序 DDL。
-4. 每次 Up 构建后计算语句序列 SHA-256 写入 checksum；已应用迁移再次构建 checksum 不一致返回 `conflict` 拒绝执行（老版本 NULL checksum 首次校验时回填）。
+4. checksum v2 对 Up 与 Down 做域分离与长度前缀哈希（`v2:<sha256>`）；已应用迁移再次构建任一分支不一致返回 `conflict`。旧 Up-only 记录在 `Migrate` 校验 Up 后升级，Down 无法构建时保留旧值并告警；`Rollback/Fresh` 默认拒绝旧格式并要求先升级，或显式 `AllowLegacyChecksum()` 仅校验 Up（ADR-099）。
 5. 迁移锁等待超时可用 `(*Runner).WithLockTimeout(d)` 配置（不截断迁移执行阶段）：advisory lock 等待超时返回 `timeout`。
-5.1（v1.7.11）迁移名称必须非空且唯一；版本表存在已应用但不在当前迁移清单的记录时返回 `conflict`；Rollback/Fresh 执行 Down 前复核已应用 checksum（空 checksum 旧记录兼容放行），不一致返回 `conflict`。
+5.1 迁移名称必须非空且唯一；版本表存在已应用但不在当前迁移清单的记录时返回 `conflict`；`Rollback/Fresh` 在执行任何 Down 前一次性预检全部目标批次（存在性、不可逆、双向 checksum、Down/Up 构建与 `_destructive` 门禁），预检失败不产生业务 DDL；`Fresh` 视已应用的 `_destructive` 为此前已批准，仅待应用破坏性迁移需显式允许（ADR-099）。
 6. 破坏性操作文件名标 `_destructive`，执行需 `--allow-destructive`。
 7. 不可逆迁移文件头 `// irreversible: true`，rollback 拒绝并提示。
 8. 迁移文件仅 DDL 与必要回填；业务数据迁移走 `db:seed` 或独立脚本。
@@ -761,11 +765,11 @@ Schema Builder 扩展（v1.7.18，ADR-044）：
 
 | 项 | 默认 | 说明 |
 | --- | --- | --- |
-| MaxConns | 20 | 配置样例给出 CPU×副本公式（v1.7.9 起 `database.Open` 显式落地，显式参数优先） |
-| MinConns | 2 | 防冷启动抖动（显式 `MaxConns` 更小时默认下限收敛到 `MaxConns`） |
-| ConnMaxLifetime | 30m | 兼容 PGBouncer |
-| 查询超时 | 默认不强制 | 调用方 ctx 或显式 `database.WithQueryTimeout(d)`（默认 0 关闭；Rows 在 Close 时释放派生 ctx） |
-| 慢 SQL 阈值 | 200ms | Warn 结构化日志（table/op/duration_ms/占位 SQL）+ 指标；`database.WithSlowQueryThreshold` 可调；ORM 读写经 `ObservedExecutor` 统一观测（v1.7.5） |
+| MaxConns | 20 | `Options.MaxConns` 优先；为零值时若 DSN 显式配置 `pool_max_conns` 则尊重 DSN，否则 20 |
+| MinConns | 2 | `Options.MinConns` 优先；为零值时若 DSN 显式配置 `pool_min_conns` 则尊重 DSN；默认 2 且不超过 MaxConns |
+| ConnMaxLifetime | 30m | `Options.ConnMaxLifetime` 优先；为零值时若 DSN 显式配置 `pool_max_conn_lifetime` 则尊重 DSN，否则 30m（兼容 PGBouncer） |
+| 查询超时 | 默认不强制 | 调用方 ctx 或显式 `database.WithQueryTimeout(d)`（默认 0 关闭；Rows 在 Close 或迭代耗尽时释放派生 ctx） |
+| 慢 SQL 阈值 | 200ms | Warn 结构化日志（table/op/duration_ms/占位 SQL）+ 指标；`database.WithSlowQueryThreshold` 可调；ORM 读写经 `ObservedExecutor` 统一观测；查询耗时与错误覆盖行迭代阶段（EOF/`Err`/`Close` 收尾），调用方 MUST 关闭返回的 `Rows`（ADR-099） |
 | SQL 日志 | 仅 Debug | 参数脱敏（S18） |
 | 启动重试 | 默认 0（不重试） | 显式 `Options.ConnectRetries` + `Options.ConnectRetryBackoff` 开启；运行期不静默重试 |
 

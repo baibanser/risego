@@ -1,6 +1,7 @@
 // Command skillcheck 校验 .agents/skills 与 api-surface.json 的一致性
 // （ADR-021 生态项）：Skill 中引用的包限定公开符号必须真实存在，
-// 且声明的最低适用版本不得低于当前发布版本——防止生成过期的 AI 指引。
+// 且按每个 Skill 声明的最低适用版本解析对应已发布 tag 的 api-surface 校验符号可达性，
+// 仅拒绝声明版本高于当前开发版本——防止生成过期或超前声明、并允许各 Skill 表达真实最低适用版本。
 //
 // 用法：
 //
@@ -99,11 +100,10 @@ func (s *surface) add(p packageSurface) {
 	}
 	for key := range p.Signatures {
 		s.hasSignatures = true
+		// 保留完整签名键（函数/类型为 Name，方法为 *Type.Method / Type.Method），
+		// 不再剥离为裸方法名，避免同包不同类型同名方法互相放行。
 		sym := key
 		if i := strings.Index(sym, ":"); i >= 0 {
-			sym = sym[i+1:]
-		}
-		if i := strings.LastIndex(sym, "."); i >= 0 {
 			sym = sym[i+1:]
 		}
 		if sym == "" {
@@ -217,11 +217,10 @@ func loadSurface(path string) (*surface, error) {
 	return s, nil
 }
 
-// releaseCheck 表示按“声明最低适用版本”对应的已发布 api-surface 校验符号可达性。
+// releaseCheck 表示按每个 Skill 声明的最低适用版本解析对应已发布 tag 的 api-surface。
+// lookup 返回该版本 tag 的发布面、tag 名与是否存在（不存在时跳过历史发布面校验）。
 type releaseCheck struct {
-	surface *surface
-	version [3]int
-	tag     string
+	lookup func(ver [3]int) (surface *surface, tag string, ok bool)
 }
 
 // loadReleaseSurface 通过 git show <tag>:<surface> 读取已发布 tag 的 api-surface（支持逗号多清单）。
@@ -274,7 +273,7 @@ func (s *surface) hasTypeMethod(pkg, typ, method string) bool {
 				base = base[:i]
 			}
 			if base == typ {
-				if s.hasSignatures && !s.signatureSyms[pkg][method] {
+				if s.hasSignatures && !s.hasMethodSignature(pkg, typ, method) {
 					return false
 				}
 				return true
@@ -282,6 +281,11 @@ func (s *surface) hasTypeMethod(pkg, typ, method string) bool {
 		}
 	}
 	return false
+}
+
+// hasMethodSignature 判断签名清单是否收录了指定类型方法的完整键（*Type.Method / Type.Method）。
+func (s *surface) hasMethodSignature(pkg, typ, method string) bool {
+	return s.signatureSyms[pkg]["*"+typ+"."+method] || s.signatureSyms[pkg][typ+"."+method]
 }
 
 // checkValueSym 判断 pkg.Symbol 是否存在；未知前缀（ctx/repo 等变量或标准库）直接放行。
@@ -326,7 +330,7 @@ func (s *surface) checkTypeMethod(pkg, typ, method string) (bool, string) {
 			base = base[:i]
 		}
 		if base == typ {
-			if s.hasSignatures && !s.signatureSyms[pkg][method] {
+			if s.hasSignatures && !s.hasMethodSignature(pkg, typ, method) {
 				return false, "api-surface.json 缺少签名条目"
 			}
 			return true, ""
@@ -381,7 +385,14 @@ func checkInternal(skillsDir, surfacePath, maxVersion string, release *releaseCh
 				break
 			}
 		}
-		releaseApplies := release != nil && declaredOK && !versionLess(release.version, declaredVer)
+		var releaseSurface *surface
+		var releaseTag string
+		releaseApplies := false
+		if release != nil && declaredOK {
+			if rs, rt, ok := release.lookup(declaredVer); ok && rs != nil {
+				releaseSurface, releaseTag, releaseApplies = rs, rt, true
+			}
+		}
 		requiredSections := []string{"模块用途", "正确 API", "常见反例", "参考"}
 		sectionSeen := map[string]bool{}
 		inFence, fenceLang, hasPackage, fenceStart := false, "", false, 0
@@ -420,8 +431,9 @@ func checkInternal(skillsDir, surfacePath, maxVersion string, release *releaseCh
 					major, _ := strconv.Atoi(m[1])
 					minor, _ := strconv.Atoi(m[2])
 					patch, _ := strconv.Atoi(m[3])
-					if versionLess([3]int{major, minor, patch}, [3]int{maxMajor, maxMinor, maxPatch}) {
-						issues = append(issues, fmt.Sprintf("%s:%d: 声明适用版本 v%s.%s.%s 低于当前发布 v%d.%d.%d",
+					// 只拒绝声明版本高于当前开发版本（声明更低版本是合法的：用于表达真实最低适用版本）。
+					if versionLess([3]int{maxMajor, maxMinor, maxPatch}, [3]int{major, minor, patch}) {
+						issues = append(issues, fmt.Sprintf("%s:%d: 声明适用版本 v%s.%s.%s 高于当前开发版本 v%d.%d.%d",
 							path, i+1, m[1], m[2], m[3], maxMajor, maxMinor, maxPatch))
 					}
 				}
@@ -433,9 +445,9 @@ func checkInternal(skillsDir, surfacePath, maxVersion string, release *releaseCh
 				if ok, reason := s.checkTypeMethod(q[1], q[2], q[3]); !ok {
 					issues = append(issues, fmt.Sprintf("%s:%d: 未定义符号 %s.%s.%s（%s）",
 						path, i+1, q[1], q[2], q[3], reason))
-				} else if releaseApplies && s.knowsSegment(q[1]) && !release.surface.hasTypeMethod(q[1], q[2], q[3]) {
+				} else if releaseApplies && s.knowsSegment(q[1]) && !releaseSurface.hasTypeMethod(q[1], q[2], q[3]) {
 					issues = append(issues, fmt.Sprintf("%s:%d: 符号 %s.%s.%s 在声明最低版本 v%d.%d.%d 的发布面（%s）中不存在；若为新增 API 请提升适用版本",
-						path, i+1, q[1], q[2], q[3], declaredVer[0], declaredVer[1], declaredVer[2], release.tag))
+						path, i+1, q[1], q[2], q[3], declaredVer[0], declaredVer[1], declaredVer[2], releaseTag))
 				}
 			}
 			for _, m := range tokenRe.FindAllStringSubmatch(sanitized, -1) {
@@ -443,9 +455,9 @@ func checkInternal(skillsDir, surfacePath, maxVersion string, release *releaseCh
 				if ok, reason := s.checkValueSym(m[1], m[2]); !ok {
 					issues = append(issues, fmt.Sprintf("%s:%d: 未定义符号 %s.%s（%s）",
 						path, i+1, m[1], m[2], reason))
-				} else if releaseApplies && s.knowsSegment(m[1]) && !release.surface.hasValueSym(m[1], m[2]) {
+				} else if releaseApplies && s.knowsSegment(m[1]) && !releaseSurface.hasValueSym(m[1], m[2]) {
 					issues = append(issues, fmt.Sprintf("%s:%d: 符号 %s.%s 在声明最低版本 v%d.%d.%d 的发布面（%s）中不存在；若为新增 API 请提升适用版本",
-						path, i+1, m[1], m[2], declaredVer[0], declaredVer[1], declaredVer[2], release.tag))
+						path, i+1, m[1], m[2], declaredVer[0], declaredVer[1], declaredVer[2], releaseTag))
 				}
 			}
 		}
@@ -504,22 +516,35 @@ func main() {
 	skills := flag.String("skills", ".agents/skills", "Skill 目录")
 	surfacePath := flag.String("surface", "api-surface.json", "API 面清单（支持逗号分隔多个）")
 	version := flag.String("version", "", "当前发布版本（如 v1.4.0；空则跳过版本下限校验）")
-	releaseTag := flag.String("release-tag", "", "已发布 tag（如 v2.0.4）：校验声明最低版本不高于该 tag 的 Skill 所引符号在发布面中存在")
+	releaseTag := flag.String("release-tag", "", "当前发布 tag（如 v2.1.2）：启用按每个 Skill 声明版本解析对应 tag 发布面的符号可达性校验")
 	flag.Parse()
 
 	var release *releaseCheck
 	if tag := strings.TrimSpace(*releaseTag); tag != "" {
-		major, minor, patch, ok := parseVersion(tag)
-		if !ok {
+		if _, _, _, ok := parseVersion(tag); !ok {
 			fmt.Fprintln(os.Stderr, "skillcheck: -release-tag 版本非法:", tag)
 			os.Exit(1)
 		}
-		relSurface, rerr := loadReleaseSurface(tag, *surfacePath)
-		if rerr != nil {
-			fmt.Fprintln(os.Stderr, "skillcheck:", rerr)
-			os.Exit(1)
-		}
-		release = &releaseCheck{surface: relSurface, version: [3]int{major, minor, patch}, tag: tag}
+		// 按每个 Skill 声明的最低适用版本解析其对应 tag 的发布面：
+		// 缓存 tag → surface；tag 尚不存在（如开发期下一版本的声明）返回 ok=false 并跳过历史发布面校验。
+		cache := map[[3]int]*surface{}
+		missing := map[[3]int]bool{}
+		release = &releaseCheck{lookup: func(ver [3]int) (*surface, string, bool) {
+			if missing[ver] {
+				return nil, "", false
+			}
+			if cached, ok := cache[ver]; ok {
+				return cached, fmt.Sprintf("v%d.%d.%d", ver[0], ver[1], ver[2]), true
+			}
+			verTag := fmt.Sprintf("v%d.%d.%d", ver[0], ver[1], ver[2])
+			relSurface, rerr := loadReleaseSurface(verTag, *surfacePath)
+			if rerr != nil {
+				missing[ver] = true
+				return nil, "", false
+			}
+			cache[ver] = relSurface
+			return relSurface, verTag, true
+		}}
 	}
 
 	issues, refs, files, err := checkInternal(*skills, *surfacePath, *version, release)

@@ -111,18 +111,12 @@ func TestCoverMigrateStatusRollbackFreshBranches(t *testing.T) {
 		t.Fatalf("不可逆 Fresh 应 conflict: %v", err)
 	}
 
-	// Down 构建失败：Rollback/Fresh 在 verify checksum 通过后 runOne 构建 Down 报错。
+	// Down 构建失败：待应用迁移必须能构建双向 checksum，因此 Migrate 在执行任何 DDL 前拒绝。
 	ctx3, db3 := openMigrateDB(t)
 	r3 := migrate.NewRunner(db3, nil)
 	badDown := badDownCoverMig{}
-	if err := r3.Migrate(ctx3, []migrate.Migration{badDown}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r3.Rollback(ctx3, []migrate.Migration{badDown}, 1); err == nil {
-		t.Fatal("Down 构建失败应报错")
-	}
-	if err := r3.Fresh(ctx3, []migrate.Migration{badDown}); err == nil {
-		t.Fatal("Fresh Down 构建失败应报错")
+	if err := r3.Migrate(ctx3, []migrate.Migration{badDown}); err == nil {
+		t.Fatal("Down 构建失败应拒绝迁移")
 	}
 
 	// Up SQL 执行失败（DDL 错误）→ 事务回滚并返回错误。
@@ -145,12 +139,15 @@ func TestCoverMigrateChecksumAndFreshMismatch(t *testing.T) {
 	if err := r.Fresh(ctx, []migrate.Migration{checksumMig{extra: "changed"}}); !errors.Is(err, errs.ErrConflict) {
 		t.Fatalf("Fresh checksum 不一致应 conflict: %v", err)
 	}
-	// 旧数据 checksum 置空：Rollback 兼容放行（verify 跳过）。
+	// 旧数据 checksum 置空：默认拒绝（无法校验 Down）；显式 AllowLegacyChecksum 才放行。
 	if _, err := db.Raw(ctx, `UPDATE "rise_migrations" SET checksum = NULL WHERE name = $1`, m.Name()); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Rollback(ctx, []migrate.Migration{m}, 1); err != nil {
-		t.Fatalf("旧空 checksum 回滚应放行: %v", err)
+	if err := r.Rollback(ctx, []migrate.Migration{m}, 1); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("旧空 checksum 默认应 conflict: %v", err)
+	}
+	if err := r.RollbackWithOptions(ctx, []migrate.Migration{m}, 1, migrate.AllowLegacyChecksum()); err != nil {
+		t.Fatalf("显式 AllowLegacyChecksum 应放行: %v", err)
 	}
 }
 

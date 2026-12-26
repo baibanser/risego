@@ -7,4 +7,4 @@
 - Skills 中引用的框架公开包限定符号（`pkg.Symbol` / `pkg.Type.Method` / 接收者方法）必须存在于 `api-surface.json`（含 `storage/s3/api-surface.json`），不得引用已删除、未实现或规划中 API；说明规划能力时明确写“规划中/未实现”。
 - 新增/修改公开 API 的默认路径、参数或返回值时，同步相关 Skill；默认路径以 `docs/04` §0.1 与相关 ADR 为准，不另立竞争入口。
 - 新 Skill 目录需同步登记到 `docs/ai-context.md` 第 5 节与 `llms.txt`/入口文档。
-- 修改本目录后运行：`go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.1`、`go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills` 与 `go test ./internal/skillcheck ./cmd/rise -count=1`。
+- 修改本目录后运行：`go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.2`、`go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills` 与 `go test ./internal/skillcheck ./cmd/rise -count=1`。

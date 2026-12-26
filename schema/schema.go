@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/baibanser/risego/v2/database"
@@ -21,6 +22,16 @@ type Builder struct {
 // q 引号包裹（v1.4.0 C1a：复用 database.QuoteIdent）。
 func (b *Builder) q(name string) (string, error) {
 	return database.QuoteIdent(name)
+}
+
+var columnIdentRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+// validateColumnIdent 校验列名：列必须是单段标识符，schema 限定仅适用于表名。
+func validateColumnIdent(name string) {
+	if !columnIdentRe.MatchString(name) {
+		panic(errs.NewError("invalid_argument",
+			fmt.Sprintf("schema: 列名 %q 非法（须为单段字母/数字/下划线标识符，不能含 schema 限定）", name)))
+	}
 }
 
 // NewBuilderForTest 测试钩子：构造空 Builder。
@@ -45,7 +56,9 @@ func (b *Builder) Create(table string, fn func(t *Table)) {
 		panic(err)
 	}
 	b.stmts = append(b.stmts, sql)
-	b.stmts = append(b.stmts, t.indexes...)
+	for _, idx := range t.indexes {
+		b.stmts = append(b.stmts, idx.build())
+	}
 	for _, idx := range t.customIndexes {
 		b.stmts = append(b.stmts, idx.build())
 	}
@@ -67,6 +80,7 @@ func (b *Builder) AddColumn(table, colDDL string) {
 	if err != nil {
 		panic(err)
 	}
+	validateDDLFragment("ADD COLUMN", colDDL)
 	b.stmts = append(b.stmts, "ALTER TABLE "+q+" ADD COLUMN "+colDDL)
 }
 
@@ -74,8 +88,9 @@ func (b *Builder) AddColumn(table, colDDL string) {
 type Table struct {
 	name          string
 	bq            *Builder
-	cols          []string
-	indexes       []string // 列级 Index() 生成的独立索引语句
+	cols          []colDef
+	primaryKeys   []string // 复合主键约束（列清单之后渲染）
+	indexes       []*Index // 列级 Index() 生成的独立索引
 	constraints   []string // 表级 CHECK / FOREIGN KEY 约束
 	foreignKeys   []*ForeignKey
 	customIndexes []*Index
@@ -114,6 +129,7 @@ func (t *Table) Index(cols ...string) *Index {
 		panic(errs.NewError("invalid_argument", "schema: Index 需要至少一列"))
 	}
 	for _, c := range cols {
+		validateColumnIdent(c)
 		if _, err := t.bq.q(c); err != nil {
 			panic(err)
 		}
@@ -217,6 +233,7 @@ func (t *Table) ForeignKeys(cols []string, refTable string, refCols []string) *F
 		panic(errs.NewError("invalid_argument", "schema: ForeignKeys 列与引用列必须非空且长度一致"))
 	}
 	for _, c := range cols {
+		validateColumnIdent(c)
 		if _, err := t.bq.q(c); err != nil {
 			panic(err)
 		}
@@ -225,6 +242,7 @@ func (t *Table) ForeignKeys(cols []string, refTable string, refCols []string) *F
 		panic(err)
 	}
 	for _, c := range refCols {
+		validateColumnIdent(c)
 		if _, err := t.bq.q(c); err != nil {
 			panic(err)
 		}
@@ -337,11 +355,15 @@ func validateDDLFragment(kind, expr string) {
 	}
 }
 
+func sqlLiteral(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", "''") + "'"
+}
+
 func sqlCommentLiteral(text string) string {
 	if text == "" || strings.ContainsRune(text, 0) {
 		panic(errs.NewError("invalid_argument", "schema: 注释内容不能为空或含 NUL"))
 	}
-	return "'" + strings.ReplaceAll(text, "'", "''") + "'"
+	return sqlLiteral(text)
 }
 
 type colDef struct {
@@ -349,19 +371,13 @@ type colDef struct {
 	sqlType  string
 	nullable bool
 	unique   bool
-	def      string // 已渲染的 DEFAULT 子句（可为空）
+	def      string // 已渲染的 DEFAULT 字面量（可为空）
 }
 
-func (t *Table) add(c colDef) *Column {
+func (c colDef) render(q string) string {
 	var sb strings.Builder
-	q, err := t.bq.q(c.name)
-	if err != nil {
-		panic(err)
-	}
-	typeSQL := c.sqlType
-	notNull := !c.nullable
-	sb.WriteString(q + " " + typeSQL)
-	if notNull {
+	sb.WriteString(q + " " + c.sqlType)
+	if !c.nullable {
 		sb.WriteString(" NOT NULL")
 	}
 	if c.unique {
@@ -370,41 +386,40 @@ func (t *Table) add(c colDef) *Column {
 	if c.def != "" {
 		sb.WriteString(" DEFAULT " + c.def)
 	}
-	t.cols = append(t.cols, sb.String())
-	return &Column{t: t, name: c.name}
+	return sb.String()
 }
 
-// Column 列修饰符链。
+func (t *Table) add(c colDef) *Column {
+	validateColumnIdent(c.name)
+	if _, err := t.bq.q(c.name); err != nil {
+		panic(err)
+	}
+	t.cols = append(t.cols, c)
+	return &Column{t: t, name: c.name, idx: len(t.cols) - 1}
+}
+
+// Column 列修饰符链；每个句柄绑定自己的列索引，延迟调用不会改错列。
 type Column struct {
 	t    *Table
 	name string
+	idx  int
 }
 
 // Nullable 允许 NULL。
 func (c *Column) Nullable() *Column {
-	// 已写入 NOT NULL，回改最后一条
-	last := c.t.cols[len(c.t.cols)-1]
-	c.t.cols[len(c.t.cols)-1] = strings.Replace(last, " NOT NULL", "", 1)
+	c.t.cols[c.idx].nullable = true
 	return c
 }
 
-// Unique 列唯一约束。
+// Unique 列唯一约束（与 Nullable/Default 调用顺序无关）。
 func (c *Column) Unique() *Column {
-	last := c.t.cols[len(c.t.cols)-1]
-	if !strings.Contains(last, " UNIQUE") {
-		c.t.cols[len(c.t.cols)-1] = strings.Replace(last, " NOT NULL", " NOT NULL UNIQUE", 1)
-	}
+	c.t.cols[c.idx].unique = true
 	return c
 }
 
-// Index 追加独立索引语句（列级 UNIQUE 用列约束）。
+// Index 追加独立索引（复用 Index 构建器的命名/截断规则）。
 func (c *Column) Index() *Column {
-	qc, err1 := c.t.bq.q(c.name)
-	qt, err2 := c.t.bq.q(c.t.name)
-	if err1 == nil && err2 == nil {
-		c.t.indexes = append(c.t.indexes,
-			`CREATE INDEX IF NOT EXISTS "idx_`+c.t.name+`_`+c.name+`" ON `+qt+` (`+qc+`)`)
-	}
+	c.t.indexes = append(c.t.indexes, &Index{t: c.t, cols: []string{c.name}})
 	return c
 }
 
@@ -422,6 +437,9 @@ func (t *Table) Increments(name string) *Column {
 
 // String 变长字符串。
 func (t *Table) String(name string, n int) *Column {
+	if n <= 0 {
+		panic(errs.NewError("invalid_argument", "schema: String 长度必须 > 0"))
+	}
 	return t.add(colDef{name: name, sqlType: fmt.Sprintf("VARCHAR(%d)", n)})
 }
 
@@ -452,6 +470,10 @@ func (t *Table) Boolean(name string) *Column {
 
 // Decimal 精确数值（D18：金额列必须 NUMERIC）。
 func (t *Table) Decimal(name string, precision, scale int) *Column {
+	if precision <= 0 || precision > 1000 || scale < 0 || scale > precision {
+		panic(errs.NewError("invalid_argument",
+			fmt.Sprintf("schema: Decimal 精度/标度非法: NUMERIC(%d,%d)", precision, scale)))
+	}
 	return t.add(colDef{name: name, sqlType: fmt.Sprintf("NUMERIC(%d,%d)", precision, scale)})
 }
 
@@ -485,8 +507,9 @@ func (c *Column) Comment(text string) *Column {
 	return c
 }
 
-// Default 默认值：数字/布尔裸值，字符串加引号；非法注入字符直接拒绝。
-// schema 仅有 Decimal 数值列（无 Float/Double），float32/float64 按 D18 拒绝。
+// Default 默认值：数字/布尔裸值；字符串单引号包裹并转义内部单引号（仅拒绝 NUL）。
+// 纯数字字符串（如 "0" 用于 NUMERIC）仍按裸数值输出。函数默认值请使用
+// TimestampTZNow/TimestampsTZ 或 Raw，Default 会把普通字符串按字面量加引号。
 func (c *Column) Default(v any) *Column {
 	var lit string
 	switch x := v.(type) {
@@ -497,20 +520,18 @@ func (c *Column) Default(v any) *Column {
 	case bool:
 		lit = fmt.Sprint(x)
 	case string:
-		if strings.ContainsAny(x, ";'\"--/*") {
-			panic(errs.NewError("invalid_argument", "schema: Default 含非法字符"))
+		if strings.ContainsRune(x, 0) {
+			panic(errs.NewError("invalid_argument", "schema: Default 不能含 NUL"))
 		}
-		// 纯数字字符串（如 "0" 用于 NUMERIC）按裸值输出
 		if isNumericLiteral(x) {
 			lit = x
 		} else {
-			lit = "'" + x + "'"
+			lit = sqlLiteral(x)
 		}
 	default:
 		panic(errs.NewError("invalid_argument", "schema: 不支持的 Default 类型"))
 	}
-	last := c.t.cols[len(c.t.cols)-1]
-	c.t.cols[len(c.t.cols)-1] = last + " DEFAULT " + lit
+	c.t.cols[c.idx].def = lit
 	return c
 }
 
@@ -557,13 +578,14 @@ func (t *Table) PrimaryKey(cols ...string) {
 	}
 	qs := make([]string, 0, len(cols))
 	for _, c := range cols {
+		validateColumnIdent(c)
 		q, err := t.bq.q(c)
 		if err != nil {
 			panic(err)
 		}
 		qs = append(qs, q)
 	}
-	t.cols = append(t.cols, "PRIMARY KEY ("+strings.Join(qs, ", ")+")")
+	t.primaryKeys = append(t.primaryKeys, "PRIMARY KEY ("+strings.Join(qs, ", ")+")")
 }
 
 func (t *Table) build() (string, error) {
@@ -571,8 +593,15 @@ func (t *Table) build() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parts := make([]string, 0, len(t.cols)+len(t.constraints)+len(t.foreignKeys))
-	parts = append(parts, t.cols...)
+	parts := make([]string, 0, len(t.cols)+len(t.primaryKeys)+len(t.constraints)+len(t.foreignKeys))
+	for _, c := range t.cols {
+		qc, qerr := t.bq.q(c.name)
+		if qerr != nil {
+			return "", qerr
+		}
+		parts = append(parts, c.render(qc))
+	}
+	parts = append(parts, t.primaryKeys...)
 	parts = append(parts, t.constraints...)
 	for _, fk := range t.foreignKeys {
 		parts = append(parts, fk.build())

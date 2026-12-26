@@ -187,9 +187,10 @@ func checkSecurity() error {
 		return fmt.Errorf("读取 .env 失败: %w", err)
 	}
 	for _, key := range securitySecretKeys {
-		v, ok := env[key]
-		if !ok {
-			v = os.Getenv(key)
+		// OS 环境变量优先于 .env（与 config.LoadDotenv / config.Load 的覆盖顺序一致）。
+		v := os.Getenv(key)
+		if v == "" {
+			v = env[key]
 		}
 		if v == "" {
 			continue

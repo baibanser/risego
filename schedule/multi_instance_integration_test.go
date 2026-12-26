@@ -106,7 +106,7 @@ func TestScheduleMultiInstanceRedis(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := client.Ping(ctx).Err(); err != nil {
-		t.Skipf("Redis 不可用: %v", err)
+		t.Fatalf("已设置 RISEGO_TEST_REDIS_ADDR 但 Redis 不可用: %v", err)
 	}
 	runSharedStoreDedupe(t, cacheredis.New(client), "redis")
 }

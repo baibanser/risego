@@ -245,62 +245,41 @@ func (tx *Tx) Table(name string) *QueryBuilder {
 
 // QueryObserved 带指标/慢日志的原始查询（v1.7.5，ADR-030）。
 func (tx *Tx) QueryObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error) {
-	ctx, span := startDBSpan(ctx, "query", table, sqlStr)
-	start := time.Now()
-	r, err := queryWithTimeout(ctx, tx.queryTimeout, tx.q, sqlStr, args...)
-	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
-	endDBSpan(span, err)
-	return r, err
+	return tx.queryRowsObserved(ctx, table, sqlStr, args...)
 }
 
 // ExecObserved 带指标/慢日志的原始执行（v1.7.5，ADR-030）。
 func (tx *Tx) ExecObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error) {
-	ctx, span := startDBSpan(ctx, "exec", table, sqlStr)
-	start := time.Now()
-	tag, err := execWithTimeout(ctx, tx.queryTimeout, tx.q, sqlStr, args...)
-	observeDB(tx.metrics, tx.logger, tx.slowThreshold, table, sqlStr, time.Since(start))
-	endDBSpan(span, err)
-	return tag, err
+	return tx.execObserved(ctx, table, sqlStr, args...)
+}
+
+func (tx *Tx) queryRowsObserved(ctx context.Context, table, sqlStr string, args ...any) (Rows, error) {
+	return queryRowsWithObservation(ctx, tx.q, tx.queryTimeout, table, sqlStr, args,
+		tx.metrics, tx.logger, tx.slowThreshold)
+}
+
+func (tx *Tx) execObserved(ctx context.Context, table, sqlStr string, args ...any) (Result, error) {
+	return execWithObservation(ctx, tx.q, tx.queryTimeout, table, sqlStr, args,
+		tx.metrics, tx.logger, tx.slowThreshold)
 }
 
 // Raw 事务内执行原生 SQL（Exec 语义；MUST 参数化，仅限 Repository 内部）。
 func (tx *Tx) Raw(ctx context.Context, sql string, args ...any) (int64, error) {
-	ctx, span := startDBSpan(ctx, "exec", "", sql)
-	tag, err := execWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
+	tag, err := tx.execObserved(ctx, "", sql, args...)
 	if err != nil {
-		err = wrapDB(err)
-		endDBSpan(span, err)
 		return 0, err
 	}
-	n := tag.RowsAffected()
-	endDBSpan(span, nil)
-	return n, nil
+	return tag.RowsAffected(), nil
 }
 
 // Query 事务内原生查询（Rows）；供 orm 使用。
 func (tx *Tx) Query(ctx context.Context, sql string, args ...any) (Rows, error) {
-	ctx, span := startDBSpan(ctx, "query", "", sql)
-	r, err := queryWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
-	if err != nil {
-		err = wrapDB(err)
-		endDBSpan(span, err)
-		return nil, err
-	}
-	endDBSpan(span, nil)
-	return r, nil
+	return tx.queryRowsObserved(ctx, "", sql, args...)
 }
 
 // Exec 事务内原生执行（Result）；供 orm 使用。
 func (tx *Tx) Exec(ctx context.Context, sql string, args ...any) (Result, error) {
-	ctx, span := startDBSpan(ctx, "exec", "", sql)
-	r, err := execWithTimeout(ctx, tx.queryTimeout, tx.q, sql, args...)
-	if err != nil {
-		err = wrapDB(err)
-		endDBSpan(span, err)
-		return nil, err
-	}
-	endDBSpan(span, nil)
-	return r, nil
+	return tx.execObserved(ctx, "", sql, args...)
 }
 
 func (tx *Tx) run(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) (err error) {

@@ -133,7 +133,7 @@ func TestCountAdvancedSubquery(t *testing.T) {
 		t.Fatalf("期望 1 条 SQL，实际 %d", len(cq.sqls))
 	}
 	sql := cq.sqls[0]
-	wantPrefix := `SELECT count(*) FROM (SELECT DISTINCT ON ("status") * FROM "user" WHERE ("tenant_id" = $1) GROUP BY "status" HAVING `
+	wantPrefix := `SELECT count(*) FROM (SELECT DISTINCT ON ("status") "status" FROM "user" WHERE ("tenant_id" = $1) GROUP BY "status" HAVING `
 	if !strings.HasPrefix(sql, wantPrefix) {
 		t.Fatalf("子查询 Count SQL 形态不符: %s", sql)
 	}

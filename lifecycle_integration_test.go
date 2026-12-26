@@ -102,7 +102,7 @@ func openLifecycleRedis(t *testing.T, ctx context.Context) *goredis.Client {
 	rdb := goredis.NewClient(&goredis.Options{Addr: addr})
 	t.Cleanup(func() { _ = rdb.Close() })
 	if err := rdb.Ping(ctx).Err(); err != nil {
-		t.Skipf("Redis 不可达: %v", err)
+		t.Fatalf("已设置 RISEGO_TEST_REDIS_ADDR 但 Redis 不可达: %v", err)
 	}
 	return rdb
 }

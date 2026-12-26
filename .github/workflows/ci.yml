@@ -84,18 +84,22 @@ jobs:
         run: |
           go run ./internal/apisurface . api-surface.json && git diff --exit-code api-surface.json
           go run ./internal/apisurface storage/s3 storage/s3/api-surface.json && git diff --exit-code storage/s3/api-surface.json
-      - name: Skills 版本绑定校验（api-surface 对照，ADR-021/ADR-062）
+      - name: Skills 版本绑定校验（api-surface 对照，ADR-021/ADR-062/ADR-098）
         run: |
+          # 当前开发版本取 cmd/rise/main.go 的 Version（而非最近 tag），
+          # 以便版本常量已提升但 tag 尚未创建时允许 Skill 声明新版本（该 tag 的发布面校验自动跳过）。
+          VERSION=$(sed -nE 's/^var Version = "(v[0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' cmd/rise/main.go | head -1)
+          RELEASE_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo '')
           go run ./internal/skillcheck \
             -skills .agents/skills \
             -surface api-surface.json,storage/s3/api-surface.json \
-            -version "$(git describe --tags --abbrev=0 2>/dev/null || echo '')" \
-            -release-tag "$(git describe --tags --abbrev=0 2>/dev/null || echo '')"
+            -version "$VERSION" \
+            -release-tag "$RELEASE_TAG"
           go run ./internal/skillcheck \
             -skills internal/templates/appskills \
             -surface api-surface.json,storage/s3/api-surface.json \
-            -version "$(git describe --tags --abbrev=0 2>/dev/null || echo '')" \
-            -release-tag "$(git describe --tags --abbrev=0 2>/dev/null || echo '')"
+            -version "$VERSION" \
+            -release-tag "$RELEASE_TAG"
       - name: API 兼容性门禁（go/types + x/exp/apidiff 语义比对，ADR-095）
         # ADR-095：不再读取仓库常驻 vars.API_SURFACE_*（消除 ADR-092 常驻变量在 v2.x 敞口）。
         # 使用 go/types 官方兼容规则对基线源码与当前源码做语义比对；仅当模块路径 major 递增

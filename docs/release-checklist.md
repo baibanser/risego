@@ -27,7 +27,7 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
 - S01–S20（[安全清单](security-checklist.md)）全部有用例。
 - 基准门禁：`scripts/bench-check.sh`（[性能基线](performance.md)）。
 - `go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills ./internal/templates/appskills`。
-- api-surface 再生成无 diff，且 `-diff` 兼容门禁通过（ADR-015/034：移除/改名导出符号及参数/返回/类型/字段/接口/泛型/常量签名变更均失败）。
+- api-surface 再生成无 diff（根模块 + `storage/s3`）；API 兼容性由 `internal/apicheck`（`x/exp/apidiff` 类型语义比对，ADR-095）校验，基线取 `.release-baseline` 指向的最近成功 Release tag（PR 与 tag 统一口径），移除/改名导出符号或签名不兼容变更即失败；v2.x 内不存在绕过旁路。
 - `mkdocs build --strict`（文档链接与导航完整）。
 - 生命周期联动：`go test -tags integration -run 'TestLifecycle' . -count=1`（真实 PostgreSQL/Redis/Queue/Scheduler）通过。
 - AI 任务夹具：`scripts/release-check.sh` 运行 `selfcheck --static`；CI integration（PostgreSQL 18 矩阵）运行 `selfcheck --all`，仅校准夹具且不写 `docs/ai-task-ledger.md`。
@@ -39,12 +39,15 @@ O01–O07 终态复核与试点预发核对单保留在文末，作为历史基�
 - `CHANGELOG.md` 中引用的 ADR 文件真实存在，ADR 索引与实际文件一致。
 - `docs/coverage.md` 与两份基线文件同版本更新（数值变化须说明原因）。
 
-### 1.4 打 tag 与产物
+### 1.4 打 tag 与产物（先验证候选提交，后打 tag；v2.1.1 评审 P1-3）
 
-```bash
-git tag vX.Y.Z && git push --tags   # 触发 docs.yml 构建发布文档站点
-goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
-```
+发布硬门槛在打 tag 之前执行，推荐路径：
+
+1. 将版本提交（`Version`、CHANGELOG 首段、README/docs 版本声明；`.release-baseline` 保持为上一成功发布版本）推送到 `main`，确认 `main` 的完整 CI/docs/security 已通过；
+2. 在 GitHub Actions 手动触发 `Release` 工作流并输入待发布版本（如 `v2.1.2`）：`verify`（完整复用 CI）与 `security` 全绿后，`candidate` job 校验 `version-check.sh --release` 并执行 `goreleaser release --snapshot --clean` dry-run，**全部通过才在同一 commit 创建并推送 tag**，随后 `release` job 发布产物；
+3. 本地预检：`bash scripts/release-check.sh --full`（已包含 `golangci-lint run` v2.16.0、`internal/doclinks`、`mkdocs build --strict`、`version-check.sh --release`、`skillcheck` 与 `apicheck`；本地已安装 `goreleaser` 时追加 snapshot dry-run）；
+4. 不要手工执行本地 `goreleaser release --clean`（发布产物仅由 GitHub Release 工作流产出，经 `environment: release` 保护与 cosign keyless 签名）；
+5. 发布成功后在下一版本提交中把 `.release-baseline` 更新为本次成功发布的 tag（失败/废弃 tag 不得写入），确保 PR 与 tag 的 `apicheck` 基线始终指向最近一次通过 CI/Release 的正式版本。
 
 校验 `checksums.txt` 后确认 pkg.go.dev 索引可访问。
 
@@ -55,9 +58,9 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
   校验 `Version`、README/docs、README `go install @version`、CHANGELOG 顶部与 git 标签不领先常量；
   发布 job 使用 `bash scripts/version-check.sh --release`，额外要求 `CHANGELOG.md` 第一条二级标题即当前 `Version` 段落。
 - `bash scripts/release-check.sh [--full]` 为发布前本地预检（工作区干净、标签未占用、版本一致、
-  gofmt/vet/单测/race/doctest/apisurface；`--full` 追加覆盖率与基准门禁）；脚本不自动打 tag/push；
+  gofmt/vet/单测/race/doctest/apisurface/`apicheck`/`skillcheck`/`version-check --release`/`golangci-lint`/`doclinks`/`mkdocs --strict`；`--full` 追加覆盖率与基准门禁）；脚本不自动打 tag/push；
   tag 已创建后的发布 job 不重复调用该脚本，由完整 CI 依赖与 `--release` 版本校验承担等价门禁。
-- GB 供应链（v1.7.9 起）：tag 触发 `.github/workflows/release.yml`，先由 `verify` job 完整复用 `ci.yml`（quality/integration/docs/cross-platform），并由 `security` job 复用 `security.yml`（CodeQL/gitleaks/DAST），两个 job 均通过后 `release` job（`needs: [verify, security]`）执行 `scripts/version-check.sh --release` 才运行 goreleaser；发布 job 绑定 `environment: release`（需在 GitHub 仓库设置保护规则/审批）；使用 syft 生成 SBOM 并以
+- GB 供应链（v1.7.9 起，v2.1.1 评审 P1-3 调整为候选验证后打 tag）：`Release` 工作流支持 `workflow_dispatch` 输入待发布版本，`verify` 完整复用 `ci.yml`、`security` 复用 `security.yml`，全绿后 `candidate` job 执行 `version-check.sh --release` + `goreleaser release --snapshot --clean` dry-run 才在同一已验证 commit 创建 tag；push tag 路径保留完整 `verify`/`security` 安全网；随后 `release` job（`environment: release`）再执行 `scripts/version-check.sh --release` 并运行 goreleaser；发布 job 绑定 `environment: release`（需在 GitHub 仓库设置保护规则/审批）；使用 syft 生成 SBOM 并以
   cosign keyless（bundle 格式）签名 `checksums.txt` 为 `checksums.txt.sigstore.json`；本地/维护者按 release 页面产物校验：
   `cosign verify-blob --certificate-identity 'https://github.com/baibanser/risego/.github/workflows/release.yml@refs/tags/<tag>' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' --bundle checksums.txt.sigstore.json checksums.txt`、
   `sha256sum -c checksums.txt`；SBOM 可使用 `syft`/SCA 工具读取。
@@ -74,9 +77,10 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 
 - `gorelease` 自 2026-12 起停止使用；v2.0.5 起 API 兼容性判定统一由 `internal/apicheck`
   （`golang.org/x/exp/apidiff` 基于 `go/types` 的类型语义比对，ADR-095）与
-  `internal/apisurface`（`go/packages` 全深度 `api-surface.json` 事实源一致性）共同完成，基线取 PR merge-base 或上个 tag。
-  v1.7.9 起由 `scripts/api-baseline.sh` 解析基线：tag 触发时使用当前 tag 父提交可达的上一 tag
-  （避免与当前 tag 自身比较），无历史基线时显式跳过并提示；基线源码通过 `git archive` 干净导出。
+  `internal/apisurface`（`go/packages` 全深度 `api-surface.json` 事实源一致性）共同完成。
+  基线由 `scripts/api-baseline.sh` 解析：优先使用仓库受控指针 `.release-baseline`（最近一次通过
+  CI/Release 的正式版本 tag），PR 与 tag 触发统一口径，避免 merge-base 或失败/废弃 tag 污染基线；
+  指针缺失时回退历史启发式，无历史基线时显式跳过并提示；基线源码通过 `git archive` 干净导出。
 - 移除/改名导出符号或任何 `apidiff` 判定为不兼容的变更即 CI 失败（含跨包同名移动、参数/返回值/结构体字段签名变化）。
   v2.x 内 **不存在** 可放行 BREAKING 的仓库变量或本地环境变量（`compatgate` 强制校验模块路径 `/vN` 主版本真实递增）。
   仅有计划升 major（如 `/v2` → `/v3`）且合入新 ADR（不得复用 ADR-092）时，才可在手动触发工作流时传入 `breaking_adr`。
@@ -100,7 +104,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 - [ ] CODEOWNERS 生效：ADR/安全/发布/数据层/认证目录变更由所有者评审
 - [ ] 发布 tag 由受保护分支创建；Release workflow 使用 `id-token: write` 完成 cosign keyless 签名
 - [ ] 外部渗透测试/安全评审完成（记录范围、日期与未关闭项；Critical/High 清零）
-- [ ] **真实外部预发验收门槛（下一 minor 版本 v2.1.0 起作为发布硬门槛）**：在干净的新应用项目中（`rise new` 从零生成，未对框架源码打本地补丁）接入**真实预发 PostgreSQL 与 Redis**，完成至少一条核心业务链路的预发部署冒烟（迁移 → 启动 → CRUD/认证 → 队列 Outbox 投递 → 优雅停机重启）；若有外部采用团队试用，将项目名、日期、环境、RiseGo 版本、已知限制如实追加到 `docs/adopters.md`（未执行前保持现有“待验证（0 条记录）”如实声明，禁止伪造采用记录或把 `selfcheck`/本机单测替代外部预发证据）
+- [ ] **真实外部预发验收门槛（下一 minor 版本 v2.1.0 起作为发布硬门槛）**：在干净的新应用项目中（`rise new` 从零生成，未对框架源码打本地补丁）接入**真实预发 PostgreSQL 与 Redis**，完成至少一条核心业务链路的预发部署冒烟（迁移 → 启动 → CRUD/认证 → 队列 Outbox 投递 → 优雅停机重启）；若有外部采用团队试用，将项目名、日期、环境、RiseGo 版本、已知限制如实追加到 `docs/adopters.md`（未执行前保持现有“待验证（0 条记录）”如实声明，禁止伪造采用记录或把 `selfcheck`/本机单测替代外部预发证据）。**当前状态（v2.1.1 复审记录）：v2.1.0/v2.1.1 发布时未留存干净项目预发冒烟证据，该硬门槛尚待补齐；下一次正式发布前必须完成并把证据链接写入发布说明与 `docs/audit/`，否则不得发布。**
 - [ ] 声明 LTS 版本（如适用）：更新 SUPPORT.md / 本文件终止日期
 - [ ] 确认依赖更新（dependabot）与安全公告无未处置的 Critical/High
 
@@ -148,6 +152,7 @@ goreleaser release --clean          # 六平台 CLI 产物 + checksums.txt
 | v1.7.24 | 2026-12-19 | 多模块与 ORM 开发体验专项整改（阶段一至三，ADR-058–061）：模块路由/`--dir`/原子生成/`make:module`/多模块示例；CRUD PUT/PATCH 三态与 `:nullable`；查询严格范围模式 opt-in、租户关系 fail-closed、ORM 文档示例 doctest 校验 | 无移除/0 签名变更，新增 8 个导出符号（1.x 兼容）；`release-check`、全量/race/集成/doctest/mkdocs strict/API 门禁通过 |
 | v2.0.1 | 2026-12-21 | 生产级质量收尾整改（安全扫描 fail-open、ADR/文档校准、版本工程、验证矩阵）；PostgreSQL 支持范围收窄为 18 | 无公开 API 移除/签名变更；本地验证矩阵与 `v1.8.2 → v2.0.1` 升级样例通过，见 `docs/audit/v2.0.1-verification.md` |
 | v2.0.2 | 2026-12-21 | ORM 与 PostgreSQL 18 深度专项审计整改：无符号整型主键 Save panic、CreateAll 部分失败影响行数、批量 ID 去重、深层嵌入字段构造期报错；新增开发手册 | 无公开 API 移除/签名变更；行为变更见 CHANGELOG 升级说明与 `docs/migration/v1-to-v2.md` §7；门禁与验证证据见 `docs/audit/v2.0.2-verification.md` |
+| v2.1.2 | 2026-12-26 | 复审治理（ADR-098）与数据层专项审查治理（ADR-099）：`.env` 加载/AI 资产与 CLI JSON 门禁对齐；迁移双向 checksum 与先规划后执行、写路径 fail-closed、JSONPath 类型化、缓存锁命名空间隔离、观测与 Schema 收口 | 无移除/0 签名变更（纯增量新增）；行为收紧见 CHANGELOG v2.1.2 升级说明；验证记录见 `docs/audit/v2.1.1-remediation.md` |
 
 ## 4. O01–O07 终态复核（v1.0.0 冻结）
 

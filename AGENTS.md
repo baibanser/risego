@@ -44,11 +44,11 @@
 - 禁用：`auth.SetCanFunc`、`auth.Can`、`middleware.RequirePermission`（旧 RBAC 路径）、`middleware.RequirePermissionWithPolicy(nil)`（nil 策略回退）。
 - 仅旧 TP 迁移：`ctx.Input`/`ctx.All`/`ctx.Only`/`ctx.Except`（返回 `any`，新代码用 `Bind`/DTO 与强类型读取器）。
 - Deprecated/逃生口边界：`WithTemplates` 已标 Deprecated（v2.x 内保持兼容不删除、与 `WithViewConfig` 互斥、新代码用 `WithViewConfig`，后续 major 评审清退计划）；`Load*` 系列（`orm.LoadHasMany`/`LoadBelongsTo` 等）为高级手动预载，默认用 `With*` 声明式关系 + `Preload`。
-- 实验性/受限：`plugin` 包不承诺 1.x 稳定；`rbac.NewStoreWithCache`、`queue.Backend.Complete`/`Fail` 为 Deprecated/受限接口，新代码使用推荐替代。
+- 实验性/受限：`plugin` 包标 `experimental` 且归属专业层，v2.x 内同样受 SemVer 门禁冻结；`experimental` 仅表示其接口设计仍可能在下一 major 调整。`rbac.NewStoreWithCache`、`queue.Backend.Complete`/`Fail` 为 Deprecated/受限接口，新代码使用推荐替代。
 
 ## 类型、时间、UUID、nullable 与查询边界
 - 金额禁 `float32/float64`，使用 `decimal`/`pgtype.Numeric`（D18）；时间统一 UTC + `timestamptz`（D19）。
-- TP5.1 时间戳（`created_at`/`updated_at`/`deleted_at`）通过 `orm.New` 的 `RepositoryOption` 按仓储显式开启，不是全局/按模型隐式开关；读取时区按配置/驱动语义返回。
+- 默认列名是 Laravel 风格 `created_at`/`updated_at`/`deleted_at`（非 TP5.1 列名），通过 `orm.New` 的 `RepositoryOption` 按仓储显式开启，不是全局/按模型隐式开关；TP5.1 旧表列名 `create_time`/`update_time`/`delete_time` 需显式 `orm.WithTP51Timestamps[T]()`（或 `--timestamps=tp51`）；读取时区按配置/驱动语义返回。
 - UUID 主键：使用 `orm.UUIDModel` + `orm.WithUUIDPK[T]()`（数据库 `gen_random_uuid()` 生成并回填）；UUID/nullable 的响应 DTO 区分 NULL 与零值仍属后续事项，勿用裸零值猜测。
 - nullable 列：读取用可空类型/`orm.Optional` 语义；PATCH 三态用 `orm.Null`/`orm.Some`/缺键，禁止用零值表达“显式 NULL”。
 - PostgreSQL 类型（ADR-088）：`database.Scan/QueryAs` 与 ORM 支持 UUID→string、JSONB↔map[string]any、PG 数组（`[]any`）→Go 切片逐元素转换（失败不部分写入）、enum→string、`NUMERIC(38,18)` 精确文本/decimal、DATE/TIMESTAMPTZ UTC 微秒、NULL 可空；真实 PG 集成必须设置 `RISEGO_TEST_PG_DSN`，未设置跳过不计通过。
@@ -72,8 +72,8 @@ go run ./internal/doctest -strict ./docs ./examples ./README.md .agents/skills
 go run ./internal/apisurface . api-surface.json && git diff --exit-code api-surface.json
 go test ./internal/compatgate ./internal/apicheck ./internal/apisurface -count=1  # ADR-095 语义门禁与放行规则
 go run ./internal/apisurface storage/s3 storage/s3/api-surface.json && git diff --exit-code storage/s3/api-surface.json
-go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.1
-go run ./internal/skillcheck -skills internal/templates/appskills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.1  # 应用侧内置 Skills（随 rise new 交付）
+go run ./internal/skillcheck -skills .agents/skills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.2
+go run ./internal/skillcheck -skills internal/templates/appskills -surface api-surface.json,storage/s3/api-surface.json -version v2.1.2  # 应用侧内置 Skills（随 rise new 交付）
 go run ./internal/doctest -strict ./internal/templates/appskills
 PATH="$HOME/go/bin:$PATH" golangci-lint run     # v2.16.0，根配置；CI quality 同口径
 go test ./cmd/rise -count=1                     # docs_consistency 守卫

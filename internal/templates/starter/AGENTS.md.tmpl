@@ -1,6 +1,6 @@
 # AGENTS.md — RiseGo 应用开发规则（AI 代理必读）
 
-本文件适用于在本应用仓库（模块 `{{.Module}}`，框架版本 {{.Version}}，模块路径 `github.com/baibanser/risego/v2`）内工作的 AI 编程代理与开发者。**本文件只约束业务应用开发，不是框架仓库维护规则**：不要修改框架本身、不要为业务需求改动公开 API 签名或补框架 ADR。
+本文件适用于在本应用仓库（模块 `{{.Module}}`，<!-- risego:version:start {{.Version}} -->框架版本 {{.Version}}<!-- risego:version:end -->，模块路径 `github.com/baibanser/risego/v2`）内工作的 AI 编程代理与开发者。**本文件只约束业务应用开发，不是框架仓库维护规则**：不要修改框架本身、不要为业务需求改动公开 API 签名或补框架 ADR。
 
 ## 1. 技术栈与不可违背的架构边界
 - PostgreSQL 单库（ORM/QueryBuilder 均为 PostgreSQL 方言）；无全局 DI 容器、无 Facade 静态代理、无 `init()` 自动注册。
@@ -9,6 +9,7 @@
 - **缓冲响应（D09）**：控制器返回 `error` 即丢弃已写入缓冲的响应体并走统一错误处理；业务代码用 `ctx.JSON`/`ctx.Success`/`ctx.Created`/`ctx.View` 返回结果，不要直接向底层原始 writer（`ctx.Writer()`）写响应体。
 - **错误处理**：使用 `errs.NewError(code, msg)` / `errs.Wrap(err, code, msg)` 与 `errors.Is`/`errors.As`，禁止靠比对错误字符串分支，禁止吞掉 `error` 返回 `nil`。
 - **金额与时间**：金额使用高精度十进制类型（禁止 `float32`/`float64` 金额字段，ORM 构造期拒绝）；时间使用 `time.Time`（UTC 写入）。
+- **配置与 .env**：`config.Load` 读取 `config/<name>.yaml` 与 `RISEGO_<NAME>_<FIELD>` 环境变量；应用启动最早阶段自动加载项目根 `.env`（进程 OS 环境变量优先，`RISEGO_NO_DOTENV=1` 可关闭）。
 
 ## 2. ThinkPHP 5.1 心智模型对照（默认路径）
 | 场景 | 默认写法（新代码 MUST） | 仅限旧 TP 迁移兼容 |
@@ -16,17 +17,21 @@
 | 路由与控制器 | `app.Routes` / `r.Group` 注册 `func(ctx *risego.Context) error`；`make:resource` 生成资源路由 | `Resource` 兼容参数 |
 | 取参 | body 用 `ctx.Bind(&dto)`（DTO 白名单+`validate` 标签）；query 用 `ctx.Query`/`QueryInt`；路径用 `ctx.ParamInt64E`/`ParamUUID` | 旧 TP 迁移才用的 Input/All/Only 等返回 any 的兼容方法（仅旧 TP 迁移使用） |
 | 查询 | 泛型 `orm.New[T](db)` 的 `Find` / `Query().Page(n, size).Get`；跨表用 `db.Table(...)` | 非声明式 `Load*` 关联仅临时调试 |
-| 严格范围 | 默认严格：顶层读必须显式 `Limit`/`Page`/`NoLimit`（未声明返回 `invalid_argument` 空查询） | `WithoutRequireQueryLimit` 已废弃且只产生 `LIMIT 0` 空集 |
+| 严格范围 | 默认严格：顶层读必须显式 `Limit`/`Page`/`NoLimit`（未声明返回 `invalid_argument` 错误且不执行 SQL，0 SQL） | `WithoutRequireQueryLimit` 已废弃且只产生 `LIMIT 0` 空集 |
 | 写入 | PUT 用 `UpdateFields` + `FieldsOf`；PATCH 用 `Optional[T]` + `PatchOf` + `UpdatePatch`；软删除用 `Delete` | 物理删除才显式 `ForceDelete` |
-| 时间戳列 | 默认 `created_at` / `updated_at` / `deleted_at` | 旧 TP 表迁移才用 `--timestamps=tp51` / `WithTP51Timestamps`（事务内用 `repo.WithExecutor(tx)`） |
-| 会话与认证 | Web 用 `ctx.Session()`（登录后 `sess.Regenerate()`）+ CSRF；API 用 `TokenAuth`；授权用 `RequirePermissionWithPolicy` | 已废弃的 RBAC 全局回调或单参权限中间件 |
-| 队列投递 | 关键持久事件用同事务 `queue.DispatchTx`；普通提交后任务用 `queue.DispatchDB` | 自定义后端才用 `Dispatch` |
+| 时间戳列 | 默认 `created_at` / `updated_at` / `deleted_at`（Laravel 风格，非 TP5.1 列名） | 旧 TP5.1 表迁移显式用 `--timestamps=tp51` / `WithTP51Timestamps`（对应 `create_time` / `update_time` / `delete_time`；事务内用 `repo.WithExecutor(tx)`） |
+{{- if or (eq .Template "api") (eq .Template "web") (eq .Template "admin")}}
+| 会话与认证 | 模板默认装配 `middleware.TokenAuth`（配置 `RISEGO_AUTH_SECRET`）与 `ctx.Session()`（登录后 `sess.Regenerate()`）+ CSRF；授权检查按需显式使用专业层 `middleware.RequirePermissionWithPolicy`（非默认装配） | 已废弃的 RBAC 全局回调或单参权限中间件 |
+{{- else}}
+| 会话与认证 | `minimal` 未装配 Session/CSRF/TokenAuth：生成的默认认证路由（`--auth=required`）在未认证时返回 401；生产请改用 `--template api|web|admin` 或在 `bootstrap` 显式装配认证中间件；授权检查按需显式使用专业层 `middleware.RequirePermissionWithPolicy`（非默认装配） | 已废弃的 RBAC 全局回调或单参权限中间件 |
+{{- end}}
+| 队列投递 | 接入队列后（`api`/`web`/`admin` 或 bootstrap 显式装配）关键持久事件用同事务 `queue.DispatchTx`；普通提交后任务用 `queue.DispatchDB` | 自定义后端才用 `Dispatch` |
 
 ## 3. 目录与模块约定
 - 业务模块放在 `app/<module>/`（`controller` / `service` / `model` / `validate`），模块路由/接线集中在 `app/<module>/module.go`。
 - 迁移文件放 `database/migrations/`（用 `rise make:migration <name>` 生成，不手写无序文件名）。
 - 应用自定义命令放 `app/command/` 并登记到 `commands.All()`；自定义中间件放 `app/http/middleware/`。
-- 默认路由认证模式为 `required`。`--auth=none` 与 `//rise:auth=none` 仅限本地原型，`rise doctor --security` 会告警，上线前必须移除。
+- 默认路由认证模式为 `required`。在未装配认证的 `minimal` 项目中，`rise make:resource` 未显式传 `--auth` 会在写入前拒绝并提示两种路径：`--auth=none` 仅限本地原型（`//rise:auth=none` 标记，`rise doctor --security` 告警，上线前必须移除），生产改用 `--template api` 或显式 `--auth=required` 装配认证中间件。
 
 ## 4. 按需阅读 Skills（本仓库 `.agents/skills/` 已内置 16 个）
 写对应模块代码前，先读相关 `.agents/skills/<名称>/SKILL.md`（其中「正确 API」代码块均已通过编译验证）：
@@ -55,7 +60,7 @@ go test ./... -count=1
 go run . route:list --json
 rise doctor --json
 ```
-改动数据库模型后补跑迁移检查；改动配置后运行 `go run . config:check`。
+改动数据库模型后补跑迁移检查；改动配置后运行 `go run . config:check`（扫描 `config/*.yaml` 实际存在文件并执行模板注册的类型化 Schema 校验；`--json` 输出 `ok/yaml_files/schemas` 或 `ok/error/code/problems`）。应用运维子命令 `config:check`/`migrate:status`/`queue:failed`/`queue:retry`/`view:check`/`view:list` 均支持 `--json`。
 
 ## 6. 同步/升级 AI 规则
 - 升级框架版本（`go get github.com/baibanser/risego/v2@<version>` 并更新 `rise` CLI）后，运行 `rise ai:sync` 更新内置 `.agents/skills/`（不会覆盖你改过的 `AGENTS.md`；如需重置 `AGENTS.md`/`CLAUDE.md` 用 `rise ai:sync --force`）。

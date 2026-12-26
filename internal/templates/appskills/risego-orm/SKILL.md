@@ -1,6 +1,6 @@
 # 泛型 ORM（应用开发）
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.1.0+（risego）
 
 ## 模块用途
 单表业务模型优先用泛型仓储 `orm.New[T](exec, opts...)`。默认列名 `created_at`/`updated_at`/`deleted_at`，主键 `id`（`int64`）；`Find` 未命中返回 `errs.ErrNotFound`；软删除自动过滤。写入选型（默认路径总表 R5）：PUT 用 `UpdateFields`，PATCH 用 `orm.Optional`+`PatchOf`+`UpdatePatch`，快照差异列用 `UpdateChanged`，显式白名单 map 才用 `UpdateByID`。
@@ -60,11 +60,14 @@ func SaveFlows(ctx context.Context, db *database.DB) error {
 
 TP5.1 时间戳列迁移项目：模型仍嵌 `orm.Model`（Go 字段不变），仓储加 `orm.WithTP51Timestamps[User]()`（或 `WithTimestampColumns`/`WithDeletedAtColumn` 单列覆盖），事务内用 `repo.WithExecutor(tx)`，关联子仓储未显式指定列名时会自动继承非默认列名；`rise make:resource` 对应 `--timestamps=tp51`。
 
+软删除与写路径（ADR-099）：默认软删除位于受保护 scope，`WhereOr`/`Scope` 无法绕过，`Unscoped()` 保留租户；`Update`/`Delete` 携带 `Limit`/`OrderBy` 等读修饰会报 `invalid_argument`；`Create` 只补零值时间戳，`UpdateByID`/`UpdateByIDs` 的 `AfterUpdate` 读到已持久化的 `updated_at`。
+
 ## 常见反例
 - 嵌 `orm.Model` 同时重复声明 `ID`/`CreatedAt`（字段冲突/重复列）。
 - 用 `float64` 做金额字段（D18 构造期拒绝；金额使用高精度十进制类型（如 `shopspring/decimal` 库的 Decimal））。
 - PATCH 用 PUT 全量覆盖导致未提交字段被清空；或在 `UpdateByID` 直接传未经白名单过滤的原始请求 map。
 - 事务内另起 `orm.New[User](tx)` 却漏传 `WithTP51Timestamps`/`WithUUIDPK` 等选项（改用 `repo.WithExecutor(tx)`）。
+- 复用同一个 `Builder` 做分支：`base := repo.Query(ctx).Where(...)` 后再对 `base` 追加不同条件（`Builder` 原地可变且绑定首个 `ctx`/租户；分支请分别 `repo.Query(ctx)`，条件组合用 `orm.Scope[T]`，一次构建只终结一次）。
 
 ## 参考
 - https://pkg.go.dev/github.com/baibanser/risego/v2/orm

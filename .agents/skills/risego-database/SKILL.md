@@ -1,6 +1,6 @@
 # QueryBuilder 与事务
 
-适用版本：v2.1.1+（risego）
+适用版本：v2.0.0+（risego）
 
 ## 模块用途
 标识符白名单 + 参数化；WhereIn 空切片恒假 1=0。
@@ -17,6 +17,7 @@ err := db.Transaction(ctx, func(ctx context.Context, tx *database.Tx) error {
 - 默认入口以 `docs/04-数据库与ORM设计规范.md` §0.1 为准：业务模型查询默认 ORM（`Find`/`Query...Get/First/Paginate`），跨表/报告/原生 SQL 才用 QueryBuilder 或 `database.QueryAs[T]`/`Scan[T]`；`UpdateByIDs` 仅后台批量更新。
 - 顶层读查询默认严格（ADR-086）：未声明 `Limit`/`Page`/`NoLimit` 在构建期返回 `invalid_argument`、不执行 SQL；无限读取必须显式 `NoLimit()`；`Limit(n<=0)`/非法分页报 `invalid_argument`；`Limit`/`Page`/`NoLimit` 后调用者覆盖（ADR-058）；`WithoutRequireQueryLimit()`（DB/Builder/ORM 仓储）仅作 1.x 兼容逃生口恢复 `LIMIT 0` 安全空集（非无限读取，嵌入子查询/CTE/UNION 分支不放宽），`WithRequireQueryLimit`/`RequireQueryLimit` 可覆盖逃生口（ADR-064/086）。
 - 事务显式传参（`*database.Tx`）；事务闭包内禁止使用 `db`（`WithTxGuard`）；事务后事件用 `tx.OnCommit`，可靠异步用 `queue.DispatchTx`（Transactional Outbox）。
+- 写路径 fail-closed（ADR-099）：`Update`/`Delete`/`Increment`/`Decrement` 携带 `Limit`/`Page`/`NoLimit`/`OrderBy`/`Join`/`GroupBy`/`Having`/`Distinct`/`Field`/行锁会返回 `invalid_argument`；`WhereJSONPath` 对数值/数字形态字符串按数值比较 JSON number、bool 按布尔、其他字符串按文本，需要文本字典序用 `WhereJSONTextPath`/`OrJSONTextPath`。
 
 ## 常见反例
 事务闭包内使用 db（WithTxGuard 会 panic）；Limit(0)（报错，无限制用 NoLimit）；Update/Delete 无条件不 AllowFullTable。

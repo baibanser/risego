@@ -20,6 +20,16 @@
         "WithViewConfig": "advanced",
         "WithViewFuncs": "advanced"
       },
+      "non_default_layers": {
+        "*Context.All": "core",
+        "*Context.Except": "core",
+        "*Context.Input": "core",
+        "*Context.Only": "core",
+        "WithHealthChecks": "optional",
+        "WithTemplates": "optional",
+        "WithViewConfig": "optional",
+        "WithViewFuncs": "optional"
+      },
       "types": [
         "App",
         "Context",
@@ -477,6 +487,13 @@
         "WithRevocationCheck": "advanced",
         "WithVerificationKey": "advanced"
       },
+      "non_default_layers": {
+        "Can": "core",
+        "SetCanFunc": "core",
+        "WithKeyID": "professional",
+        "WithRevocationCheck": "professional",
+        "WithVerificationKey": "professional"
+      },
       "types": [
         "Claims",
         "JWTAlg",
@@ -659,6 +676,9 @@
       ],
       "non_default": {
         "NewStoreWithCache": "deprecated"
+      },
+      "non_default_layers": {
+        "NewStoreWithCache": "professional"
       },
       "types": [
         "Permission",
@@ -935,6 +955,7 @@
         "Check",
         "CheckWithSchemas",
         "Load",
+        "LoadDotenv",
         "MustLoad",
         "WithDir",
         "WithEnvPrefix"
@@ -943,6 +964,7 @@
         "func:Check": "Check(string, ...string) ([]string)",
         "func:CheckWithSchemas": "CheckWithSchemas(string, []string, ...config.Schema) ([]string)",
         "func:Load": "Load[T any](string, ...config.Option) (T, error)",
+        "func:LoadDotenv": "LoadDotenv(string) (bool, error)",
         "func:MustLoad": "MustLoad[T any](string, ...config.Option) (T)",
         "func:WithDir": "WithDir(string) (config.Option)",
         "func:WithEnvPrefix": "WithEnvPrefix(string) (config.Option)",
@@ -994,6 +1016,13 @@
         "WithOnCommitOverflowLimit": "advanced",
         "WithRequireQueryLimit": "advanced",
         "WithoutRequireQueryLimit": "deprecated"
+      },
+      "non_default_layers": {
+        "*QueryBuilder.RequireQueryLimit": "core",
+        "*QueryBuilder.WithoutRequireQueryLimit": "optional",
+        "WithOnCommitOverflowLimit": "optional",
+        "WithRequireQueryLimit": "core",
+        "WithoutRequireQueryLimit": "optional"
       },
       "types": [
         "CompoundQuery",
@@ -1135,6 +1164,7 @@
         "*QueryBuilder.NoLimit",
         "*QueryBuilder.OrJSONContains",
         "*QueryBuilder.OrJSONPath",
+        "*QueryBuilder.OrJSONTextPath",
         "*QueryBuilder.OrderBy",
         "*QueryBuilder.Page",
         "*QueryBuilder.RequireQueryLimit",
@@ -1160,6 +1190,7 @@
         "*QueryBuilder.WhereJSONContains",
         "*QueryBuilder.WhereJSONKeyExists",
         "*QueryBuilder.WhereJSONPath",
+        "*QueryBuilder.WhereJSONTextPath",
         "*QueryBuilder.WhereLike",
         "*QueryBuilder.WhereNotExists",
         "*QueryBuilder.WhereNotIn",
@@ -1317,6 +1348,7 @@
         "method:*QueryBuilder.NoLimit": "(*database.QueryBuilder) NoLimit() (*database.QueryBuilder)",
         "method:*QueryBuilder.OrJSONContains": "(*database.QueryBuilder) OrJSONContains(string, any) (*database.QueryBuilder)",
         "method:*QueryBuilder.OrJSONPath": "(*database.QueryBuilder) OrJSONPath(string, string, string, any) (*database.QueryBuilder)",
+        "method:*QueryBuilder.OrJSONTextPath": "(*database.QueryBuilder) OrJSONTextPath(string, string, string, string) (*database.QueryBuilder)",
         "method:*QueryBuilder.OrderBy": "(*database.QueryBuilder) OrderBy(string, database.Direction) (*database.QueryBuilder)",
         "method:*QueryBuilder.Page": "(*database.QueryBuilder) Page(int, int) (*database.QueryBuilder)",
         "method:*QueryBuilder.RequireQueryLimit": "(*database.QueryBuilder) RequireQueryLimit() (*database.QueryBuilder)",
@@ -1342,6 +1374,7 @@
         "method:*QueryBuilder.WhereJSONContains": "(*database.QueryBuilder) WhereJSONContains(string, any) (*database.QueryBuilder)",
         "method:*QueryBuilder.WhereJSONKeyExists": "(*database.QueryBuilder) WhereJSONKeyExists(string, string) (*database.QueryBuilder)",
         "method:*QueryBuilder.WhereJSONPath": "(*database.QueryBuilder) WhereJSONPath(string, string, string, any) (*database.QueryBuilder)",
+        "method:*QueryBuilder.WhereJSONTextPath": "(*database.QueryBuilder) WhereJSONTextPath(string, string, string, string) (*database.QueryBuilder)",
         "method:*QueryBuilder.WhereLike": "(*database.QueryBuilder) WhereLike(string, string) (*database.QueryBuilder)",
         "method:*QueryBuilder.WhereNotExists": "(*database.QueryBuilder) WhereNotExists(*database.QueryBuilder) (*database.QueryBuilder)",
         "method:*QueryBuilder.WhereNotIn": "(*database.QueryBuilder) WhereNotIn(string, ...any) (*database.QueryBuilder)",
@@ -1655,6 +1688,10 @@
         "CollectorConfig": "advanced",
         "NewCollector": "advanced"
       },
+      "non_default_layers": {
+        "CollectorConfig": "optional",
+        "NewCollector": "optional"
+      },
       "types": [
         "Collector",
         "CollectorConfig",
@@ -1746,6 +1783,13 @@
         "RequireTenant": "advanced",
         "TenantFromClaim": "advanced"
       },
+      "non_default_layers": {
+        "RedisRateLimit": "optional",
+        "RequirePermission": "core",
+        "RequirePermissionWithPolicy": "professional",
+        "RequireTenant": "professional",
+        "TenantFromClaim": "professional"
+      },
       "types": [
         "CORSOptions",
         "SecurityHeadersOptions"
@@ -1824,12 +1868,15 @@
       ],
       "funcs": [
         "AllowDestructive",
+        "AllowLegacyChecksum",
         "NewRunner"
       ],
       "methods": [
         "*Runner.Fresh",
+        "*Runner.FreshWithOptions",
         "*Runner.Migrate",
         "*Runner.Rollback",
+        "*Runner.RollbackWithOptions",
         "*Runner.Status",
         "*Runner.WithLockTimeout",
         "Irreversible.Irreversible",
@@ -1839,10 +1886,13 @@
       ],
       "signatures": {
         "func:AllowDestructive": "AllowDestructive() (migrate.Option)",
+        "func:AllowLegacyChecksum": "AllowLegacyChecksum() (migrate.Option)",
         "func:NewRunner": "NewRunner(*database.DB, *slog.Logger) (*migrate.Runner)",
         "method:*Runner.Fresh": "(*migrate.Runner) Fresh(context.Context, []migrate.Migration) (error)",
+        "method:*Runner.FreshWithOptions": "(*migrate.Runner) FreshWithOptions(context.Context, []migrate.Migration, ...migrate.Option) (error)",
         "method:*Runner.Migrate": "(*migrate.Runner) Migrate(context.Context, []migrate.Migration, ...migrate.Option) (error)",
         "method:*Runner.Rollback": "(*migrate.Runner) Rollback(context.Context, []migrate.Migration, int) (error)",
+        "method:*Runner.RollbackWithOptions": "(*migrate.Runner) RollbackWithOptions(context.Context, []migrate.Migration, int, ...migrate.Option) (error)",
         "method:*Runner.Status": "(*migrate.Runner) Status(context.Context, []migrate.Migration) ([]migrate.StatusRow, error)",
         "method:*Runner.WithLockTimeout": "(*migrate.Runner) WithLockTimeout(time.Duration) (*migrate.Runner)",
         "method:Irreversible.Irreversible": "(migrate.Irreversible) Irreversible() (bool)",
@@ -1952,6 +2002,28 @@
         "WithTenantManyToMany": "advanced",
         "WithoutRequireQueryLimit": "deprecated"
       },
+      "non_default_layers": {
+        "*Builder.OnlyTrashed": "core",
+        "*Builder.Unscoped": "core",
+        "*Repository.ForceDelete": "core",
+        "*Repository.UpdateByID": "core",
+        "*Repository.UpdateByIDs": "core",
+        "LoadBelongsTo": "core",
+        "LoadBelongsToStr": "core",
+        "LoadHasMany": "core",
+        "LoadHasManyStr": "core",
+        "LoadHasOne": "core",
+        "LoadHasOneStr": "core",
+        "LoadManyToMany": "core",
+        "LoadManyToManyStr": "core",
+        "WithGlobalManyToMany": "professional",
+        "WithNPlusOneThreshold": "optional",
+        "WithRequireQueryLimit": "core",
+        "WithTenantColumn": "professional",
+        "WithTenantExempt": "professional",
+        "WithTenantManyToMany": "professional",
+        "WithoutRequireQueryLimit": "optional"
+      },
       "types": [
         "Builder",
         "FieldSet",
@@ -2036,6 +2108,7 @@
         "*Builder.OnlyTrashed",
         "*Builder.OrJSONContains",
         "*Builder.OrJSONPath",
+        "*Builder.OrJSONTextPath",
         "*Builder.OrderBy",
         "*Builder.Page",
         "*Builder.Paginate",
@@ -2056,6 +2129,7 @@
         "*Builder.WhereJSONContains",
         "*Builder.WhereJSONKeyExists",
         "*Builder.WhereJSONPath",
+        "*Builder.WhereJSONTextPath",
         "*Builder.WhereLike",
         "*Builder.WhereNotExists",
         "*Builder.WhereNotIn",
@@ -2167,6 +2241,7 @@
         "method:*Builder.OnlyTrashed": "(*orm.Builder) OnlyTrashed() (*orm.Builder[T])",
         "method:*Builder.OrJSONContains": "(*orm.Builder) OrJSONContains(string, any) (*orm.Builder[T])",
         "method:*Builder.OrJSONPath": "(*orm.Builder) OrJSONPath(string, string, string, any) (*orm.Builder[T])",
+        "method:*Builder.OrJSONTextPath": "(*orm.Builder) OrJSONTextPath(string, string, string, string) (*orm.Builder[T])",
         "method:*Builder.OrderBy": "(*orm.Builder) OrderBy(string, database.Direction) (*orm.Builder[T])",
         "method:*Builder.Page": "(*orm.Builder) Page(int, int) (*orm.Builder[T])",
         "method:*Builder.Paginate": "(*orm.Builder) Paginate(context.Context, int, int) (*paginate.Result[T], error)",
@@ -2187,6 +2262,7 @@
         "method:*Builder.WhereJSONContains": "(*orm.Builder) WhereJSONContains(string, any) (*orm.Builder[T])",
         "method:*Builder.WhereJSONKeyExists": "(*orm.Builder) WhereJSONKeyExists(string, string) (*orm.Builder[T])",
         "method:*Builder.WhereJSONPath": "(*orm.Builder) WhereJSONPath(string, string, string, any) (*orm.Builder[T])",
+        "method:*Builder.WhereJSONTextPath": "(*orm.Builder) WhereJSONTextPath(string, string, string, string) (*orm.Builder[T])",
         "method:*Builder.WhereLike": "(*orm.Builder) WhereLike(string, string) (*orm.Builder[T])",
         "method:*Builder.WhereNotExists": "(*orm.Builder) WhereNotExists(*database.QueryBuilder) (*orm.Builder[T])",
         "method:*Builder.WhereNotIn": "(*orm.Builder) WhereNotIn(string, ...any) (*orm.Builder[T])",
@@ -2351,6 +2427,10 @@
       "non_default": {
         "Backend.Complete": "deprecated",
         "Backend.Fail": "deprecated"
+      },
+      "non_default_layers": {
+        "Backend.Complete": "core",
+        "Backend.Fail": "core"
       },
       "types": [
         "Backend",
@@ -3001,6 +3081,9 @@
       ],
       "non_default": {
         "FromRules": "deprecated"
+      },
+      "non_default_layers": {
+        "FromRules": "core"
       },
       "types": [
         "Errors",

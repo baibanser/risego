@@ -1,8 +1,18 @@
 name: Release
 
+# 发布流程（v2.1.1 评审 P1-3）：推荐在 main 上通过 workflow_dispatch 传入待发布版本，
+# 先运行与 tag 完全一致的 CI + security + version-check --release + goreleaser snapshot
+# 预检，全部通过后由 candidate job 在同一已验证 commit 创建 tag，再由 release job 发布；
+# 保留 push tag 路径作为直接发布的安全网（同样先跑完整 verify + security）。
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "待发布版本（如 v2.1.2）；先验证候选提交，通过后在该 commit 创建 tag 并发布"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -22,14 +32,76 @@ jobs:
       contents: read
       security-events: write
 
-  release:
+  candidate:
+    if: github.event_name == 'workflow_dispatch'
     needs: [verify, security]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+      - name: Verify version input matches cmd/rise Version and CHANGELOG
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          bash scripts/version-check.sh --release
+          actual=$(bash scripts/version-check.sh | sed -n 's/^version: //p')
+          if [ "$actual" != "$RELEASE_VERSION" ]; then
+            echo "release: 输入版本 $RELEASE_VERSION 与 cmd/rise Version $actual 不一致" >&2
+            exit 1
+          fi
+      - name: Ensure tag does not exist
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/${RELEASE_VERSION}" >/dev/null 2>&1; then
+            echo "release: 标签 ${RELEASE_VERSION} 已存在（标签只增不改）" >&2
+            exit 1
+          fi
+      - name: Install Syft (for SBOM)
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Release dry-run (goreleaser snapshot)
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create tag on verified commit
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag "$RELEASE_VERSION"
+          git push origin "refs/tags/$RELEASE_VERSION"
+
+  release:
+    needs: [verify, security, candidate]
+    if: |
+      always() &&
+      needs.verify.result == 'success' &&
+      needs.security.result == 'success' &&
+      (needs.candidate.result == 'success' || needs.candidate.result == 'skipped')
     runs-on: ubuntu-latest
     environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.x"
@@ -48,3 +120,30 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  docs:
+    needs: [release]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+      - name: Markdown links and repo path references
+        run: go run ./internal/doclinks -root .
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install mkdocs
+        run: pip install -r requirements-docs.txt
+      - name: Build (strict)
+        run: mkdocs build --strict
+      - name: Deploy to GitHub Pages
+        run: mkdocs gh-deploy --force

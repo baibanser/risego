@@ -168,15 +168,16 @@ func TestPackageLayersCoverPublicPackagesExactlyOnce(t *testing.T) {
 }
 
 type surfaceEntry struct {
-	Package    string            `json:"package"`
-	Name       string            `json:"name"`
-	Layer      string            `json:"layer"`
-	Types      []string          `json:"types"`
-	Funcs      []string          `json:"funcs"`
-	Vars       []string          `json:"vars"`
-	Consts     []string          `json:"consts"`
-	Methods    []string          `json:"methods"`
-	NonDefault map[string]string `json:"non_default"`
+	Package          string            `json:"package"`
+	Name             string            `json:"name"`
+	Layer            string            `json:"layer"`
+	Types            []string          `json:"types"`
+	Funcs            []string          `json:"funcs"`
+	Vars             []string          `json:"vars"`
+	Consts           []string          `json:"consts"`
+	Methods          []string          `json:"methods"`
+	NonDefault       map[string]string `json:"non_default"`
+	NonDefaultLayers map[string]string `json:"non_default_layers"`
 }
 
 // decodeSurfaceEntries 兼容 schema_version:2 对象（packages 数组）与历史裸数组格式。
@@ -491,12 +492,22 @@ func TestAPISurfaceNonDefaultMetadataValid(t *testing.T) {
 				}
 			}
 			byPkg[p.Package] = p.NonDefault
+			allowedLayers := map[string]bool{"core": true, "optional": true, "professional": true}
 			for key, cat := range p.NonDefault {
 				if !allowed[cat] {
 					t.Errorf("non_default 类别非法: %s %q → %q", p.Package, key, cat)
 				}
 				if !symbols[key] {
 					t.Errorf("non_default 键不是该包真实导出符号: %s %q", p.Package, key)
+				}
+				layer, ok := p.NonDefaultLayers[key]
+				if !ok || !allowedLayers[layer] {
+					t.Errorf("non_default_layers 缺少或非法层: %s %q → %q", p.Package, key, layer)
+				}
+			}
+			for key := range p.NonDefaultLayers {
+				if _, ok := p.NonDefault[key]; !ok {
+					t.Errorf("non_default_layers 含未在 non_default 的键: %s %q", p.Package, key)
 				}
 			}
 		}
@@ -530,6 +541,27 @@ func TestAPISurfaceNonDefaultMetadataValid(t *testing.T) {
 	}
 	if got := byPkg[pl.Module+"/middleware"]["RequirePermissionWithPolicy"]; got != "advanced" {
 		t.Errorf("middleware.RequirePermissionWithPolicy 应进入 non_default advanced，实际 %q", got)
+	}
+	// 符号级分层信息必须保留在 non_default_layers（不能只写 advanced 压平 professional）。
+	for _, rel := range pl.Surfaces {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("读取 surface %s: %v", rel, err)
+		}
+		for _, p := range decodeSurfaceEntries(t, rel, raw) {
+			for _, ex := range pl.SymbolExceptions {
+				if ex.Package != p.Package {
+					continue
+				}
+				for key := range p.NonDefault {
+					if key == ex.Symbol || strings.HasSuffix(key, "."+ex.Symbol) {
+						if got := p.NonDefaultLayers[key]; got != ex.Layer {
+							t.Errorf("non_default_layers 应保留符号例外层: %s %s=%q，期望 %q", p.Package, key, got, ex.Layer)
+						}
+					}
+				}
+			}
+		}
 	}
 	if got := byPkg[pl.Module]["*Context.Only"]; got != "migration" {
 		t.Errorf("根包 *Context.Only 应为 migration，实际 %q", got)

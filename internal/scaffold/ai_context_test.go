@@ -41,8 +41,32 @@ func TestNewProjectShipsApplicationAIAssets(t *testing.T) {
 		t.Fatalf("生成项目应包含 16 个 Skills，实际 %d err=%v", len(skills), err)
 	}
 	skillRaw, err := os.ReadFile(filepath.Join(root, ".agents", "skills", "risego-orm", "SKILL.md"))
-	if err != nil || !strings.Contains(string(skillRaw), "适用版本：v2.1.1+") {
+	if err != nil || !strings.Contains(string(skillRaw), "适用版本：v2.1.0+") {
 		t.Fatalf("risego-orm Skill 内容异常: %v", err)
+	}
+	// AGENTS.md 应带受管版本块，且模板类型标记落盘。
+	if !strings.Contains(agents, "<!-- risego:version:start "+testAppVersion+" -->") {
+		t.Fatalf("AGENTS.md 缺少受管版本块: %s", agents)
+	}
+	tplRaw, err := os.ReadFile(filepath.Join(root, ".risego-template"))
+	if err != nil || strings.TrimSpace(string(tplRaw)) != TemplateMinimal {
+		t.Fatalf("应写入 .risego-template=minimal: %q err=%v", string(tplRaw), err)
+	}
+	// minimal 的 AGENTS 不应把 full 模板能力写成默认主路径，也不应把专业层策略列成默认 MUST。
+	if strings.Contains(agents, "默认装配 `middleware.TokenAuth`") {
+		t.Fatalf("minimal AGENTS 不应声称默认装配 TokenAuth")
+	}
+	if strings.Contains(agents, "授权用 `RequirePermissionWithPolicy`") {
+		t.Fatalf("AGENTS 不应把 RequirePermissionWithPolicy 列为默认写法")
+	}
+	// api 模板 AGENTS 应说明默认已装配 TokenAuth/Session/CSRF。
+	apiRoot := filepath.Join(t.TempDir(), "apiapp")
+	if err := NewProject(apiRoot, "example.com/apiapp", testAppVersion, TemplateAPI); err != nil {
+		t.Fatalf("NewProject(api): %v", err)
+	}
+	apiAgents, err := os.ReadFile(filepath.Join(apiRoot, "AGENTS.md"))
+	if err != nil || !strings.Contains(string(apiAgents), "模板默认装配 `middleware.TokenAuth`") {
+		t.Fatalf("api AGENTS 应说明默认装配 TokenAuth: err=%v", err)
 	}
 }
 
@@ -156,6 +180,60 @@ func TestSyncAIContextPreservesUserRulesUnlessForced(t *testing.T) {
 	// 目录不存在报错。
 	if _, err := SyncAIContext(filepath.Join(root, "missing"), testAppVersion, false); err == nil {
 		t.Fatal("不存在目录应返回错误")
+	}
+}
+
+// ai:sync：CLI 版本高于项目依赖时拒绝（避免新版 Skills 写进旧依赖项目）；
+// 普通同步仅更新 AGENTS.md 受管版本块，不覆盖用户自定义规则。
+func TestSyncAIContextVersionMismatchAndManagedBlock(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	if err := NewProject(root, "example.com/managed", testAppVersion, TemplateAPI); err != nil {
+		t.Fatalf("NewProject: %v", err)
+	}
+	if _, err := SyncAIContext(root, "v2.9.0", false); err == nil || !strings.Contains(err.Error(), "高于项目依赖") {
+		t.Fatalf("CLI 高于项目依赖应拒绝，得到 %v", err)
+	}
+	// 用户修改 AGENTS.md 正文但保留受管版本块；升级 go.mod 依赖后普通同步只替换版本块。
+	agentsPath := filepath.Join(root, "AGENTS.md")
+	raw, err := os.ReadFile(agentsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := strings.Replace(string(raw), "本文件适用于在本应用仓库", "用户自定义前言\n\n本文件适用于在本应用仓库", 1)
+	if err := os.WriteFile(agentsPath, []byte(custom), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	goModPath := filepath.Join(root, "go.mod")
+	goMod, err := os.ReadFile(goModPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goModPath, []byte(strings.Replace(string(goMod), testAppVersion, "v2.9.0", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := SyncAIContext(root, "", false)
+	if err != nil {
+		t.Fatalf("SyncAIContext(managed block): %v", err)
+	}
+	found := false
+	for _, rel := range res.Updated {
+		if rel == "AGENTS.md" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("升级后应更新 AGENTS.md 受管版本块: %+v", res)
+	}
+	gotRaw, err := os.ReadFile(agentsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(gotRaw)
+	if !strings.Contains(got, "用户自定义前言") {
+		t.Fatal("普通同步覆盖了用户自定义规则")
+	}
+	if !strings.Contains(got, "<!-- risego:version:start v2.9.0 -->框架版本 v2.9.0<!-- risego:version:end -->") {
+		t.Fatalf("受管版本块未更新: %s", got)
 	}
 }
 

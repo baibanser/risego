@@ -76,16 +76,18 @@ func TestIdentifierPanics(t *testing.T) {
 	schema.NewBuilderForTest().Create("user; DROP TABLE x", func(t *schema.Table) {})
 }
 
-func TestDefaultInjectionRejected(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("Default 含注入字符应 panic")
-		}
-	}()
+func TestDefaultStringIsSafelyQuoted(t *testing.T) {
 	b := &schema.Builder{}
 	b.Create("t", func(tbl *schema.Table) {
 		tbl.String("s", 10).Default("x'); DROP TABLE t; --")
 	})
+	got := b.Statements()
+	if len(got) != 1 || !strings.Contains(got[0], `DEFAULT 'x''); DROP TABLE t; --'`) {
+		t.Fatalf("Default 字符串转义不符: %v", got)
+	}
+	if strings.Contains(got[0], "DEFAULT 'x');") {
+		t.Fatalf("Default 未转义单引号: %s", got[0])
+	}
 }
 
 func TestIndexStatement(t *testing.T) {

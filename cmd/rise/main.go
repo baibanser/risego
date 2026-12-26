@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/baibanser/risego/v2/config"
@@ -21,7 +22,7 @@ import (
 
 // Version CLI 版本（唯一版本来源；模板版本与之绑定，发布可用
 // `-ldflags "-X main.Version=vX.Y.Z"` 注入，见 .goreleaser.yaml）。
-var Version = "v2.1.1"
+var Version = "v2.1.2"
 
 func main() {
 	root := &cobra.Command{
@@ -124,10 +125,28 @@ func findAppRoot() (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("未找到 go.mod：请在应用项目内执行命令")
+			return "", errs.NewError("invalid_argument", "未找到 go.mod：请在应用项目内执行命令")
 		}
 		dir = parent
 	}
+}
+
+// scanConfigYAML 扫描配置目录实际存在的 *.yaml（不要求七件套齐全）。
+func scanConfigYAML(dir string) (names []string, problems []string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, []string{dir + " 目录不存在（config.Check 无文件可校验）"}
+		}
+		return nil, []string{"读取配置目录失败: " + err.Error()}
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".yaml") {
+			names = append(names, strings.TrimSuffix(e.Name(), ".yaml"))
+		}
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 func makeCommands() []*cobra.Command {
@@ -209,6 +228,15 @@ func makeCommands() []*cobra.Command {
 				default:
 					return errs.NewError("invalid_argument",
 						fmt.Sprintf("%s: --auth 仅支持 required|none，得到 %q", use, auth))
+				}
+				// minimal 模板默认未装配认证中间件：默认 required 会静默生成全部 401 的路由。
+				// 用户未显式传 --auth 时前置拒绝并给出两条显式路径（V2.1.1 评审 P2-4）。
+				if !cmd.Flags().Changed("auth") && !authNone && scaffold.ProjectTemplate(root) == scaffold.TemplateMinimal {
+					return errs.NewError("invalid_argument",
+						fmt.Sprintf("%s: 当前项目为 minimal 模板且未装配认证中间件，默认 --auth=required 将生成全部返回 401 的路由。"+
+							"请显式二选一：① 本地原型：%s %s --dir %s --auth=none（生成 //rise:auth=none 标记，doctor --security 告警，禁止生产）；"+
+							"② 生产路径：改用 --template api 生成项目并配置 RISEGO_AUTH_SECRET，或明确传 --auth=required 自行装配认证中间件",
+							use, use, args[0], dir))
 				}
 				ts := strings.ToLower(strings.TrimSpace(timestamps))
 				switch ts {
@@ -341,6 +369,15 @@ func doctorCmd() *cobra.Command {
 			if jsonOut {
 				cmd.SilenceUsage, cmd.SilenceErrors = true, true
 			}
+			// 与运行时共用 .env 解析语义（OS 环境变量优先；doctor 各检查统一读取有效环境）。
+			restoreEnv := snapshotProcessEnv()
+			defer restoreEnv()
+			if _, derr := config.LoadDotenv(".env"); derr != nil {
+				if jsonOut {
+					return returnJSONError(cmd, derr)
+				}
+				return derr
+			}
 			type checkItem struct {
 				Name   string `json:"name"`
 				Status string `json:"status"` // pass / fail / skip / info
@@ -417,12 +454,14 @@ func doctorCmd() *cobra.Command {
 			default:
 				skip("Redis", "未配置 REDIS_ADDR")
 			}
-			// --config：config/*.yaml 七件套 + .env 提示（含已知字段严格类型校验）
+			// --config：扫描 config/*.yaml 实际存在文件 + .env 提示（含已知字段严格类型校验）
 			if wantConfig {
-				names := []string{"app", "database", "cache",
-					"queue", "log", "session", "auth"}
-				problems := config.Check("config", names...)
-				problems = append(problems, checkKnownConfigTypes("config", names)...)
+				names, dirProblems := scanConfigYAML("config")
+				problems := append([]string{}, dirProblems...)
+				if len(dirProblems) == 0 {
+					problems = append(problems, config.Check("config", names...)...)
+					problems = append(problems, checkKnownConfigTypes("config", names)...)
+				}
 				if _, err := os.Stat(".env"); os.IsNotExist(err) {
 					if _, err2 := os.Stat(".env.example"); err2 == nil {
 						problems = append(problems, "未找到 .env（可从 .env.example 复制）")
@@ -633,4 +672,28 @@ func docsCmd() *cobra.Command {
 	cmd.Flags().StringVar(&topic, "topic", "", "按关键字过滤主题/描述/路径（如 orm、migration、tp51、quickstart）")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "以 JSON 输出文档绝对路径映射")
 	return cmd
+}
+
+// snapshotProcessEnv 记录当前进程环境，返回恢复函数（doctor 只读体检不永久污染调用进程环境）。
+func snapshotProcessEnv() func() {
+	snap := make(map[string]string)
+	for _, kv := range os.Environ() {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			snap[k] = v
+		}
+	}
+	return func() {
+		for _, kv := range os.Environ() {
+			k, _, ok := strings.Cut(kv, "=")
+			if !ok {
+				continue
+			}
+			if _, existed := snap[k]; !existed {
+				_ = os.Unsetenv(k)
+			}
+		}
+		for k, v := range snap {
+			_ = os.Setenv(k, v)
+		}
+	}
 }

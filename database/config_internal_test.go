@@ -42,6 +42,40 @@ func TestBuildPoolConfigDefaultsAndOverrides(t *testing.T) {
 	if _, err := buildPoolConfig("", Options{}); err == nil {
 		t.Fatal("空 DSN 应报错")
 	}
+
+	// DSN 显式连接池参数在 Options 零值时应被尊重（URL 与 keyword/value 两种形式）。
+	dsnWithPool := "postgres://user:pass@localhost:5432/db?sslmode=disable&pool_max_conns=7&pool_min_conns=3&pool_max_conn_lifetime=2m"
+	cfg, err = buildPoolConfig(dsnWithPool, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxConns != 7 || cfg.MinConns != 3 || cfg.MaxConnLifetime != 2*time.Minute {
+		t.Fatalf("DSN 池参数被覆盖: %d/%d/%v", cfg.MaxConns, cfg.MinConns, cfg.MaxConnLifetime)
+	}
+	// 显式 Options 仍覆盖 DSN。
+	cfg, err = buildPoolConfig(dsnWithPool, Options{MaxConns: 9, MinConns: 4, ConnMaxLifetime: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxConns != 9 || cfg.MinConns != 4 || cfg.MaxConnLifetime != time.Minute {
+		t.Fatalf("Options 覆盖 DSN 失败: %d/%d/%v", cfg.MaxConns, cfg.MinConns, cfg.MaxConnLifetime)
+	}
+	// DSN 仅设置 max：未设置的 min/lifetime 继续使用框架默认（min 收敛到 max）。
+	cfg, err = buildPoolConfig("postgres://user:pass@localhost:5432/db?sslmode=disable&pool_max_conns=1", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxConns != 1 || cfg.MinConns != 1 || cfg.MaxConnLifetime != 30*time.Minute {
+		t.Fatalf("DSN 部分池参数回退默认失败: %d/%d/%v", cfg.MaxConns, cfg.MinConns, cfg.MaxConnLifetime)
+	}
+	// keyword/value 形式。
+	cfg, err = buildPoolConfig("host=localhost user=u password=p dbname=d sslmode=disable pool_max_conns=5 pool_max_conn_lifetime=1m", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxConns != 5 || cfg.MaxConnLifetime != time.Minute {
+		t.Fatalf("keyword/value DSN 池参数被覆盖: %d/%v", cfg.MaxConns, cfg.MaxConnLifetime)
+	}
 }
 
 func TestRetryWithBackoff(t *testing.T) {

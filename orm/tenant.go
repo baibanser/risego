@@ -36,7 +36,7 @@ func resolveTenantColumn(m *metaData, col string) ([]int, error) {
 	if col == "" {
 		return nil, errs.NewError("invalid_argument", "orm: 租户列名不能为空")
 	}
-	if !validIdent(col) {
+	if !validColumnIdent(col) {
 		return nil, errs.NewError("invalid_argument", "orm: 租户列名非法: "+col)
 	}
 	idx, ok := m.colIndex[col]

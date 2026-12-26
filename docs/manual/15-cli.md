@@ -46,7 +46,7 @@ class SyncUsers extends Command {
 ### 16.1 两套入口与安装
 
 ```bash
-go install github.com/baibanser/risego/v2/cmd/rise@v2.1.1
+go install github.com/baibanser/risego/v2/cmd/rise@v2.1.2
 rise version                       # 显示 CLI 版本（也是模板版本基准）
 rise new myapp --module github.com/you/myapp
 rise new myapi --template api      # minimal（默认）/ api / web / admin
@@ -123,10 +123,10 @@ Starter 的 `bootstrap.Execute` 通过 `cli.Options.Commands: commands.All()` �
 ```bash
 go run . serve
 go run . route:list                 # 列出路由与 middleware 数量
-go run . migrate                    # 需要 DB + Migrations
+go run . migrate                    # 需要 DB + Migrations；含 _destructive 迁移需 --allow-destructive
 go run . migrate:status
-go run . migrate:rollback --step 2
-go run . migrate:fresh --force      # 破坏性，生产 MUST 显式 --force
+go run . migrate:rollback --step 2  # 旧 checksum 记录需先 migrate 升级，或显式 --allow-legacy-checksum
+go run . migrate:fresh --force      # 破坏性，生产 MUST 显式 --force；待应用 _destructive 需 --allow-destructive
 go run . queue:work                 # 常驻；--once 执行一轮后退出
 go run . queue:failed --limit 50
 go run . queue:retry <id> [id...]
@@ -136,7 +136,7 @@ go run . view:check --dump
 go run . db:seed
 ```
 
-`queue:failed` 输出含 `max_attempts`/`priority`/`trace_id`/`error`；`queue:retry` 原子重投并恢复元数据。`config:check` 默认校验环境变量与密钥强度（`CheckEnv`），`ConfigDir` 非空时校验 YAML 语法/存在性，类型化校验需显式注册 `ConfigSchemas`；`doctor --config` 按内置模板结构严格校验字段。队列与调度推荐独立进程，常驻模式响应 SIGINT/SIGTERM 优雅停机。
+`queue:failed` 输出含 `max_attempts`/`priority`/`trace_id`/`error`；`queue:retry` 原子重投并恢复元数据。`config:check` 默认校验环境变量与密钥强度（`CheckEnv`），`ConfigDir` 非空时扫描目录中实际存在的 `*.yaml` 校验语法（不要求七件套齐全），类型化校验需显式注册 `ConfigSchemas`（Starter 模板已注册自身加载的 `log`/`database`/`auth` 或 `database` Schema）；`doctor --config` 同样扫描实际配置并按内置模板结构严格校验字段。`config:check`/`migrate:status`/`queue:failed`/`queue:retry`/`view:check`/`view:list` 与 `route:list` 均支持 `--json`。队列与调度推荐独立进程，常驻模式响应 SIGINT/SIGTERM 优雅停机。
 
 ### 16.5 rise doctor
 
@@ -144,7 +144,7 @@ go run . db:seed
 rise doctor --database --redis --config --security --migrate --environment
 ```
 
-`doctor` 检查 Go 版本（≥1.27）、`.risego-version` 模板版本、模块注册表与 `app/<module>/module.go` 一致性、PostgreSQL/Redis 连通性、配置七件套与 `.env` 提示、`.env` 权限与密钥长度、`--auth=none` 路由标记、迁移版本表健康度。`--environment` 只输出信息，不作为失败项。所有键值都不打印。
+`doctor` 检查 Go 版本（≥1.27）、`.risego-version` 模板版本、模块注册表与 `app/<module>/module.go` 一致性、PostgreSQL/Redis 连通性、实际存在的 `config/*.yaml` 配置与 `.env` 提示、`.env` 权限与密钥长度、`--auth=none` 路由标记、迁移版本表健康度。`--environment` 只输出信息，不作为失败项。所有键值都不打印。
 
 ## 与 TP5.1 的关键差异
 
@@ -152,7 +152,8 @@ rise doctor --database --redis --config --security --migrate --environment
     - 没有 `php think` 单入口：脚手架命令（`rise`）与应用命令（`go run . ...`）分离，生成器不会出现在生产二进制里。
     - 没有命令类自动发现：`cobra.Command` 必须通过 `cli.Options.Commands` 显式注册；`make:command` 只生成文件与 `commands.All()` 标记区，不写 `init()`。
     - 没有控制器目录即模块的隐式约定：`make:module`/`make:resource` 维护显式标记区；手写文件若与生成目标冲突会被 `conflict` 拒绝，不会覆盖。
-    - `migrate:fresh` 是破坏性操作，必须显式 `--force`；TP5.1 的"一条命令重建库"习惯需要收紧。
+    - `migrate:fresh` 是破坏性操作，必须显式 `--force`；TP5.1 的"一条命令重建库"习惯需要收紧。含待应用 `_destructive` 迁移时还需 `--allow-destructive`；已应用过的破坏性迁移在 `Fresh` 重跑时视为此前已批准。
+    - 迁移 checksum v2 同时校验 `Up` 与 `Down`；升级后首次 `rollback`/`fresh` 前先执行一次 `migrate` 完成旧记录升级，或显式 `--allow-legacy-checksum`（仅校验 Up，存在 Down 无法校验风险）。
     - `--auth=none` 只用于本地原型：默认 `required`，生成器输出警告且 `doctor --security` 告警；不要把它带进生产配置。
     - 队列/调度不是 Crontab 直接驱动：常驻进程推荐独立部署，`--once` 供脚本巡检；停机预算遵循 `WithShutdownTimeout < min(App 阶段预算, HookTimeout, 剩余 TotalTimeout)`。
     - `config:check` 不等于完整配置校验：未注册 `ConfigSchemas` 时只保证 YAML 语法与存在性，typed required 校验需显式注册。
@@ -166,6 +167,8 @@ rise doctor --database --redis --config --security --migrate --environment
 | 启动报 `serve 需要 cli.Options.App` | 未注入 App | 在 bootstrap 设置 `cli.Options.App` |
 | `migrate` 提示需要 DB 与迁移清单 | 未注入 `DB`/`Migrations` | 由 bootstrap 显式注入 `migrations.All()` |
 | `migrate:fresh` 返回 `conflict` | 缺少 `--force` | 确认破坏性影响后显式加 `--force` |
+| `migrate`/`migrate:fresh` 对 `_destructive` 返回 `conflict` | 未显式允许破坏性迁移 | 确认影响后加 `--allow-destructive`（`fresh` 仍需 `--force`） |
+| `migrate:rollback` 报旧版 checksum | 记录仍是 Up-only 旧格式 | 先执行一次 `migrate` 升级，或显式 `--allow-legacy-checksum` |
 | 自定义命令重名 panic | 与内置命令或其他自定义命令同名 | 改 `cobra.Command.Use` 的首词 |
 | 生成的 CRUD 返回 401 | 默认 `required` 但应用未装配认证 | 用 `--template api` 配 TokenAuth，或仅本地用 `--auth=none` |
 | `doctor --security` 报 auth=none | 生成物含 `//rise:auth=none` 标记 | 生产重新以 `required` 生成 |

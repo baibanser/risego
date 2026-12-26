@@ -97,7 +97,7 @@ func scanPlanOf(t reflect.Type) (map[string][]int, error) {
 
 func walkScanStruct(t reflect.Type, prefix []int, depth int, out map[string][]int) error {
 	if depth > 2 {
-		return nil
+		return errs.NewError("invalid_argument", "database: Scan 结构体嵌入层级过深（最多 2 层）")
 	}
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)

@@ -94,11 +94,11 @@ func TestScaffoldEndToEnd(t *testing.T) {
 	boot0Text := string(boot0Raw)
 	runCmd(t, project, "go", "mod", "edit",
 		"-replace", "github.com/baibanser/risego/v2="+repo)
-	runCmd(t, project, bin, "make:crud", "User")
-	runCmd(t, project, bin, "make:crud", "Order", "--field", "summary:string:64:nullable,title:string:64,amount:bigint:default=0,active:bool,price:decimal:12:2:default=0.00,trace_uuid:uuid,occurred_at:time,payload:jsonb,code:string:32:unique,user_id:bigint:ref=user.id:belongs=User")
+	runCmd(t, project, bin, "make:crud", "User", "--auth=required")
+	runCmd(t, project, bin, "make:crud", "Order", "--auth=required", "--field", "summary:string:64:nullable,title:string:64,amount:bigint:default=0,active:bool,price:decimal:12:2:default=0.00,trace_uuid:uuid,occurred_at:time,payload:jsonb,code:string:32:unique,user_id:bigint:ref=user.id:belongs=User")
 	runCmd(t, project, bin, "make:module", "billing")
-	runCmd(t, project, bin, "make:crud", "Invoice", "--dir", "billing")
-	runCmd(t, project, bin, "make:crud", "Session", "--uuid", "--field", "title:string:64:nullable,secret:string:64")
+	runCmd(t, project, bin, "make:crud", "Invoice", "--dir", "billing", "--auth=required")
+	runCmd(t, project, bin, "make:crud", "Session", "--uuid", "--auth=required", "--field", "title:string:64:nullable,secret:string:64")
 
 	// DEV-003：显式依赖准备阶段——go mod tidy（允许网络/模块缓存）生成
 	// go.sum 并预热缓存，后续构建在 GOPROXY=off 下验证可独立构建。
@@ -648,7 +648,7 @@ func TestScaffoldCLIExtensionsEndToEnd(t *testing.T) {
 	// 显式 --auth=none + --timestamps=tp51 资源；同模块再生成默认 required 资源。
 	runCmd(t, project, bin, "make:resource", "Invoice", "--dir", "billing", "--auth=none", "--timestamps=tp51",
 		"--field", "title:string:64,code:string:32:unique")
-	runCmd(t, project, bin, "make:resource", "Widget", "--dir", "billing", "--field", "name:string:32")
+	runCmd(t, project, bin, "make:resource", "Widget", "--dir", "billing", "--auth=required", "--field", "name:string:32")
 	invoiceRoute, err := os.ReadFile(filepath.Join(project, "app/billing/routes/invoice.go"))
 	if err != nil {
 		t.Fatal(err)

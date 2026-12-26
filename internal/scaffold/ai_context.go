@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -199,9 +200,16 @@ func SyncAIContext(root, version string, force bool) (AISyncResult, error) {
 	if projectVersion == "" {
 		projectVersion = readProjectVersion(absRoot)
 	}
-	if version != "" && projectVersion != "" && compareSemver(version, projectVersion) < 0 {
-		return res, errs.NewError("invalid_argument",
-			"rise ai:sync: 当前 CLI 版本 "+version+" 低于项目依赖 risego "+projectVersion+"，请先升级 rise CLI")
+	if version != "" && projectVersion != "" {
+		switch cmp := compareSemver(version, projectVersion); {
+		case cmp < 0:
+			return res, errs.NewError("invalid_argument",
+				"rise ai:sync: 当前 CLI 版本 "+version+" 低于项目依赖 risego "+projectVersion+"，请先升级 rise CLI")
+		case cmp > 0:
+			return res, errs.NewError("invalid_argument",
+				"rise ai:sync: 当前 CLI 版本 "+version+" 高于项目依赖 risego "+projectVersion+
+					"；内嵌 Skills 版本与项目依赖不一致，请安装匹配项目依赖的 rise CLI（go install github.com/baibanser/risego/v2/cmd/rise@"+projectVersion+"）")
+		}
 	}
 	targetVersion := projectVersion
 	if targetVersion == "" {
@@ -214,7 +222,7 @@ func SyncAIContext(root, version string, force bool) (AISyncResult, error) {
 	if module == "" {
 		module = filepath.Base(absRoot) // 库级/测试兜底：缺 go.mod 时用目录名
 	}
-	data := Data{Module: module, Version: targetVersion, Template: TemplateMinimal}
+	data := Data{Module: module, Version: targetVersion, Template: readProjectTemplate(absRoot)}
 	var files []genFile
 	skillFiles, err := appAISkillFiles()
 	if err != nil {
@@ -262,6 +270,20 @@ func SyncAIContext(root, version string, force bool) (AISyncResult, error) {
 		default:
 			isUserRuleDoc := f.rel == "AGENTS.md" || f.rel == "CLAUDE.md"
 			if isUserRuleDoc && !force {
+				// AGENTS.md 受管版本块（框架版本）可原子替换，不覆盖用户其余规则。
+				if f.rel == "AGENTS.md" {
+					if updated, found := replaceAIVersionBlock(old, targetVersion); found {
+						if bytes.Equal(updated, old) {
+							res.Unchanged = append(res.Unchanged, f.rel)
+							continue
+						}
+						if werr := writeFileAtomic(target, updated); werr != nil {
+							return res, werr
+						}
+						res.Updated = append(res.Updated, f.rel)
+						continue
+					}
+				}
 				res.Skipped = append(res.Skipped, f.rel)
 				continue
 			}
@@ -351,4 +373,49 @@ func readAppModulePath(root string) string {
 		}
 	}
 	return ""
+}
+
+// aiVersionBlockRe 匹配 AGENTS.md 的受管版本块（如 <!-- risego:version:start v2.1.1 -->...<!-- risego:version:end -->）。
+var aiVersionBlockRe = regexp.MustCompile(`(?s)<!-- risego:version:start[^>]*-->.*?<!-- risego:version:end -->`)
+
+// replaceAIVersionBlock 仅替换受管版本块；未找到标记时 found=false（保护用户定制内容）。
+func replaceAIVersionBlock(old []byte, version string) ([]byte, bool) {
+	loc := aiVersionBlockRe.FindIndex(old)
+	if loc == nil {
+		return old, false
+	}
+	block := []byte("<!-- risego:version:start " + version + " -->框架版本 " + version + "<!-- risego:version:end -->")
+	out := make([]byte, 0, len(old)-loc[1]+loc[0]+len(block))
+	out = append(out, old[:loc[0]]...)
+	out = append(out, block...)
+	out = append(out, old[loc[1]:]...)
+	return out, true
+}
+
+// ProjectTemplate 识别生成项目使用的 Starter 模板：优先 .risego-template；
+// 旧项目缺失标记时按 bootstrap/app.go 是否装配 TokenAuth 推断 api（进阶层）或 minimal；
+// 非 Starter 项目（无标记且无 bootstrap/app.go）返回空串。
+func ProjectTemplate(root string) string {
+	if raw, err := os.ReadFile(filepath.Join(root, ".risego-template")); err == nil { //nolint:gosec // 受控项目根标记文件
+		switch tpl := strings.TrimSpace(string(raw)); tpl {
+		case TemplateMinimal, TemplateAPI, TemplateWeb, TemplateAdmin:
+			return tpl
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "bootstrap", "app.go")) //nolint:gosec // 受控项目根 bootstrap 只读
+	if err != nil {
+		return ""
+	}
+	if strings.Contains(string(raw), "middleware.TokenAuth") {
+		return TemplateAPI
+	}
+	return TemplateMinimal
+}
+
+// readProjectTemplate 同 ProjectTemplate，但非 Starter 项目回退 minimal（ai:sync 渲染兜底）。
+func readProjectTemplate(root string) string {
+	if tpl := ProjectTemplate(root); tpl != "" {
+		return tpl
+	}
+	return TemplateMinimal
 }

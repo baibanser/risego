@@ -12,6 +12,7 @@ import (
 
 	"github.com/baibanser/risego/v2/cache"
 	"github.com/baibanser/risego/v2/errs"
+	"github.com/baibanser/risego/v2/internal/cachekey"
 )
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
@@ -234,6 +235,9 @@ func (s *Store) enforceLimitLocked() {
 }
 
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return nil, err
+	}
 	now := time.Now()
 	s.mu.RLock()
 	i, ok := s.items[key]
@@ -284,6 +288,9 @@ func cloneBytes(b []byte) []byte {
 }
 
 func (s *Store) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return err
+	}
 	now := time.Now()
 	i := &memItem{key: key, val: append([]byte(nil), val...), heapIdx: -1}
 	if ttl != cache.Forever {
@@ -308,6 +315,9 @@ func (s *Store) Set(ctx context.Context, key string, val []byte, ttl time.Durati
 }
 
 func (s *Store) Delete(ctx context.Context, key string) error {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if old, ok := s.items[key]; ok {
@@ -319,6 +329,9 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 }
 
 func (s *Store) Exists(ctx context.Context, key string) (bool, error) {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return false, err
+	}
 	now := time.Now()
 	s.mu.RLock()
 	i, ok := s.items[key]
@@ -331,6 +344,9 @@ func (s *Store) Exists(ctx context.Context, key string) (bool, error) {
 }
 
 func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error) {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return 0, err
+	}
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -374,6 +390,9 @@ func (s *Store) Incr(ctx context.Context, key string, delta int64) (int64, error
 }
 
 func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	if err := cachekey.ValidateDataKey(key); err != nil {
+		return false, err
+	}
 	if ttl != cache.Forever && ttl <= 0 {
 		return false, errs.NewError("invalid_argument", "cache: TTL 非法")
 	}
@@ -400,6 +419,9 @@ func (s *Store) Expire(ctx context.Context, key string, ttl time.Duration) (bool
 
 // AcquireLock 单实例互斥（token 校验释放）。
 func (s *Store) AcquireLock(ctx context.Context, key string, ttl time.Duration) (string, bool, error) {
+	if _, err := cachekey.LockKey(key); err != nil {
+		return "", false, err
+	}
 	if ttl <= 0 {
 		return "", false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数")
 	}
@@ -427,6 +449,9 @@ func (s *Store) expireLock(key, token string, gen uint64) {
 
 // ReleaseLock 语义与 Redis 驱动一致（Q3）：非持有者/锁已过期 → conflict。
 func (s *Store) ReleaseLock(ctx context.Context, key, token string) error {
+	if _, err := cachekey.LockKey(key); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cur, ok := s.locks[key]; ok && cur.token == token {
@@ -439,6 +464,9 @@ func (s *Store) ReleaseLock(ctx context.Context, key, token string) error {
 
 // ExtendLock 校验 token 后重置到期计时（Q4，LockExtender）。
 func (s *Store) ExtendLock(ctx context.Context, key, token string, ttl time.Duration) (bool, error) {
+	if _, err := cachekey.LockKey(key); err != nil {
+		return false, err
+	}
 	if ttl <= 0 {
 		return false, errs.NewError("invalid_argument", "cache: 锁 TTL 必须为正数")
 	}

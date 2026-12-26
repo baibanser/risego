@@ -44,6 +44,8 @@ type onCommitExecutor struct {
 	size            int
 	startOnce       sync.Once
 	queue           chan func()
+	stop            chan struct{}
+	closed          bool
 	mu              sync.Mutex
 	pending         int
 	idle            chan struct{}
@@ -84,66 +86,106 @@ func (e *onCommitExecutor) configure(overflow OnCommitOverflow, handler func(OnC
 func (e *onCommitExecutor) ensureStarted() {
 	e.startOnce.Do(func() {
 		e.queue = make(chan func(), e.size)
+		e.stop = make(chan struct{})
 		for i := 0; i < e.workers; i++ {
-			go func() {
-				for task := range e.queue {
-					func() {
-						defer e.finish()
-						task()
-					}()
-				}
-			}()
+			go e.worker()
 		}
 	})
 }
 
+func (e *onCommitExecutor) worker() {
+	for {
+		select {
+		case task := <-e.queue:
+			e.runQueued(task)
+		case <-e.stop:
+			// 停止后把已入队任务 drain 完再退出，避免已计入 pending 的任务丢失。
+			for {
+				select {
+				case task := <-e.queue:
+					e.runQueued(task)
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
+func (e *onCommitExecutor) runQueued(task func()) {
+	defer e.finish()
+	task()
+}
+
+// close 停止 worker 接收新任务；幂等，可安全多次调用。
+func (e *onCommitExecutor) close() {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	e.closed = true
+	e.mu.Unlock()
+	e.ensureStarted()
+	close(e.stop)
+}
+
 func (e *onCommitExecutor) submit(task func(overflow bool)) bool {
 	e.ensureStarted()
+	run := func() {
+		defer e.finish()
+		task(true)
+	}
 	e.mu.Lock()
+	if e.closed {
+		// DB 已关闭：不再入队/启动 worker，同步执行并走回调失败上报，不静默丢弃。
+		e.mu.Unlock()
+		task(true)
+		return true
+	}
 	e.pending++
 	if e.idle == nil {
 		e.idle = make(chan struct{})
 	}
-	e.mu.Unlock()
 	queued := func() { task(false) }
 	select {
 	case e.queue <- queued:
+		e.mu.Unlock()
 		return false
 	default:
 		// 队列满：默认降级为独立 goroutine（不丢弃、不阻塞）；显式 Sync 模式内联执行。
 		// 两种方式仍计入 pending 供 WaitOnCommit/Close 等待。
-		run := func() {
-			defer e.finish()
-			task(true)
-		}
-		if e.overflow == OnCommitOverflowSync {
-			run()
-			return true
-		}
-		// 溢出 goroutine 并发上限（V2.0/ADR-083 起默认 64，n<=0 回退默认值）：
-		// 达到上限时改为当前提交路径内联执行（不丢弃、不新增 goroutine，可能短暂阻塞该提交路径）。
-		limit := e.overflowLimit
-		if limit <= 0 {
-			limit = defaultOnCommitOverflowLimit
-		}
-		e.mu.Lock()
-		if e.overflowRunning >= limit {
-			e.mu.Unlock()
-			run()
-			return true
-		}
-		e.overflowRunning++
+	}
+	if e.overflow == OnCommitOverflowSync {
 		e.mu.Unlock()
-		go func() {
-			defer func() {
-				e.mu.Lock()
-				e.overflowRunning--
-				e.mu.Unlock()
-			}()
-			run()
-		}()
+		run()
 		return true
 	}
+	// 溢出 goroutine 并发上限（V2.0/ADR-083 起默认 64，n<=0 回退默认值）：
+	// 达到上限时改为当前提交路径内联执行（不丢弃、不新增 goroutine，可能短暂阻塞该提交路径）。
+	limit := e.overflowLimit
+	if limit <= 0 {
+		limit = defaultOnCommitOverflowLimit
+	}
+	if e.overflowRunning >= limit {
+		e.mu.Unlock()
+		run()
+		return true
+	}
+	e.overflowRunning++
+	e.mu.Unlock()
+	go func() {
+		defer func() {
+			e.mu.Lock()
+			e.overflowRunning--
+			e.mu.Unlock()
+		}()
+		run()
+	}()
+	return true
 }
 
 func (e *onCommitExecutor) finish() {
